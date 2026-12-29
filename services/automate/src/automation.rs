@@ -15,7 +15,7 @@ use evolos_protocol::{
 use crate::{
     Note,
     kept::Kept,
-    memory::{MOST_NOTES, Memory},
+    memory::{MOST_NOTES, Memory, Notes, Wanted},
     wishes::{Wish, Wishes},
 };
 
@@ -264,16 +264,24 @@ impl Automation {
             Ok(notes) => Note::Remembers(notes.len()),
             Err(_) => Note::CannotRemember,
         };
-        let mut notes = notes.unwrap_or_default();
+        let own = core::mem::take(&mut self.memory.waiting).into_iter();
+        let own = own.chain(wanted(self.things.iter()));
+        let mut notes = self.memory.take(notes.unwrap_or_default(), own);
         for (id, kept) in &mut self.things {
             let before = kept.thing.desired;
-            kept.remember(notes.remove(id));
+            kept.remember(notes.get(id).copied());
+            // It can be another kind of thing once it is named again.
+            if kept.is_named {
+                notes.remove(id);
+            }
             if kept.thing.desired != before {
                 self.changed.insert(id.clone());
             }
         }
-        self.memory.waiting = notes;
-        self.memory.changed();
+        // On a channel where all things are named already, nothing would end the wait.
+        if !self.is_complete {
+            self.memory.waiting = notes;
+        }
         Some(note)
     }
 
@@ -295,10 +303,7 @@ impl Automation {
         if self.state() != DevicesState::Active || !self.memory.is_stale() {
             return;
         }
-        let known = self.things.iter();
-        let known = known.filter_map(|(id, kept)| Some((id, kept.wanted()?)));
-        let mut notes = self.memory.waiting.clone();
-        notes.extend(known.map(|(id, wanted)| (id.clone(), wanted)));
+        let mut notes: Notes = wanted(self.things.iter()).collect();
         while notes.len() > MOST_NOTES {
             notes.pop_last();
         }
@@ -315,12 +320,10 @@ impl Automation {
         if told.on.is_some() && told.measured.is_none() {
             self.wishes.measured(&id);
         }
+        let waiting = self.memory.waiting.remove(&id);
         let Some(kept) = self.things.get_mut(&id) else {
             let mut kept = Kept::new(told);
-            if let Some(wanted) = self.memory.waiting.remove(&id) {
-                kept.remember(Some(wanted));
-                self.memory.changed();
-            }
+            kept.remember(waiting);
             let is_elsewhere = !self.wishes.is_open(&id) && kept.compare(now);
             self.things.insert(id.clone(), kept);
             self.changed.insert(id);
@@ -328,6 +331,9 @@ impl Automation {
         };
         let (before, wanted) = (kept.thing.clone(), kept.wanted());
         kept.learn(told);
+        if waiting.is_some() {
+            kept.remember(waiting);
+        }
         let is_elsewhere = !self.wishes.is_open(&id) && kept.compare(now);
         if kept.wanted() != wanted {
             self.memory.changed();
@@ -345,8 +351,13 @@ impl Automation {
         if self.things.contains_key(id) || self.things.len() < MAX_THINGS {
             return true;
         }
-        // Old ones that nobody named again must not keep out the new ones.
+        // Old ones that nobody named again must not keep out the new ones, but they can
+        // still be named.
+        let mut waiting = core::mem::take(&mut self.memory.waiting);
+        let unnamed = self.things.iter().filter(|(_, kept)| !kept.is_named);
+        waiting.extend(wanted(unnamed));
         self.forget_unnamed();
+        self.memory.waiting = waiting;
         self.things.len() < MAX_THINGS
     }
 
@@ -424,4 +435,10 @@ impl Automation {
             self.answers.push_back((thing, event(id)));
         }
     }
+}
+
+fn wanted<'a>(
+    things: impl Iterator<Item = (&'a ThingId, &'a Kept)>,
+) -> impl Iterator<Item = (ThingId, Wanted)> {
+    things.filter_map(|(id, kept)| Some((id.clone(), kept.wanted()?)))
 }

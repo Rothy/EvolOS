@@ -35,10 +35,12 @@ pub enum Unreadable {
 
 #[derive(Default)]
 pub struct Memory {
-    /// About things that nobody has named yet.
+    /// About things that nobody has named yet. Empty once all of them are.
     pub waiting: Notes,
     /// What device management has, as far as Automation knows.
     kept: Notes,
+    /// The channel is new, and it has not said what it still has.
+    is_unsure: bool,
     /// The notes may be others than that.
     is_stale: bool,
     is_foreign: bool,
@@ -49,10 +51,13 @@ pub struct Memory {
 }
 
 impl Memory {
-    /// The channel is new, or everything comes again on it. What waits stays.
+    /// The channel is new, or everything comes again on it. What waits stays, and so
+    /// does what was kept, for [`Memory::take`].
     pub fn disconnected(&mut self) {
         *self = Memory {
             waiting: core::mem::take(&mut self.waiting),
+            kept: core::mem::take(&mut self.kept),
+            is_unsure: true,
             is_stale: true,
             ..Memory::default()
         };
@@ -75,8 +80,20 @@ impl Memory {
         }
         let notes = read(&core::mem::take(&mut self.arriving));
         self.is_foreign = notes == Err(Unreadable::Foreign);
-        self.kept = notes.as_ref().ok().cloned().unwrap_or_default();
         Some(notes)
+    }
+
+    /// The notes that count from now on. Those of device management do, unless it has
+    /// the same about a thing as before: then the own one is newer, such as that of a
+    /// wish in the moment when the line broke.
+    pub fn take(&mut self, state: Notes, own: impl Iterator<Item = (ThingId, Wanted)>) -> Notes {
+        let newer = own.filter(|(id, _)| state.get(id) == self.kept.get(id));
+        let mut notes = state.clone();
+        notes.extend(newer);
+        self.kept = state;
+        self.is_unsure = false;
+        self.is_stale = true;
+        notes
     }
 
     /// A note may be new, another one or gone.
@@ -92,6 +109,9 @@ impl Memory {
     /// Sends the notes on their way, if they are others than the last ones.
     pub fn keep(&mut self, notes: Notes) {
         self.is_stale = false;
+        if core::mem::take(&mut self.is_unsure) {
+            self.kept.clear();
+        }
         if notes == self.kept {
             return;
         }

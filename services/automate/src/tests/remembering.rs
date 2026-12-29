@@ -309,6 +309,147 @@ fn a_full_list_drops_no_notes_too_early() {
     assert_eq!(home.states("light"), (ON, ON, false));
 }
 
+/// A member that ran Automation may have left nonsense, and the role comes back on
+/// the same channel. `Complete` does not come again there.
+#[test]
+fn notes_about_nothing_go_once_all_things_are_named() {
+    let nonsense = |names: &mut dyn Iterator<Item = String>| {
+        let mut other = Home::empty();
+        let names: Vec<String> = names.collect();
+        let names: Vec<&str> = names.iter().map(String::as_str).collect();
+        other.start_devices(&names, OFF);
+        for name in names {
+            other.switch(name, true);
+        }
+        other.kept.pop().unwrap()
+    };
+    // All of them come before the light.
+    let state = nonsense(&mut (0..MOST_NOTES).map(|n| format!("{n:04}")));
+    let mut home = Home::with(&["light"]);
+    home.tell(ControlEvent::Active(false));
+    home.tell(ControlEvent::Active(true));
+    assert_eq!(home.remember(&state), Some(Note::Remembers(MOST_NOTES)));
+    assert_eq!(home.kept_once(), [1, 0], "the record is clean again");
+    home.switch("light", true);
+    assert_eq!(home.kept_once(), light_is_wanted());
+
+    // A new thing has nothing to do with an old note.
+    let mut home = Home::with(&["light"]);
+    home.tell(ControlEvent::Active(false));
+    home.tell(ControlEvent::Active(true));
+    home.remember(&nonsense(&mut [String::from("fan")].into_iter()));
+    assert_eq!(home.measure("fan", OFF), None);
+    assert_eq!(home.states("fan"), (None, OFF, false));
+}
+
+/// The state that comes back is from before the wish, and nobody changed it since.
+#[test]
+fn a_wish_in_a_break_is_newer_than_what_was_kept() {
+    for (measured, expected) in [
+        // It was carried out, so nobody else switched the fan.
+        (ON, (ON, ON, false)),
+        // It was not.
+        (OFF, (ON, OFF, false)),
+    ] {
+        let mut home = Home::with(&["fan"]);
+        home.switch("fan", false);
+        let state = home.kept_once();
+        home.want(2, "fan", true);
+        home.tell(ControlEvent::Away);
+        // The line may break again before anything else comes.
+        home.tell(ControlEvent::Active(true));
+        home.tell(ControlEvent::Away);
+        let notes = home.tell_all(Some(&state), &[("fan", measured)]);
+        assert!(!notes.contains(&Note::ChangedElsewhere));
+        assert_eq!(home.states("fan"), expected);
+        assert_eq!(home.asked.len(), 2, "it is not sent again");
+        // It is kept now, so the next one knows it too.
+        let state = home.kept_once();
+        let next = Home::another(Some(&state), &[("fan", measured)]);
+        assert_eq!(next.states("fan"), expected);
+    }
+}
+
+#[test]
+fn the_first_wish_in_a_break_is_newer_than_no_note() {
+    let state = light_is_wanted();
+    let mut home = Home::another(Some(&state), &[("fan", OFF), ("light", ON)]);
+    home.want(1, "fan", true);
+    home.automation.devices_connected(home.time);
+    home.tell_all(Some(&state), &[("fan", ON), ("light", ON)]);
+    assert_eq!(home.states("fan"), (ON, ON, false));
+    assert_eq!(home.states("light"), (ON, ON, false));
+}
+
+/// Automation ran somewhere else during the break, and somebody used it there.
+#[test]
+fn a_wish_in_a_break_does_not_replace_a_newer_note() {
+    let mut home = Home::with(&["fan", "light"]);
+    home.want(1, "light", true);
+    home.tell(ControlEvent::Away);
+    let mut other = Home::with(&["fan", "light"]);
+    other.switch("light", false);
+    let state = other.kept_once();
+    home.tell_all(Some(&state), &[("fan", OFF), ("light", OFF)]);
+    assert_eq!(home.states("light"), (OFF, OFF, false));
+    assert!(home.kept.is_empty());
+
+    // Another EvolOS had the role, so nothing of before counts.
+    home.want(2, "light", true);
+    home.tell(ControlEvent::Away);
+    home.tell(ControlEvent::Active(false));
+    home.tell_all(Some(&state), &[("light", OFF)]);
+    assert_eq!(home.states("light"), (OFF, OFF, false));
+}
+
+/// Old things make room before all new ones are named. A note about one of them still
+/// waits for it.
+#[test]
+fn a_note_waits_until_its_old_thing_is_named_again() {
+    let old: Vec<String> = (0..MAX_THINGS).map(|n| format!("old {n}")).collect();
+    let old: Vec<&str> = old.iter().map(String::as_str).collect();
+    let mut home = Home::with(&old);
+    home.switch("old 7", true);
+    let state = home.kept_once();
+    // Also if device management has saved nothing.
+    for (state, new) in [(Some(state.as_slice()), "new 1"), (None, "new 2")] {
+        home.automation.devices_connected(home.time);
+        home.tell_all(state, &[(new, OFF), ("old 7", ON)]);
+        assert_eq!(home.names(), [new, "old 7"]);
+        assert_eq!(home.states("old 7"), (ON, ON, false));
+        // Full again for the next round.
+        for name in &old {
+            home.measure(name, if *name == "old 7" { ON } else { OFF });
+        }
+    }
+
+    // It is gone before it was named again.
+    home.automation.devices_connected(home.time);
+    home.tell(ControlEvent::Active(true));
+    home.measure("newer", OFF);
+    home.tell(ControlEvent::Gone(id("old 7")));
+    home.measure("old 7", OFF);
+    assert_eq!(home.states("old 7"), (None, OFF, false));
+}
+
+#[test]
+fn a_note_waits_for_the_new_kind_of_its_thing() {
+    let state = light_is_wanted();
+    let old: Vec<String> = (1..MAX_THINGS).map(|n| format!("old {n}")).collect();
+    let old: Vec<&str> = old.iter().map(String::as_str).collect();
+    // Also if the old thing had to make room for the fan.
+    for old in [&[][..], &old] {
+        let mut home = Home::with(old);
+        let mut contact = output("light", OFF);
+        contact.kind = ThingKind::Contact;
+        home.tell(ControlEvent::Thing(contact));
+        home.tell(ControlEvent::Away);
+        home.tell_all(Some(&state), &[("fan", OFF), ("light", ON)]);
+        assert_eq!(home.states("light"), (ON, ON, false));
+        assert!(home.kept.is_empty());
+    }
+}
+
 #[test]
 fn half_a_state_is_forgotten() {
     let state = light_is_wanted();

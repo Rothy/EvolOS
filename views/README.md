@@ -17,6 +17,8 @@ A view is what you see for a task. It arranges [elements](../elements/README.md)
 | How the chat opens web pages | [`chat/src/web.rs`](chat/src/web.rs) |
 | How the chat shows what another cell draws | [`chat/src/hosted.rs`](chat/src/hosted.rs) |
 | What the page of a device shows | [`devices/src/view.rs`](devices/src/view.rs), about devices that work together [`devices/src/together/view.rs`](devices/src/together/view.rs) |
+| What the page of another computer shows | [`devices/src/computer.rs`](devices/src/computer.rs), and what others may do here [`devices/src/access.rs`](devices/src/access.rs) |
+| The question and the notice when another computer wants something | [`chat/src/remote.rs`](chat/src/remote.rs) |
 | What the list of things shows | [`automation/src/view.rs`](automation/src/view.rs) |
 | The question before Automation switches something | [`chat/src/automation.rs`](chat/src/automation.rs) |
 | How a web page looks | [`page`](page/README.md) |

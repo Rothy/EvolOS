@@ -1,6 +1,6 @@
 # ADR 0073: The managers of a unit operate all its computers
 
-- **Status:** What the maintainer decided is marked. The way to it is proposed. The first step, state and orders, is being built. Nothing of it works yet
+- **Status:** What the maintainer decided is marked. The way to it is proposed. The first step, state and orders, is built and has passed its tests in memory. It has not run in QEMU or on real PCs yet. The screen, mouse and keyboard are not built
 - **Date:** 2026-12-29
 - **Builds on:** [ADR 0027](0027-device-management.md), [ADR 0051](0051-units.md)
 
@@ -43,11 +43,24 @@ The maintainer decided on 2026-12-29 (translated):
 
 | | What a person has afterwards | State |
 |---|---|---|
-| 1 | See how another computer is, restart it and update it, from every manager | Being built |
+| 1 | See how another computer is, restart it and update it, from every manager | Built, see [what is tested](#what-is-tested) |
 | 2 | See its screen | Planned |
 | 3 | Use its mouse and keyboard, also with nobody there | Planned |
 
 An order needs the choice for mouse and keyboard, because whoever uses these can do the same. A question on that computer waits for 60 seconds, and then the answer is no. If its chat hangs, the cell `devices` restarts the computer by itself. The orders and the messages are in [`remote.rs`](../../sdk/protocol/src/remote.rs), the direct call in [`direct.rs`](../../sdk/unit/src/direct.rs). Each computer keeps its choice in a file of its own, `UNIT.DAT`, so an older EvolOS can still read its list of devices.
+
+How it works in the code:
+
+- [`managers`](../../sdk/unit/src/managers) in `sdk/unit` makes the calls. All managers share with the unit where each of them can be reached. A manager that has just started, while the active one is off, knows no address until another one calls it. Its page says "Not reached yet" until then.
+- [`here.rs`](../../services/devices/src/remote/here.rs) in the cell `devices` decides what is allowed at this computer, and [`there.rs`](../../services/devices/src/remote/there.rs) asks others. An open page asks every ten seconds.
+- The chat tells `devices` how its computer is, shows the question and the ten seconds, and installs a new version. So installing needs a chat that works. A restart does not: if the chat has not shown it after five seconds, `devices` restarts the computer.
+- Both computers need this version. For an older one, the page says that it needs a newer version.
+
+### What is tested
+
+- The tests of [`services/devices`](../../services/devices/src/operating_tests.rs) and of the [chat](../../views/chat/src/remote/whole_tests.rs) let two and three computers operate each other in memory, with the real calls, rules, files and views, and with the keys that a person presses. This includes a chat that hangs, an active manager that is off, one that was removed, lost messages, and "never" while a page is open.
+- `tests/qemu/boot_test.py "restarts another computer"` does this with three virtual PCs. **It was written, but nobody has run it yet.** Updating another computer is not in it.
+- Two real PCs have not been tested.
 
 ## Alternatives
 

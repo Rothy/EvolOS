@@ -2,7 +2,7 @@
 
 - **Status:** Proposed. The points marked with a date were decided by the maintainer.
 - **Date:** 2026-12-27
-- **Changed on 2026-12-29:** several managers work at the same time, and computers can belong to a unit without managing it. This is decided and [not built yet](#every-manager-can-change-everything).
+- **Changed on 2026-12-29:** several managers work at the same time, and computers can belong to a unit without managing it. This is decided, and [the first part is built](#every-manager-can-change-everything).
 
 ## Context
 
@@ -81,7 +81,7 @@ The maintainer decided on 2026-12-29 (translated): "Activating the management on
 
 **A computer that is only operated** gets the name of the unit and the keys of its managers, and nothing else: no list of devices and no key for them. It can have devices of its own. A unit has room for 250.
 
-**None of this is built yet.** Today, only the active manager changes something, and whoever joins becomes a passive manager. Being built is the first part that every manager can do: see how another computer of the unit is, update it and restart it, see [ADR 0073](0073-operate-another-evolos.md).
+**Only the first part of this is built.** Every manager sees how another computer of the unit is, updates it and restarts it, see [ADR 0073](0073-operate-another-evolos.md). The devices are still changed only by the active manager, and whoever joins becomes a passive manager.
 
 ### Two ways to change
 
@@ -151,8 +151,8 @@ This is also how two computers with EvolOS get to know each other in general, se
 
 How it works in the code:
 
-- [`services/network`](../../services/network/src/units.rs) opens TCP port 48631 only while it announces a unit, and UDP port 5353 only while it announces one or looks for one. A connection from an address outside the home is ended before anybody reads from it. At most six can come from others. A search believes only the address from which an answer really came, not the one inside it. Being built: every member of a unit listens on this port, and whoever is not in its list of managers gets no answer.
-- [`sdk/unit`](../../sdk/unit/src/lib.rs) does everything else. It knows nothing about devices: a part, such as [device management](../../services/devices/src/devices.rs), only says what its state is. Who belongs to the unit and who is active are two values in it. The passive manager calls the active one, says every ten seconds which version it has, and gets the whole list if that is not the newest. Being built: a connection whose first byte is 3 is a [direct call](0073-operate-another-evolos.md) from one manager to any computer of the unit. It carries one question and never the list.
+- [`services/network`](../../services/network/src/units.rs) opens TCP port 48631 only in a unit, on every member, and UDP port 5353 only while it announces one or looks for one. A connection from an address outside the home is ended before anybody reads from it. At most six can come from others. A search believes only the address from which an answer really came, not the one inside it. Whoever is not in the list of managers gets no answer.
+- [`sdk/unit`](../../sdk/unit/src/lib.rs) does everything else. It knows nothing about devices: a part, such as [device management](../../services/devices/src/devices.rs), only says what its state is. Who belongs to the unit and who is active are two values in it. The passive manager calls the active one, says every ten seconds which version it has, and gets the whole list if that is not the newest. A connection whose first byte is 3 is a [direct call](0073-operate-another-evolos.md) from one manager to any computer of the unit. It carries one question and never the list.
 - A second kind of part follows device management: a `Follower`, such as [Automation](0056-automation-beside-devices.md#active-and-passive-once-for-all). The active manager says on which member it runs, keeps its state and gives a copy to all. If the devices change hands, it comes along unless a person separated it. The maintainer decided this on 2026-12-29. The copy leaves only after the list, and the next one only after the last one was confirmed. For a planned change, the next active manager has to confirm the newest one first.
 - For these messages, the first word of a passive manager that knows such parts is a `Have` with the version number 0, which no unit has. An older EvolOS takes it as "has something else". Only whoever said it gets the new messages. A message that an EvolOS cannot read is skipped and does not end the line, so later ones need no such sign.
 - The version has a third part besides the number and the counter: a stamp by chance. After a power cut, the active manager can have lost its last changes and counts the same numbers again. The stamp tells the two apart, and what the active one has counts.
@@ -183,8 +183,8 @@ How it works in the code:
 - A device knows at most four owners today, and has room for eight. An older EvolOS cannot read a longer list.
 - **Going back to an older firmware is safe.** The list lies behind the owners in the same record, where an older firmware sees nothing. If that one changes the owners, the device forgets the unit, and needs the cable once.
 - A device that was off when a manager joined does not know it. If the old active one breaks before it could tell the device, this device needs the cable. The display of what is ready shows it.
-- EvolOS accepts connections for the first time. The cell `network` allows it only on one port, only at home, and only for a cell that asks for it. Without a unit, no port is open. Being built: every member of a unit listens on it, not only the active one.
-- A stick that is lost can take over the unit until it is removed from the list. That is no worse than today, where the stick holds the only key. Once [ADR 0073](0073-operate-another-evolos.md) is built, it can also operate the computers that allow it always.
+- EvolOS accepts connections for the first time. The cell `network` allows it only on one port, only at home, and only for a cell that asks for it. Without a unit, no port is open. In a unit, every member listens on it, not only the active one.
+- A stick that is lost can take over the unit until it is removed from the list. That is no worse than today, where the stick holds the only key. It can also restart and update the computers that [allow it always](0073-operate-another-evolos.md#consequences).
 - EvolOS has to run for months to be a good manager. It cannot yet.
 
 ## Open

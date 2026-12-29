@@ -2,6 +2,7 @@
 
 - **Status:** Proposed. The points marked with a date were decided by the maintainer.
 - **Date:** 2026-12-27
+- **Changed on 2026-12-29:** several managers work at the same time, and computers can belong to a unit without managing it. This is decided and [not built yet](#every-manager-can-change-everything).
 
 ## Context
 
@@ -70,6 +71,18 @@ This is an old and proven idea: distributed databases call it a term with fencin
 - Requests that only read are listed by name, because some of them need the right to develop today.
 - EvolOS sends these requests only to a firmware that has them.
 
+### Every manager can change everything
+
+The maintainer decided on 2026-12-29 (translated): "Activating the management on a PC for a group needs a hurdle, but then I can open it no matter where and also work in parallel?"
+
+**A person does not have to know which manager is the active one.** Each shows all devices with their state, and each changes them. A request goes to the active one, is done there, and the answer comes back. So one manager still keeps the order, and a device still obeys exactly one. If two people change the same thing, the last one counts, and both see it at once.
+
+**The hurdle is joining as a manager.** The person at the new computer chooses "It is only operated" or "It manages, too", and both people compare six digits. At most four can manage, as many as a device can know as its owners.
+
+**A computer that is only operated** gets the name of the unit and the keys of its managers, and nothing else: no list of devices and no key for them. It can have devices of its own. A unit has room for 250.
+
+**None of this is built yet.** Today, only the active manager changes something, and whoever joins becomes a passive manager. Being built is the first part that every manager can do: see how another computer of the unit is, update it and restart it, see [ADR 0073](0073-operate-another-evolos.md).
+
 ### Two ways to change
 
 | | Planned | Emergency |
@@ -102,7 +115,7 @@ The state has a version made of the number of the active manager and a counter. 
 
 **A passive manager shows whether it is ready:** how old its copy is, how many devices know it already, and what is missing, such as a key. "Ready: 41 of 43 devices know this PC." Nobody should find that out in an emergency.
 
-It shows all devices, but changes nothing. Later, it can pass orders on to the active one.
+It shows all devices, but changes nothing yet. [Later](#every-manager-can-change-everything), it passes requests on to the active one.
 
 ### Finding and joining
 
@@ -129,7 +142,7 @@ This is also how two computers with EvolOS get to know each other in general, se
 | 3 | Join with six digits, receive the state, show whether the passive one is ready | EvolOS |
 | 4 | A device keeps the list of managers and the number, and obeys the highest | EvolOS, [EvolOS Embedded](0029-evolos-embedded.md) and `sdk/device` |
 | 5 | Change the active manager, planned and in an emergency | EvolOS |
-| 6 | Three or more managers decide by themselves | EvolOS |
+| 6 | All managers work at the same time | EvolOS |
 
 **Steps 1 to 5 are built,** except for these parts:
 
@@ -138,8 +151,8 @@ This is also how two computers with EvolOS get to know each other in general, se
 
 How it works in the code:
 
-- [`services/network`](../../services/network/src/units.rs) opens TCP port 48631 only while it announces a unit, and UDP port 5353 only while it announces one or looks for one. A connection from an address outside the home is ended before anybody reads from it. At most six can come from others. A search believes only the address from which an answer really came, not the one inside it.
-- [`sdk/unit`](../../sdk/unit/src/lib.rs) does everything else. It knows nothing about devices: a part, such as [device management](../../services/devices/src/devices.rs), only says what its state is. Who belongs to the unit and who is active are two values in it. The passive manager calls the active one, says every ten seconds which version it has, and gets the whole list if that is not the newest.
+- [`services/network`](../../services/network/src/units.rs) opens TCP port 48631 only while it announces a unit, and UDP port 5353 only while it announces one or looks for one. A connection from an address outside the home is ended before anybody reads from it. At most six can come from others. A search believes only the address from which an answer really came, not the one inside it. Being built: every member of a unit listens on this port, and whoever is not in its list of managers gets no answer.
+- [`sdk/unit`](../../sdk/unit/src/lib.rs) does everything else. It knows nothing about devices: a part, such as [device management](../../services/devices/src/devices.rs), only says what its state is. Who belongs to the unit and who is active are two values in it. The passive manager calls the active one, says every ten seconds which version it has, and gets the whole list if that is not the newest. Being built: a connection whose first byte is 3 is a [direct call](0073-operate-another-evolos.md) from one manager to any computer of the unit. It carries one question and never the list.
 - A second kind of part follows device management: a `Follower`, such as [Automation](0056-automation-beside-devices.md#active-and-passive-once-for-all). The active manager says on which member it runs, keeps its state and gives a copy to all. If the devices change hands, it comes along unless a person separated it. The maintainer decided this on 2026-12-29. The copy leaves only after the list, and the next one only after the last one was confirmed. For a planned change, the next active manager has to confirm the newest one first.
 - For these messages, the first word of a passive manager that knows such parts is a `Have` with the version number 0, which no unit has. An older EvolOS takes it as "has something else". Only whoever said it gets the new messages. A message that an EvolOS cannot read is skipped and does not end the line, so later ones need no such sign.
 - The version has a third part besides the number and the counter: a stamp by chance. After a power cut, the active manager can have lost its last changes and counts the same numbers again. The stamp tells the two apart, and what the active one has counts.
@@ -160,7 +173,7 @@ How it works in the code:
 
 - **Devices trust and report to two managers.** It works until both give different orders. The number prevents that, and trusting them alone does not.
 - **All managers share the key of the unit.** See above.
-- **All managers are active.** Then two people can change the same thing at the same time, and everything has to be merged. That is a lot of work for a home, and hard to explain.
+- **All managers write their own list, and the lists are merged.** A device obeys one manager, so one is needed beside the merging, and it is hard to explain.
 - **A shared address that moves to the active one,** as with VRRP. Devices would find it easily, but an address proves nothing, and EvolOS calls the devices, not the other way round.
 - **A server in the cloud decides.** Then the home depends on the internet.
 - **A certificate for each manager, signed by the unit.** A device that was off for a long time could then accept a manager that it never heard of. But somebody would have to keep the signing key, and its loss would be the same problem again. It can be added later.
@@ -170,8 +183,8 @@ How it works in the code:
 - A device knows at most four owners today, and has room for eight. An older EvolOS cannot read a longer list.
 - **Going back to an older firmware is safe.** The list lies behind the owners in the same record, where an older firmware sees nothing. If that one changes the owners, the device forgets the unit, and needs the cable once.
 - A device that was off when a manager joined does not know it. If the old active one breaks before it could tell the device, this device needs the cable. The display of what is ready shows it.
-- EvolOS accepts connections for the first time. The cell `network` allows it only on one port, only at home, and only for a cell that asks for it. Without a unit, no port is open.
-- A stick that is lost can take over the unit until it is removed from the list. That is no worse than today, where the stick holds the only key.
+- EvolOS accepts connections for the first time. The cell `network` allows it only on one port, only at home, and only for a cell that asks for it. Without a unit, no port is open. Being built: every member of a unit listens on it, not only the active one.
+- A stick that is lost can take over the unit until it is removed from the list. That is no worse than today, where the stick holds the only key. Once [ADR 0073](0073-operate-another-evolos.md) is built, it can also operate the computers that allow it always.
 - EvolOS has to run for months to be a good manager. It cannot yet.
 
 ## Open

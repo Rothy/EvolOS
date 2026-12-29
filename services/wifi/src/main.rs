@@ -10,7 +10,7 @@ use core::time::Duration;
 use evolos_cell::{Handle, api::Error, log, now, wait};
 use evolos_protocol::{
     FromManager, Link, MANAGER, ROUND, RadioEvent, RadioRequest, Service, ToManager, VERSION,
-    WifiEvent, WifiKeysEvent, WifiRequest, WifiState,
+    WifiEvent, WifiKeysEvent, WifiKeysRequest, WifiRequest, WifiState,
 };
 use evolos_wifi::{Input, Output, Wifi};
 
@@ -22,7 +22,7 @@ struct Cell {
     wifi: Wifi,
     manager: Link<ToManager, FromManager>,
     chat: Option<Link<WifiEvent, WifiRequest>>,
-    keys: Option<Link<(), WifiKeysEvent>>,
+    keys: Option<Link<WifiKeysRequest, WifiKeysEvent>>,
     driver: Option<Link<RadioRequest, RadioEvent>>,
 }
 
@@ -70,7 +70,10 @@ impl Cell {
                     self.chat = Some(Link::new(channel));
                     self.wifi.handle(Input::PersonConnected, now());
                 }
-                Service::WifiKeys => self.keys = Some(Link::new(channel)),
+                Service::WifiKeys => {
+                    self.keys = Some(Link::new(channel));
+                    self.wifi.handle(Input::KeysConnected, now());
+                }
                 Service::Radio => {
                     self.lose_driver();
                     self.driver = Some(Link::new(channel));
@@ -81,6 +84,7 @@ impl Cell {
     }
 
     fn serve_keys(&mut self) {
+        self.keys.take_if(|keys| keys.flush().is_err());
         for _ in 0..ROUND {
             match self.keys.as_mut().map(Link::receive) {
                 Some(Ok(Some((event, _)))) => self.wifi.handle(Input::Keys(event), now()),
@@ -127,6 +131,7 @@ impl Cell {
                     note(&event);
                     self.chat.as_mut().map(|it| it.send(&event))
                 }
+                Output::Keys(request) => self.keys.as_mut().map(|it| it.send(&request)),
                 Output::Radio(request) => self.driver.as_mut().map(|it| it.send(&request)),
             };
             if is_heard.is_some_and(|result| result.is_err()) {
@@ -141,6 +146,7 @@ impl Cell {
         handles.extend(self.chat.as_ref().map(Link::handle));
         handles.extend(self.driver.as_ref().map(Link::handle));
         let is_behind = self.chat.as_ref().is_some_and(Link::is_behind)
+            || self.keys.as_ref().is_some_and(Link::is_behind)
             || self.driver.as_ref().is_some_and(Link::is_behind);
         let limit = match is_behind {
             true => Some(RETRY),

@@ -107,6 +107,9 @@ pub enum KeysRequest {
     Open(String),
     /// Asks the projects again which models they have.
     Look,
+    /// Makes a file for the keys, if there is none. Its passphrase has at least
+    /// [`MIN_PASSPHRASE`] letters. Takes some seconds.
+    Create(String),
 }
 
 /// Says nothing about the passphrase, wherever this is printed.
@@ -115,12 +118,15 @@ impl fmt::Debug for KeysRequest {
         f.write_str(match self {
             KeysRequest::Open(_) => "Open",
             KeysRequest::Look => "Look",
+            KeysRequest::Create(_) => "Create",
         })
     }
 }
 
 /// Most bytes in a passphrase.
 pub const MAX_PASSPHRASE: usize = 800;
+/// Fewest letters in the passphrase of a new file.
+pub const MIN_PASSPHRASE: usize = 8;
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum KeysEvent {
@@ -134,6 +140,35 @@ pub enum KeysEvent {
     Answered { cloud: Cloud, status: u16 },
     /// Sent with every state.
     List(ModelList),
+    /// Sent with every state.
+    Keeping(Keeping),
+}
+
+/// How far passwords of Wi-Fi networks are on their way into the file.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Keeping {
+    #[default]
+    Nothing,
+    /// The person has to open the file first, or to make one.
+    Waiting,
+    Saving,
+    Saved,
+    /// The file is as before.
+    Failed(KeepProblem),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum KeepProblem {
+    /// Something in the file is unusual, and a change could damage it.
+    NotUnderstood,
+    /// See [`MAX_KEY_FILE`].
+    TooLarge,
+    /// The storage did not write it.
+    Disk,
+    /// This PC offers no secure random numbers.
+    Random,
+    /// There is not enough of it to make a file.
+    Memory,
 }
 
 /// How far the lists are that projects give of their models.
@@ -183,6 +218,8 @@ pub enum KeyFileFault {
 
 /// In the folder EVOLOS of the stick.
 pub const KEY_FILE: &str = "keys.kdbx";
+/// The file as it was before EvolOS changed it last.
+pub const OLD_KEY_FILE: &str = "keys-old.kdbx";
 /// Most bytes in the file with the keys.
 pub const MAX_KEY_FILE: usize = 128 << 10;
 
@@ -197,6 +234,28 @@ pub enum KeyFileEvent {
     },
     Missing,
     TooLarge,
+    /// Whether the disk has the file of the last [`KeyFileRequest`] now. If
+    /// not, the one before is still there.
+    Saved(bool),
+}
+
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub enum KeyFileRequest {
+    /// Replaces [`KEY_FILE`], which stays as [`OLD_KEY_FILE`].
+    Save {
+        /// The CRC-32 of the file that this one was made from. Another file on
+        /// the disk is left alone. Without a file, it is that of no bytes.
+        base: u32,
+        /// In parts of at most [`crate::MAX_TEXT`] bytes.
+        data: Vec<u8>,
+        last: bool,
+    },
+}
+
+impl fmt::Debug for KeyFileRequest {
+    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
+        f.write_str("Save")
+    }
 }
 
 /// The picker asks a model on the internet. There is one question at a time.

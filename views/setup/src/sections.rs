@@ -482,7 +482,7 @@ impl Setup {
         }
     }
 
-    fn draw_lock(&mut self, scene: &mut Scene, flow: &mut Flow) {
+    pub(crate) fn draw_lock(&mut self, scene: &mut Scene, flow: &mut Flow) {
         if self.keys.is_opening {
             let text = "This takes a few seconds.";
             flow.add(|at| scene.alert(at, Tone::Info, "Opening your keys", text));

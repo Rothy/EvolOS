@@ -1,18 +1,19 @@
 #[cfg(test)]
-mod tests;
+pub mod tests;
 
 use alloc::{string::String, vec::Vec};
 use evolos_protocol::{
     Cloud, CloudEvent, CloudPlace, CloudRequest, FetchProblem, KeyFileEvent, KeyFileFault,
-    KeysEvent, KeysRequest, KeysState, ListProblem, MAX_KEY_FILE, ModelList, PostEvent,
-    PostRequest, RemoteModel, Server, WifiKeysEvent,
+    KeyFileRequest, KeysEvent, KeysRequest, KeysState, ListProblem, MAX_KEY_FILE, ModelList,
+    PostEvent, PostRequest, RemoteModel, Server, WifiKeysEvent, WifiKeysRequest,
 };
 use zeroize::Zeroizing;
 
 use crate::{
     entries::{Key, Network, Project, add, networks, usable},
-    kdbx::{Locked, Memory, Refusal},
+    kdbx::{Derived, Entry, Locked, Memory, Refusal, write::Random},
     list::{self, MAX_LIST},
+    saving::Saving,
 };
 
 pub enum Input {
@@ -27,6 +28,7 @@ pub enum Input {
     Fetcher(PostEvent),
     FetcherLost,
     WifiConnected,
+    Wifi(WifiKeysRequest),
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -35,6 +37,7 @@ pub enum Output {
     Picker(CloudEvent),
     Fetcher(PostRequest<CloudPlace>),
     Wifi(WifiKeysEvent),
+    Storage(KeyFileRequest),
 }
 
 /// What the fetcher works on. A question goes first.
@@ -53,28 +56,38 @@ enum Job {
 }
 
 pub struct Keys<M> {
-    memory: M,
+    pub(crate) memory: M,
+    pub(crate) random: Random,
+    /// In seconds since 1970, if known.
+    pub date: Option<u64>,
     has_fetcher: bool,
-    state: KeysState,
-    file: Vec<u8>,
+    pub(crate) state: KeysState,
+    pub(crate) file: Vec<u8>,
+    /// Opens the file again. There while it is open.
+    pub(crate) derived: Option<Derived>,
+    pub(crate) saving: Saving,
     /// What has come of a new file.
     parts: Vec<u8>,
     keys: Vec<Key>,
     projects: Vec<Project>,
-    networks: Vec<Network>,
+    pub(crate) networks: Vec<Network>,
     job: Option<Job>,
     /// For the fetcher, which wants each number only once.
     posts: u32,
-    outputs: Vec<Output>,
+    pub(crate) outputs: Vec<Output>,
 }
 
 impl<M: Memory> Keys<M> {
-    pub fn new(memory: M) -> Self {
+    pub fn new(memory: M, random: Random) -> Self {
         Keys {
             memory,
+            random,
+            date: None,
             has_fetcher: false,
             state: KeysState::Unknown,
             file: Vec::new(),
+            derived: None,
+            saving: Saving::default(),
             parts: Vec::new(),
             keys: Vec::new(),
             projects: Vec::new(),
@@ -96,7 +109,13 @@ impl<M: Memory> Keys<M> {
                 }
                 self.tell_chat();
             }
-            Input::StorageConnected => self.parts.clear(),
+            Input::Chat(KeysRequest::Create(passphrase)) => {
+                self.create(&Zeroizing::new(passphrase));
+            }
+            Input::StorageConnected => {
+                self.parts.clear();
+                self.saving.storage_lost();
+            }
             Input::File(event) => self.file(event),
             Input::PickerConnected => {
                 self.stop_question();
@@ -117,6 +136,9 @@ impl<M: Memory> Keys<M> {
                 }
             }
             Input::WifiConnected => self.tell_wifi(),
+            Input::Wifi(WifiKeysRequest::Keep { name, password }) => {
+                self.keep(name, Zeroizing::new(password));
+            }
         }
         self.look();
         core::mem::take(&mut self.outputs)
@@ -132,8 +154,15 @@ impl<M: Memory> Keys<M> {
                 self.parts.extend(data);
                 if last {
                     let file = core::mem::take(&mut self.parts);
+                    if self.saving.is_done(&file) {
+                        return self.saved();
+                    }
                     // The stick was only away for a while.
                     if file == self.file && self.state != KeysState::Unknown {
+                        self.save();
+                        if self.saving.is_running() {
+                            self.tell_chat();
+                        }
                         return;
                     }
                     let state = match Locked::read(&file) {
@@ -147,6 +176,8 @@ impl<M: Memory> Keys<M> {
             KeyFileEvent::TooLarge => {
                 self.lock(Vec::new(), KeysState::Unusable(KeyFileFault::TooLarge));
             }
+            KeyFileEvent::Saved(true) => self.saved(),
+            KeyFileEvent::Saved(false) => self.not_saved(),
         }
     }
 
@@ -156,6 +187,8 @@ impl<M: Memory> Keys<M> {
             self.stop();
         }
         self.file = file;
+        self.derived = None;
+        self.saving.locked();
         self.keys.clear();
         self.projects.clear();
         if !core::mem::take(&mut self.networks).is_empty() {
@@ -168,8 +201,7 @@ impl<M: Memory> Keys<M> {
 
     fn open(&mut self, passphrase: &str) {
         if self.state == KeysState::Locked {
-            let locked = Locked::read(&self.file).map_err(Refusal::Fault);
-            match locked.and_then(|file| file.open(passphrase, &mut self.memory)) {
+            match self.entries(passphrase) {
                 Ok(entries) => {
                     self.networks = networks(&entries);
                     if !self.networks.is_empty() {
@@ -178,6 +210,7 @@ impl<M: Memory> Keys<M> {
                     (self.keys, self.projects) = usable(entries);
                     self.state = KeysState::Open;
                     self.tell_picker();
+                    self.save();
                 }
                 Err(Refusal::WrongPassphrase) => {
                     self.outputs.push(Output::Chat(KeysEvent::WrongPassphrase));
@@ -188,18 +221,27 @@ impl<M: Memory> Keys<M> {
         self.tell_chat();
     }
 
+    fn entries(&mut self, passphrase: &str) -> Result<Vec<Entry>, Refusal> {
+        let locked = Locked::read(&self.file)?;
+        let derived = locked.derive(passphrase, &mut self.memory)?;
+        let entries = locked.open(&derived)?;
+        self.derived = Some(derived);
+        Ok(entries)
+    }
+
     fn models(&self) -> Vec<RemoteModel> {
         self.keys.iter().map(|key| key.model.clone()).collect()
     }
 
-    fn tell_chat(&mut self) {
+    pub(crate) fn tell_chat(&mut self) {
+        let keeping = Output::Chat(KeysEvent::Keeping(self.saving.told()));
         let models = Output::Chat(KeysEvent::Models(self.models()));
         let list = Output::Chat(KeysEvent::List(self.list()));
         let state = Output::Chat(KeysEvent::State(self.state));
-        self.outputs.extend([models, list, state]);
+        self.outputs.extend([keeping, models, list, state]);
     }
 
-    fn tell_wifi(&mut self) {
+    pub(crate) fn tell_wifi(&mut self) {
         self.outputs.push(Output::Wifi(WifiKeysEvent::Clear));
         let networks = self.networks.iter().map(|network| {
             Output::Wifi(WifiKeysEvent::Network {

@@ -312,7 +312,7 @@ const SERVICES: &[Manifest] = &[
         // A passphrase usually costs 64 MiB and at most 256, so that guessing
         // is expensive. The cell keeps both.
         memory_limit: 352 * MIB,
-        grants: &[],
+        grants: &[Grant::Random, Grant::Date],
         essential: false,
     },
     Manifest {
@@ -776,10 +776,10 @@ mod tests {
 
     #[test]
     fn the_fetcher_and_the_clock_know_little() {
-        assert_eq!(holders(Grant::Date), ["fetcher", "clock", "web"]);
+        assert_eq!(holders(Grant::Date), ["fetcher", "clock", "keys", "web"]);
         assert_eq!(
             holders(Grant::Random),
-            ["fetcher", "devices", "web", "wifi"]
+            ["fetcher", "keys", "devices", "web", "wifi"]
         );
         let around: [(&str, &[&str]); 3] = [
             (
@@ -837,7 +837,8 @@ mod tests {
     #[test]
     fn only_the_keys_open_the_way_to_the_cloud() {
         let keys = CELLS.iter().find(|cell| cell.name == "keys").unwrap();
-        assert!(keys.grants.is_empty() && !keys.essential);
+        assert_eq!(keys.grants, [Grant::Random, Grant::Date]);
+        assert!(!keys.essential);
         let around: Vec<_> = neighbours("keys").collect();
         assert_eq!(around, ["chat", "storage", "picker", "fetcher", "wifi"]);
         for (service, cells) in [

@@ -125,6 +125,7 @@ impl Setup {
                 if self.section != section {
                     self.section = section;
                     self.jumps = true;
+                    self.passphrase.clear();
                     self.wifi.close();
                     self.enter_wifi();
                 }
@@ -229,6 +230,7 @@ impl Setup {
             Action::CheckNetwork => self.check_network(),
             Action::ChooseWifi(place) => self.choose_wifi(place),
             Action::JoinWifi => self.join_chosen_wifi(),
+            Action::MakeKeys => self.make_keys(),
             Action::LookForWifi => self.look_for_wifi(),
             Action::LeaveWifi => self.effects.push(Effect::Wifi(WifiRequest::Leave)),
             Action::Agree => {
@@ -763,6 +765,7 @@ mod tests {
                 Action::JoinWifi,
                 Action::LookForWifi,
                 Action::LeaveWifi,
+                Action::MakeKeys,
                 Action::Cancel,
             ] {
                 screen.setup.act(action);

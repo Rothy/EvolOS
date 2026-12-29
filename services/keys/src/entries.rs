@@ -27,6 +27,7 @@ pub struct Project {
     pub list: ModelList,
 }
 
+#[derive(Clone)]
 pub struct Network {
     pub name: String,
     pub password: Zeroizing<String>,
@@ -35,7 +36,7 @@ pub struct Network {
 /// The Wi-Fi networks that the file names.
 pub fn networks(entries: &[Entry]) -> Vec<Network> {
     let is_network = |entry: &&Entry| {
-        entry.url.trim().eq_ignore_ascii_case("wifi:")
+        is_network(entry)
             && (1..=MAX_NETWORK_NAME).contains(&entry.user.len())
             && (1..=MAX_WIFI_PASSWORD).contains(&entry.password.len())
     };
@@ -44,6 +45,18 @@ pub fn networks(entries: &[Entry]) -> Vec<Network> {
         password: entry.password.clone(),
     });
     networks.take(MAX_NETWORKS).collect()
+}
+
+fn is_network(entry: &Entry) -> bool {
+    entry.url.trim().eq_ignore_ascii_case("wifi:")
+}
+
+/// Whether the file has exactly this password. The first entry of a network
+/// counts, and [`crate::kdbx::write`] changes that one.
+pub fn has(entries: &[Entry], network: &Network) -> bool {
+    let mut entries = entries.iter().filter(|entry| is_network(entry));
+    let entry = entries.find(|entry| entry.user == network.name);
+    entry.is_some_and(|entry| entry.password == network.password)
 }
 
 /// The keys for models that the file names, and the projects.

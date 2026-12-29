@@ -64,6 +64,8 @@ EvolOS asks your Foundry project which models it has, and shows those that can c
 
 EvolOS asks for the passphrase at each start, before anything else. Check the layout of the keyboard below the field, and click it to change it. If you forgot the passphrase, select **Continue without your keys**: everything works except the models in the cloud and Wi-Fi networks whose password is only in this file. You can still open the keys later in Setup. The passphrase protects only this file, not your PC. The chat always shows when a model in the cloud answers, and the provider may charge you for it, so set a spending limit there. Use a file of its own for EvolOS instead of the one with all your passwords.
 
+EvolOS also saves your Wi-Fi passwords in this file. Type the password once in Setup under **Network**. If you have no file yet, EvolOS makes one: choose a passphrase there and select **Save the password**. Nothing else in the file changes, and KeePassXC opens it as before. The file from before the last change stays beside it as `keys-old.kdbx`. If you lose or damage `keys.kdbx`, rename that one.
+
 ## See your hardware
 
 Open Setup and select **Hardware**, or type `show hardware`. EvolOS lists your devices, which of them have no driver yet, and your disks with their partitions. As soon as Setup says so, the same list is on the stick:

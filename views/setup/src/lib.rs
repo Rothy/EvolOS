@@ -75,6 +75,8 @@ pub enum Field {
     Passphrase,
     /// Of the chosen network.
     WifiPassword,
+    /// Of a file for the keys that does not exist yet.
+    NewPassphrase,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -132,6 +134,8 @@ pub enum Action {
     JoinWifi,
     LookForWifi,
     LeaveWifi,
+    /// Makes a file for the keys, with the password of the network in it.
+    MakeKeys,
     Agree,
     Cancel,
 }

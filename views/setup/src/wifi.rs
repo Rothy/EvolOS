@@ -1,5 +1,7 @@
 //! The Wi-Fi networks nearby, and the way into one of them.
 
+mod keep;
+
 use alloc::{format, string::String, vec::Vec};
 use core::mem::take;
 use evolos_elements::{
@@ -15,13 +17,11 @@ use evolos_protocol::{
     WifiRequest, WifiState,
 };
 
-use crate::{Action, Effect, Field, Section, Setup, state::Question};
+use crate::{Action, Effect, Field, LONGEST_PASSPHRASE, Section, Setup, state::Question};
 
 type Scene<'a> = evolos_elements::scene::Scene<'a, Action>;
 
 const INDENT: i32 = 14;
-const KEEP: &str = "EvolOS forgets the password when the PC is off. To keep it, add an entry to \
-                    keys.kdbx with the address wifi: and the name of the network as user name.";
 
 pub(crate) struct Wifi {
     state: WifiState,
@@ -34,8 +34,10 @@ pub(crate) struct Wifi {
     /// The password that was just tried does not fit.
     pub(crate) is_wrong: bool,
     pub(crate) password: Editor,
-    /// The field for the password should be in view.
-    pub(crate) seeks_field: bool,
+    /// Of a file for the keys that does not exist yet.
+    pub(crate) new_passphrase: Editor,
+    /// This field should be in view.
+    pub(crate) seeks_field: Option<Field>,
 }
 
 impl Default for Wifi {
@@ -48,7 +50,8 @@ impl Default for Wifi {
             chosen: None,
             is_wrong: false,
             password: Editor::secret(MAX_WIFI_PASSWORD),
-            seeks_field: false,
+            new_passphrase: Editor::line(LONGEST_PASSPHRASE),
+            seeks_field: None,
         }
     }
 }
@@ -77,8 +80,9 @@ impl Wifi {
     pub(crate) fn close(&mut self) {
         self.chosen = None;
         self.is_wrong = false;
-        self.seeks_field = false;
+        self.seeks_field = None;
         self.password.clear();
+        self.new_passphrase.clear();
     }
 
     /// Whether the password that EvolOS has is the wrong one.
@@ -222,7 +226,7 @@ impl Setup {
     /// The next key already belongs to the field, even before it is drawn.
     fn write_wifi_password(&mut self) {
         self.focus = Some(Action::Write(Field::WifiPassword));
-        self.wifi.seeks_field = true;
+        self.wifi.seeks_field = Some(Field::WifiPassword);
     }
 
     fn can_choose(&self, network: &WifiNetwork) -> bool {
@@ -322,6 +326,7 @@ impl Setup {
                 flow.near(|at| scene.body(at, text));
             }
         }
+        self.draw_keeping(scene, flow);
         let look = match self.wifi.is_looking {
             true => outlined(None, "Looking"),
             false => outlined(Some(Action::LookForWifi), "Look for networks"),
@@ -385,7 +390,7 @@ impl Setup {
         self.wifi.password = password;
         let join = self.can_join_wifi().then_some(Action::JoinWifi);
         flow.add(|at| scene.buttons(at, &[Button::new(join, "Connect", Look::Strong)]));
-        flow.add(|at| scene.note(at, KEEP));
+        flow.add(|at| scene.note(at, self.keep_promise()));
         flow.height()
     }
 }

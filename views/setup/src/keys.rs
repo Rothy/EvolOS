@@ -2,7 +2,9 @@
 //! sees one.
 
 use alloc::{format, string::String, vec::Vec};
-use evolos_protocol::{Cloud, KeyFileFault, KeysEvent, KeysState, ListProblem, ModelList, Server};
+use evolos_protocol::{
+    Cloud, Keeping, KeyFileFault, KeysEvent, KeysState, ListProblem, ModelList, Server,
+};
 
 use crate::models::provider;
 
@@ -14,6 +16,7 @@ pub struct Keys {
     pub is_wrong: bool,
     /// What the projects say about their models.
     pub list: ModelList,
+    pub keeping: Keeping,
     /// What each provider answered last, as a status of HTTP.
     answers: Vec<(Cloud, u16)>,
 }
@@ -33,6 +36,7 @@ impl Keys {
             }
             KeysEvent::Models(_) => {}
             KeysEvent::List(list) => self.list = list,
+            KeysEvent::Keeping(keeping) => self.keeping = keeping,
             KeysEvent::WrongPassphrase => self.is_wrong = true,
             KeysEvent::Answered { cloud, status } => {
                 self.answers.retain(|answer| answer.0 != cloud);

@@ -151,18 +151,6 @@ mod tests {
     const ID: Id = *b"0123456789abcdef";
     const NOW: Duration = Duration::ZERO;
 
-    impl Disk for &mut Stick {
-        fn read(&mut self, block: u64) -> Option<Vec<u8>> {
-            (**self).read(block)
-        }
-        fn write(&mut self, block: u64, data: &[u8]) -> Option<()> {
-            (**self).write(block, data)
-        }
-        fn flush(&mut self) -> Option<()> {
-            (**self).flush()
-        }
-    }
-
     fn new_stick() -> Stick {
         let mut stick = stick(3000);
         let record = Record {

@@ -6,8 +6,8 @@ use evolos_cell::api::MAX_MESSAGE;
 use evolos_device::{PublicKey, Rights};
 use evolos_protocol::{
     AutomationEvent, AutomationRequest, ControlEvent, ControlProblem, ControlRequest, DeviceThing,
-    DevicesEvent, DevicesRequest, DevicesState, FromManager, Harm, Question, Service, Thing,
-    ThingId, ThingKind, ToManager, VERSION,
+    DevicesEvent, DevicesRequest, DevicesState, FromManager, Harm, MAX_TEXT, Question, Service,
+    Thing, ThingId, ThingKind, ToManager, VERSION,
 };
 use serde::Serialize;
 
@@ -15,6 +15,8 @@ use serde::Serialize;
 const NUMBERS: u32 = 16;
 /// The chat uses the upper half of the numbers too.
 const UPPER_HALF: u32 = 1 << 31;
+/// Parts that are too long together. Device management takes 44,000 bytes.
+const TOO_MANY: usize = 44_000 / MAX_TEXT + 1;
 
 /// The same numbers in each test.
 pub struct Random(u64);
@@ -123,6 +125,34 @@ pub fn wish(id: u32, thing: ThingId, on: bool) -> ControlRequest {
     ControlRequest::Switch { id, thing, on }
 }
 
+/// What the real Automation would let device management save. It is never the same.
+pub fn keep(count: u32) -> Vec<u8> {
+    let notes = [(unknown(count), true, true)];
+    part(encode(&(1_u8, notes.as_slice())), true)
+}
+
+fn part(data: Vec<u8>, last: bool) -> Vec<u8> {
+    encode(&ControlRequest::Keep { data, last })
+}
+
+/// Nothing at all, another version, nonsense, too much, and one without an end. A
+/// good one comes after each of them, as if it were the rest.
+pub fn bad_keeps(random: &mut Random) -> Vec<Vec<u8>> {
+    let mut all = vec![part(Vec::new(), true), keep(1)];
+    all.extend([part(vec![2, 0], true), keep(2)]);
+    for count in 0..8 {
+        let mut data = random.bytes();
+        data.truncate(MAX_TEXT);
+        all.extend([part(data, count % 2 == 0), keep(3 + count)]);
+    }
+    for last in [true, false] {
+        all.extend((0..TOO_MANY).map(|_| part(vec![1; MAX_TEXT], false)));
+        all.extend([part(vec![1; MAX_TEXT], last), keep(20)]);
+    }
+    all.push(part(vec![1], false));
+    all
+}
+
 pub fn unknown(number: u32) -> ThingId {
     let mut owner = [0; 16];
     owner[..4].copy_from_slice(&number.to_le_bytes());
@@ -141,7 +171,8 @@ pub fn for_devices(count: u32, random: &mut Random) -> Vec<u8> {
             thing.name = long();
             encode(&wish(number, thing, true))
         }
-        2 | 3 => encode(&wish(UPPER_HALF + number, unknown(count), true)),
+        2 => encode(&wish(UPPER_HALF + number, unknown(count), true)),
+        3 => keep(count),
         _ => encode(&wish(number, unknown(count), count.is_multiple_of(2))),
     }
 }

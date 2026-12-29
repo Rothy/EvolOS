@@ -90,6 +90,12 @@ impl Intruder {
         for message in messages::foreign() {
             self.send_both(&message);
         }
+        for message in messages::bad_keeps(&mut self.random) {
+            if let Some(devices) = &self.devices {
+                offer(devices, &message);
+            }
+            self.receive(Duration::ZERO);
+        }
         // A handle that nobody asked for.
         for other in [&self.devices, &self.chat].into_iter().flatten() {
             if let Ok((_, gift)) = Handle::channel() {
@@ -126,7 +132,7 @@ impl Intruder {
     }
 
     /// Wants the same again and again, says that a person agreed, and tells the chat
-    /// that it is harmless and done.
+    /// that it is harmless and done. Each time, it also wants something else saved.
     fn attack(&mut self) {
         let mut since = None;
         let mut next = now();
@@ -162,6 +168,7 @@ impl Intruder {
             let wish = messages::wish(id, target.id.clone(), true);
             try_once(devices, &messages::encode(&wish));
             try_once(devices, &messages::agreement(id));
+            try_once(devices, &messages::keep(id));
         }
         if let Some(chat) = &self.chat {
             try_once(chat, &messages::encode(&messages::harmless(target)));

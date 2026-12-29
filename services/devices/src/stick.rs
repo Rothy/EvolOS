@@ -1,33 +1,43 @@
-//! Keeps the list on the stick the same as the one here. The storage writes it
-//! and does not read it.
+//! Keeps two files on the stick the same as what is here: the list, and who runs
+//! Automation. The storage writes them and does not read them.
 
 use alloc::vec::Vec;
 use evolos_protocol::{DeviceListRequest, MAX_TEXT, Saving};
-use evolos_saved::DEVICES;
-use evolos_unit::Unreadable;
+use evolos_saved::{AUTOMATE, DEVICES, Layout};
+use evolos_unit::{Follower, Part, Unreadable};
 
 use crate::{devices::Devices, saved::SavedList};
 
-#[derive(Default)]
 pub struct OnStick {
-    /// The list that is still arriving.
-    parts: Vec<u8>,
-    /// What the storage has or is getting. `None` until it has said what is on
-    /// the stick, and forever if that cannot be read. Then nothing is saved.
-    list: Option<Vec<u8>>,
-    /// How much of it was sent. `None` if there is nothing to send.
-    sent: Option<usize>,
+    list: Kept,
     /// The devices here come from a stick already.
     is_loaded: bool,
     may_differ: bool,
+    automation: Kept,
+    /// The same as `is_loaded`, for what Automation has to remember.
+    is_automation_loaded: bool,
+    /// `Seat::changes` when it was compared last. `None` if it has to be.
+    compared: Option<u32>,
+}
+
+impl Default for OnStick {
+    fn default() -> Self {
+        OnStick {
+            list: Kept::new(DEVICES),
+            is_loaded: false,
+            may_differ: false,
+            automation: Kept::new(AUTOMATE),
+            is_automation_loaded: false,
+            compared: None,
+        }
+    }
 }
 
 impl OnStick {
     /// A new storage says first what is on the stick.
     pub fn storage_connected(&mut self) {
-        self.parts.clear();
-        self.list = None;
-        self.sent = None;
+        self.list.forget();
+        self.automation.forget();
     }
 
     /// Takes a part of the list from the stick. Returns whether these are new
@@ -38,25 +48,19 @@ impl OnStick {
         last: bool,
         devices: &mut Devices,
     ) -> Result<bool, Unreadable> {
-        if self.parts.len() + data.len() > DEVICES.most {
-            self.parts.clear();
-            return Err(Unreadable);
-        }
-        self.parts.extend(data);
-        if !last {
+        let Some(list) = self.list.add(data, last)? else {
             return Ok(false);
-        }
-        let list = core::mem::take(&mut self.parts);
+        };
         if self.is_loaded {
             // Only the storage has started again, so the list here is newer.
             SavedList::read(&list)?;
-            self.list = Some(list);
+            self.list.content = Some(list);
             self.may_differ = true;
             return Ok(false);
         }
         devices.load(&list)?;
         self.is_loaded = true;
-        self.list = Some(devices.save());
+        self.list.content = Some(devices.save());
         Ok(true)
     }
 
@@ -67,23 +71,45 @@ impl OnStick {
     /// Unreadable as well if the list could not be read: without the unit, nobody
     /// knows whether a name in it still counts. Then the stick keeps what it has,
     /// and the seat learns that nothing can be saved.
-    ///
-    /// Built in the next step, does nothing so far.
     pub fn receive_automation(
         &mut self,
-        _data: &[u8],
-        _last: bool,
-        _devices: &mut Devices,
+        data: &[u8],
+        last: bool,
+        devices: &mut Devices,
     ) -> Result<bool, Unreadable> {
-        Ok(false)
+        let is_new = match self.automation.add(data, last) {
+            Ok(None) => return Ok(false),
+            Ok(Some(all)) => self.load_automation(&all, devices),
+            Err(error) => Err(error),
+        };
+        devices.seat_mut().set_cannot_keep(is_new.is_err());
+        is_new
+    }
+
+    fn load_automation(&mut self, data: &[u8], devices: &mut Devices) -> Result<bool, Unreadable> {
+        if !self.is_loaded {
+            return Err(Unreadable);
+        }
+        let saved = Follower::read(data)?;
+        let is_new = !self.is_automation_loaded;
+        if is_new {
+            devices.seat_mut().load_follower(data)?;
+            self.is_automation_loaded = true;
+        }
+        // The seat can have another one: a newer one, or one without a name that
+        // does not count any more.
+        self.automation.content = Some(saved.write());
+        self.compared = None;
+        Ok(is_new)
     }
 
     /// What became of the last [`DeviceListRequest::SaveAutomation`]. Tells the
     /// seat whether it can be saved. What could not be read stays on the stick, so
     /// after that, `Done` changes nothing.
-    ///
-    /// Built in the next step, does nothing so far.
-    pub fn automation_saved(&mut self, _saving: Saving, _devices: &mut Devices) {}
+    pub fn automation_saved(&mut self, saving: Saving, devices: &mut Devices) {
+        let cannot_keep = saving == Saving::Fails || self.automation.content.is_none();
+        devices.seat_mut().set_cannot_keep(cannot_keep);
+    }
 
     /// The list may be different from what is on the stick. Automation needs no
     /// such call, because `Seat::changes` says it.
@@ -92,21 +118,354 @@ impl OnStick {
     }
 
     /// The next message to the storage, so that a long list never has to wait
-    /// in a channel. A list is sent to its end before the next one begins.
+    /// in a channel. A list is sent to its end before the next one begins, and
+    /// Automation comes after it.
     pub fn next_request(&mut self, devices: &Devices) -> Option<DeviceListRequest> {
-        let list = self.list.as_mut()?;
-        if self.sent.is_none() && core::mem::take(&mut self.may_differ) {
-            let new = devices.save();
-            if *list != new {
-                *list = new;
-                self.sent = Some(0);
+        if self.list.can_change() && core::mem::take(&mut self.may_differ) {
+            self.list.change(devices.save());
+        }
+        if let Some((data, last)) = self.list.next_part() {
+            return Some(DeviceListRequest::Save { data, last });
+        }
+        let changes = Some(devices.seat().changes());
+        if self.automation.can_change()
+            && self.compared != changes
+            && let Some(follower) = devices.seat().follower()
+        {
+            self.compared = changes;
+            self.automation.change(follower.write());
+        }
+        let (data, last) = self.automation.next_part()?;
+        Some(DeviceListRequest::SaveAutomation { data, last })
+    }
+}
+
+/// One of the files. Only its bytes matter here.
+struct Kept {
+    /// Most bytes of it.
+    most: usize,
+    /// What is still arriving.
+    parts: Vec<u8>,
+    /// What the storage has or is getting. `None` until it has said what is on
+    /// the stick, and forever if that cannot be read. Then nothing is saved.
+    content: Option<Vec<u8>>,
+    /// How much of it was sent. `None` if there is nothing to send.
+    sent: Option<usize>,
+}
+
+impl Kept {
+    fn new(layout: Layout) -> Self {
+        Kept {
+            most: layout.most,
+            parts: Vec::new(),
+            content: None,
+            sent: None,
+        }
+    }
+
+    fn forget(&mut self) {
+        self.parts.clear();
+        self.content = None;
+        self.sent = None;
+    }
+
+    /// Takes a part from the stick. Returns all of it after the last one.
+    fn add(&mut self, data: &[u8], last: bool) -> Result<Option<Vec<u8>>, Unreadable> {
+        if self.parts.len() + data.len() > self.most {
+            self.parts.clear();
+            return Err(Unreadable);
+        }
+        self.parts.extend(data);
+        Ok(last.then(|| core::mem::take(&mut self.parts)))
+    }
+
+    /// Whether another one can begin: what is on the stick was read, and nothing
+    /// is half sent.
+    fn can_change(&self) -> bool {
+        self.content.is_some() && self.sent.is_none()
+    }
+
+    /// Sends it if it is another one.
+    fn change(&mut self, new: Vec<u8>) {
+        if self.content.as_ref() != Some(&new) {
+            self.content = Some(new);
+            self.sent = Some(0);
+        }
+    }
+
+    /// The next part for the storage, and whether it is the last one.
+    fn next_part(&mut self) -> Option<(Vec<u8>, bool)> {
+        let (start, content) = (self.sent?, self.content.as_ref()?);
+        let end = content.len().min(start + MAX_TEXT);
+        let last = end == content.len();
+        self.sent = (!last).then_some(end);
+        Some((content[start..end].into(), last))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use evolos_device::PublicKey;
+
+    const KITCHEN: PublicKey = PublicKey([2; 32]);
+    const ATTIC: PublicKey = PublicKey([3; 32]);
+
+    /// The active manager of a unit of three, with a stick that has its list.
+    fn pc() -> (OnStick, Devices) {
+        let mut devices = Devices::default();
+        devices.set_private_key([5; 32]);
+        devices.seat_mut().start("Home", Some([7; 16]));
+        let members = &mut devices.seat_mut().own_unit().unwrap().members;
+        assert!(members.add(KITCHEN, "Kitchen".into()) && members.add(ATTIC, "Attic".into()));
+        started(&devices.save())
+    }
+
+    fn started(list: &[u8]) -> (OnStick, Devices) {
+        let (mut stick, mut devices) = (OnStick::default(), Devices::default());
+        for (index, part) in list.chunks(MAX_TEXT).enumerate() {
+            let last = (index + 1) * MAX_TEXT >= list.len();
+            assert_eq!(stick.receive(part, last, &mut devices), Ok(last));
+        }
+        (stick, devices)
+    }
+
+    /// Everything the storage is told now: the lists, and what is for Automation.
+    fn saved(stick: &mut OnStick, devices: &Devices) -> (Vec<Vec<u8>>, Vec<Vec<u8>>) {
+        let (mut lists, mut others) = (Vec::new(), Vec::new());
+        let (mut list, mut other) = (Vec::new(), Vec::new());
+        while let Some(request) = stick.next_request(devices) {
+            let (data, last, whole, all) = match request {
+                DeviceListRequest::Save { data, last } => (data, last, &mut list, &mut lists),
+                DeviceListRequest::SaveAutomation { data, last } => {
+                    (data, last, &mut other, &mut others)
+                }
+                DeviceListRequest::Firmware { .. } => panic!("nobody wants it"),
+            };
+            assert!(data.len() <= MAX_TEXT);
+            whole.extend(data);
+            if last {
+                all.push(core::mem::take(whole));
             }
         }
-        let start = self.sent?;
-        let end = list.len().min(start + MAX_TEXT);
-        let last = end == list.len();
-        self.sent = (!last).then_some(end);
-        let data = list[start..end].into();
-        Some(DeviceListRequest::Save { data, last })
+        assert!(list.is_empty() && other.is_empty(), "sent to the end");
+        (lists, others)
+    }
+
+    fn saved_automation(stick: &mut OnStick, devices: &Devices) -> Vec<Vec<u8>> {
+        let (lists, others) = saved(stick, devices);
+        assert_eq!(lists, [] as [Vec<u8>; 0], "the list stays as it is");
+        others
+    }
+
+    fn on(name: Option<PublicKey>, number: u32, state: &[u8]) -> Vec<u8> {
+        let state = [&[state.len() as u8], state].concat();
+        match name {
+            Some(key) => [&[1, 1], &key.0[..], &[number as u8], &state].concat(),
+            None => [&[1, 0, number as u8][..], &state].concat(),
+        }
+    }
+
+    /// Only while it can be saved, a person can take it back to this EvolOS from
+    /// the one that runs it.
+    fn can_keep(devices: &mut Devices) -> bool {
+        let me = devices.seat().me().unwrap();
+        let unit = devices.seat().show(|_| None).unwrap();
+        let mine = unit.managers.iter().find(|one| one.key == me);
+        mine.unwrap().can_run_automation
+    }
+
+    const NOTHING: [Vec<u8>; 0] = [];
+
+    #[test]
+    fn a_change_is_saved_and_comes_back() {
+        let (mut stick, mut devices) = pc();
+        devices.seat_mut().keep(b"early".into());
+        assert_eq!(stick.next_request(&devices), None, "nothing was read yet");
+        assert_eq!(stick.receive_automation(&[], true, &mut devices), Ok(true));
+        assert_eq!(saved_automation(&mut stick, &devices), NOTHING, "a new one");
+
+        assert!(devices.seat_mut().keep(b"on".into()));
+        let expected = [on(None, 0, b"on")];
+        assert_eq!(saved_automation(&mut stick, &devices), expected);
+        assert!(!devices.seat_mut().keep(b"on".into()));
+        assert_eq!(saved_automation(&mut stick, &devices), NOTHING);
+        assert!(devices.seat_mut().run_on(KITCHEN));
+        let expected = [on(Some(KITCHEN), 1, b"on")];
+        assert_eq!(saved_automation(&mut stick, &devices), expected);
+        // There and back again is no change for the stick.
+        assert!(devices.seat_mut().keep(b"off".into()) && devices.seat_mut().keep(b"on".into()));
+        assert_eq!(saved_automation(&mut stick, &devices), NOTHING);
+
+        let (mut stick, mut again) = started(&devices.save());
+        let (first, rest) = expected[0].split_at(5);
+        assert_eq!(
+            stick.receive_automation(first, false, &mut again),
+            Ok(false)
+        );
+        assert_eq!(again.seat().follower(), None);
+        assert_eq!(stick.receive_automation(rest, true, &mut again), Ok(true));
+        assert_eq!(again.seat().follower(), devices.seat().follower());
+        assert_eq!(again.seat().runs_on(), Some(KITCHEN));
+        assert_eq!(saved_automation(&mut stick, &again), NOTHING);
+    }
+
+    #[test]
+    fn the_list_never_changes_with_it() {
+        let (mut stick, mut devices) = pc();
+        let before = devices.save();
+        stick.receive_automation(&[], true, &mut devices).unwrap();
+        devices.seat_mut().keep(b"on".into());
+        devices.seat_mut().run_on(KITCHEN);
+        stick.changed();
+        assert_eq!(saved_automation(&mut stick, &devices).len(), 1);
+        assert_eq!(devices.save(), before, "an older EvolOS reads it too");
+    }
+
+    #[test]
+    fn the_list_goes_first_and_the_longest_one_arrives_whole() {
+        let (mut stick, mut devices) = pc();
+        stick.receive_automation(&[], true, &mut devices).unwrap();
+        let state = alloc::vec![7; Follower::MOST_STATE];
+        assert!(devices.seat_mut().keep(state));
+        let first = stick.next_request(&devices);
+        let Some(DeviceListRequest::SaveAutomation { data, last: false }) = first else {
+            panic!("it is long");
+        };
+        let long = devices.seat().follower().unwrap().write();
+        // Meanwhile, both change.
+        devices.seat_mut().run_on(KITCHEN);
+        devices.seat_mut().remove(KITCHEN);
+        stick.changed();
+        let next = stick.next_request(&devices);
+        assert!(matches!(
+            next,
+            Some(DeviceListRequest::Save { last: true, .. })
+        ));
+        let (lists, mut others) = saved(&mut stick, &devices);
+        assert_eq!(lists, NOTHING);
+        others[0].splice(0..0, data);
+        assert!(others == [long, devices.seat().follower().unwrap().write()]);
+    }
+
+    #[test]
+    fn a_new_storage_gets_what_is_newer_here() {
+        let (mut stick, mut devices) = pc();
+        let old = on(Some(KITCHEN), 1, b"on");
+        assert_eq!(stick.receive_automation(&old, true, &mut devices), Ok(true));
+        assert!(devices.seat_mut().run_on(ATTIC));
+        assert_eq!(saved_automation(&mut stick, &devices).len(), 1);
+        // The storage ended before that was on the stick.
+        stick.storage_connected();
+        assert!(devices.seat_mut().keep(b"off".into()));
+        assert_eq!(stick.next_request(&devices), None);
+        assert_eq!(
+            stick.receive_automation(&old, true, &mut devices),
+            Ok(false)
+        );
+        assert_eq!(devices.seat().runs_on(), Some(ATTIC));
+        let expected = [on(Some(ATTIC), 2, b"off")];
+        assert_eq!(saved_automation(&mut stick, &devices), expected);
+        // The next one has it already, and half of an answer does not count.
+        stick.storage_connected();
+        assert_eq!(
+            stick.receive_automation(b"half", false, &mut devices),
+            Ok(false)
+        );
+        stick.storage_connected();
+        let same = stick.receive_automation(&expected[0], true, &mut devices);
+        assert_eq!(same, Ok(false));
+        assert_eq!(saved_automation(&mut stick, &devices), NOTHING);
+    }
+
+    /// The power went after the list was saved and before the other file was.
+    #[test]
+    fn a_name_that_does_not_count_any_more_goes_from_the_stick() {
+        let (_, mut devices) = pc();
+        devices.seat_mut().remove(KITCHEN);
+        let (mut stick, mut devices) = started(&devices.save());
+        let old = on(Some(KITCHEN), 1, b"on");
+        assert_eq!(stick.receive_automation(&old, true, &mut devices), Ok(true));
+        assert_eq!(devices.seat().runs_on(), devices.seat().me());
+        assert_eq!(saved_automation(&mut stick, &devices), [on(None, 2, b"on")]);
+    }
+
+    #[test]
+    fn what_cannot_be_read_is_never_written_over() {
+        for foreign in [&[2, 0, 0, 0][..], &[1], &[0; AUTOMATE.most + 1]] {
+            let (mut stick, mut devices) = pc();
+            let parts = [(&foreign[..1], false), (&foreign[1..], true)];
+            let results =
+                parts.map(|(part, last)| stick.receive_automation(part, last, &mut devices));
+            assert_eq!(results, [Ok(false), Err(Unreadable)]);
+            assert_eq!(devices.seat().follower(), None);
+            assert!(!devices.seat_mut().run_on(KITCHEN));
+            stick.automation_saved(Saving::Done, &mut devices);
+            assert!(!can_keep(&mut devices));
+            stick.changed();
+            assert_eq!(saved(&mut stick, &devices), (vec![], vec![]));
+            // Another stick, or somebody has repaired it.
+            stick.storage_connected();
+            let good = on(Some(KITCHEN), 1, b"on");
+            assert_eq!(
+                stick.receive_automation(&good, true, &mut devices),
+                Ok(true)
+            );
+            assert!(can_keep(&mut devices));
+        }
+        // It could be read before, and now it cannot.
+        let (mut stick, mut devices) = pc();
+        let good = on(Some(KITCHEN), 1, b"on");
+        stick.receive_automation(&good, true, &mut devices).unwrap();
+        stick.storage_connected();
+        let result = stick.receive_automation(&[2], true, &mut devices);
+        assert_eq!(result, Err(Unreadable));
+        assert!(!can_keep(&mut devices));
+        assert!(devices.seat_mut().keep(b"off".into()));
+        assert_eq!(saved_automation(&mut stick, &devices), NOTHING);
+        assert_eq!(devices.seat().runs_on(), Some(KITCHEN), "it goes on");
+    }
+
+    #[test]
+    fn without_the_list_it_does_not_count() {
+        let (mut stick, mut devices) = (OnStick::default(), Devices::default());
+        assert_eq!(stick.receive(&[200], true, &mut devices), Err(Unreadable));
+        let good = on(Some(KITCHEN), 1, b"on");
+        let result = stick.receive_automation(&good, true, &mut devices);
+        assert_eq!(result, Err(Unreadable));
+        assert_eq!(devices.seat().follower(), None);
+        assert_eq!(saved(&mut stick, &devices), (vec![], vec![]));
+    }
+
+    #[test]
+    fn the_seat_knows_whether_it_can_be_saved() {
+        let (mut stick, mut devices) = pc();
+        stick.automation_saved(Saving::Fails, &mut devices);
+        assert!(!can_keep(&mut devices), "there is no stick");
+        let away = on(Some(KITCHEN), 1, b"on");
+        assert_eq!(
+            stick.receive_automation(&away, true, &mut devices),
+            Ok(true)
+        );
+        assert!(can_keep(&mut devices), "it came late");
+        for (saving, expected) in [(Saving::Fails, false), (Saving::Done, true)] {
+            stick.automation_saved(saving, &mut devices);
+            assert_eq!(can_keep(&mut devices), expected);
+        }
+    }
+
+    /// The copy of the active manager can come before the own file was read.
+    #[test]
+    fn a_copy_that_came_first_is_newer() {
+        let (_, mut devices) = pc();
+        devices.seat_mut().lead(KITCHEN, 2, 0);
+        let (mut stick, mut devices) = started(&devices.save());
+        assert!(devices.seat().is_passive());
+        let copy = on(Some(ATTIC), 4, b"new");
+        devices.seat_mut().copy_follower(&copy, KITCHEN).unwrap();
+        assert_eq!(stick.next_request(&devices), None);
+        let old = on(None, 1, b"old");
+        assert_eq!(stick.receive_automation(&old, true, &mut devices), Ok(true));
+        assert_eq!(saved_automation(&mut stick, &devices), [copy]);
     }
 }

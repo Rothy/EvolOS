@@ -9,7 +9,7 @@ mod card_tests;
 #[cfg(test)]
 mod heap_tests;
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;
 
 use alloc::{
     string::{String, ToString},

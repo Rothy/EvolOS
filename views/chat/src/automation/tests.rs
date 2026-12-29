@@ -95,7 +95,7 @@ pub(super) fn at_home() -> App {
     app
 }
 
-pub(super) fn question(number: u32, name: &str, on: bool) -> Wanted {
+pub(crate) fn question(number: u32, name: &str, on: bool) -> Wanted {
     Wanted {
         number,
         thing: id(name),
@@ -111,14 +111,14 @@ pub(super) fn ask(app: &mut App, question: Wanted) {
 }
 
 /// The picture is on the screen at once.
-pub(super) fn pass(app: &mut App, milliseconds: u64) {
+pub(crate) fn pass(app: &mut App, milliseconds: u64) {
     app.tick(app.now + Duration::from_millis(milliseconds));
     app.view();
     app.window(WindowEvent::Shown);
 }
 
 /// The person wants the heater on, and its card is there.
-pub(super) fn asked() -> App {
+pub(crate) fn asked() -> App {
     let mut app = at_home();
     app.change_thing(ThingChange::Switch(1, true));
     ask(&mut app, question(5, "heater", true));
@@ -127,7 +127,7 @@ pub(super) fn asked() -> App {
 }
 
 /// The answers that left the chat.
-pub(super) fn answers(app: &mut App) -> Vec<(u32, bool)> {
+pub(crate) fn answers(app: &mut App) -> Vec<(u32, bool)> {
     let answers = app.take_effects().into_iter().filter_map(|effect| {
         let Effect::Devices(DevicesRequest::Answer { number, agreed }) = effect else {
             return None;
@@ -137,7 +137,7 @@ pub(super) fn answers(app: &mut App) -> Vec<(u32, bool)> {
     answers.collect()
 }
 
-pub(super) fn texts(app: &mut App) -> Vec<String> {
+pub(crate) fn texts(app: &mut App) -> Vec<String> {
     let items = app.view().into_iter();
     let texts = items.filter_map(|item| match item.shape {
         Shape::Text { text, .. } => Some(text),

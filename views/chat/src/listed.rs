@@ -54,11 +54,13 @@ impl State {
 
 impl App {
     pub fn updates(&mut self, state: UpdateState) {
+        self.note_update(&state);
         self.setup.updates(state);
         self.look_by_itself();
     }
 
     pub fn updates_lost(&mut self) {
+        self.forget_update();
         self.setup.updates_lost();
         self.show_listed();
     }

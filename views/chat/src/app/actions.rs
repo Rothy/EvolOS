@@ -35,6 +35,7 @@ impl App {
                 match self.question.take() {
                     Some(Question::SignIn) => self.stop_sharing(),
                     Some(Question::Automation) => self.answer_automation(false),
+                    Some(Question::Remote) => self.answer_manager(false),
                     _ => {}
                 }
                 self.web.asked = None;
@@ -134,6 +135,9 @@ impl App {
                 self.question = None;
                 self.focus = None;
                 self.answer_automation(true);
+            }
+            Action::Agree if self.question == Some(Question::Remote) => {
+                self.answer_manager(true);
             }
             Action::Agree => self.agree(),
             Action::OpenAgain => self.open_again(),

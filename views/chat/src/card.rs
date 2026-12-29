@@ -27,7 +27,9 @@ impl App {
         if self.question.is_some() {
             return;
         }
-        if self.waits_for_automation() {
+        if self.waits_for_manager() {
+            self.open_card(Question::Remote);
+        } else if self.waits_for_automation() {
             self.open_card(Question::Automation);
         }
     }
@@ -74,6 +76,8 @@ impl App {
             Seen::Since(since) => self.now.saturating_sub(since) >= TOO_EARLY + self.late,
             Seen::No | Seen::Drawn => false,
         };
-        self.question == Some(Question::Automation) && !is_known
+        let opens_by_itself =
+            matches!(self.question, Some(Question::Automation | Question::Remote));
+        opens_by_itself && !is_known
     }
 }

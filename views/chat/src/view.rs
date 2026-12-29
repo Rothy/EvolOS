@@ -95,6 +95,11 @@ impl App {
             drawn.items.extend(card.items);
             (drawn.hits, drawn.stops) = (card.hits, card.stops);
         }
+        if self.is_restarting() {
+            let mut scene = self.scene(&mut fonts, whole);
+            self.draw_restart(&mut scene);
+            drawn.items.extend(scene.finish().items);
+        }
         self.fonts = fonts;
         (self.hits, self.stops) = (drawn.hits, drawn.stops);
         self.drawn_question = self.question;

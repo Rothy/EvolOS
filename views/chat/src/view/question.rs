@@ -28,6 +28,9 @@ impl App {
         if question == Question::Automation {
             return self.draw_automation_question(scene);
         }
+        if question == Question::Remote {
+            return self.draw_remote_question(scene);
+        }
         scene.fill(whole, 0, VEIL);
         let width = 440.min(whole.width - 2 * MARGIN).max(1);
         let facts = match question {
@@ -160,7 +163,7 @@ impl App {
                 let agree = (Action::Agree, label, Look::Strong);
                 (&of_sites[..], &about_sites[..], vec![agree, cancel])
             }
-            Question::Share | Question::SignIn | Question::Automation => return,
+            Question::Share | Question::SignIn | Question::Automation | Question::Remote => return,
         };
         let place = (left, card.y + 20);
         scene.text(place, HEADING, Face::Bold, TEXT, title);

@@ -229,7 +229,7 @@ impl Devices {
             }
             Contact::None => (false, since(None, self.now).to_lowercase()),
         };
-        // Passive managers do not talk to each other.
+        // Only the page of a passive manager asks another passive one how it is.
         if is_passive && !one.is_active {
             return "Passive manager".into();
         }

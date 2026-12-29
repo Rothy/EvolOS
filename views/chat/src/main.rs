@@ -270,7 +270,7 @@ impl Chat {
                     }
                     Service::Wifi => {
                         self.wifi = Some(Link::new(channel));
-                        self.app.setup.wifi_lost();
+                        self.app.wifi_lost();
                     }
                     Service::Files => {
                         self.files = Some(Link::new(channel));
@@ -300,6 +300,7 @@ impl Chat {
                     Service::Devices => {
                         self.devices = Some(Link::new(channel));
                         self.app.devices_lost();
+                        self.app.devices_connected();
                     }
                     Service::Automation => {
                         self.automation = Some(Link::new(channel));
@@ -315,7 +316,7 @@ impl Chat {
                     }
                     Service::Updates => {
                         self.updates = Some(Link::new(channel));
-                        self.app.setup.updates_connected();
+                        self.app.updates_connected();
                     }
                     Service::Install => {
                         self.installer = Some(Link::new(channel));
@@ -510,11 +511,11 @@ impl Chat {
                 return;
             };
             match wifi.flush().and_then(|()| wifi.receive()) {
-                Ok(Some((event, _))) => self.app.setup.wifi(event),
+                Ok(Some((event, _))) => self.app.wifi(event),
                 Ok(None) => return,
                 Err(_) => {
                     self.wifi = None;
-                    self.app.setup.wifi_lost();
+                    self.app.wifi_lost();
                 }
             }
         }
@@ -686,7 +687,7 @@ impl Chat {
                     let sent = self.wifi.as_mut().map(|wifi| wifi.send(&request));
                     if !matches!(sent, Some(Ok(()))) {
                         self.wifi = None;
-                        self.app.setup.wifi_lost();
+                        self.app.wifi_lost();
                     }
                 }
                 Effect::Setup(Request::Keys(request)) => {

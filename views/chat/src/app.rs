@@ -38,6 +38,7 @@ use crate::{
     line::Line,
     listed::ListedDrivers,
     made::{Built, Open, Origin},
+    remote::Remote,
     share::Sharing,
     shelf::Shelf,
     upcycling::Lookup,
@@ -176,6 +177,8 @@ pub enum Question {
     Sites,
     /// Whether Automation may switch something.
     Automation,
+    /// Whether another manager of the unit may do something here.
+    Remote,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -259,6 +262,8 @@ pub struct App {
     pub(crate) before_automation: View,
     pub(crate) automation: Automation,
     pub(crate) asked_by_automation: Asked,
+    /// What other managers of the unit want here.
+    pub(crate) remote: Remote,
     pub(crate) workshop: Workshop,
     pub(crate) drivers: Drivers,
     /// The one that the person opened last.
@@ -374,6 +379,7 @@ impl App {
             before_automation: View::default(),
             automation: Automation::default(),
             asked_by_automation: Asked::default(),
+            remote: Remote::default(),
             workshop: Workshop::default(),
             analysis: Analysis::default(),
             lookup: Lookup::default(),
@@ -447,6 +453,7 @@ impl App {
     pub fn take_effects(&mut self) -> Vec<Effect> {
         self.load_for_pages();
         self.orders_for_views();
+        self.tell_state();
         #[cfg(test)]
         self.run_guests();
         self.orders_of_analysis();
@@ -480,7 +487,8 @@ impl App {
             || !self.ordered.is_empty()
             || self.automation.is_waiting()
             || self.setup.loads_models()
-            || self.is_sending();
+            || self.is_sending()
+            || self.is_restarting();
         !is_busy && !(chat && self.is_used())
     }
 
@@ -490,6 +498,7 @@ impl App {
         self.setup.clock.tick(now);
         self.devices.tick(now);
         self.automation.tick(now);
+        self.restart_in_time();
         self.open_waiting_card();
         self.watch_click();
         self.check_newer();
@@ -509,6 +518,7 @@ impl App {
             self.rest_of_steps(),
             self.rest_of_building(),
             self.rest_of_newer(),
+            self.rest_of_restart(),
             of_devices,
         ];
         rests.into_iter().flatten().min()

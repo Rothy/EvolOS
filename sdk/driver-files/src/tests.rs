@@ -50,6 +50,17 @@ fn a_driver_becomes_four_files() {
 }
 
 #[test]
+fn a_camera_needs_an_evolos_that_knows_cameras() {
+    let mut driver = tester();
+    driver.program = "function start() { camera.modes([]); }\nfunction begin() {}\n".into();
+    let manifest = file(&driver, "driver.toml");
+    assert!(
+        manifest.contains("provides = []\ninterface = 2\n\n[[match]]"),
+        "{manifest}"
+    );
+}
+
+#[test]
 fn a_driver_for_pci_also_has_memory_for_its_device() {
     let mut driver = tester();
     driver.device.bus = Bus::Pci;

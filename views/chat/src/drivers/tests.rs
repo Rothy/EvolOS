@@ -27,7 +27,7 @@ pub(crate) fn plug(app: &mut App, devices: &[UsbDevice]) {
     app.manager(FromManager::AllUnused);
 }
 
-fn go_to(app: &mut App, step: Step, device: &UsbDevice) {
+pub(crate) fn go_to(app: &mut App, step: Step, device: &UsbDevice) {
     app.workshop(WorkshopEvent::State(WorkshopState {
         step,
         device: device.clone(),

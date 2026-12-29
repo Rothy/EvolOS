@@ -545,6 +545,42 @@ fn a_camera_can_be_opened_without_the_workshop() {
 }
 
 #[test]
+fn a_camera_with_an_own_driver_can_be_opened_while_it_runs() {
+    let mut view = Devices::default();
+    view.unused(Some(UsbDevice {
+        place: vec![1, 1],
+        vendor: 8,
+        product: 1,
+        classes: vec![0xFF_0000],
+        ..UsbDevice::default()
+    }));
+    view.all_arrived();
+    for (state, is_camera, can_open) in [
+        (DriverState::Running, true, true),
+        (DriverState::Running, false, false),
+        (DriverState::Failed, true, false),
+        (DriverState::OnTrial, true, false),
+    ] {
+        let kept = KeptDriver {
+            is_camera,
+            device: TriedDevice {
+                vendor: 8,
+                product: 1,
+                ..TriedDevice::default()
+            },
+            origin: None,
+            note: None,
+            share: None,
+        };
+        view.show_drivers(vec![kept], vec![Some(state)]);
+        let actions = actions(&mut view, SIZE);
+        assert_eq!(actions.contains(&Action::OpenCamera(0)), can_open);
+        assert!(actions.contains(&Action::Build(0)), "a better one");
+        assert_eq!(view.cameras().count(), usize::from(can_open));
+    }
+}
+
+#[test]
 fn a_pci_device_gets_an_own_driver_but_none_from_the_list() {
     let card = UsbDevice {
         place: vec![0, 1, 8],
@@ -584,6 +620,7 @@ fn a_pci_device_gets_an_own_driver_but_none_from_the_list() {
     view.all_arrived();
 
     let driver = |bus| KeptDriver {
+        is_camera: false,
         device: TriedDevice {
             bus,
             vendor: 8,
@@ -606,6 +643,7 @@ fn a_pci_device_gets_an_own_driver_but_none_from_the_list() {
 #[test]
 fn a_driver_that_a_person_keeps_is_shown_with_its_device() {
     let kept = |product, share| KeptDriver {
+        is_camera: false,
         device: TriedDevice {
             bus: Bus::Usb,
             vendor: 8,
@@ -1142,6 +1180,7 @@ fn the_dialogs_can_be_used_on_every_screen() {
 #[test]
 fn a_kept_driver_can_be_shared_from_its_device() {
     let kept = |note: Option<&str>, share| KeptDriver {
+        is_camera: false,
         device: TriedDevice {
             vendor: 8,
             product: 1,

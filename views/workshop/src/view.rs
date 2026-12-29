@@ -18,6 +18,7 @@ use evolos_elements::{
 use evolos_protocol::{Paper, Step, UsbDevice};
 
 use crate::{Action, Workshop};
+use evolos_driver_files::is_camera;
 
 type Scene<'a> = AnyScene<'a, Action>;
 
@@ -115,12 +116,17 @@ impl Workshop {
             true => strong(Action::Send, "Send"),
             false => Button::new(None, "Send", Look::Outlined),
         };
+        // Without its picture, nobody can say whether it works.
+        let is_camera = is_camera(self.paper(Paper::Program));
         let mut buttons = match self.state.step {
             Step::Empty => Vec::from([other(Action::Close, "Close")]),
             Step::Question => Vec::from([first(Action::Yes, "Yes, build the driver"), send]),
             Step::Impossible => Vec::from([first(Action::Close, "Close"), send]),
             Step::Runs => Vec::from([
-                first(Action::Works, "Yes, it works"),
+                match is_camera {
+                    true => other(Action::Works, "Yes, it works"),
+                    false => first(Action::Works, "Yes, it works"),
+                },
                 match writes {
                     true => send,
                     false => other(Action::DoesNotWork, "No, correct it"),
@@ -143,6 +149,9 @@ impl Workshop {
             ]),
             _ => Vec::from([other(Action::Stop, "Stop")]),
         };
+        if self.state.step == Step::Runs && is_camera {
+            buttons.insert(0, first(Action::OpenCamera, "Open camera"));
+        }
         if self.has_work() {
             buttons.push(match self.shows_work {
                 true => quiet(Action::ShowWork, "Hide the work"),

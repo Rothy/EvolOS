@@ -477,6 +477,7 @@ mod tests {
 
     fn kept(version: Option<u32>) -> KeptDriver {
         KeptDriver {
+            is_camera: false,
             device: TriedDevice {
                 bus: Bus::Usb,
                 vendor: 8,

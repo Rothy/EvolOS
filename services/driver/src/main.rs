@@ -7,6 +7,7 @@ extern crate alloc;
 
 use alloc::{rc::Rc, string::String, vec::Vec};
 use core::{cell::RefCell, time::Duration};
+use evolos_camera::viewer::{Stream, Viewer, room};
 use evolos_cell::{DeviceMemory, Handle, Memory, Registers, Shared, exit, log, now, sleep, wait};
 use evolos_driver::{Area, Card, Driver, Outside, Port, Rights};
 use evolos_protocol::{
@@ -32,6 +33,10 @@ struct Device {
     dma: Option<Handle>,
     memory: Vec<Shared>,
     usb: Option<Link<UsbRequest, UsbEvent>>,
+    /// Of its USB device, once a camera was on.
+    stream: Option<Stream>,
+    /// A program that wants to show the pictures of the camera.
+    viewer: Option<Handle>,
     /// Only of a driver that a person keeps, if the network uses its card.
     network: Option<CardLink>,
     is_gone: bool,
@@ -79,8 +84,7 @@ impl Device {
                     match service {
                         Service::Usb => self.usb = Some(Link::new(channel)),
                         Service::Trial => self.workshop = Some(Link::new(channel)),
-                        Service::Frames => self.network = Some(CardLink::new(channel)),
-                        _ => {}
+                        service => self.connect(service, channel),
                     }
                 }
                 Some(_) => {}
@@ -91,15 +95,26 @@ impl Device {
         }
     }
 
-    /// The network may start later or again.
-    fn find_network(&mut self) {
+    fn connect(&mut self, service: Service, channel: Handle) {
+        match service {
+            Service::Frames => self.network = Some(CardLink::new(channel)),
+            Service::Camera => self.viewer = Some(channel),
+            _ => {}
+        }
+    }
+
+    /// The network may start later or again, and people open and close a camera.
+    fn find_users(&mut self) {
         while let Some((message, channel)) = self.service.next_grant() {
-            if let FromManager::Connect {
-                service: Service::Frames,
-                version: VERSION,
-            } = message
+            if let (
+                FromManager::Connect {
+                    service,
+                    version: VERSION,
+                },
+                Some(channel),
+            ) = (message, channel)
             {
-                self.network = channel.map(CardLink::new);
+                self.connect(service, channel);
             }
         }
     }
@@ -158,6 +173,19 @@ impl Device {
             self.flush();
             sleep(RETRY);
         }
+    }
+
+    /// Waits until something has to be done for the camera.
+    fn rest(&self, viewer: Option<&Viewer>, rest: Option<Duration>, due: Duration) {
+        let usb = self.usb.as_ref();
+        let is_behind = viewer.is_some_and(Viewer::is_behind) || usb.is_some_and(Link::is_behind);
+        let round = (due != Duration::MAX).then(|| due.saturating_sub(now()));
+        let retry = is_behind.then_some(RETRY);
+        let limit = [rest, round, retry].into_iter().flatten().min();
+        let mut all = Vec::from([self.service.handle()]);
+        all.extend(usb.map(Link::handle));
+        all.extend(viewer.map(Viewer::handle));
+        let _ = wait(&all, limit);
     }
 
     fn port(&self, port: Port) -> &Handle {
@@ -240,7 +268,10 @@ impl Outside for Device {
         let end = now() + time;
         loop {
             usb.flush().map_err(&mut gone)?;
-            if let Some((event, _)) = usb.receive().map_err(&mut gone)? {
+            if let Some((event, memory)) = usb.receive().map_err(&mut gone)? {
+                if let Some(memory) = memory {
+                    self.stream = Some(Stream::new(&memory));
+                }
                 return Ok(Some(event));
             }
             let mut left = end.saturating_sub(now());
@@ -251,6 +282,12 @@ impl Outside for Device {
                 left = left.min(RETRY);
             }
             let _ = wait(&[usb.handle()], Some(left));
+        }
+    }
+
+    fn packets(&mut self, part: u8, lengths: &[u16], each: &mut dyn FnMut(Option<&[u8]>)) {
+        if let Some(stream) = &mut self.stream {
+            stream.read(part, lengths, each);
         }
     }
 }
@@ -286,9 +323,15 @@ fn run(program: &str, provides: &[Service], device: &Rc<RefCell<Device>>) -> Res
     if !driver.start()? {
         return Ok(());
     }
+    if driver.has_camera() && device.borrow().workshop.is_some() {
+        driver.look(room)?;
+    }
     device.borrow_mut().tell(&TrialEvent::Started);
+    if driver.has_camera() {
+        return serve_camera(driver, device);
+    }
     loop {
-        device.borrow_mut().find_network();
+        device.borrow_mut().find_users();
         let rest = driver.round()?;
         let mut device = device.borrow_mut();
         if let Some(mut card) = driver.card() {
@@ -297,5 +340,43 @@ fn run(program: &str, provides: &[Service], device: &Rc<RefCell<Device>>) -> Res
         device.flush();
         drop(device);
         sleep(rest);
+    }
+}
+
+/// The camera is on only while somebody looks.
+fn serve_camera(mut driver: Driver, device: &Rc<RefCell<Device>>) -> Result<(), String> {
+    let mut viewer: Option<Viewer> = None;
+    let mut due = now();
+    loop {
+        device.borrow_mut().find_users();
+        if now() >= due {
+            due = driver.round()?.saturating_add(now());
+        }
+        let channel = device.borrow_mut().viewer.take();
+        if let Some(channel) = channel {
+            driver.switch_off()?;
+            let camera = driver.camera(room);
+            let (camera, _) = camera.map_err(|_| "There is no memory left for the pictures.")?;
+            viewer = Viewer::new(channel, camera).ok();
+        }
+        let event = driver.arrived()?;
+        let mut rest = None;
+        if let Some(open) = &mut viewer {
+            let (camera, mut bus) = driver.camera(room).expect("it has its room");
+            let served = open.tell(event);
+            if served
+                .and_then(|()| open.serve(camera, &mut bus, now))
+                .is_ok()
+            {
+                rest = camera.rest(now());
+            } else {
+                viewer = None;
+                driver.switch_off()?;
+            }
+            driver.problem()?;
+        }
+        let mut device = device.borrow_mut();
+        device.flush();
+        device.rest(viewer.as_ref(), rest, due);
     }
 }

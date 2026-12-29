@@ -82,6 +82,26 @@ fn press(view: &mut Workshop, usage: u8) -> Option<Action> {
     view.key(fonts, key, Layout::default())
 }
 
+#[test]
+fn only_a_camera_on_trial_can_be_opened() {
+    let camera = "function start() { camera.modes([]); }";
+    for (step, program, can_open) in [
+        (Step::Runs, camera, true),
+        (Step::Runs, PROGRAM, false),
+        (Step::Trying, camera, false),
+        (Step::Stuck, camera, false),
+    ] {
+        let mut view = at(step);
+        put(&mut view, Paper::Program, program);
+        let actions = actions(&mut view);
+        assert_eq!(actions.contains(&Action::OpenCamera), can_open, "{step:?}");
+        if can_open {
+            assert_eq!(told(&mut view, Action::OpenCamera), []);
+            assert_eq!(view.step(), Step::Runs, "the program opens it");
+        }
+    }
+}
+
 fn told(view: &mut Workshop, action: Action) -> Vec<Order> {
     view.act(action);
     view.take_orders()

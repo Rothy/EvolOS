@@ -47,6 +47,11 @@ pub struct File {
     pub text: String,
 }
 
+/// Whether this program is the driver of a camera.
+pub fn is_camera(program: &str) -> bool {
+    program.contains("camera.modes")
+}
+
 impl SharedDriver {
     /// What the sharing cell has to get, in this order.
     pub fn requests(&self, id: u32) -> Vec<SharingRequest> {
@@ -134,12 +139,16 @@ impl SharedDriver {
             "untested"
         };
         let bus = self.device.bus.name();
+        let interface = match is_camera(&self.program) {
+            true => "interface = 2\n",
+            false => "",
+        };
         let rights = match self.device.bus {
             Bus::Usb => r#""device""#,
             Bus::Pci => r#""device", "device-memory""#,
         };
         format!(
-            "name = \"{}\"\nmemory_mib = 16\nrights = [{rights}]\nprovides = []\n\n\
+            "name = \"{}\"\nmemory_mib = 16\nrights = [{rights}]\nprovides = []\n{interface}\n\
              [[match]]\nbus = \"{bus}\"\nvendor = \"{:04x}\"\ndevice = \"{:04x}\"\n\
              status = \"{status}\"",
             name_from(&self.device_name(), bus),

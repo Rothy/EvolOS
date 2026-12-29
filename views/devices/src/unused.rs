@@ -42,7 +42,7 @@ impl Devices {
         self.unused.get(index)
     }
 
-    /// The cameras that EvolOS can open, because no driver of the person has them.
+    /// The cameras that EvolOS can open, by itself or with a driver of the person.
     pub fn cameras(&self) -> impl Iterator<Item = &UsbDevice> {
         let all = self.unused.iter().enumerate();
         let mine = all.filter(|(index, _)| self.can_open(*index));
@@ -50,8 +50,15 @@ impl Devices {
     }
 
     fn can_open(&self, index: usize) -> bool {
-        let has_driver = self.states.get(index).copied().flatten().is_some();
-        self.unused[index].is_camera() && !has_driver
+        let device = &self.unused[index];
+        match self.states.get(index).copied().flatten() {
+            None => device.is_camera(),
+            Some(DriverState::Running) => {
+                let kept = self.kept_driver(device.ids());
+                kept.is_some_and(|kept| kept.is_camera)
+            }
+            Some(_) => false,
+        }
     }
 
     /// Where this device is now, because it can come back at another place.
@@ -101,7 +108,7 @@ impl Devices {
             let start = Some(Action::StartAgain(index));
             buttons.push(Button::new(start, "Start again", Look::Outlined));
         }
-        if is_begun || !self.can_open(index) {
+        if is_begun || state.is_some() || !self.can_open(index) {
             let build = Some(Action::Build(index));
             buttons.push(Button::new(build, label, Look::Outlined));
         }

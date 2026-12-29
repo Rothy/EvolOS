@@ -1,4 +1,5 @@
 use super::*;
+use crate::picture::tests::empty;
 use evolos_protocol::PictureFormat;
 
 /// What a camera with a protocol of its own needs: it begins each picture with
@@ -79,7 +80,7 @@ struct Test {
 impl Test {
     fn new() -> Test {
         Test {
-            camera: Camera::new(Box::new(Own)),
+            camera: Camera::new(Box::new(Own), empty()),
             bus: Fake::default(),
             now: Duration::from_secs(100),
         }

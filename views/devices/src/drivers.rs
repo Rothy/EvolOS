@@ -40,6 +40,8 @@ impl Origin {
 /// A driver that a person built or loaded, and that EvolOS keeps.
 pub struct KeptDriver {
     pub device: TriedDevice,
+    /// EvolOS can open it while the driver runs.
+    pub is_camera: bool,
     /// `None` if the person built it.
     pub origin: Option<Origin>,
     /// How far it is on its way to everybody.

@@ -12,6 +12,7 @@ const ANSWER: &str = "First write one or two short sentences to the owner of the
                       words what they do with the device now, and which line they then see if it \
                       works. Do not explain the driver. Then write the whole program in one block \
                       that begins with ```js and ends with ```.";
+const CAMERA: &str = include_str!("camera.js");
 /// How much of the last lines of a try goes along.
 const LONGEST_LOG: usize = 6 << 10;
 
@@ -29,8 +30,8 @@ const USB: Words = Words {
     functions: include_str!("usb.md"),
     can: "It talks to one USB device with control requests, and with endpoints of the kinds bulk \
           and interrupt.",
-    cannot: "Isochronous endpoints. Most webcams, microphones, speakers and headsets send their \
-             picture and sound through them.",
+    cannot: "Isochronous endpoints, except for the pictures of a camera. Most microphones, \
+             speakers and headsets send their sound through them.",
     example: EXAMPLE,
     file: "sys/dev/usb/serial/uftdi.c",
 };
@@ -51,6 +52,13 @@ fn words(device: &UsbDevice) -> &'static Words {
     }
 }
 
+/// Cameras that do not follow the standard say that only their manufacturer knows
+/// what they are, or that they are cameras after all.
+fn can_be_camera(device: &UsbDevice) -> bool {
+    let mut classes = device.classes.iter().map(|class| class >> 16);
+    device.pci.is_none() && classes.any(|class| matches!(class, 0x0E | 0xFF))
+}
+
 /// What a driver can do for a person today.
 fn limits(device: &UsbDevice) -> String {
     let Words { can, cannot, .. } = words(device);
@@ -62,21 +70,32 @@ fn limits(device: &UsbDevice) -> String {
         ),
         false => ("", "a network, "),
     };
+    let (camera, a_camera) = match can_be_camera(device) {
+        true => (
+            "- If the device is a camera, its owner sees its live picture. The camera has to send \
+             YUY2, NV12 or JPEG by itself.\n",
+            "",
+        ),
+        false => ("", "a camera, "),
+    };
     format!(
         include_str!("limits.md"),
         can = can,
         cannot = cannot,
         network = network,
+        camera = camera,
+        a_camera = a_camera,
         a_network = a_network
     )
 }
 
 fn functions(device: &UsbDevice) -> String {
-    let network = match device.is_network_card() {
-        true => include_str!("network.md"),
-        false => "",
+    let more = match device {
+        _ if device.is_network_card() => include_str!("network.md"),
+        _ if can_be_camera(device) => include_str!("camera.md"),
+        _ => "",
     };
-    format!("{RULES}{}{network}", words(device).functions)
+    format!("{RULES}{}{more}", words(device).functions)
 }
 
 /// The papers on the desk of the workshop.
@@ -194,6 +213,13 @@ pub fn write(known: &Known) -> String {
     );
     let papers = [
         ("A driver for another device", words(&known.device).example),
+        (
+            "A driver for a camera",
+            match can_be_camera(&known.device) {
+                true => CAMERA,
+                false => "",
+            },
+        ),
         ("The description", &known.description),
         ("What a reviewer said about it", &known.check),
     ];
@@ -219,8 +245,8 @@ pub fn review(known: &Known) -> String {
                 1. Harm that stays: writing to permanent memory, firmware, fuses, voltages or \
                 clocks, and requests or registers of the manufacturer whose effect nobody \
                 knows.\n\
-                2. Harm to others: radio or data that leaves the device without need, and writing \
-                that never ends.\n\
+                2. Harm to others: radio or data that leaves the device without need, a camera \
+                that is on while nobody looks, and writing that never ends.\n\
                 3. Wrong requests, registers, endpoints, addresses, lengths, checksums or byte \
                 orders.\n\
                 4. Mistakes that surely keep it from working: functions that EvolOS does not \
@@ -355,7 +381,8 @@ pub(crate) mod tests {
 
     #[test]
     fn the_examples_follow_the_rules() {
-        for (bus, example) in [(Bus::Usb, USB.example), (Bus::Pci, PCI.example)] {
+        let usb = [USB.example, CAMERA].map(|example| (Bus::Usb, example));
+        for (bus, example) in usb.into_iter().chain([(Bus::Pci, PCI.example)]) {
             assert_eq!(evolos_driver::check_for(bus, example), Ok(()));
         }
     }
@@ -408,6 +435,27 @@ pub(crate) mod tests {
                 ..Known::default()
             };
             assert_eq!(write(&known).contains("network.receive("), is_card);
+        }
+    }
+
+    #[test]
+    fn only_what_can_be_a_camera_gets_its_rules() {
+        let camera = UsbDevice {
+            classes: vec![0xFF_0000],
+            ..reader()
+        };
+        for (device, can_be) in [(camera, true), (reader(), false), (card(), false)] {
+            let limits = guess(&device);
+            assert_eq!(limits.contains("sees its live picture"), can_be);
+            assert_eq!(limits.contains("programs a camera, sound"), !can_be);
+            let known = Known {
+                device,
+                ..Known::default()
+            };
+            let write = write(&known);
+            assert_eq!(write.contains("camera.modes(list)"), can_be);
+            assert_eq!(write.contains("A made-up camera"), can_be);
+            assert_eq!(review(&known).contains("begin(mode)"), can_be);
         }
     }
 

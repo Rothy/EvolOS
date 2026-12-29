@@ -324,6 +324,13 @@ impl Handle {
         Ok(unsafe { core::slice::from_raw_parts(start, bytes) })
     }
 
+    /// Memory only for this cell, outside of its heap and until it ends.
+    pub fn own_memory(bytes: usize) -> Result<&'static mut [u8], Error> {
+        let start = Self::memory(bytes as u64)?.map(true)?;
+        // SAFETY: The kernel mapped at least this much, and nobody else knows it.
+        Ok(unsafe { core::slice::from_raw_parts_mut(start, bytes) })
+    }
+
     /// Address of DMA memory as a device sees it.
     pub fn physical(&self) -> Result<u64, Error> {
         plain(Call::MemoryPhysical, [self.0.into(), 0, 0, 0])

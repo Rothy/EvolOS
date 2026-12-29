@@ -43,13 +43,13 @@ pub struct Camera {
 }
 
 impl Camera {
-    pub fn new(model: Box<dyn Model>) -> Camera {
+    pub fn new(model: Box<dyn Model>, picture: Picture) -> Camera {
         let mut modes = model.modes();
         modes.truncate(MAX_MODES);
         Camera {
             model,
             modes,
-            picture: Picture::default(),
+            picture,
             running: None,
         }
     }
@@ -95,6 +95,7 @@ impl Camera {
             self.model.stop(bus);
             return Err(problem);
         }
+        self.model.started(bus, mode.into());
         self.running = Some(Running {
             mode,
             source,

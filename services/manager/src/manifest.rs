@@ -173,8 +173,9 @@ pub struct Driver {
 
 /// Runs the programs, each in a cell of its own.
 pub const INTERPRETER: &str = "DRIVER.ELF";
-/// For the values of a program and for the interpreter itself.
-pub const PROGRAM_MEMORY: u64 = 16 * MIB;
+/// For the values of a program, for the interpreter itself, and for the pictures of
+/// a camera as soon as somebody opens it.
+pub const PROGRAM_MEMORY: u64 = 30 * MIB;
 
 /// The driver of this cell, if it can run as a program.
 pub fn program(cell: usize) -> Option<&'static Driver> {

@@ -8,11 +8,12 @@ use evolos_script::{Host, Value};
 
 use crate::{
     Area, Limit, Outside, PAGE, Port, Rights, START,
+    camera::{Sight, camera},
     network::{Card, network},
     usb::{Usb, usb},
 };
 
-pub const ALL: [&str; 8] = [
+pub const ALL: [&str; 9] = [
     "time",
     "log",
     "ports",
@@ -20,6 +21,7 @@ pub const ALL: [&str; 8] = [
     "memory",
     "input",
     "usb",
+    "camera",
     "network",
 ];
 
@@ -43,6 +45,7 @@ pub struct State {
     /// Address and size of each block of memory.
     blocks: Vec<(u64, usize)>,
     pub usb: Usb,
+    pub sight: Sight,
     /// As soon as the program tells about its network card.
     pub card: Option<Card>,
 }
@@ -137,7 +140,7 @@ impl Calls {
             "registers" => rights.registers.is_some(),
             "memory" => rights.memory,
             "input" => rights.input,
-            "usb" => rights.usb.is_some(),
+            "usb" | "camera" => rights.usb.is_some(),
             "network" => rights.network,
             _ => true,
         };
@@ -152,6 +155,7 @@ impl Calls {
                 lines: 0,
                 blocks: Vec::new(),
                 usb: Usb::new(rights.usb.unwrap_or_default()),
+                sight: Sight::default(),
                 card: None,
             })),
         }
@@ -181,6 +185,7 @@ impl Host for Calls {
             "registers" => registers(state, self.registers, function, &given),
             "memory" => memory(state, function, &given),
             "usb" => usb(state, function, &given),
+            "camera" => camera(state, function, &given),
             "network" => network(state, function, &given),
             _ => input(state, function, &given),
         }

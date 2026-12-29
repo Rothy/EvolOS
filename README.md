@@ -88,7 +88,7 @@ This is how everything should work here: each task starts with no rights and get
 
 The real PCs are an HP and a Lenovo ThinkCentre M710q, both with an Intel Core i5-7400T and 8 GB of memory. They start from a USB stick, with Secure Boot off. [Tell us about yours](CONTRIBUTING.md#ideas-and-questions).
 
-**Built to be doubted.** On every push, a hostile cell tries to break out, 450,000 random steps try to confuse the kernel, and a test uses EvolOS like a person while it crashes cells and cuts the power. Every register constant in the drivers for USB, disk and network [has a source](drivers/README.md): specifications and, for the start of Intel network cards, [Intel's driver in FreeBSD](drivers/net/e1000e/SOURCES.md). [How we test](docs/testing.md)
+**Built to be doubted.** Every night with new changes, a hostile cell tries to break out, 450,000 random steps try to confuse the kernel, and a test uses EvolOS like a person while it crashes cells and cuts the power. Every register constant in the drivers for USB, disk and network [has a source](drivers/README.md): specifications and, for the start of Intel network cards, [Intel's driver in FreeBSD](drivers/net/e1000e/SOURCES.md). [How we test](docs/testing.md)
 
 **Built with AI, and open about it.** AI coding agents write most of the code. A person directs them, decides and answers for the result. The language model runs on an engine that started as [NightRun](vendor/nightrun/README.md).
 

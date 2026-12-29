@@ -123,7 +123,7 @@ jobs:
           - [ ] It writes nothing to the device that stays there, above all no firmware.
           - [ ] It contains no names or data of real people.
           - [ ] EvolOS has no driver for this device yet.
-          - [ ] The checks have passed. They start with **Approve workflows to run**.
+          - [ ] The [tests that it affects](https://github.com/$GITHUB_REPOSITORY/blob/main/docs/testing.md#which-tests-to-run) pass on your PC. Nothing tests this pull request by itself.
 
           [The rules for drivers](https://github.com/$GITHUB_REPOSITORY/blob/main/drivers/README.md) say more. Merge it without squashing, so @$LOGIN stays the author.
           END
@@ -139,7 +139,7 @@ jobs:
           - [ ] It is useful to many people, and the catalog does not have it yet.
           - [ ] It contains no names, brands or data of real people.
           - [ ] For a view: \`about\` says what it does, \`words\` has what people call it, and \`fill in\`, if it is there, names what the model may set.
-          - [ ] The checks have passed. They start with **Approve workflows to run**.
+          - [ ] The [tests that it affects](https://github.com/$GITHUB_REPOSITORY/blob/main/docs/testing.md#which-tests-to-run) pass on your PC. Nothing tests this pull request by itself.
 
           [What makes a good entry](https://github.com/$GITHUB_REPOSITORY/blob/main/views/catalog/README.md) says more. Merge it without squashing, so @$LOGIN stays the author.
           END

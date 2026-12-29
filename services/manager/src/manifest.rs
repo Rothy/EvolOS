@@ -34,6 +34,9 @@ pub enum Grant {
     Updates,
     /// Writing to the disk that a person chose, once per start.
     Install,
+    /// Restarting this PC for a manager of the unit. With it comes what the PC is,
+    /// because the managers see its version.
+    Remote,
 }
 
 impl Grant {
@@ -56,8 +59,15 @@ impl Grant {
             Grant::Loan => "use the one device you chose, a network card for the network",
             Grant::Updates => "hand over new versions of EvolOS",
             Grant::Install => "erase and write the one disk you chose",
+            Grant::Remote => "restart this PC for another EvolOS of your unit, if you allow it",
         }
     }
+}
+
+/// Whether a cell with these rights may ask for a restart. Everything else that
+/// [`Grant::Control`] allows stays with the chat.
+pub fn may_restart(grants: &[Grant]) -> bool {
+    grants.contains(&Grant::Control) || grants.contains(&Grant::Remote)
 }
 
 /// Which devices a driver is for.
@@ -320,7 +330,7 @@ const SERVICES: &[Manifest] = &[
         file: "DEVICES.ELF",
         priority: Priority::Interactive,
         memory_limit: 32 * MIB,
-        grants: &[Grant::Random],
+        grants: &[Grant::Random, Grant::Remote],
         essential: false,
     },
     Manifest {
@@ -771,6 +781,10 @@ mod tests {
         assert_eq!(holders(Grant::Device(&[Match::Ps2])), ["ps2"]);
         assert_eq!(holders(Grant::Screen), ["display"]);
         assert_eq!(holders(Grant::Control), ["chat"]);
+        assert_eq!(holders(Grant::Remote), ["devices"]);
+        let restarts = CELLS.iter().filter(|cell| may_restart(cell.grants));
+        let restarts: Vec<_> = restarts.map(|cell| cell.name).collect();
+        assert_eq!(restarts, ["chat", "devices"]);
         assert_eq!(holders(Grant::Hardware), ["chat", "storage"]);
     }
 
@@ -918,7 +932,7 @@ mod tests {
     #[test]
     fn the_devices_only_reach_the_home_network_and_what_is_plugged_in() {
         let devices = CELLS.iter().find(|cell| cell.name == "devices").unwrap();
-        assert_eq!(devices.grants, [Grant::Random]);
+        assert_eq!(devices.grants, [Grant::Random, Grant::Remote]);
         assert!(!devices.essential);
         let around: Vec<_> = neighbours("devices").collect();
         assert_eq!(around, ["chat", "network", "storage", "automate", "usb"]);

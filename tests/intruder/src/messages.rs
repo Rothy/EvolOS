@@ -5,9 +5,9 @@ use core::time::Duration;
 use evolos_cell::api::MAX_MESSAGE;
 use evolos_device::{PublicKey, Rights};
 use evolos_protocol::{
-    AutomationEvent, AutomationRequest, ControlEvent, ControlProblem, ControlRequest, DeviceThing,
-    DevicesEvent, DevicesRequest, DevicesState, FromManager, Harm, MAX_TEXT, Question, Service,
-    Thing, ThingId, ThingKind, ToManager, VERSION,
+    AutomationEvent, AutomationRequest, Choice, ControlEvent, ControlProblem, ControlRequest,
+    DeviceThing, DevicesEvent, DevicesRequest, DevicesState, FromManager, Harm, MAX_TEXT, PcOrder,
+    Question, RemoteChoice, Service, Thing, ThingId, ThingKind, ToManager, VERSION,
 };
 use serde::Serialize;
 
@@ -90,6 +90,7 @@ pub fn foreign() -> Vec<Vec<u8>> {
         function: "light".into(),
         on: true,
     };
+    let always = RemoteChoice::new(Choice::Always, Choice::Always);
     let mut all = vec![
         encode(&connect),
         encode(&switch),
@@ -101,6 +102,12 @@ pub fn foreign() -> Vec<Vec<u8>> {
         encode(&DevicesEvent::Question(Some(question))),
         encode(&ToManager::ShutDown),
         encode(&ToManager::EndCell(0)),
+        encode(&ToManager::Restart),
+        encode(&DevicesRequest::AllowRemote(always)),
+        encode(&DevicesRequest::OrderPc {
+            to: device,
+            order: PcOrder::Restart,
+        }),
         encode(&ControlEvent::Active(true)),
         encode(&ControlEvent::Complete),
         encode(&AutomationRequest::Switch {

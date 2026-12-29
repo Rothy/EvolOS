@@ -11,6 +11,7 @@
 | CDC | [Class definitions for communication devices](https://www.usb.org/document-library/class-definitions-communication-devices-12), version 1.2, with the part for PSTN devices |
 | Android | [usb-serial-for-android](https://github.com/mik3y/usb-serial-for-android), MIT. Only compared, no code was taken |
 | FreeBSD | [`sys`](https://github.com/freebsd/freebsd-src/tree/5fafd63b475cfd8a3558e7e403ad0ac0fbfec236/sys) at commit `5fafd63b475c`, BSD-2-Clause. Only compared, no code was taken |
+| OpenBSD | [`uvideo.c`](https://github.com/openbsd/src/blob/master/sys/dev/usb/uvideo.c), ISC. Only compared, no code was taken |
 
 No code from Linux was used.
 
@@ -21,6 +22,7 @@ No code from Linux was used.
 | Size and place of the data of a disk | xHCI, 6.4.1 | FreeBSD `xhci.h`, `XHCI_TD_PAYLOAD_MAX` |
 | `take_over` | xHCI, 7.1 and 7.2 | FreeBSD `xhcireg.h` |
 | Lists for slots and endpoints, `interval` | xHCI, 6.2 | |
+| End of a stream from a bulk endpoint in `stream.rs` | xHCI, 4.6.8. USB 2, 9.4.1 and 9.4.5 | OpenBSD `uvideo.c`, `uvideo_vs_close` |
 | Isochronous endpoints and transfers in `context.rs` and `stream.rs` | xHCI, 4.10.3, 4.11.2.3, 4.14.2, 5.3.9, 6.2.3 and 6.4.1.3 | FreeBSD `xhci.c`, `xhci_setup_isoc` |
 | Endpoints with several packets at once, `Flow` | USB 2, 9.6.6. USB 3, 9.6.7 | FreeBSD `usb.h` |
 | Reset and warm reset of a port | xHCI, 4.19.5 and 5.4.8 | FreeBSD `xhcireg.h` |

@@ -1585,8 +1585,13 @@ impl Controller {
 
     /// Lets both sides of an endpoint start again.
     fn clear_halt(&mut self, driver: &mut Links, slot: u8, address: u8) -> Result<(), Fault> {
-        const HALT: u16 = 0;
         self.restart_endpoint(driver, slot, endpoint_index(address))?;
+        self.clear_feature(driver, slot, address)
+    }
+
+    /// The endpoint in the device is no longer halted.
+    fn clear_feature(&mut self, driver: &mut Links, slot: u8, address: u8) -> Result<(), Fault> {
+        const HALT: u16 = 0;
         let clear = request(0x02, CLEAR_FEATURE, HALT, address.into(), 0);
         self.suggest(driver, slot, clear)
     }

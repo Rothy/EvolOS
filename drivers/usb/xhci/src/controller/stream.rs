@@ -301,6 +301,19 @@ impl Controller {
         Ok(())
     }
 
+    /// 4.6.8: the counting of packets begins anew, as it does in the device.
+    fn open_again(&mut self, driver: &mut Links, slot: u8, flow: Flow) -> Result<(), Fault> {
+        let device = self.devices.get(&slot).ok_or(Fault::Nonsense)?;
+        let ring = device.ring(endpoint_index(flow.address));
+        let way = Way {
+            address: flow.address,
+            kind: WayKind::Bulk,
+            endpoint: flow.endpoint,
+            position: ring.ok_or(Fault::Nonsense)?.position(),
+        };
+        self.configure(driver, slot, &[way], Some(flow.address))
+    }
+
     fn stop_endpoint(&mut self, driver: &mut Links, slot: u8, endpoint: u32) -> Result<(), Fault> {
         self.command(driver, kind::STOP_ENDPOINT, slot, 0, endpoint << 16)?;
         Ok(())
@@ -335,7 +348,10 @@ impl Controller {
             self.clear_halt(driver, slot, flow.address)
         } else {
             let _ = self.stop_endpoint(driver, slot, endpoint);
-            self.continue_endpoint(driver, slot, endpoint)
+            let result = self.open_again(driver, slot, flow);
+            // No standard says how such a camera hears of the end. This is usual.
+            let _ = self.clear_feature(driver, slot, flow.address);
+            result
         };
         stream.memory.clear();
         if let Some(loan) = self.loan(slot) {

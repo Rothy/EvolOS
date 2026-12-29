@@ -5,6 +5,7 @@
 
 extern crate alloc;
 
+mod cameras;
 mod grants;
 mod inner_disks;
 mod listed_drivers;
@@ -544,6 +545,9 @@ impl Manager {
                     }
                 }
                 ToManager::OpenView { place, kind } => self.open_view(place, kind, memory),
+                ToManager::OpenCamera { place, device } => {
+                    self.open_camera(place, device, memory);
+                }
                 ToManager::CloseView { place } => self.close_view(place),
                 ToManager::Install(chosen) => self.install(chosen),
                 ToManager::OpenStart(chosen) => self.open_start(chosen),

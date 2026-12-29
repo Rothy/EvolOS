@@ -7,6 +7,7 @@
 extern crate alloc;
 
 mod blocks;
+mod camera;
 mod cloud;
 mod devices;
 mod disks;
@@ -41,6 +42,9 @@ use core::net::{Ipv4Addr, SocketAddrV4};
 use serde::{Deserialize, Serialize};
 
 pub use blocks::{BLOCK, BlockEvent, BlockRequest, ChosenDisk, InnerDisk, MANY_BLOCKS};
+pub use camera::{
+    CameraEvent, CameraMode, CameraProblem, CameraRequest, MAX_MODES, MAX_PICTURE, PictureFormat,
+};
 pub use cloud::{
     Cloud, CloudEvent, CloudPlace, CloudRequest, KEY_FILE, KeyFileEvent, KeyFileFault, KeysEvent,
     KeysRequest, KeysState, ListProblem, MAX_CLOUD_MODELS, MAX_KEY_FILE, MAX_PASSPHRASE,
@@ -95,7 +99,8 @@ pub use updates::{
     UpdateRequest, UpdateState,
 };
 pub use usb::{
-    MAX_ENDPOINTS, MAX_TRANSFER, MAX_USB, UsbEndpoint, UsbEvent, UsbKind, UsbProblem, UsbRequest,
+    LOST, MAX_ENDPOINTS, MAX_TRANSFER, MAX_USB, STREAM_MEMORY, STREAM_PACKET, STREAM_PARTS,
+    UsbEndpoint, UsbEvent, UsbKind, UsbProblem, UsbRequest, packets,
 };
 pub use versions::{PIECE, StoreRequest};
 pub use view::{FromView, MAX_LINK_TEXT, MAX_VIEW, MOST_VIEWS, ToView, ViewKind};
@@ -235,6 +240,9 @@ pub enum Service {
     /// The program sends [`UpdateRequest`], the cell `updates` answers with
     /// [`UpdateState`].
     Updates,
+    /// The driver of a camera sends [`CameraEvent`], the view answers with
+    /// [`CameraRequest`]. The manager connects them while a person looks.
+    Camera,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -431,6 +439,12 @@ pub enum ToManager {
     /// The answer to [`FromManager::MayReplace`], as soon as it is true.
     Replace,
     Driver(DriverWish),
+    /// Like [`ToManager::OpenView`], for the camera with this place among the USB
+    /// devices. A person opened it. The last camera goes off.
+    OpenCamera {
+        place: u8,
+        device: Vec<u8>,
+    },
 }
 
 /// The cells for the drivers that a person keeps.
@@ -1098,6 +1112,12 @@ mod tests {
             length: u16::MAX,
         };
         assert!(link::encode(&control).len() <= MAX_MESSAGE);
+        let packets = UsbEvent::Packets {
+            endpoint: u8::MAX,
+            part: u8::MAX,
+            lengths: vec![LOST; 256],
+        };
+        assert!(link::encode(&packets).len() <= MAX_MESSAGE);
         let function = evolos_device::Function {
             name: "x"
                 .repeat(evolos_device::MAX_NAME)

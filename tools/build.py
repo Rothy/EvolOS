@@ -28,6 +28,8 @@ INTERPRETER = "driver"
 PAGE = "page"
 # Shows a view that EvolOS made. It is the image of one cell for each open view.
 MADE = "made"
+# A camera has two cells, which only run while a person looks at it.
+CAMERA = ("camera", "viewer")
 
 
 def find_cargo() -> str:
@@ -76,7 +78,7 @@ def compile_cell(program: str, for_test: dict[str, str] | None = None) -> Path:
 
 def build_system(folder: Path, model: Path | None = MODEL, for_test: dict[str, str] | None = None) -> None:
     """Fills a folder with everything a stick needs. It works without a model too."""
-    cells = {f"{cell.upper()}.ELF": cell for cell in (*CELLS, INTERPRETER, PAGE, MADE)}
+    cells = {f"{cell.upper()}.ELF": cell for cell in (*CELLS, INTERPRETER, PAGE, MADE, *CAMERA)}
     build_folder(folder, cells, for_test)
     if gets_updates(build_environment(for_test)):
         write_list(folder / "EVOLOS", [KERNEL, *cells])

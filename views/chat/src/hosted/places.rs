@@ -14,6 +14,11 @@ pub enum Order {
         place: usize,
         kind: ViewKind,
     },
+    /// The same for the camera with this place among the USB devices.
+    Camera {
+        place: usize,
+        device: alloc::vec::Vec<u8>,
+    },
     Close {
         place: usize,
     },
@@ -61,6 +66,7 @@ impl App {
             (Some(FromView::Used { is_done, text }), _) => self.step_done(serial, is_done, &text),
             (Some(event), ViewKind::Page) => self.page_event(serial, event),
             (Some(event), ViewKind::Made) => self.made_event(serial, event),
+            (Some(_), ViewKind::Camera) => {}
             (None, _) => {}
         }
     }
@@ -85,6 +91,7 @@ impl App {
         let is_read = shows_view && self.focus == Some(Action::Write);
         let wall = self.setup.clock.on_the_wall();
         let started = wall.map_or(0, |wall| wall.saturating_sub(now.as_millis() as u64));
+        let camera = self.place_of_camera();
         let last = self.open.len().wrapping_sub(1);
         let views = self.open.iter_mut().enumerate();
         let mut views: alloc::vec::Vec<(bool, &mut Hosted)> = views
@@ -106,8 +113,13 @@ impl App {
                 self.places.last += 1;
                 view.start(self.places.last, now);
                 self.places.running[place] = Some(view.serial);
-                let kind = view.kind;
-                orders.push(Order::Open { place, kind });
+                orders.push(match view.kind {
+                    ViewKind::Camera => Order::Camera {
+                        place,
+                        device: camera.clone(),
+                    },
+                    kind => Order::Open { place, kind },
+                });
             }
             view.set_started(started);
             view.show_elements();

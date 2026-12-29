@@ -1,0 +1,19 @@
+[package]
+name = "evolos-viewer"
+version = "0.2.0"
+edition = "2024"
+license = "GPL-3.0-or-later"
+publish = false
+description = "Shows the live picture of a camera"
+
+[[bin]]
+name = "viewer"
+path = "src/main.rs"
+test = false
+
+[dependencies]
+evolos-cell = { path = "../../sdk/cell" }
+evolos-elements = { path = "../../elements" }
+evolos-protocol = { path = "../../sdk/protocol" }
+# Without its default features, it has no unsafe code and needs no std.
+zune-jpeg = { version = "0.5.19", default-features = false }

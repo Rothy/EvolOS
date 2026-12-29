@@ -167,6 +167,15 @@ impl App {
                 buttons: buttons.into_iter().flatten().collect(),
             };
         }
+        if origin == Origin::Camera {
+            let (line, color) = self.state_of_camera();
+            return Head {
+                title,
+                line,
+                color,
+                buttons: Vec::from([full]),
+            };
+        }
         let label = short("Change");
         let change = own(Action::OpenChange, label, Icon::Edit, self.line.changes);
         let news = self.news(origin);

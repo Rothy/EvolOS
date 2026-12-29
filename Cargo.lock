@@ -1535,6 +1535,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "evolos-camera"
+version = "0.2.0"
+dependencies = [
+ "evolos-cell",
+ "evolos-protocol",
+]
+
+[[package]]
 name = "evolos-catalog"
 version = "0.2.0"
 dependencies = [
@@ -2043,6 +2051,16 @@ version = "0.1.0"
 dependencies = [
  "evolos-script",
  "evolos-views",
+]
+
+[[package]]
+name = "evolos-viewer"
+version = "0.2.0"
+dependencies = [
+ "evolos-cell",
+ "evolos-elements",
+ "evolos-protocol",
+ "zune-jpeg",
 ]
 
 [[package]]
@@ -3779,7 +3797,7 @@ version = "0.1.11"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "c2a7b1c03c876122aa43f3020e6c3c3ee5c05081c9a00739faf7503aeba10d22"
 dependencies = [
- "windows-sys 0.52.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -3958,3 +3976,18 @@ name = "zmij"
 version = "1.0.23"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "29666d0abbfad1e3dc4dcf6144730dd3a3ab225bbbdac83319345b1b44ccfc1b"
+
+[[package]]
+name = "zune-core"
+version = "0.5.6"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "7a0c9618cb48dd637f299644aee840956c4e0a4c758e53740bed4f0a780c595a"
+
+[[package]]
+name = "zune-jpeg"
+version = "0.5.19"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "e39092388c778273591853da532df6a144145767ed5e4f7ab7c909e1bd59ca15"
+dependencies = [
+ "zune-core",
+]

@@ -22,6 +22,8 @@ pub enum Origin {
     Message(usize),
     /// The menu, because no message of this chat has it.
     Kept(u32),
+    /// The camera that the person opened.
+    Camera,
 }
 
 impl App {
@@ -61,6 +63,7 @@ impl App {
                 let view = self.kept.get(id)?;
                 Some((&view.text, view.entry.as_deref()))
             }
+            Origin::Camera => None,
         }
     }
 
@@ -68,6 +71,7 @@ impl App {
         match origin {
             Origin::Message(message) => self.messages.get(message)?.view.as_ref()?.kept,
             Origin::Kept(id) => Some(id),
+            Origin::Camera => None,
         }
     }
 
@@ -89,7 +93,7 @@ impl App {
         }
     }
 
-    pub(super) fn open_from(&mut self, origin: Origin) {
+    pub(crate) fn open_from(&mut self, origin: Origin) {
         let old = self.open.iter().position(|open| open.origin == origin);
         let open = match old {
             Some(old) => self.open.remove(old),

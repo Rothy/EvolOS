@@ -30,6 +30,7 @@ This page describes what exists. Where we want to go is in the [plan](plan.md), 
     chat, network, clock -------------- web
     chat ------------------------------ page, one for each open web page
     usb -- driver, only during a try
+    usb -- camera -- viewer -- chat, only while a person looks
   ------------------------------------------------
                      kernel         separates the cells, passes messages
 ```
@@ -46,6 +47,7 @@ This page describes what exists. Where we want to go is in the [plan](plan.md), 
 | [`workshop`](../services/workshop) | Leads a person from a USB device without a driver to a program for it: holds what the model read, the description, the program, the reviews and the log of each try. The person says yes once. A model gets its questions through the chat, and nothing starts before a [reviewer](adr/0062-reviewer-for-drivers.md) agrees. See [ADR 0035](adr/0035-workshop-for-drivers.md) | None |
 | [`updates`](../services/updates) | Asks GitHub for a new version of EvolOS and loads the files that changed. It decides nothing: the manager checks the signature and every file. See [ADR 0049](adr/0049-updates.md). It loads [drivers from the signed list](adr/0054-drivers-from-a-signed-list.md) the same way | Hand over new versions |
 | [`usb`](../drivers/usb/xhci) | Driver for USB keyboards, mice, hubs, sticks, disks and serial ports | USB controllers, device memory |
+| [`camera`](../drivers/usb/camera) | Driver for USB cameras of the standard class. Starts when a person opens the camera and ends when they leave it: [ADR 0063](adr/0063-cameras.md) | None of its own, gets one camera on loan |
 | [`nvme`](../drivers/disk/nvme) | Driver for NVMe disks, which most newer SSDs are. It writes only to a disk that the manager opened | NVMe controllers, device memory |
 | [`virtnet`](../drivers/net/virtio) | Driver for the network card of a virtual machine | This card, device memory |
 | [`e1000e`](../drivers/net/e1000e) | Driver for network cards of Intel, such as the I219 on many mainboards | This card, device memory |
@@ -54,6 +56,7 @@ This page describes what exists. Where we want to go is in the [plan](plan.md), 
 | `web` | The same program as `fetcher`, only for web pages. Reaches no server but the sites that the person agreed to | Know the date, get random numbers |
 | [`made`](../views/made) | Shows one view that a model built and does what it says. Starts for each open view as `view 1` to `view 4`, gets the description and input from the chat and returns a picture and its text | None |
 | [`page`](../views/page) | Shows one web page with the engine Blitz. Starts for each open page as `view 1` to `view 4`, gets files and input from the chat and returns a picture. See [ADR 0036](adr/0036-web-pages-as-views.md) | None |
+| [`viewer`](../views/camera) | Shows the picture of the camera, in the place of a view. Reads the pictures from the memory of `camera` and stores nothing | None |
 | [`clock`](../abilities/time) | Knows the time, first from the PC and then from time servers that agree. The chat shows it in the time zone the user chose, or else in UTC. The fetcher checks certificates with it if the clock of the PC cannot be right | Know the date |
 | [`library`](../services/library) | Knows the [list of language models](../services/library/models.json), loads a model onto the stick and compares every byte with the list | None |
 | [`sharing`](../services/sharing) | Signs the user in at GitHub with a code and sends the views and drivers that the user wants to share. It keeps the key in memory until the PC is switched off | None |
@@ -106,7 +109,7 @@ EvolOS is a prototype. Please do not protect real data with it.
 - **Taking rights back** is only possible by ending the cell.
 - **Processor flaws** such as Spectre are not handled, apart from separate page tables for each cell. Addresses are not random.
 - **Memory:** A cell cannot give back a mapping, and it can hold 256 in its life. Page tables do not count against its limit. Without VT-d, memory for devices stays reserved after a crash of a driver.
-- **USB:** Hubs up to five levels deep. Devices with USB 3 speeds, such as many sticks, only directly at the PC. Disks up to 2 TB with blocks of 512 bytes. The driver asks the controller regularly instead of waiting for an interrupt. Serial ports work with the USB standard for them and with the chips CP210x, FTDI and CH340. So far, the driver was tried only with an FTDI chip that QEMU emulates.
+- **USB:** Hubs up to five levels deep. Devices with USB 3 speeds, such as many sticks, only directly at the PC. Disks up to 2 TB with blocks of 512 bytes. The driver asks the controller regularly instead of waiting for an interrupt. Serial ports work with the USB standard for them and with the chips CP210x, FTDI and CH340. So far, the driver was tried only with an FTDI chip that QEMU emulates. Cameras show a picture and no sound, one at a time, and no real one was tried yet.
 - **Drivers from the workshop and the signed list** cannot offer EvolOS a keyboard, a mouse or a disk, and four of them run at the same time. EvolOS cannot judge requests that a manufacturer made up. A model reviews each program from the workshop first, but it can overlook something, so a wrong program can damage its device. Both ways were tried only with a card reader that QEMU emulates, the workshop with answers that we wrote and with one program of a real model.
 - **The list of the hardware** knows devices on PCI and USB. Others, such as many touchpads, are missing.
 - **Processors:** x86-64 with a constant clock. Not with 57 bit addresses. Encrypted connections need secure random numbers from the processor. Intel processors from before 2012 have none, and EvolOS does not trust those of AMD processors from before Zen (2017). If the processor has none at all, the [firmware may give them](adr/0061-random-numbers.md), but few firmwares of that time can. This was tried only in QEMU. On all other old PCs, EvolOS loads no models and no newer catalog from the internet, uses none in the cloud, pairs no devices, and shares nothing. The chat with the included model works without them.

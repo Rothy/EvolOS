@@ -344,6 +344,15 @@ const SERVICES: &[Manifest] = &[
         grants: &[Grant::Date, Grant::Random],
         essential: false,
     },
+    // The picture and one that arrives, with the packets of the camera.
+    Manifest {
+        name: "camera",
+        file: "CAMERA.ELF",
+        priority: Priority::Driver,
+        memory_limit: 16 * MIB,
+        grants: &[Grant::Loan],
+        essential: false,
+    },
     view(0),
     view(1),
     view(2),
@@ -374,12 +383,15 @@ const SERVICES: &[Manifest] = &[
 const PAGE: &str = "PAGE.ELF";
 /// Shows views that EvolOS made.
 const MADE: &str = "MADE.ELF";
+/// Shows a camera.
+const VIEWER: &str = "VIEWER.ELF";
 
 /// What runs in the cell of a view, and how much memory it may take.
 pub const fn program_of_view(kind: ViewKind) -> (&'static str, u64) {
     match kind {
         ViewKind::Page => (PAGE, 256 * MIB),
         ViewKind::Made => (MADE, 48 * MIB),
+        ViewKind::Camera => (VIEWER, 32 * MIB),
     }
 }
 
@@ -415,6 +427,8 @@ pub const TRIAL: usize = KEPT - 1;
 pub const INSTALLER: usize = TRIAL - 1;
 /// The first cell for a view.
 pub const VIEWS: usize = INSTALLER - VIEW_CELLS.len();
+/// The driver of the camera that a person opened.
+pub const CAMERA: usize = VIEWS - 1;
 pub const STORAGE: usize = 7;
 /// The driver of the disks inside the PC.
 pub const INNER_DISKS: usize = SERVICES.len();
@@ -834,8 +848,8 @@ mod tests {
             assert_eq!(CELLS[index].name, name);
             assert_eq!(neighbours(name).count(), 0);
         }
-        assert_eq!(holders(Grant::Loan).len(), 1 + kept.len());
-        for index in kept.chain([TRIAL]) {
+        assert_eq!(holders(Grant::Loan).len(), 2 + kept.len());
+        for index in kept.chain([TRIAL, CAMERA]) {
             assert_eq!(CELLS[index].grants, [Grant::Loan]);
             assert!(program(index).is_none());
         }
@@ -852,14 +866,19 @@ mod tests {
             assert_eq!(neighbours(name).collect::<Vec<_>>(), ["chat"]);
             assert!(program(index).is_none());
         }
-        // The chat opens this one, and the manager passes it on.
+        assert_eq!(CELLS[CAMERA].name, "camera");
+        assert_eq!(neighbours("camera").count(), 0);
+        // The chat opens this one, and the manager passes it on. For a camera, it
+        // adds one between its two cells.
+        assert!(CONNECTIONS.iter().all(|it| it.service != Service::Camera));
         assert!(CONNECTIONS.iter().all(|it| it.service != Service::View));
     }
 
     #[test]
     fn what_a_person_opens_says_nothing_about_a_version() {
         let cells = CELLS.iter().filter(|cell| !cell.speaks_for_the_version());
-        let mut silent: Vec<_> = VIEW_CELLS.into();
+        let mut silent = vec!["camera"];
+        silent.extend(VIEW_CELLS);
         silent.extend(["install", "trial"]);
         silent.extend(DRIVER_CELLS);
         assert_eq!(cells.map(|cell| cell.name).collect::<Vec<_>>(), silent);
@@ -963,10 +982,11 @@ mod tests {
             .filter(|cell| !cell.is_needed(false))
             .map(|cell| cell.name)
             .collect();
-        assert_eq!(unneeded[..4], VIEW_CELLS);
-        assert_eq!(unneeded[4..6], ["install", "trial"]);
-        assert_eq!(unneeded[6..10], DRIVER_CELLS);
-        assert_eq!(unneeded[10..], ["nvme", "e1000e", "virtnet", "usb"]);
+        assert_eq!(unneeded[0], "camera");
+        assert_eq!(unneeded[1..5], VIEW_CELLS);
+        assert_eq!(unneeded[5..7], ["install", "trial"]);
+        assert_eq!(unneeded[7..11], DRIVER_CELLS);
+        assert_eq!(unneeded[11..], ["nvme", "e1000e", "virtnet", "usb"]);
         let waits_for_a_person =
             |cell: &Manifest| cell.is_for_a_person() || VIEW_CELLS.contains(&cell.name);
         let is_right = |cell: &Manifest| cell.is_needed(true) != waits_for_a_person(cell);
@@ -1019,7 +1039,7 @@ mod tests {
             // The stick has file names with up to eight characters.
             assert!(cell.name.len() <= MAX_NAME.min(8));
             let file = match cell.grants {
-                [Grant::Loan] => INTERPRETER.into(),
+                [Grant::Loan] if cell.name != "camera" => INTERPRETER.into(),
                 _ if VIEW_CELLS.contains(&cell.name) => MADE.into(),
                 _ if cell.name == "web" => "FETCHER.ELF".into(),
                 _ => format!("{}.ELF", cell.name.to_uppercase()),

@@ -670,9 +670,12 @@ impl Setup {
                 self.draw_missing(scene, flow, &lines);
                 continue;
             }
+            // Of all devices with a driver, only a camera waits for a person.
+            let open = |(index, _)| outlined(Some(Action::Driver(index)), "Open camera");
             let entry = |&(title, detail)| Entry {
                 title,
                 detail,
+                button: self.undriven_at(detail).map(open),
                 ..Entry::default()
             };
             let entries: Vec<Entry<Action>> = lines.iter().map(entry).collect();

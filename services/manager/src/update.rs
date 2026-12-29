@@ -8,7 +8,8 @@ use evolos_release::{Growing, List, Place, Shape, head};
 
 /// Files of cells that keep nothing that anybody would miss. The chat is asked
 /// first. See `docs/adr/0049-updates.md`.
-const REPLACED: [&str; 12] = [
+const REPLACED: [&str; 14] = [
+    "CAMERA.ELF",
     "CHAT.ELF",
     "CLOCK.ELF",
     "E1000E.ELF",
@@ -20,13 +21,22 @@ const REPLACED: [&str; 12] = [
     "PAGE.ELF",
     "PICKER.ELF",
     "UPDATES.ELF",
+    "VIEWER.ELF",
     "VIRTNET.ELF",
 ];
 
-/// Whether the chat has to be unused: a page or a view is open in it, or a page
-/// loads its files through the cell `web`.
+/// Whether the chat has to be unused: a page, a view or a camera is open in it,
+/// or a page loads its files through the cell `web`.
 pub fn needs_a_quiet_chat(file: &str) -> bool {
-    ["CHAT.ELF", "FETCHER.ELF", "MADE.ELF", "PAGE.ELF"].contains(&file)
+    let programs = [
+        "CAMERA.ELF",
+        "CHAT.ELF",
+        "FETCHER.ELF",
+        "MADE.ELF",
+        "PAGE.ELF",
+        "VIEWER.ELF",
+    ];
+    programs.contains(&file)
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -310,7 +320,8 @@ mod tests {
 
     #[test]
     fn only_cells_without_anything_to_lose_are_replaced() {
-        let views = [ViewKind::Page, ViewKind::Made].map(|kind| program_of_view(kind).0);
+        let views =
+            [ViewKind::Page, ViewKind::Made, ViewKind::Camera].map(|kind| program_of_view(kind).0);
         for file in REPLACED {
             let is_cell = CELLS.iter().any(|cell| cell.file == file);
             assert!(is_cell || views.contains(&file), "{file}");
@@ -342,9 +353,10 @@ mod tests {
 
     #[test]
     fn an_open_view_keeps_the_programs_it_needs() {
-        let views = [ViewKind::Page, ViewKind::Made].map(|kind| program_of_view(kind).0);
+        let views =
+            [ViewKind::Page, ViewKind::Made, ViewKind::Camera].map(|kind| program_of_view(kind).0);
         let web = CELLS.iter().find(|cell| cell.name == "web").unwrap();
-        for file in [views[0], views[1], web.file, "CHAT.ELF"] {
+        for file in views.iter().chain(&[web.file, "CAMERA.ELF", "CHAT.ELF"]) {
             assert!(needs_a_quiet_chat(file), "{file}");
         }
         assert!(!needs_a_quiet_chat("CLOCK.ELF"));

@@ -87,6 +87,8 @@ fn main() {
             files.push(driver.join("driver.toml"));
         }
     }
+    // The manifest names the driver for cameras itself.
+    files.retain(|file| file.exists());
     files.sort();
 
     let mut code = String::from("pub const DRIVERS: &[Driver] = &[\n");

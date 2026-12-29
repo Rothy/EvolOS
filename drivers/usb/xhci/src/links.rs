@@ -10,7 +10,7 @@ use core::{
     ops::{Deref, DerefMut},
     time::Duration,
 };
-use evolos_cell::{Handle, Registers, wait};
+use evolos_cell::{Handle, Registers, api::Rights, wait};
 use evolos_protocol::{
     BLOCK, BlockEvent, BlockRequest, FromManager, InputDriver, Link, MANY_BLOCKS, SerialEvent,
     SerialRequest, Service, ToManager, UsbDevice, UsbEvent, UsbRequest, VERSION,
@@ -234,8 +234,19 @@ impl Links {
     }
 
     pub fn tell_driver(&mut self, connection: u32, event: &UsbEvent) {
-        let driver = self.drivers.get_mut(&connection);
-        if driver.is_some_and(|it| it.send(event).is_err()) {
+        self.give_driver(connection, event, None);
+    }
+
+    /// With memory that it can only read.
+    pub fn give_driver(&mut self, connection: u32, event: &UsbEvent, memory: Option<Handle>) {
+        let Some(driver) = self.drivers.get_mut(&connection) else {
+            return;
+        };
+        let result = match memory {
+            Some(memory) => driver.give(event, memory, Rights::READ),
+            None => driver.send(event),
+        };
+        if result.is_err() {
             self.drivers.remove(&connection);
         }
     }

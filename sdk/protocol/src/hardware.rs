@@ -41,6 +41,13 @@ impl UsbDevice {
         self.vendor != 0 && self.used_as.is_empty() && !self.classes.iter().any(is_hub)
     }
 
+    /// Whether the driver of EvolOS for cameras can try it. Says nothing about
+    /// whether it works.
+    pub fn is_camera(&self) -> bool {
+        const PICTURES: u32 = 0x0E02;
+        self.classes.iter().any(|class| class >> 8 == PICTURES)
+    }
+
     /// Its place as the hardware report writes it, such as "USB 1-3.2".
     pub fn port(&self) -> String {
         let (controller, ports) = self.place.split_first().unwrap_or((&0, &[]));
@@ -79,5 +86,28 @@ impl TextJoin {
     pub fn add(&mut self, part: &str, last: bool) -> Option<String> {
         self.text += part;
         last.then(|| core::mem::take(&mut self.text))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use alloc::vec;
+
+    #[test]
+    fn cameras_have_an_interface_for_pictures() {
+        let camera = |classes| {
+            let device = UsbDevice {
+                classes,
+                ..UsbDevice::default()
+            };
+            device.is_camera()
+        };
+        const CONTROL: u32 = 0x0E_0100;
+        const SOUND: u32 = 0x01_0200;
+        assert!(camera(vec![CONTROL, 0x0E_0200, SOUND]));
+        assert!(camera(vec![0x0E_0201]));
+        assert!(!camera(vec![CONTROL, SOUND]));
+        assert!(!camera(vec![]));
     }
 }

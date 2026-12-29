@@ -9,3 +9,4 @@ pub mod loan;
 pub mod recovery;
 pub mod serial;
 pub mod storage;
+pub mod stream;

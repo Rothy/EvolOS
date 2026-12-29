@@ -124,6 +124,8 @@ pub enum Action {
     LookForDriver(usize),
     /// Asks whether to load the driver that was found.
     LoadDriver(usize),
+    /// Shows the picture of a camera. The program does it.
+    OpenCamera(usize),
     /// Opens the workshop for a USB device without a driver. The program does it.
     Build(usize),
     /// Starts the kept driver of such a device again. The program does it.
@@ -808,6 +810,7 @@ impl Devices {
             | Action::AskPair(_)
             | Action::LookForDriver(_)
             | Action::LoadDriver(_)
+            | Action::OpenCamera(_)
             | Action::Build(_)
             | Action::StartAgain(_)
             | Action::RemoveDriver(..)

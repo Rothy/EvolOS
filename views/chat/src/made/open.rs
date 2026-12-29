@@ -58,6 +58,14 @@ impl App {
                 page: Some(page),
             });
         }
+        if origin == Origin::Camera {
+            return Some(Open {
+                origin,
+                is_in_parts: false,
+                content: self.camera_view()?,
+                page: None,
+            });
+        }
         let ready = Ready::read(self.source(origin)?.0)?;
         // The next version goes on where the one before was.
         let mut before = None;

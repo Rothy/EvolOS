@@ -48,6 +48,7 @@ impl Setup {
             | Call::ShowDevices
             | Call::ReadDevice(_)
             | Call::SwitchDevice(..)
+            | Call::ShowCamera
             | Call::Restart
             | Call::UseView
             | Call::ChangeView

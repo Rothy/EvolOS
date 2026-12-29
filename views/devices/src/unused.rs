@@ -15,6 +15,8 @@ use crate::{
     plugged::draw_card,
 };
 
+const CAMERA: &str = "This camera is off until you open it.";
+
 type Scene<'a> = AnyScene<'a, Action>;
 
 impl Devices {
@@ -38,6 +40,18 @@ impl Devices {
     /// The device that [`Action::Build`] means.
     pub fn without_driver(&self, index: usize) -> Option<&UsbDevice> {
         self.unused.get(index)
+    }
+
+    /// The cameras that EvolOS can open, because no driver of the person has them.
+    pub fn cameras(&self) -> impl Iterator<Item = &UsbDevice> {
+        let all = self.unused.iter().enumerate();
+        let mine = all.filter(|(index, _)| self.can_open(*index));
+        mine.map(|(_, device)| device)
+    }
+
+    fn can_open(&self, index: usize) -> bool {
+        let has_driver = self.states.get(index).copied().flatten().is_some();
+        self.unused[index].is_camera() && !has_driver
     }
 
     /// Where this device is now, because it can come back at another place.
@@ -67,6 +81,7 @@ impl Devices {
             Some(state) => state.text(),
             None if let Some(text) = listed.text => text,
             None if is_begun => "You began a driver for it.",
+            None if self.can_open(index) => CAMERA,
             None => "EvolOS has no driver for it yet.",
         };
         let label = match kept {
@@ -77,16 +92,19 @@ impl Devices {
         let newer = kept.zip(state);
         let newer = newer.and_then(|(kept, state)| self.listed.at_kept(index, kept, state));
         let mut buttons = Vec::new();
+        if self.can_open(index) {
+            let open = Some(Action::OpenCamera(index));
+            buttons.push(Button::new(open, "Open camera", Look::Strong));
+        }
         buttons.extend(listed.button.filter(|_| state.is_none()));
         if state.is_some_and(DriverState::can_start) {
             let start = Some(Action::StartAgain(index));
             buttons.push(Button::new(start, "Start again", Look::Outlined));
         }
-        buttons.push(Button::new(
-            Some(Action::Build(index)),
-            label,
-            Look::Outlined,
-        ));
+        if is_begun || !self.can_open(index) {
+            let build = Some(Action::Build(index));
+            buttons.push(Button::new(build, label, Look::Outlined));
+        }
         let mut text = format!("{ids}. {text}");
         if let Some(kept) = kept {
             buttons.extend(kept.share_and_remove());

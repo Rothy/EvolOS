@@ -3,6 +3,8 @@
 use alloc::vec::Vec;
 use evolos_protocol::{MAX_TRANSFER, MAX_USB, UsbEndpoint, UsbEvent, UsbProblem, UsbRequest};
 
+use crate::descriptor::Flow;
+
 /// In the address of an endpoint and in the kind of a request.
 const TO_THE_PC: u8 = 0x80;
 
@@ -26,24 +28,36 @@ pub enum Job {
         endpoint: u8,
         bytes: Vec<u8>,
     },
+    Stream(Flow),
+    Free {
+        part: u8,
+    },
+    Quiet {
+        endpoint: u8,
+    },
 }
 
 /// Looks at every request before the device gets it.
 pub struct Desk {
     endpoints: Vec<UsbEndpoint>,
+    flows: Vec<Flow>,
     /// Interfaces that take a new firmware.
     firmware: Vec<u8>,
     busy: Vec<u8>,
+    /// The endpoint that sends without an end. It is busy as well.
+    streaming: Option<u8>,
     /// Parts of writes that wait for the last one.
     parts: Vec<(u8, Vec<u8>)>,
 }
 
 impl Desk {
-    pub fn new(endpoints: Vec<UsbEndpoint>, firmware: Vec<u8>) -> Desk {
+    pub fn new(endpoints: Vec<UsbEndpoint>, flows: Vec<Flow>, firmware: Vec<u8>) -> Desk {
         Desk {
             endpoints,
+            flows,
             firmware,
             busy: Vec::new(),
+            streaming: None,
             parts: Vec::new(),
         }
     }
@@ -107,12 +121,37 @@ impl Desk {
                     bytes: all,
                 }))
             }
+            UsbRequest::Stream {
+                interface,
+                setting,
+                endpoint,
+            } => {
+                let place = (interface, setting, endpoint);
+                let mut flows = self.flows.iter();
+                let flow = flows.find(|it| (it.interface, it.setting, it.address) == place);
+                let is_free = self.streaming.is_none() && !self.busy.contains(&endpoint);
+                let flow = *flow.filter(|_| is_free).ok_or(UsbProblem::Wrong)?;
+                self.busy.push(endpoint);
+                self.streaming = Some(endpoint);
+                Ok(Some(Job::Stream(flow)))
+            }
+            // The stream may have ended meanwhile.
+            UsbRequest::Free { endpoint, part } => {
+                let is_known = self.streaming == Some(endpoint);
+                Ok(is_known.then_some(Job::Free { part }))
+            }
+            UsbRequest::Quiet { endpoint } => {
+                let is_known = self.streaming == Some(endpoint);
+                let job = is_known.then_some(Job::Quiet { endpoint });
+                job.ok_or(UsbProblem::Wrong).map(Some)
+            }
         }
     }
 
     /// The endpoint takes the next request.
     pub fn finish(&mut self, endpoint: u8) {
         self.busy.retain(|&other| other != endpoint);
+        self.streaming.take_if(|other| *other == endpoint);
     }
 
     fn free(&self, endpoint: u8, reads: bool) -> Result<u16, UsbProblem> {
@@ -173,6 +212,7 @@ pub fn answer(endpoint: u8, bytes: &[u8]) -> Vec<UsbEvent> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::descriptor::Endpoint;
     use evolos_protocol::UsbKind;
 
     fn desk(firmware: &[u8]) -> Desk {
@@ -182,7 +222,72 @@ mod tests {
             size,
             interface: 0,
         });
-        Desk::new(endpoints.into(), firmware.into())
+        let flow = |setting, address, is_isochronous| Flow {
+            interface: 1,
+            setting,
+            address,
+            is_isochronous,
+            endpoint: Endpoint::default(),
+            mult: 0,
+            bytes: 100,
+        };
+        let flows = vec![
+            flow(0, 0x81, false),
+            flow(1, 0x85, true),
+            flow(2, 0x85, true),
+        ];
+        Desk::new(endpoints.into(), flows, firmware.into())
+    }
+
+    fn stream(interface: u8, setting: u8, endpoint: u8) -> UsbRequest {
+        UsbRequest::Stream {
+            interface,
+            setting,
+            endpoint,
+        }
+    }
+
+    #[test]
+    fn one_stream_flows_until_it_is_quiet() {
+        let mut desk = desk(&[]);
+        let quiet = |endpoint| UsbRequest::Quiet { endpoint };
+        let free = |endpoint| UsbRequest::Free { endpoint, part: 3 };
+        for (interface, setting, endpoint) in [(1, 0, 0x85), (0, 1, 0x85), (1, 3, 0x85), (1, 1, 5)]
+        {
+            let result = desk.accept(stream(interface, setting, endpoint));
+            assert_eq!(result, Err(UsbProblem::Wrong));
+        }
+        assert_eq!(desk.accept(quiet(0x85)), Err(UsbProblem::Wrong));
+        let Ok(Some(Job::Stream(flow))) = desk.accept(stream(1, 2, 0x85)) else {
+            panic!("a setting that the device has");
+        };
+        assert_eq!((flow.setting, flow.address), (2, 0x85));
+        assert_eq!(desk.accept(stream(1, 1, 0x85)), Err(UsbProblem::Wrong));
+        assert_eq!(desk.accept(stream(1, 0, 0x81)), Err(UsbProblem::Wrong));
+        assert_eq!(desk.accept(free(0x85)), Ok(Some(Job::Free { part: 3 })));
+        assert_eq!(desk.accept(free(0x81)), Ok(None));
+        assert_eq!(desk.accept(quiet(0x81)), Err(UsbProblem::Wrong));
+        let job = Job::Quiet { endpoint: 0x85 };
+        assert_eq!(desk.accept(quiet(0x85)), Ok(Some(job)));
+        desk.finish(0x85);
+        assert_eq!(desk.accept(free(0x85)), Ok(None));
+        assert!(desk.accept(stream(1, 1, 0x85)).is_ok());
+    }
+
+    #[test]
+    fn an_endpoint_streams_or_answers() {
+        let mut desk = desk(&[]);
+        let read = || UsbRequest::Read {
+            endpoint: 0x81,
+            length: 8,
+        };
+        assert!(desk.accept(read()).is_ok());
+        assert_eq!(desk.accept(stream(1, 0, 0x81)), Err(UsbProblem::Wrong));
+        desk.finish(0x81);
+        assert!(desk.accept(stream(1, 0, 0x81)).is_ok());
+        assert_eq!(desk.accept(read()), Err(UsbProblem::Wrong));
+        desk.finish(0x81);
+        assert!(desk.accept(read()).is_ok());
     }
 
     fn is_locked(desk: &mut Desk, kind: u8, request: u8, index: u16) -> bool {

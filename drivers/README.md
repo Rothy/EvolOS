@@ -21,6 +21,8 @@ Functions are `disk`, `input`, `net` and `usb` today. Others such as `graphics` 
 3. Keep everything that needs no hardware in the library, so that it can be tested on any PC. [`net/virtio`](net/virtio) is a small example.
 4. Test in QEMU if it can emulate the device, then on a real PC.
 
+**A camera that does not follow the standard** needs no driver of its own. [`usb/camera/src/model.rs`](usb/camera/src/model.rs) has the few functions in which cameras differ, and the place for its numbers.
+
 ## Rules for drivers written with an AI
 
 - **Specification first.** Write down how the device works and check it against a second source before writing code. In [one well documented case](https://vladimir.varank.in/notes/2026/02/freebsd-brcmfmac/), translating an existing driver directly failed and this way worked.
@@ -54,7 +56,7 @@ With `usb`, a program reaches exactly one device, which no other part of EvolOS 
 
 **Limits:** `start()` has 10 seconds and 5 million steps, `round()` 1 second, 200,000 steps and 128 messages. A transfer with `usb` has up to 4096 bytes, or 512 bytes for a request to the device. A program is at most 64 KiB long, or 60 KiB in the signed list, and can take 1 MiB of memory for its device. If it breaks a rule or a limit, its cell ends, the log names the function and the line, and the manager starts it again after a pause. A program cannot catch this with `try`.
 
-**Not yet:** Programs for devices on PCI, which `registers` and `memory` are for. On a PC that cannot [limit its devices](../docs/adr/0060-devices-reach-only-their-memory.md), they could make their device overwrite any memory, so the build still refuses them. The services `frames` and `blocks` are missing as well. Of a USB device, only the first setting of each interface can be used, and only endpoints of the kinds bulk and interrupt.
+**Not yet:** Programs for devices on PCI, which `registers` and `memory` are for. On a PC that cannot [limit its devices](../docs/adr/0060-devices-reach-only-their-memory.md), they could make their device overwrite any memory, so the build still refuses them. The services `frames` and `blocks` are missing as well. Of a USB device, a program can use only the first setting of each interface, and only endpoints of the kinds bulk and interrupt. A driver in Rust can also [receive a stream](../docs/adr/0063-cameras.md).
 
 **Locked:** For PS/2, the cell knows all commands of the controller and lets only those for keyboard and mouse through. For USB, the cell of the controller lets standard requests only read, and it lets nothing through to the interface for new firmware (class FE, subclass 01). It cannot know which registers of another device, which requests that a manufacturer invented, or which commands to a keyboard or mouse, change something for good. There, only the rules above and the person who reads the program protect the hardware.
 

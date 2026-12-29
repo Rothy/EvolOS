@@ -82,7 +82,8 @@ impl App {
         });
         // Only a program that a person approves or an open view starts these.
         let is_running = cell.state == CellState::Running;
-        let is_empty = is_for_driver(cell) && cell.state == CellState::NotNeeded;
+        let is_empty =
+            (is_for_driver(cell) || is_camera(cell)) && cell.state == CellState::NotNeeded;
         if is_empty || is_for_view(cell) && !is_running {
             return flow.height();
         }
@@ -111,10 +112,16 @@ fn is_for_view(cell: &CellInfo) -> bool {
     VIEW_CELLS.contains(&&*cell.name)
 }
 
+/// Runs while a person sees the picture.
+fn is_camera(cell: &CellInfo) -> bool {
+    cell.name == "camera"
+}
+
 fn state_text(cell: &CellInfo) -> String {
     let state = match cell.state {
         CellState::NotNeeded if is_for_driver(cell) => "No driver in it",
         CellState::NotNeeded if is_for_view(cell) => "No view in it",
+        CellState::NotNeeded if is_camera(cell) => "No camera is open",
         CellState::Running => "Running",
         CellState::Restarting => "Starting again",
         CellState::Failed => "Failed",

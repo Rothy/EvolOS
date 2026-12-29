@@ -8,7 +8,7 @@ use evolos_elements::{
     style::{BODY, BUTTON, GAP, GROUND, HEADING, MARGIN, MUTED, TEXT},
 };
 
-use super::open::Open;
+use super::{Origin, open::Open};
 use crate::{
     app::Action,
     view::Scene,
@@ -18,20 +18,34 @@ use crate::{
 /// Longer lines are hard to read.
 const WIDTH: i32 = 480;
 
-pub(super) struct Notice {
+pub(crate) struct Notice {
     pub title: String,
     pub text: String,
     pub button: Option<(Action, String)>,
 }
 
 impl Open {
-    pub(super) fn notice(&self) -> Option<Notice> {
+    pub(crate) fn notice(&self) -> Option<Notice> {
         let view = &self.content;
+        if self.origin == Origin::Camera && !view.problem.is_empty() {
+            return Some(Notice {
+                title: "The camera is off".into(),
+                text: view.problem.clone(),
+                button: Some((Action::OpenAgain, "Try again".into())),
+            });
+        }
         if view.is_over() {
             return Some(Notice {
                 title: "This view has stopped".into(),
                 text: "The rest of EvolOS keeps running.".into(),
                 button: Some((Action::OpenAgain, "Open again".into())),
+            });
+        }
+        if self.origin == Origin::Camera && !view.has_picture() {
+            return Some(Notice {
+                title: "Opening the camera".into(),
+                text: String::new(),
+                button: None,
             });
         }
         let page = self.page.as_ref()?;

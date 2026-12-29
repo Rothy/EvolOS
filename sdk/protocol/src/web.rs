@@ -8,6 +8,13 @@ use crate::{FetchProblem, is_cloud};
 
 /// Most letters of a kind of file.
 pub const MAX_KIND: usize = 60;
+/// Most letters of a kind of content that a page sends.
+pub const MAX_CONTENT_KIND: usize = 100;
+/// Most bytes that a page sends. The network and the messages on the way to it
+/// hold about twice as much.
+pub const MAX_CONTENT: usize = 64 << 10;
+/// Most bytes of the cookies for one request.
+pub const MAX_COOKIES: usize = 8 << 10;
 /// Most letters of the name of a server.
 const MAX_SITE: usize = 253;
 
@@ -21,6 +28,22 @@ pub enum WebRequest {
         address: String,
     },
     Stop,
+    /// Prepares a request with more than an address. It goes out with
+    /// [`WebRequest::Send`].
+    Begin {
+        id: u32,
+        address: String,
+        /// What the content is, at most [`MAX_CONTENT_KIND`] letters. Empty if
+        /// there is none.
+        kind: String,
+    },
+    /// The site whose page sends the content, like `https://example.com`.
+    Origin(String),
+    /// Part of the cookies, all together at most [`MAX_COOKIES`] bytes.
+    Cookies(String),
+    /// Part of the content, all together at most [`MAX_CONTENT`] bytes.
+    Content(Vec<u8>),
+    Send,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -47,6 +70,18 @@ pub enum WebEvent {
     Failed {
         id: u32,
         problem: FetchProblem,
+    },
+    /// The server wants this cookie to be kept. Comes before what else it says.
+    Cookie {
+        id: u32,
+        text: String,
+        /// The next message goes on with it.
+        has_more: bool,
+    },
+    /// Like [`WebEvent::Moved`], but the content has to be sent there again.
+    Again {
+        id: u32,
+        address: String,
     },
 }
 
@@ -115,6 +150,12 @@ mod tests {
             address: text.clone(),
         };
         assert!(encode(&get).len() <= MAX_MESSAGE);
+        let begin = WebRequest::Begin {
+            id: u32::MAX,
+            address: text.clone(),
+            kind: "x".repeat(MAX_CONTENT_KIND),
+        };
+        assert!(encode(&begin).len() <= MAX_MESSAGE);
         let events = [
             WebEvent::Data {
                 id: u32::MAX,
@@ -122,7 +163,12 @@ mod tests {
             },
             WebEvent::Moved {
                 id: u32::MAX,
-                address: text,
+                address: text.clone(),
+            },
+            WebEvent::Cookie {
+                id: u32::MAX,
+                text,
+                has_more: true,
             },
         ];
         assert!(

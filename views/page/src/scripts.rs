@@ -84,14 +84,17 @@ impl NetHandler for Arrival {
     }
 }
 
-struct NoCookies;
+/// The program keeps the cookies, if the person allowed them.
+struct Cookies(Arc<Wishes>);
 
-impl CookieProvider for NoCookies {
+impl CookieProvider for Cookies {
     fn cookies(&self, _page: &Url) -> String {
-        String::new()
+        self.0.cookies()
     }
 
-    fn set_cookie(&mut self, _page: &Url, _cookie: &str) {}
+    fn set_cookie(&mut self, _page: &Url, cookie: &str) {
+        self.0.set_cookie(cookie);
+    }
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -129,7 +132,7 @@ impl Scripts {
             .without_timer_thread()
             .with_virtual_time()
             .with_fetcher(files.clone())
-            .with_cookie_provider(NoCookies);
+            .with_cookie_provider(Cookies(wishes.clone()));
         document.eval(PRELUDE);
         let limits = document.runtime_limits_mut();
         limits.set_loop_iteration_limit(MOST_PASSES);

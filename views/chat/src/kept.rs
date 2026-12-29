@@ -35,6 +35,8 @@ pub(crate) struct Kept {
     pub sites: Vec<String>,
     /// Whether the person lets it run scripts.
     pub has_scripts: bool,
+    /// Whether the person lets it keep cookies. They are not saved.
+    pub has_cookies: bool,
     /// Had no picture yet and is not in the menu.
     is_new: bool,
     place: Option<u8>,

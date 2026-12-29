@@ -12,14 +12,15 @@ use blitz_dom::{
 use blitz_html::HtmlDocument;
 use blitz_traits::{
     events::{
-        BlitzPointerEvent, BlitzPointerId, BlitzWheelDelta, BlitzWheelEvent, BlitzWheelPhase,
-        BlitzWheelSource, DomEvent, EventDispatchSource, MouseEventButtons, PointerCoords, UiEvent,
-        UiEventData,
+        BlitzKeyEvent, BlitzPointerEvent, BlitzPointerId, BlitzWheelDelta, BlitzWheelEvent,
+        BlitzWheelPhase, BlitzWheelSource, DomEvent, EventDispatchSource, KeyState,
+        MouseEventButtons, PointerCoords, UiEvent, UiEventData,
     },
     net::Url,
     shell::{ColorScheme, Viewport},
     time::Timestamp,
 };
+use keyboard_types::{Code, Key, Location, Modifiers};
 use peniko::{
     Color, Fill,
     kurbo::{Rect, Stroke},
@@ -59,6 +60,34 @@ impl Html {
         match self {
             Html::Plain(html) => html.inner_mut(),
             Html::Scripted(scripts) => scripts.change(),
+        }
+    }
+}
+
+/// A key that goes into a field.
+pub struct Writing {
+    key: Key,
+    modifiers: Modifiers,
+}
+
+impl Writing {
+    pub fn new(key: Key, shift: bool, control: bool) -> Writing {
+        let mut modifiers = Modifiers::empty();
+        modifiers.set(Modifiers::SHIFT, shift);
+        modifiers.set(Modifiers::CONTROL, control);
+        Writing { key, modifiers }
+    }
+
+    fn event(&self, state: KeyState) -> BlitzKeyEvent {
+        BlitzKeyEvent {
+            key: self.key.clone(),
+            code: Code::Unidentified,
+            modifiers: self.modifiers,
+            location: Location::Standard,
+            is_auto_repeating: false,
+            is_composing: false,
+            state,
+            text: None,
         }
     }
 }
@@ -312,6 +341,21 @@ impl Page {
         let html = self.html.look();
         let all = html.try_root_element().map(|root| root.id);
         html.get_focussed_node_id().filter(|id| Some(*id) != all)
+    }
+
+    /// Whether keys go into a field.
+    pub fn is_writing(&self) -> bool {
+        let html = self.html.look();
+        let field = html.get_focussed_node_id().and_then(|id| html.get_node(id));
+        let field = field.and_then(|node| node.element_data());
+        field.is_some_and(|field| field.text_input_data().is_some())
+    }
+
+    /// Nobody tells when a key goes up, so it does at once.
+    pub fn write(&mut self, writing: Writing, now: Duration) {
+        self.send(UiEventData::KeyDown(writing.event(KeyState::Pressed)), now);
+        self.send(UiEventData::KeyUp(writing.event(KeyState::Released)), now);
+        self.wishes.changed();
     }
 
     /// Whether something was chosen before.

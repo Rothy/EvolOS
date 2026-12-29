@@ -286,19 +286,23 @@ impl Pc {
 
     /// Returns whether new keys are on the disk.
     pub fn settle_keys(&mut self) -> bool {
-        let mut answers = vec![];
+        self.settle_wishes();
+        let events = self.storage.take_events().into_iter();
+        let answers = events.filter_map(|event| match event {
+            SettingsEvent::KeysCopied(are_copied) => Some(are_copied),
+            _ => None,
+        });
+        let answers: Vec<_> = answers.collect();
+        assert_eq!(answers.len(), 1);
+        answers[0]
+    }
+
+    pub fn settle_wishes(&mut self) {
         for _ in 0..2 {
             self.settle();
             self.storage
                 .work_on_models(&mut self.disks, self.time, true);
-            let events = self.storage.take_events().into_iter();
-            answers.extend(events.filter_map(|event| match event {
-                SettingsEvent::KeysCopied(are_copied) => Some(are_copied),
-                _ => None,
-            }));
         }
-        assert_eq!(answers.len(), 1);
-        answers[0]
     }
 
     /// A model that the library does not finish.

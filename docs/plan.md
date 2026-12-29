@@ -481,7 +481,7 @@ The rules for coding agents are in [AGENTS.md](../AGENTS.md).
 - Exact kernel/userspace process model, IPC, ABI, capability representation and update/recovery design.
 - Criteria for replacing our own kernel with an alternative such as seL4.
 - Cells: granularity of rights, rules for user confirmations, presentation of data provenance and use of mini VMs.
-- Login and keys: how a paired device or a phone delivers a part of the key, and how the file of keys is written safely. The direction is in [issue 30](https://github.com/Rothy/EvolOS/issues/30): a long random passphrase opens the space and is the way back after the loss of all devices. A solution without a mandatory account is a requirement.
+- Login and keys: how a paired device or a phone delivers a part of the key. How the file of keys is written safely is decided in [ADR 0070](adr/0070-keys-at-the-start.md). The direction is in [issue 30](https://github.com/Rothy/EvolOS/issues/30): a long random passphrase opens the space and is the way back after the loss of all devices. A solution without a mandatory account is a requirement.
 - Data storage: synchronization protocol, first backend and search over encrypted data.
 - Limits between the model sizes XS to XL, based on benchmarks, and who maintains and signs the list of recommended models.
 - Network/TLS/crypto libraries and porting strategy.

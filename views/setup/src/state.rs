@@ -40,7 +40,7 @@ use crate::{
 pub(crate) const FEW_ZONES: usize = 5;
 
 /// In letters. Each has at most four bytes.
-const LONGEST_PASSPHRASE: usize = 200;
+pub const LONGEST_PASSPHRASE: usize = 200;
 const _: () = assert!(LONGEST_PASSPHRASE * 4 <= MAX_PASSPHRASE);
 
 /// Asked on a card above everything else.
@@ -79,7 +79,7 @@ pub struct Setup {
     /// Number of the last probe.
     probes: u32,
     pub models: Models,
-    pub(crate) keys: Keys,
+    pub keys: Keys,
     pub(crate) other_keys: OtherKeys,
     pub(crate) library: Library,
     pub(crate) disks: Vec<DiskInfo>,
@@ -238,10 +238,12 @@ impl Setup {
     pub fn keys_lost(&mut self) {
         self.keys = Keys::default();
         self.opened(Vec::new());
+        self.ask_for_keys(false);
     }
 
     pub fn keys(&mut self, event: KeysEvent) {
         let was_looking = self.keys.list == ModelList::Looking;
+        let is_state = matches!(event, KeysEvent::State(_));
         let is_tried = self.keys.event(&event);
         let is_listed = was_looking && self.keys.list != ModelList::Looking;
         if let KeysEvent::Models(models) = event {
@@ -255,6 +257,9 @@ impl Setup {
                 (_, Some(&(index, _))) => Some(Action::UseModel(index)),
                 _ => self.can_look().then_some(Action::LookAgain),
             };
+        }
+        if is_state {
+            self.ask_for_keys(is_tried);
         }
     }
 

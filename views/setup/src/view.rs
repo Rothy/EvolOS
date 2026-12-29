@@ -17,7 +17,7 @@ use evolos_elements::{
 };
 use evolos_protocol::CellInfo;
 
-use crate::{Action, Field, Section, Setup, hardware, map::draw_map, network};
+use crate::{Action, Section, Setup, hardware, map::draw_map, network};
 
 pub(crate) const TITLE_TEXT: &str = "EvolOS Setup";
 const CANNOT_SAVE: &str =
@@ -100,8 +100,8 @@ impl Setup {
             self.scroll.by(self.cloud_at - self.scroll.area.y);
             items = self.draw(fonts, whole, known);
         }
-        if take(&mut self.wifi.seeks_field) {
-            let field = Action::Write(Field::WifiPassword);
+        if let Some(field) = self.wifi.seeks_field.take() {
+            let field = Action::Write(field);
             let stop = self.stops.iter().find(|stop| stop.action == field);
             if let Some(&stop) = stop {
                 self.show(&stop);

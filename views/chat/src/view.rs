@@ -65,6 +65,9 @@ impl App {
     }
 
     pub(crate) fn draw(&mut self) -> Vec<Item> {
+        if self.unlock.is_open() {
+            return self.draw_unlock();
+        }
         for open in &mut self.open {
             open.content.begin_drawing();
         }

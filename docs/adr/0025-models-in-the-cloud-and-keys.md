@@ -19,9 +19,9 @@ Such a model needs a key that costs money when somebody steals it. [ADR 0015](00
 
 **Claude in Foundry counts as a provider of its own,** because Anthropic runs it and gets the chat, while Microsoft only sends the bill. So the user agrees to it separately, and the chat names Anthropic.
 
-**EvolOS never changes the file.** It copies the locked file only in two cases, each after a clear yes: to a disk during [the installation](0047-install-on-a-disk.md), and later from a plugged-in stick to the disk that EvolOS runs from. It never writes a key to a stick, also not an encrypted one. The user enters the passphrase once after each start.
+**EvolOS changes one thing in the file: the passwords of Wi-Fi networks,** which a person typed. The maintainer decided this on 2026-12-29, see [ADR 0070](0070-keys-at-the-start.md). Before, EvolOS only read the file. It copies the locked file in two cases, each after a clear yes: to a disk during [the installation](0047-install-on-a-disk.md), and later from a plugged-in stick to the disk that EvolOS runs from. The user enters the passphrase once after each start.
 
-**A cell of its own holds the keys.** `keys` has no rights. It opens the file, and nobody can ask it for a key. The picker gives it a question for a model, and `keys` passes it on to the fetcher together with the key. So the chat, the picker, the model and the log never see one. The chat sees the passphrase while the user types it, and does not keep it.
+**A cell of its own holds the keys.** `keys` gets random numbers and the date, and reaches no device. It opens the file, and nobody can ask it for a key. The picker gives it a question for a model, and `keys` passes it on to the fetcher together with the key. So the chat, the picker, the model and the log never see one. The chat sees the passphrase while the user types it, and does not keep it.
 
 **The fetcher sends to fixed places,** as for [sharing](0024-sharing.md). Whoever asks names a provider and not an address. A key leaves this PC only after the server has proved with its certificate who it is.
 

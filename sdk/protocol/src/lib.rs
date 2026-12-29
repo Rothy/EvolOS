@@ -48,9 +48,10 @@ pub use camera::{
     CameraEvent, CameraMode, CameraProblem, CameraRequest, MAX_MODES, MAX_PICTURE, PictureFormat,
 };
 pub use cloud::{
-    Cloud, CloudEvent, CloudPlace, CloudRequest, KEY_FILE, KeyFileEvent, KeyFileFault, KeysEvent,
-    KeysRequest, KeysState, ListProblem, MAX_CLOUD_MODELS, MAX_KEY_FILE, MAX_PASSPHRASE,
-    MISTRAL_SERVER, ModelList, has_room, is_cloud, is_project,
+    Cloud, CloudEvent, CloudPlace, CloudRequest, KEY_FILE, KeepProblem, Keeping, KeyFileEvent,
+    KeyFileFault, KeyFileRequest, KeysEvent, KeysRequest, KeysState, ListProblem, MAX_CLOUD_MODELS,
+    MAX_KEY_FILE, MAX_PASSPHRASE, MIN_PASSPHRASE, MISTRAL_SERVER, ModelList, OLD_KEY_FILE,
+    has_room, is_cloud, is_project,
 };
 pub use devices::{
     Board, ChangeProblem, Changing, Contact, DeviceDetails, DeviceInfo, DeviceKind,
@@ -112,7 +113,7 @@ pub use views::{ViewsEvent, ViewsRequest};
 pub use web::{MAX_KIND, WebEvent, WebRequest, is_in_site, is_site};
 pub use wifi::{
     MAX_NETWORKS, MAX_WIFI_PASSWORD, NETWORKS_PER_MESSAGE, Safety, WifiEvent, WifiKey,
-    WifiKeysEvent, WifiNetwork, WifiProblem, WifiRequest, WifiState,
+    WifiKeysEvent, WifiKeysRequest, WifiNetwork, WifiProblem, WifiRequest, WifiState,
 };
 pub use workshop::{
     MAX_SOURCE, MAX_WORDS, Paper, Step, TrialEvent, WorkshopEvent, WorkshopRequest, WorkshopState,
@@ -195,7 +196,8 @@ pub enum Service {
     /// The program sends [`KeysRequest`], the cell `keys` answers with
     /// [`KeysEvent`].
     Keys,
-    /// The storage sends [`KeyFileEvent`] to the cell `keys` and expects nothing.
+    /// The storage sends [`KeyFileEvent`], the cell `keys` answers with
+    /// [`KeyFileRequest`].
     KeyFile,
     /// The picker sends [`CloudRequest`], the cell `keys` answers with
     /// [`CloudEvent`].
@@ -257,7 +259,8 @@ pub enum Service {
     /// The program sends [`WifiRequest`], the cell `wifi` answers with
     /// [`WifiEvent`].
     Wifi,
-    /// The keys send [`WifiKeysEvent`] to the cell `wifi`.
+    /// The keys send [`WifiKeysEvent`], the cell `wifi` answers with
+    /// [`WifiKeysRequest`].
     WifiKeys,
 }
 
@@ -1018,6 +1021,14 @@ mod tests {
         }
         let open = KeysRequest::Open("x".repeat(MAX_PASSPHRASE));
         assert!(link::encode(&open).len() <= MAX_MESSAGE);
+        let create = KeysRequest::Create("x".repeat(MAX_PASSPHRASE));
+        assert!(link::encode(&create).len() <= MAX_MESSAGE);
+        let file = KeyFileRequest::Save {
+            base: u32::MAX,
+            data: vec![255; MAX_TEXT],
+            last: true,
+        };
+        assert!(link::encode(&file).len() <= MAX_MESSAGE);
         let file = KeyFileEvent::Content {
             data: vec![0xFF; MAX_TEXT],
             last: true,

@@ -26,7 +26,7 @@ mod wifi;
 
 pub use drivers::{DriverState, KeptDriver, Origin, listed::Search};
 pub use sharing::{Consent, Consents, Part};
-pub use state::Setup;
+pub use state::{LONGEST_PASSPHRASE, Setup};
 pub use view::{Known, OwnModel, layout_name};
 
 use alloc::{format, string::String};
@@ -77,6 +77,8 @@ pub enum Field {
     Passphrase,
     /// Of the chosen network.
     WifiPassword,
+    /// Of a file for the keys that does not exist yet.
+    NewPassphrase,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -145,6 +147,8 @@ pub enum Action {
     JoinWifi,
     LookForWifi,
     LeaveWifi,
+    /// Makes a file for the keys, with the password of the network in it.
+    MakeKeys,
     /// Does what the open question asks.
     Agree,
     Cancel,

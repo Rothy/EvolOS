@@ -1,11 +1,13 @@
-//! Reads files with passwords as KeePassXC and other programs write them:
+//! Reads and writes files with passwords as KeePassXC and other programs write them:
 //! version 4 of KDBX, opened with a passphrase alone.
 //! Source: <https://keepass.info/help/kb/kdbx.html>.
 
 mod content;
+mod edit;
 mod kdf;
 #[cfg(test)]
 pub mod tests;
+pub mod write;
 
 use aes::Aes256;
 use alloc::{string::String, vec::Vec};
@@ -16,7 +18,7 @@ use hmac::{Hmac, KeyInit, Mac};
 use sha2::{Digest, Sha256, Sha512};
 use zeroize::{Zeroize, Zeroizing};
 
-use kdf::Kdf;
+use kdf::{ARGON2ID, Kdf};
 pub use kdf::{Memory, room};
 
 const SIGNATURE: [u8; 8] = [0x03, 0xD9, 0xA2, 0x9A, 0x67, 0xFB, 0x4B, 0xB5];
@@ -52,6 +54,10 @@ enum Cipher {
     Aes([u8; 16]),
     ChaCha20([u8; 12]),
 }
+
+/// What came of the passphrase, slowly. It opens a file as long as nobody
+/// chooses another passphrase or salt.
+pub struct Derived(Zeroizing<[u8; 32]>);
 
 /// A file whose head makes sense.
 pub struct Locked<'a> {
@@ -97,32 +103,47 @@ impl<'a> Locked<'a> {
     }
 
     /// Takes as long as the program that wrote the file wanted it to.
-    pub fn open(&self, passphrase: &str, memory: &mut impl Memory) -> Result<Vec<Entry>, Refusal> {
+    pub fn derive(
+        &self,
+        passphrase: &str,
+        memory: &mut impl Memory,
+    ) -> Result<Derived, KeyFileFault> {
         let hash = Zeroizing::new(<[u8; 32]>::from(Sha256::digest(passphrase)));
         let secret = Zeroizing::new(<[u8; 32]>::from(Sha256::digest(*hash)));
-        let derived = self.kdf.derive(&secret, memory)?;
-        let tags = Zeroizing::new(<[u8; 64]>::from(
-            Sha512::new()
-                .chain_update(self.seed)
-                .chain_update(*derived)
-                .chain_update([1])
-                .finalize(),
-        ));
+        self.kdf.derive(&secret, memory).map(Derived)
+    }
+
+    pub fn open(&self, derived: &Derived) -> Result<Vec<Entry>, Refusal> {
+        Ok(content::read(&self.content(derived)?)?)
+    }
+
+    /// The second head and the document.
+    fn content(&self, derived: &Derived) -> Result<Zeroizing<Vec<u8>>, Refusal> {
+        let tags = self.tags(derived);
         tag(&tags, u64::MAX)
             .chain_update(self.head)
             .verify_slice(self.head_tag)
             .map_err(|_| Refusal::WrongPassphrase)?;
-        let key = Zeroizing::new(<[u8; 32]>::from(
-            Sha256::new()
-                .chain_update(self.seed)
-                .chain_update(*derived)
-                .finalize(),
-        ));
-        let mut data = self.decrypt(&key, &tags)?;
-        if self.is_packed {
-            data = content::unpack(&data)?;
-        }
-        Ok(content::read(&data)?)
+        let data = self.decrypt(&self.key(derived), &tags)?;
+        Ok(match self.is_packed {
+            true => content::unpack(&data)?,
+            false => data,
+        })
+    }
+
+    fn tags(&self, derived: &Derived) -> Zeroizing<[u8; 64]> {
+        let tags = Sha512::new()
+            .chain_update(self.seed)
+            .chain_update(*derived.0)
+            .chain_update([1]);
+        Zeroizing::new(tags.finalize().into())
+    }
+
+    fn key(&self, derived: &Derived) -> Zeroizing<[u8; 32]> {
+        let key = Sha256::new()
+            .chain_update(self.seed)
+            .chain_update(*derived.0);
+        Zeroizing::new(key.finalize().into())
     }
 
     fn decrypt(&self, key: &[u8; 32], tags: &[u8; 64]) -> Result<Zeroizing<Vec<u8>>, KeyFileFault> {

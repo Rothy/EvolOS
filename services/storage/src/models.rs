@@ -5,7 +5,7 @@
 //! it. At the next start they are returned, but only if the rest of the table
 //! is still the same.
 
-mod new_keys;
+pub mod new_keys;
 
 use alloc::{
     collections::BTreeMap,
@@ -26,7 +26,7 @@ use crate::{
     file::SavedFile,
     partitions, write,
 };
-use new_keys::NewKeys;
+use new_keys::{Asker, NewKeys, Outcome, Wish};
 
 /// Settings with these names belong to the storage.
 const OWN: &str = "storage.";
@@ -184,9 +184,8 @@ pub struct Models {
     choice: Option<String>,
     room: Option<u64>,
     /// They wait until there is time for them.
-    new_keys: Option<Vec<u8>>,
-    /// Whether they are on the disk now.
-    keys_answer: Option<bool>,
+    new_keys: Vec<Wish>,
+    keys_answers: Vec<(Asker, Outcome)>,
     events: Vec<ModelFilesEvent>,
     notes: Vec<String>,
 }
@@ -274,7 +273,7 @@ impl Models {
     /// library does not keep up.
     pub fn due(&self, can_send: bool) -> Option<Duration> {
         match &self.stage {
-            Stage::Idle(_) => self.new_keys.as_ref().map(|_| Duration::ZERO),
+            Stage::Idle(_) => self.new_keys.first().map(|_| Duration::ZERO),
             Stage::Closed | Stage::Refused | Stage::Write(..) => None,
             Stage::ReadBack(job) => {
                 (can_send && job.done < job.file.bytes).then_some(Duration::ZERO)
@@ -553,10 +552,11 @@ impl Models {
             return Ok(stage);
         };
         Ok(match stage {
-            Stage::Idle(table) => match self.new_keys.take() {
-                Some(content) => self.begin_keys(home, &shape, &table, content),
-                None => Stage::Idle(table),
-            },
+            Stage::Idle(table) if self.new_keys.is_empty() => Stage::Idle(table),
+            Stage::Idle(table) => {
+                let wish = self.new_keys.remove(0);
+                self.begin_keys(home, &shape, &table, wish)
+            }
             Stage::Keys(keys) => self.work_on_keys(home, &shape, keys),
             Stage::Look(mut scan) => match scan.step(&mut home.disk)? {
                 None => Stage::Look(scan),

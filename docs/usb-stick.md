@@ -58,11 +58,13 @@ Models from Mistral and Microsoft Foundry can answer in EvolOS with your own key
    | **URL** | `https://api.mistral.ai` | The endpoint of your project, such as `https://my-resource.services.ai.azure.com/api/projects/my-project` |
 
 3. Save the database on the stick as `EVOLOS\keys.kdbx`.
-4. In EvolOS, open Setup with the gear at the top right, select **Language model** and enter the passphrase. Then choose a model.
+4. Start EvolOS and enter the passphrase. Then open Setup with the gear at the top right, select **Language model** and choose a model.
 
 EvolOS asks your Foundry project which models it has, and shows those that can chat. After you deploy another one, **Look again** finds it. To offer only certain models, use the address without a project, such as `https://my-resource.services.ai.azure.com`, and write the names of their deployments as the user name. Claude in Foundry is run by Anthropic, so Anthropic gets what you write to it.
 
-EvolOS asks for the passphrase once after each start. The chat always shows when a model in the cloud answers, and the provider may charge you for it, so set a spending limit there. Use a file of its own for EvolOS instead of the one with all your passwords.
+EvolOS asks for the passphrase at each start, before anything else. Check the layout of the keyboard below the field, and click it to change it. If you forgot the passphrase, select **Continue without your keys**: everything works except the models in the cloud and Wi-Fi networks whose password is only in this file. You can still open the keys later in Setup. The passphrase protects only this file, not your PC. The chat always shows when a model in the cloud answers, and the provider may charge you for it, so set a spending limit there. Use a file of its own for EvolOS instead of the one with all your passwords.
+
+EvolOS also saves your Wi-Fi passwords in this file. Type the password once in Setup under **Network**. If you have no file yet, EvolOS makes one: choose a passphrase there and select **Save the password**. Nothing else in the file changes, and KeePassXC opens it as before. The file from before the last change stays beside it as `keys-old.kdbx`. If you lose or damage `keys.kdbx`, rename that one.
 
 ## See your hardware
 

@@ -9,12 +9,12 @@ use evolos_elements::paint::Picture;
 use evolos_protocol::{
     Address, CellInfo, CellState, Cloud, Computer, DRIVER_CELLS, DeviceIds, DeviceInfo, DeviceKind,
     DevicesEvent, DiskContent, DiskInfo, End, FromManager, FunctionInfo, Harm, InnerDisk,
-    InstallEvent, Key, KeyFileFault, KeysEvent, KeysState, LibraryEvent, LibraryProblem,
-    ListProblem, ModelEvent, ModelList, ModelOffer, ModelState, ModelsEvent, NetworkCard,
-    NetworkStage, NetworkState, Offers, Paper, RemoteModel, Safety, Said, Saving, Server,
-    SettingsEvent, SharingEvent, SharingProblem, SignIn, Speed, Step, TimeEvent, TimeSource,
-    UpdateProblem, UpdateState, UsbDevice, UsbEndpoint, UsbKind, WifiEvent, WifiNetwork,
-    WifiProblem, WifiState, WindowEvent, WorkshopEvent, WorkshopState, keys,
+    InstallEvent, KeepProblem, Keeping, Key, KeyFileFault, KeysEvent, KeysState, LibraryEvent,
+    LibraryProblem, ListProblem, ModelEvent, ModelList, ModelOffer, ModelState, ModelsEvent,
+    NetworkCard, NetworkStage, NetworkState, Offers, Paper, RemoteModel, Safety, Said, Saving,
+    Server, SettingsEvent, SharingEvent, SharingProblem, SignIn, Speed, Step, TimeEvent,
+    TimeSource, UpdateProblem, UpdateState, UsbDevice, UsbEndpoint, UsbKind, WifiEvent,
+    WifiNetwork, WifiProblem, WifiState, WindowEvent, WorkshopEvent, WorkshopState, keys,
 };
 use evolos_setup::{Action as Change, Section};
 use evolos_workshop_view::Action as WorkshopChange;
@@ -444,6 +444,29 @@ fn other_models(all: &mut Pictures) {
     all.lower_end("others", OLD);
 }
 
+/// What a PC with keys asks before everything else.
+fn unlock(all: &mut Pictures) {
+    let state = |all: &mut Pictures, state| {
+        all.app.setup.keys(KeysEvent::State(state));
+        all.app.tick(Duration::ZERO);
+    };
+    state(all, KeysState::Locked);
+    for size in [WIDE, USUAL, SMALL, TINY] {
+        all.save(&format!("unlock-{}", size.0), size);
+    }
+    all.type_text("correct horse");
+    all.save("unlock-typed", USUAL);
+    all.app.window(WindowEvent::Key(Key {
+        usage: keys::ENTER,
+        ..Key::default()
+    }));
+    all.save("unlock-opening", USUAL);
+    all.app.setup.keys(KeysEvent::WrongPassphrase);
+    state(all, KeysState::Locked);
+    all.save("unlock-wrong", USUAL);
+    all.save("unlock-wrong-small", SMALL);
+}
+
 fn cloud_models(all: &mut Pictures) {
     let state = |all: &mut Pictures, state, name: &str| {
         all.app.setup.keys(KeysEvent::State(state));
@@ -604,6 +627,33 @@ fn devices(all: &mut Pictures) {
     all.save("installed-small", SMALL);
 }
 
+fn keep_password(all: &mut Pictures) {
+    let tell = |all: &mut Pictures, keeping, state| {
+        all.app.setup.keys(KeysEvent::Keeping(keeping));
+        all.app.setup.keys(KeysEvent::State(state));
+    };
+    all.section(Section::Network, "keep-before", USUAL);
+    all.app.change(Change::Cancel);
+    tell(all, Keeping::Waiting, KeysState::NoFile);
+    for (name, size) in [
+        ("keep-new", USUAL),
+        ("keep-new-small", SMALL),
+        ("keep-new-tiny", TINY),
+    ] {
+        all.save(name, size);
+    }
+    all.type_text("not a real one");
+    all.save("keep-typed", USUAL);
+    tell(all, Keeping::Waiting, KeysState::Locked);
+    all.save("keep-locked", OLD);
+    all.save("keep-locked-small", SMALL);
+    tell(all, Keeping::Failed(KeepProblem::Disk), KeysState::Open);
+    all.save("keep-failed", OLD);
+    tell(all, Keeping::Saved, KeysState::Open);
+    all.save("keep-saved", USUAL);
+    tell(all, Keeping::Nothing, KeysState::Unknown);
+}
+
 fn wifi(all: &mut Pictures) {
     let network = |name: &str, signal, safety| WifiNetwork {
         name: name.into(),
@@ -685,6 +735,7 @@ fn wifi(all: &mut Pictures) {
         ip: Ipv4Addr::new(192, 168, 1, 77),
         ..address
     });
+    keep_password(all);
     all.app.setup.network = vec![online.clone(), wireless];
     all.save("wifi-and-cable", OLD);
     let unplugged = NetworkState {
@@ -919,12 +970,15 @@ fn chat(all: &mut Pictures) {
 
 fn main() {
     let folder = PathBuf::from(std::env::args().nth(1).expect("a folder"));
-    let app = App::new();
+    let app = App::at_start();
     let mut all = Pictures {
         app,
         folder,
         chat: 0,
     };
+    start(&mut all.app);
+    unlock(&mut all);
+    all.app = App::new();
     start(&mut all.app);
     first_start(&mut all);
     zones(&mut all);

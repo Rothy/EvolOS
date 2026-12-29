@@ -65,7 +65,7 @@ pub const MAX_WISHES: usize = 4;
 /// The first byte of what Automation of this version keeps with
 /// [`ControlRequest::Keep`]. With another one, it is from another version, and
 /// Automation does not write over it.
-pub const STATE_FORM: u8 = 1;
+pub const STATE_FORM: u8 = 2;
 
 /// A number belongs to one wish on one channel and comes back with its answer. A
 /// new channel ends all of them: their answers are dropped, and a question to the

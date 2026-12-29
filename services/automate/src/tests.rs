@@ -1,12 +1,13 @@
 mod remembering;
+mod sensing;
 
 use super::*;
 use core::time::Duration;
 use evolos_device::MAX_NAME;
 use evolos_protocol::{
     AutomationEvent, AutomationRequest, ControlEvent, ControlProblem, ControlRequest, DeviceThing,
-    DevicesState, Harm, MAX_SAID, MAX_TAG, MAX_TEXT, MAX_THINGS, MAX_WISHES, Thing, ThingId,
-    ThingKind,
+    DevicesState, Harm, MAX_SAID, MAX_TAG, MAX_TEXT, MAX_THINGS, MAX_WISHES, Sensor, Thing,
+    ThingId, ThingKind,
 };
 use std::{collections::BTreeMap, format, string::String, vec, vec::Vec};
 
@@ -17,12 +18,15 @@ struct Home {
     /// What the chat knows.
     state: Option<DevicesState>,
     things: BTreeMap<ThingId, Thing>,
+    sensors: BTreeMap<ThingId, Sensor>,
     /// All that the chat heard since a test looked.
     heard: Vec<AutomationEvent>,
     /// What device management was asked for.
     asked: Vec<(u32, String, bool)>,
     /// What it had to keep, each one as a whole.
     kept: Vec<Vec<u8>>,
+    /// How many of them nobody has said to be saved.
+    unsaved: usize,
     /// The parts of the next one.
     keeping: Vec<u8>,
 }
@@ -56,9 +60,11 @@ impl Home {
             time: Duration::ZERO,
             state: None,
             things: BTreeMap::new(),
+            sensors: BTreeMap::new(),
             heard: Vec::new(),
             asked: Vec::new(),
             kept: Vec::new(),
+            unsaved: 0,
             keeping: Vec::new(),
         };
         home.connect_chat();
@@ -77,6 +83,7 @@ impl Home {
         self.automation.chat_connected(self.time);
         self.state = None;
         self.things.clear();
+        self.sensors.clear();
         self.go_on();
     }
 
@@ -98,12 +105,13 @@ impl Home {
                 ControlRequest::Keep { data, last } => {
                     self.keeping.extend(data);
                     if last {
+                        self.unsaved += 1;
                         self.kept.push(core::mem::take(&mut self.keeping));
                     }
                 }
             }
         }
-        while let Some(event) = self.automation.next_for_chat() {
+        while let Some(event) = self.automation.next_for_chat(self.time) {
             match &event {
                 AutomationEvent::Devices(state) => self.state = Some(*state),
                 AutomationEvent::Thing(thing) => {
@@ -111,6 +119,12 @@ impl Home {
                 }
                 AutomationEvent::Gone(id) => {
                     assert!(self.things.remove(id).is_some(), "the chat knew it");
+                }
+                AutomationEvent::Sensor(sensor) => {
+                    self.sensors.insert(sensor.id.clone(), sensor.clone());
+                }
+                AutomationEvent::SensorGone(id) => {
+                    assert!(self.sensors.remove(id).is_some(), "the chat knew it");
                 }
                 _ => {}
             }
@@ -137,7 +151,7 @@ impl Home {
             thing,
             on,
         };
-        assert_eq!(self.automation.chat(request), None);
+        assert_eq!(self.automation.chat(request, self.time), None);
         self.go_on();
         let (number, thing, wanted) = self.asked.last().unwrap();
         assert_eq!((thing.as_str(), *wanted), (name, on));
@@ -162,7 +176,7 @@ impl Home {
             thing: id(name),
             on: true,
         };
-        self.automation.chat(request);
+        self.automation.chat(request, self.time);
         self.go_on();
         match self.heard.as_slice() {
             [AutomationEvent::Failed { id: 9, problem }] => *problem,
@@ -538,7 +552,7 @@ fn each_wish_gets_an_answer_if_device_management_restarts() {
             thing: id("light"),
             on: true,
         };
-        all.push(home.automation.chat(request));
+        all.push(home.automation.chat(request, home.time));
         home.go_on();
     }
     assert!(all.iter().all(Option::is_none));
@@ -578,7 +592,7 @@ fn a_new_chat_gets_no_old_answers() {
             thing: id("light"),
             on: true,
         };
-        home.automation.chat(request);
+        home.automation.chat(request, home.time);
     }
     home.go_on();
     home.connect_chat();
@@ -603,10 +617,10 @@ fn more_wishes_wait_for_their_turn() {
         on: true,
     };
     for asked in 0..MOST_WISHES as u32 {
-        assert_eq!(home.automation.chat(request(asked)), None);
+        assert_eq!(home.automation.chat(request(asked), home.time), None);
     }
     let busy = Note::NotSwitched(ControlProblem::Busy);
-    assert_eq!(home.automation.chat(request(99)), Some(busy));
+    assert_eq!(home.automation.chat(request(99), home.time), Some(busy));
     home.go_on();
     for done in 0..MOST_WISHES {
         assert_eq!(home.asked.len(), (done + MAX_WISHES).min(MOST_WISHES));
@@ -739,7 +753,7 @@ fn the_log_says_how_many_things_there_are_once_it_is_quiet() {
     let mut home = Home::with(&["light"]);
     let note = |home: &mut Home, millis: u64| {
         let now = home.time + Duration::from_millis(millis);
-        home.automation.count(now)
+        home.automation.look(now)
     };
     let ready = |count| Some(Note::Devices(DevicesState::Active, count));
     assert_eq!(home.automation.deadline(), None);
@@ -851,7 +865,7 @@ fn the_chat_always_ends_with_the_same_list() {
                     let thing = self::id(name);
                     let id = step as u32;
                     let on = on == ON;
-                    automation.chat(AutomationRequest::Switch { id, thing, on });
+                    automation.chat(AutomationRequest::Switch { id, thing, on }, now);
                     wanted.push(id);
                     continue;
                 }

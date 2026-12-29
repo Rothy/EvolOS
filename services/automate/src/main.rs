@@ -44,7 +44,7 @@ fn main() {
         cell.serve_chat();
         cell.ask_devices();
         cell.tell_chat();
-        write(cell.automation.count(now()));
+        write(cell.automation.look(now()));
         cell.sleep();
     }
 }
@@ -96,7 +96,7 @@ impl Cell {
             self.tell_chat();
             let chat = self.chat.as_mut().filter(|chat| !chat.is_behind());
             match chat.map(Link::receive) {
-                Some(Ok(Some((request, _)))) => write(self.automation.chat(request)),
+                Some(Ok(Some((request, _)))) => write(self.automation.chat(request, now())),
                 Some(Err(_)) => self.lose_chat(),
                 _ => break,
             }
@@ -128,7 +128,7 @@ impl Cell {
         let mut result = chat.flush();
         while result.is_ok()
             && !chat.is_behind()
-            && let Some(event) = self.automation.next_for_chat()
+            && let Some(event) = self.automation.next_for_chat(now())
         {
             result = chat.send(&event);
             self.behind_since = None;

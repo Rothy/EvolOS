@@ -15,7 +15,8 @@ use evolos_protocol::{
 use crate::{
     Note,
     kept::Kept,
-    memory::{MOST_NOTES, Memory, Notes, Wanted},
+    memory::{Memory, Saved, Wanted},
+    watching::{Measured, Watching},
     wishes::{Wish, Wishes},
 };
 
@@ -27,6 +28,7 @@ pub struct Automation {
     things: BTreeMap<ThingId, Kept>,
     wishes: Wishes,
     memory: Memory,
+    watching: Watching,
     /// What device management said about itself on this channel.
     is_active: Option<bool>,
     is_complete: bool,
@@ -56,6 +58,7 @@ impl Automation {
     /// The things stay, with what is desired.
     pub fn devices_lost(&mut self, now: Duration) {
         self.memory.disconnected();
+        self.watching.disconnected();
         for (id, kept) in &mut self.things {
             let before = kept.thing.clone();
             kept.lose();
@@ -85,8 +88,45 @@ impl Automation {
         note
     }
 
-    /// How many things there are, once their number has changed and it is quiet.
-    pub fn count(&mut self, now: Duration) -> Option<Note> {
+    /// One value of a sensor.
+    pub fn sensor(&mut self, told: Measured, now: Duration) {
+        if self.watching.learn(told, now) {
+            self.memory.changed();
+        }
+    }
+
+    pub fn sensor_gone(&mut self, id: &ThingId) {
+        self.watching.gone(id);
+    }
+
+    /// Whether this device has sensors that a person accepted.
+    pub fn bus(&mut self, owner: [u8; 16], is_accepted: bool) {
+        self.watching.bus(owner, is_accepted);
+    }
+
+    /// Device management has saved the oldest state that it was given, or it could not.
+    pub fn saved(&mut self, is_saved: bool, now: Duration) -> Option<Note> {
+        let answers = self.watching.kept(is_saved, now);
+        if answers == 0 {
+            return None;
+        }
+        // It may be saved in spite of that, and has to go again.
+        self.memory.changed();
+        Some(if is_saved {
+            Note::Watches(self.watching.known().len())
+        } else {
+            Note::NotSaved
+        })
+    }
+
+    /// What only time brings: how many things there are, once their number has changed
+    /// and it is quiet, or how many sensors need a person.
+    pub fn look(&mut self, now: Duration) -> Option<Note> {
+        self.count(now)
+            .or_else(|| self.watching.look(now).map(Note::Needs))
+    }
+
+    fn count(&mut self, now: Duration) -> Option<Note> {
         self.count_at.take_if(|at| now >= *at)?;
         let (state, count) = (self.state(), self.things.len());
         let is_new = state != DevicesState::Missing && count != self.counted;
@@ -96,9 +136,10 @@ impl Automation {
         })
     }
 
-    /// When [`Automation::count`] has something to do.
+    /// When [`Automation::look`] has something to do.
     pub fn deadline(&self) -> Option<Duration> {
-        self.count_at
+        let times = self.count_at.into_iter().chain(self.watching.deadline());
+        times.min()
     }
 
     fn hear(&mut self, event: ControlEvent, now: Duration) -> Option<Note> {
@@ -107,7 +148,7 @@ impl Automation {
                 let before = self.state();
                 self.is_active = Some(is_active);
                 if !is_active {
-                    self.forget_wanted();
+                    self.forget_wanted(now);
                 }
                 self.note_state(before)
             }
@@ -117,6 +158,7 @@ impl Automation {
                 self.memory.waiting.clear();
                 self.memory.changed();
                 self.forget_unnamed();
+                self.watching.complete();
                 self.note_state(before)
             }
             ControlEvent::Thing(told) => self.learn(told, now),
@@ -139,7 +181,7 @@ impl Automation {
                 self.failed(wish, problem, now);
                 Some(Note::NotSwitched(problem))
             }
-            ControlEvent::State { data, last } => self.remember(&data, last),
+            ControlEvent::State { data, last } => self.remember(&data, last, now),
             ControlEvent::Away => {
                 let before = self.state();
                 self.devices_lost(now);
@@ -168,6 +210,7 @@ impl Automation {
     /// A new channel. The chat on it knows nothing yet.
     pub fn chat_connected(&mut self, now: Duration) {
         self.chat_lost(now);
+        self.watching.chat_connected();
         self.told = None;
         self.gone.clear();
         self.changed = self.things.keys().cloned().collect();
@@ -184,17 +227,36 @@ impl Automation {
             self.failed(wish, ControlProblem::Unreachable, now);
         }
         self.answers.clear();
+        self.watching.chat_lost();
     }
 
-    pub fn chat(&mut self, request: AutomationRequest) -> Option<Note> {
+    pub fn chat(&mut self, request: AutomationRequest, now: Duration) -> Option<Note> {
+        let can_save = self.state() == DevicesState::Active && !self.memory.is_foreign();
         let (id, thing, on) = match request {
             AutomationRequest::Switch { id, thing, on } => (id, thing, on),
-            // Device management tells no values yet, so there is nothing to choose.
-            AutomationRequest::Choose { id, sensor, .. } => {
-                self.answer(Some(id), sensor, |id| AutomationEvent::NotChosen { id });
+            AutomationRequest::Choose {
+                id,
+                sensor,
+                what_for,
+            } => {
+                if !can_save {
+                    self.watching.refuse(id);
+                    return Some(Note::NotSaved);
+                }
+                let is_possible = self.watching.choose(id, sensor, what_for);
+                self.memory.changed();
+                return (!is_possible).then_some(Note::NotSaved);
+            }
+            AutomationRequest::Prove(sensor) => {
+                self.watching.prove(&sensor, now);
                 return None;
             }
-            AutomationRequest::Prove(_) | AutomationRequest::Quiet { .. } => return None,
+            AutomationRequest::Quiet { sensor, is_quiet } => {
+                if can_save && self.watching.quiet(&sensor, is_quiet) {
+                    self.memory.changed();
+                }
+                return None;
+            }
         };
         let kind = self.things.get(&thing).map(|kept| kept.thing.kind);
         let problem = match (self.state(), kind) {
@@ -214,7 +276,7 @@ impl Automation {
     }
 
     /// The state comes first, and an answer comes after what it changed.
-    pub fn next_for_chat(&mut self) -> Option<AutomationEvent> {
+    pub fn next_for_chat(&mut self, now: Duration) -> Option<AutomationEvent> {
         let state = self.state_for_chat();
         if self.told != Some(state) {
             self.told = Some(state);
@@ -226,7 +288,10 @@ impl Automation {
         let id = match self.answers.front() {
             Some((id, _)) if self.changed.contains(id) => id.clone(),
             Some(_) => return self.answers.pop_front().map(|(_, answer)| answer),
-            None => self.changed.first()?.clone(),
+            None => match self.changed.first() {
+                Some(id) => id.clone(),
+                None => return self.watching.next_for_chat(now),
+            },
         };
         self.changed.remove(&id);
         let kept = self.things.get_mut(&id)?;
@@ -263,21 +328,26 @@ impl Automation {
     }
 
     /// Asks for nothing. What was wanted is only compared with what is measured next.
-    fn remember(&mut self, data: &[u8], last: bool) -> Option<Note> {
+    fn remember(&mut self, data: &[u8], last: bool, now: Duration) -> Option<Note> {
         if self.is_active != Some(true) {
             return None;
         }
-        let notes = self.memory.receive(data, last)?;
-        let note = match &notes {
-            Ok(notes) => Note::Remembers(notes.len()),
+        let saved = self.memory.receive(data, last)?;
+        let note = match &saved {
+            Ok(saved) => Note::Remembers(saved.notes.len(), saved.purposes.len()),
             Err(_) => Note::CannotRemember,
         };
         let own = core::mem::take(&mut self.memory.waiting).into_iter();
-        let own = own.chain(wanted(self.things.iter()));
+        let own = Saved {
+            notes: own.chain(wanted(self.things.iter())).collect(),
+            purposes: self.watching.known(),
+        };
         // Usually, it comes before all things are named. After a time without the
         // role, nothing own is left.
         let is_late = self.is_complete;
-        let mut notes = self.memory.take(notes.unwrap_or_default(), own, is_late);
+        let saved = self.memory.take(saved.unwrap_or_default(), own, is_late);
+        self.watching.remember(saved.purposes, now);
+        let mut notes = saved.notes;
         for (id, kept) in &mut self.things {
             let before = kept.thing.desired;
             kept.remember(notes.get(id).copied());
@@ -297,8 +367,9 @@ impl Automation {
     }
 
     /// Another EvolOS has the devices, and what was left here says nothing any more.
-    fn forget_wanted(&mut self) {
+    fn forget_wanted(&mut self, now: Duration) {
         self.memory.forget();
+        self.watching.remember(BTreeMap::new(), now);
         for (id, kept) in &mut self.things {
             let before = kept.thing.clone();
             kept.remember(None);
@@ -314,11 +385,13 @@ impl Automation {
         if self.state() != DevicesState::Active || !self.memory.is_stale() {
             return;
         }
-        let mut notes: Notes = wanted(self.things.iter()).collect();
-        while notes.len() > MOST_NOTES {
-            notes.pop_last();
+        let all = Saved {
+            notes: wanted(self.things.iter()).collect(),
+            purposes: self.watching.purposes(),
+        };
+        if self.memory.keep(all, self.watching.is_waiting()) {
+            self.watching.sent();
         }
-        self.memory.keep(notes);
     }
 
     fn learn(&mut self, told: DeviceThing, now: Duration) -> Option<Note> {

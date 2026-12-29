@@ -3,6 +3,7 @@
 
 use alloc::string::String;
 use core::{ops::RangeInclusive, time::Duration};
+use evolos_device::MAX_NAME;
 use evolos_protocol::{Limit, Side, ThingId, Use};
 use serde::{Deserialize, Serialize};
 
@@ -40,6 +41,8 @@ pub enum Fault {
     Order,
     /// Too short or too long.
     Time,
+    /// No device can have such a long one.
+    Name,
 }
 
 impl Purpose {
@@ -71,6 +74,9 @@ impl Purpose {
 
     /// Everything that was saved, or that a model made, has to pass this first.
     pub fn check(&self) -> Result<(), Fault> {
+        if self.sensor.name.len() > MAX_NAME || self.from.len() > MAX_NAME {
+            return Err(Fault::Name);
+        }
         if !SILENCE.contains(&self.silence) {
             return Err(Fault::Time);
         }

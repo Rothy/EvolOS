@@ -10,7 +10,7 @@ use core::time::Duration;
 use evolos_device::MAX_NAME;
 use evolos_protocol::{AutomationEvent, MAX_SENSORS, MAX_TAG, Sensor, ThingId, Use, Watched};
 
-use crate::{kept::short, proof::Trial, purpose::Purpose, watch::Watch};
+use crate::{kept::short, memory::Purposes, proof::Trial, purpose::Purpose, watch::Watch};
 
 /// More have no room in what device management saves.
 pub const MOST_PURPOSES: usize = 200;
@@ -62,7 +62,12 @@ pub struct Watching {
     sent: VecDeque<usize>,
     for_chat: VecDeque<AutomationEvent>,
     changed: BTreeSet<ThingId>,
+    /// Not there any more, but the chat still knows them. It hears of them before it
+    /// learns new ones, which can have the same name.
+    gone: BTreeSet<ThingId>,
     look_at: Option<Duration>,
+    /// How many sensors needed a person at the last look.
+    need: usize,
     /// Devices with sensors that a person accepted, as named on this channel.
     owners: BTreeSet<[u8; 16]>,
     is_complete: bool,
@@ -239,8 +244,7 @@ impl Watching {
         if let Some(one) = self.all.remove(id)
             && one.shown.is_some()
         {
-            self.for_chat
-                .push_back(AutomationEvent::SensorGone(id.clone()));
+            self.gone.insert(id.clone());
         }
         self.changed.remove(id);
         self.touch(id);
@@ -254,12 +258,16 @@ impl Watching {
 
 /// What has to stay after a restart.
 impl Watching {
-    /// With every answer that is not saved yet, because it asks for that.
-    pub fn purposes(&mut self) -> Vec<Purpose> {
+    /// What counts now, without the answers that still wait.
+    pub fn known(&self) -> Purposes {
         let all = self.all.values().filter_map(|one| one.watch.as_ref());
-        let mut purposes: BTreeMap<ThingId, Purpose> = all
-            .map(|watch| (watch.purpose().sensor.clone(), watch.purpose().clone()))
-            .collect();
+        let all = all.map(Watch::purpose);
+        all.map(|one| (one.sensor.clone(), one.clone())).collect()
+    }
+
+    /// With every answer that is not saved yet, because it asks for that.
+    pub fn purposes(&self) -> Purposes {
+        let mut purposes = self.known();
         for answer in &self.answers {
             match &answer.purpose {
                 Some(purpose) => {
@@ -268,7 +276,7 @@ impl Watching {
                 None => _ = purposes.remove(&answer.sensor),
             }
         }
-        purposes.into_values().collect()
+        purposes
     }
 
     /// The last state of [`Watching::purposes`] is on its way.
@@ -284,12 +292,11 @@ impl Watching {
     }
 
     /// Device management has saved the oldest state that was sent, or it could not.
-    /// Returns whether something has to be saved again.
-    pub fn kept(&mut self, is_saved: bool, now: Duration) -> bool {
+    /// Returns how many answers that decided.
+    pub fn kept(&mut self, is_saved: bool, now: Duration) -> usize {
         let count = self.sent.pop_front().unwrap_or_default();
         let count = count.min(self.answers.len());
         let answers: Vec<Answer> = self.answers.drain(..count).collect();
-        let is_wrong = !is_saved && !answers.is_empty();
         for answer in answers {
             if !is_saved {
                 self.not_saved(answer.asked);
@@ -299,7 +306,7 @@ impl Watching {
             let id = answer.asked;
             self.for_chat.push_back(AutomationEvent::Chosen { id });
         }
-        is_wrong
+        count
     }
 
     fn not_saved(&mut self, id: u32) {
@@ -335,11 +342,7 @@ impl Watching {
 
     /// These count from now on. Whatever is not among them has no purpose. Only
     /// that something was well once is never forgotten.
-    pub fn remember(&mut self, purposes: Vec<Purpose>, now: Duration) {
-        let mut new: BTreeMap<ThingId, Purpose> = purposes
-            .into_iter()
-            .map(|one| (one.sensor.clone(), one))
-            .collect();
+    pub fn remember(&mut self, mut new: Purposes, now: Duration) {
         let old: Vec<ThingId> = self.ids(|one| one.watch.is_some()).collect();
         for id in old {
             let known = self.all.get(&id).and_then(|one| one.watch.as_ref());
@@ -433,6 +436,7 @@ impl Watching {
 
     pub fn chat_connected(&mut self) {
         self.for_chat.clear();
+        self.gone.clear();
         for one in self.all.values_mut() {
             one.shown = None;
         }
@@ -444,11 +448,27 @@ impl Watching {
         self.for_chat.clear();
     }
 
+    /// Time alone can have changed something. Returns how many sensors need a person,
+    /// if these are others than the last time.
+    pub fn look(&mut self, now: Duration) -> Option<usize> {
+        if self.look_at.is_some_and(|at| now < at) {
+            return None;
+        }
+        self.look_at = Some(now + LOOK);
+        let mut need = 0;
+        for (id, one) in &mut self.all {
+            if let Some(watch) = &mut one.watch {
+                need += usize::from(one.is_gone || needs_a_person(watch.state(now)));
+                self.changed.insert(id.clone());
+            }
+        }
+        let is_new = need != core::mem::replace(&mut self.need, need);
+        is_new.then_some(need)
+    }
+
     pub fn next_for_chat(&mut self, now: Duration) -> Option<AutomationEvent> {
-        if self.look_at.is_none_or(|at| now >= at) {
-            self.look_at = Some(now + LOOK);
-            let watched: Vec<ThingId> = self.ids(|one| one.watch.is_some()).collect();
-            self.changed.extend(watched);
+        if let Some(id) = self.gone.pop_first() {
+            return Some(AutomationEvent::SensorGone(id));
         }
         // First the sensor, then the answer about it.
         while let Some(id) = self.changed.pop_first() {
@@ -465,10 +485,10 @@ impl Watching {
         self.for_chat.pop_front()
     }
 
-    /// When time alone can change something.
+    /// When [`Watching::look`] has something to do.
     pub fn deadline(&self) -> Option<Duration> {
         let is_watching = self.all.values().any(|one| one.watch.is_some());
-        self.look_at.filter(|_| is_watching)
+        is_watching.then(|| self.look_at.unwrap_or_default())
     }
 
     /// The one value of a device that a person is asked about.
@@ -498,6 +518,13 @@ impl Watching {
     fn touch_all(&mut self) {
         self.changed = self.all.keys().cloned().collect();
     }
+}
+
+fn needs_a_person(watched: Watched) -> bool {
+    matches!(
+        watched,
+        Watched::Alert { .. } | Watched::Silent { .. } | Watched::Unproven | Watched::Gone
+    )
 }
 
 #[cfg(test)]

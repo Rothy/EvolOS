@@ -42,6 +42,7 @@ struct Home {
 
 impl Home {
     fn listen(&mut self, minute: u64) {
+        self.watching.look(at(minute));
         while let Some(event) = self.watching.next_for_chat(at(minute)) {
             match event {
                 AutomationEvent::Sensor(sensor) => {
@@ -91,7 +92,7 @@ fn an_answer_counts_once_it_is_saved() {
     home.listen(0);
     assert!(home.answers.is_empty() && home.sensor(1).what_for.is_none());
 
-    assert!(home.watching.kept(false, at(0)), "the state has to go back");
+    assert_eq!(home.watching.kept(false, at(0)), 1);
     home.listen(0);
     assert_eq!(home.answers, [(7, false)]);
     assert!(home.watching.purposes().is_empty() && home.sensor(1).what_for.is_none());
@@ -161,7 +162,8 @@ fn a_sensor_that_never_comes_back_is_noticed() {
     home.measure(1, COLD, 0);
     home.choose(1, Use::Freezer, 0);
     let purposes = home.watching.purposes();
-    assert!(purposes[0].has_settled, "it was cold already");
+    let is_settled = |one: &Purpose| one.has_settled;
+    assert!(purposes.values().all(is_settled), "it was cold already");
 
     // After a restart, its device stays away.
     let mut home = Home::default();
@@ -285,7 +287,7 @@ fn an_answer_in_a_break_is_not_saved() {
     home.watching.disconnected();
     home.listen(0);
     assert_eq!(home.answers, [(3, false)]);
-    assert!(!home.watching.kept(true, at(0)), "an answer to nothing");
+    assert_eq!(home.watching.kept(true, at(0)), 0, "an answer to nothing");
     home.watching.complete();
     home.listen(0);
     assert!(home.chat.is_empty(), "its device was not named again");
@@ -318,7 +320,7 @@ fn only_what_is_new_is_told_and_a_new_chat_hears_all() {
     home.watching.chat_connected();
     home.chat.clear();
     home.listen(5);
-    assert!(home.sensor(1).is_quiet && home.watching.purposes()[0].is_quiet);
+    assert!(home.sensor(1).is_quiet && home.watching.purposes().values().all(|one| one.is_quiet));
 }
 
 #[test]
@@ -345,7 +347,7 @@ fn there_is_an_end_to_everything() {
     assert!(
         home.watching
             .purposes()
-            .iter()
+            .values()
             .all(|one| one.from.len() <= MAX_NAME)
     );
 }

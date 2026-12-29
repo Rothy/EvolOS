@@ -25,7 +25,7 @@ impl Home {
         notes.into_iter().flatten().collect()
     }
 
-    fn remember(&mut self, state: &[u8]) -> Option<Note> {
+    pub(super) fn remember(&mut self, state: &[u8]) -> Option<Note> {
         let mut parts = state.chunks(MAX_TEXT).peekable();
         let mut note = None;
         while let Some(part) = parts.next() {
@@ -39,7 +39,7 @@ impl Home {
     }
 
     /// The only state that was kept since a test looked.
-    fn kept_once(&mut self) -> Vec<u8> {
+    pub(super) fn kept_once(&mut self) -> Vec<u8> {
         assert_eq!(self.kept.len(), 1, "{:?}", self.kept);
         self.kept.remove(0)
     }
@@ -59,7 +59,7 @@ fn what_was_wanted_is_there_after_a_restart_and_switches_nothing() {
     home.automation.devices_connected(home.time);
     let notes = home.tell_all(Some(&state), &[("fan", OFF), ("light", ON)]);
     let ready = Note::Devices(DevicesState::Active, 2);
-    assert_eq!(notes, [Note::Remembers(1), ready]);
+    assert_eq!(notes, [Note::Remembers(1, 0), ready]);
     assert_eq!(home.states("light"), (ON, ON, false));
     assert_eq!(home.states("fan"), (None, OFF, false));
     assert!(home.asked.is_empty(), "nobody wants anything now");
@@ -204,7 +204,7 @@ fn a_passive_evolos_forgets_and_takes_what_the_other_one_kept() {
         home.kept.is_empty(),
         "nothing goes before the state is here"
     );
-    assert_eq!(home.remember(&state), Some(Note::Remembers(1)));
+    assert_eq!(home.remember(&state), Some(Note::Remembers(1, 0)));
     assert_eq!(home.states("fan"), (OFF, OFF, false));
     assert_eq!(home.states("light"), (None, ON, false));
     assert!(home.kept.is_empty());
@@ -328,7 +328,7 @@ fn notes_about_nothing_go_once_all_things_are_named() {
     let mut home = Home::with(&["light"]);
     home.tell(ControlEvent::Active(false));
     home.tell(ControlEvent::Active(true));
-    assert_eq!(home.remember(&state), Some(Note::Remembers(MOST_NOTES)));
+    assert_eq!(home.remember(&state), Some(Note::Remembers(MOST_NOTES, 0)));
     assert_eq!(home.kept_once(), [1, 0], "the record is clean again");
     home.switch("light", true);
     assert_eq!(home.kept_once(), light_is_wanted());
@@ -504,7 +504,7 @@ fn damaged_notes_count_as_none() {
 #[test]
 fn notes_of_another_version_are_never_written_over() {
     let mut foreign = light_is_wanted();
-    foreign[0] = 2;
+    foreign[0] = 3;
     let mut home = Home::empty();
     home.automation.devices_connected(home.time);
     let notes = home.tell_all(Some(&foreign), &[("light", OFF)]);
@@ -533,7 +533,7 @@ fn a_late_state_adds_to_what_was_wanted_since() {
     home.measure("light", ON);
     home.switch("fan", false);
     home.kept.clear();
-    assert_eq!(home.remember(&state), Some(Note::Remembers(2)));
+    assert_eq!(home.remember(&state), Some(Note::Remembers(2, 0)));
     assert_eq!(home.states("light"), (ON, ON, false));
     assert_eq!(home.states("fan"), (OFF, OFF, false), "not from elsewhere");
     let state = home.kept_once();
@@ -548,7 +548,7 @@ fn a_late_state_adds_to_what_was_wanted_since() {
 fn after_an_empty_state_notes_are_kept_again() {
     let mut home = Home::empty();
     home.automation.devices_connected(home.time);
-    home.tell_all(Some(&[2]), &[("light", OFF)]);
+    home.tell_all(Some(&[3]), &[("light", OFF)]);
     home.switch("light", true);
     assert!(home.kept.is_empty());
     let (data, last) = (Vec::new(), true);
@@ -599,7 +599,7 @@ fn a_state_leaves_as_a_whole() {
         };
         // Whatever happens, the rest comes first.
         if parts == 0 {
-            automation.chat(asked.clone());
+            automation.chat(asked.clone(), now);
         }
         parts += 1;
         assert!(data.len() <= MAX_TEXT);

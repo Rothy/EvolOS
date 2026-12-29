@@ -92,6 +92,7 @@ class Owner(Person):
         self.open_updates()
 
     def open_updates(self) -> None:
+        self.wait_for_chat()
         self.look()
         self.ask("updates")
         self.look()
@@ -461,7 +462,7 @@ def a_listed_driver_stays(stick: Stick) -> None:
     def offline(guest: Guest) -> None:
         owner = Owner(guest, stick.folder)
         guest.expect(READER_RUNS, BOOT_TIMEOUT)
-        owner.wait("the chat", lambda now: not now.shows_setup())
+        owner.wait_for_chat()
         owner.open_hardware()
         owner.press("tab")  # Remove
         owner.press("ret")
@@ -567,7 +568,7 @@ def no_false_driver_gets_in(stick: Stick) -> None:
         network.github.files = files | {DRIVER_LIST: signed(stick, text, purpose=drivers.PURPOSE)}
         guest.expect("[network] Online", BOOT_TIMEOUT)
         guest.expect("[storage] saved the hardware report", BOOT_TIMEOUT)
-        owner.wait("the chat", lambda now: not now.shows_setup())
+        owner.wait_for_chat()
         owner.open_hardware()
         owner.press_for("ret", text="no driver from the list: Older")
         assert "[driver 1]" not in guest.output

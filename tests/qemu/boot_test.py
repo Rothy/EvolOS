@@ -203,6 +203,11 @@ class Picture:
         """The open section is as high as the screen."""
         return self.color(self.width // 2, 3) == RAISED
 
+    def shows_chat(self) -> bool:
+        """At the start the screen is empty until EvolOS knows whether there are keys,
+        and it drops what a person types until then."""
+        return TEXT in self.header() and not self.shows_setup()
+
     def shows_lock(self) -> bool:
         """The question for the passphrase at the start has no header."""
         return TEXT not in self.header() and self.answer_lines() > 0
@@ -280,6 +285,9 @@ class Person:
                 return picture
         raise AssertionError(f"Not seen on the screen: {what}")
 
+    def wait_for_chat(self) -> None:
+        self.wait("the chat", Picture.shows_chat)
+
     def press(self, key: str) -> None:
         """Waits for a reaction, because a slow guest loses keys that come too fast."""
         before = self.glance()
@@ -290,7 +298,7 @@ class Person:
         """It opens by itself on a new stick, and Enter is enough."""
         self.wait("EvolOS Setup", Picture.shows_setup)
         self.press("ret")
-        self.wait("the chat", lambda now: not now.shows_setup())
+        self.wait_for_chat()
 
     def continue_without_keys(self) -> None:
         self.wait("the question for the passphrase", Picture.shows_lock)
@@ -309,7 +317,7 @@ class Person:
     def close_setup(self) -> None:
         self.wait("EvolOS Setup", Picture.shows_setup)
         self.guest.key("esc")
-        self.wait("the chat", lambda now: not now.shows_setup())
+        self.wait_for_chat()
 
     def use_model(self, keys: list[str], name: str) -> None:
         """Presses the keys from the section of the models on."""
@@ -543,7 +551,7 @@ def keep_view(guest: Guest, person: Person, image: Path) -> None:
 def find_view(guest: Guest, person: Person, image: Path) -> None:
     guest.expect("[storage] found 1 views", BOOT_TIMEOUT)
     log = guest.expect("model ready", BOOT_TIMEOUT)
-    person.wait("the chat", lambda now: not now.shows_setup())
+    person.wait_for_chat()
     person.look()
     person.click(*EVOLOS)
     person.wait("the views and the cells", Picture.shows_menu)
@@ -855,7 +863,7 @@ def see_own_camera(guest: Guest, person: Person, network: fake_odd_camera.Camera
     """The driver starts with the PC, but the camera only when a person opens it."""
     camera = network.camera
     guest.expect("on loan to a driver", BOOT_TIMEOUT)
-    person.wait("the chat", lambda now: not now.shows_setup())
+    person.wait_for_chat()
     for count in (1, 2):
         assert (camera.starts, camera.is_on) == (count - 1, False), "nobody looks"
         person.ask("open the camera")
@@ -941,7 +949,7 @@ def use_own_driver(guest: Guest, person: Person, network: FakeNetwork) -> None:
     """It starts with its device, and stays while the person begins a new one."""
     log = guest.expect("[driver 1] The slot is empty.", BOOT_TIMEOUT)
     guest.expect("[network] Online", BOOT_TIMEOUT)
-    person.wait("the chat", lambda now: not now.shows_setup())
+    person.wait_for_chat()
     person.ask("show hardware")
     person.wait("EvolOS Setup", Picture.shows_setup)
     person.look()
@@ -970,7 +978,7 @@ def use_own_driver(guest: Guest, person: Person, network: FakeNetwork) -> None:
 def without_own_driver(guest: Guest, person: Person, network: FakeNetwork) -> None:
     guest.expect("[storage] found 0 views", BOOT_TIMEOUT)
     guest.expect("model ready", BOOT_TIMEOUT)
-    person.wait("the chat", lambda now: not now.shows_setup())
+    person.wait_for_chat()
     person.shut_down()
     assert "[driver 1]" not in guest.output
 
@@ -1006,7 +1014,7 @@ def build_serial_driver(guest: Guest, person: Person, network: FakeNetwork) -> N
 
 def use_serial_driver(guest: Guest, person: Person, network: FakeNetwork) -> None:
     guest.expect("[driver 1] The port hears itself.", BOOT_TIMEOUT)
-    person.wait("the chat", lambda now: not now.shows_setup())
+    person.wait_for_chat()
     person.shut_down()
 
 
@@ -1060,7 +1068,7 @@ def use_pci_driver(guest: Guest, person: Person, network: FakeNetwork) -> None:
     guest.expect("[driver 1] The card sends and receives.", BOOT_TIMEOUT)
     assert f"[driver 1] Address {fake_pci_driver.ADDRESS}" in guest.output
     guest.expect("[network] Online", REPLY_TIMEOUT)
-    person.wait("the chat", lambda now: not now.shows_setup())
+    person.wait_for_chat()
     person.ask("show hardware")
     person.wait("EvolOS Setup", Picture.shows_setup)
     person.look()
@@ -1072,14 +1080,14 @@ def go_online_with_pci_driver(guest: Guest, person: Person, network: FakeNetwork
     """No other card is there. The network and the driver start a second time."""
     guest.expect("[driver 1] The card sends and receives.", BOOT_TIMEOUT)
     log = guest.expect("[network] Online", REPLY_TIMEOUT)
-    person.wait("the chat", lambda now: not now.shows_setup())
+    person.wait_for_chat()
     before = person.look()
     person.ask("show network")
     person.wait("the network", lambda now: now != before)
     person.look()
     guest.key("esc")
     for name, states in [("network", ["Online"]), ("driver 1", ["NoDriver", "Online"])]:
-        person.wait("the chat", lambda now: not now.shows_setup() and not now.shows_panel())
+        person.wait("the chat", lambda now: now.shows_chat() and not now.shows_panel())
         person.open_cells()
         person.restart_cell(name, WITH_OWN_DRIVER)
         for state in states:
@@ -1271,7 +1279,7 @@ def with_firmware_random(guest: Guest, person: Person, network: FakeNetwork) -> 
     def connect(guest: Guest, person: Person, device: FakeDevice, own: str) -> None:
         guest.expect("[manager] random numbers come from the firmware", BOOT_TIMEOUT)
         log = guest.expect("[network] Online", BOOT_TIMEOUT)
-        person.wait("the chat", lambda now: not now.shows_setup())
+        person.wait_for_chat()
         person.type("check network\n")
         # It gets this far only if the connection is encrypted.
         guest.expect("[fetcher] Identity", REPLY_TIMEOUT, log)
@@ -1670,6 +1678,7 @@ def answer_next(person: Person, lines: int, answer: list[str]) -> int:
 def start_chosen_model(guest: Guest, person: Person, image: Path) -> None:
     log = guest.expect("load chosen-1.5, ", BOOT_TIMEOUT)
     guest.expect("model ready", BOOT_TIMEOUT, log)
+    person.wait_for_chat()
     lines = answer_next(person, 0, REMOTE_LIST)
 
     # EvolOS recommends the included model above the list, because it is stronger.

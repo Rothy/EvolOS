@@ -7,7 +7,7 @@ use evolos_device::{PublicKey, Rights};
 use evolos_protocol::{
     AutomationEvent, AutomationRequest, Choice, ControlEvent, ControlProblem, ControlRequest,
     DeviceThing, DevicesEvent, DevicesRequest, DevicesState, FromManager, Harm, MAX_TEXT, PcOrder,
-    Question, RemoteChoice, Service, Thing, ThingId, ThingKind, ToManager, VERSION,
+    Question, RemoteAnswer, RemoteChoice, Service, Thing, ThingId, ThingKind, ToManager, VERSION,
 };
 use serde::Serialize;
 
@@ -108,6 +108,7 @@ pub fn foreign() -> Vec<Vec<u8>> {
             to: device,
             order: PcOrder::Restart,
         }),
+        encode(&DevicesRequest::WatchPc(Some(device))),
         encode(&ControlEvent::Active(true)),
         encode(&ControlEvent::Complete),
         encode(&AutomationRequest::Switch {
@@ -117,6 +118,13 @@ pub fn foreign() -> Vec<Vec<u8>> {
         }),
     ];
     all.extend((0..8).map(agreement));
+    // The numbers are easy to guess, so only the channel says who answers.
+    all.extend((0..8).map(|number| {
+        encode(&DevicesRequest::AnswerRemote {
+            number,
+            answer: RemoteAnswer::Yes,
+        })
+    }));
     all
 }
 

@@ -74,12 +74,17 @@ pub(crate) struct Home {
     sockets: BTreeMap<(usize, u32), (usize, Place)>,
 }
 
-/// Not random, but not the same twice.
+/// Not random, but not the same twice. All tests share the count, so the four bytes
+/// of a stamp have to be mixed well: two managers with the same one would never agree.
 fn random(bytes: &mut [u8]) -> bool {
     static COUNT: AtomicU64 = AtomicU64::new(7);
     for byte in bytes {
+        // SplitMix64
         let count = COUNT.fetch_add(1, Ordering::Relaxed);
-        *byte = (count.wrapping_mul(0x9E37_79B9_7F4A_7C15) >> 40) as u8;
+        let mixed = count.wrapping_mul(0x9E37_79B9_7F4A_7C15);
+        let mixed = (mixed ^ (mixed >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+        let mixed = (mixed ^ (mixed >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+        *byte = (mixed ^ (mixed >> 31)) as u8;
     }
     true
 }

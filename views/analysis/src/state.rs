@@ -70,6 +70,8 @@ pub struct Analysis {
     /// The model that is asked, empty if none can see and search.
     pub(crate) model: String,
     pub(crate) has_details: bool,
+    /// The height of the bar with the buttons, 0 if they scroll with the rest.
+    pub foot: i32,
     orders: Vec<Order>,
     pub(crate) scroll: Scroll,
     pub(crate) focus: Option<Action>,

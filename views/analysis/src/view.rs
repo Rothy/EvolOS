@@ -49,7 +49,8 @@ impl Analysis {
         let foot = foot + 2 * GAP;
         // On a tiny screen, the buttons scroll with the rest.
         let has_foot = foot <= whole.height / 3;
-        let bottom = whole.height - if has_foot { foot } else { 0 };
+        self.foot = if has_foot { foot } else { 0 };
+        let bottom = whole.height - self.foot;
         let area = Rect::new(0, STRIP, whole.width, (bottom - STRIP).max(1));
         let mut scroll = take(&mut self.scroll);
         scene.scroll(area, width, &mut scroll, |scene, at| {
@@ -157,6 +158,11 @@ impl Analysis {
             self.model
         );
         flow.add(|at| scene.body(at, &text));
+        let text = format!(
+            "What you write here and the photos you select go over the internet to {}.",
+            self.model
+        );
+        flow.near(|at| scene.note(at, &text));
     }
 
     /// What is confirmed, and what a photo still has to show.
@@ -345,14 +351,14 @@ fn draw_way(scene: &mut Scene, at: At, way: &Way, action: Action) -> i32 {
         ..Entry::default()
     };
     let inset = INSET.min(at.width / 8);
-    let mut draw = |scene: &mut Scene| {
+    let draw = |scene: &mut Scene| {
         let title = scene.list(at, &[entry]);
         let place = (at.x + inset, at.y + title);
         let width = at.width - 2 * inset;
         let text = scene.paragraph(place, BODY, Face::Regular, MUTED, &way.text, width);
         title + text + INSET
     };
-    let height = scene.measure(&mut draw);
+    let height = scene.measure(draw);
     let card = Rect::new(at.x, at.y, at.width, height);
     let color = match scene.active(card, RADIUS, action) {
         true => RAISED_MORE,

@@ -36,7 +36,7 @@ If nothing is known about a device, EvolOS begins an analysis instead of saying 
 
 **The AI does the work, not the person. Decided.** The person sees results in short sentences and is asked for help only where hands and eyes are needed. What the AI knows about chips and contacts is behind "Details". There, each statement is proven, likely or unknown, and names its source. A contact on a photo stays a guess until a person has measured it.
 
-It needs a model that can see and search. So far, that is only Claude in the cloud. EvolOS has no driver for cameras yet, so it reads photos from the folder `EVOLOS\PHOTOS` on the stick. A phone also shows the small letters on a chip better than most webcams.
+It needs a model that can see and search. So far, that is only Claude in the cloud. It reads photos from the folder `EVOLOS\PHOTOS` on the stick, because a phone shows the small letters on a chip better than most webcams. It does not use the [picture of a camera](0063-cameras.md) yet.
 
 How it is built:
 
@@ -69,12 +69,13 @@ How it is built:
 
 - A device like the Connector 2 is more than a microcontroller and less than a PC. It gets EvolOS Embedded, and no level between both.
 - Each new processor needs its own start, network and drivers. This is most of the work.
+- **Tried once with a real model,** on 2026-12-29 in QEMU: Claude Sonnet 5.6 and photos of an [IKEA gateway](../../upcycling/ikea/tradfri-gateway-e1526/README.md). It named the main module and its processor correctly, offered three ways and began to lead through one. It offered the ways before it had read the main chip, so the rules now ask for that first. These new rules have not been tried with a real model. Nobody has followed the steps at a device yet.
 
 ## Open
 
 - How a photo gets from EvolOS into the storage without a key for everybody
 - Saving an analysis. Today it is gone after a restart
 - Making a folder for [`upcycling/`](../../upcycling) from the notes, and sharing it
-- Photos from a phone without carrying the stick, and a driver for cameras
+- Photos from a phone without carrying the stick, and photos with a [camera](0063-cameras.md) at the PC, which today shows its picture to no other cell
 - Under which license people share their photos
 - The storage itself. The website is not decided yet

@@ -5,6 +5,11 @@ next = "Measure where the contacts on the back lead"
 voltage = 5
 
 [[part]]
+what = "Board"
+name = "Polybus_5C, as printed on it"
+evidence = "proven"
+
+[[part]]
 what = "Main module with Wi-Fi"
 name = "Murata Type 1GC"
 evidence = "proven"

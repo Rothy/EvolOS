@@ -1,5 +1,9 @@
 use super::*;
-use crate::app::{Action, tests::*};
+use crate::{
+    app::{Action, tests::*},
+    share::tests::shows,
+};
+use evolos_elements::{paint::Shape, style::BUTTON};
 use evolos_protocol::{
     AnalysisState, Cloud, ModelEvent, RemoteModel, Server, WorkshopEvent, WorkshopRequest, keys,
 };
@@ -98,6 +102,36 @@ fn what_a_person_writes_is_for_the_analysis() {
     press(&mut app, keys::ENTER);
     let say = tell(AnalysisRequest::Say("it is white".into()));
     assert!(caused(&mut app).contains(&say));
+}
+
+/// The baseline of the first line that begins with these words.
+fn line_of(app: &mut App, words: &str) -> i32 {
+    let mut lines = app.view().into_iter().filter_map(|item| match item.shape {
+        Shape::Text { baseline, text, .. } if text.starts_with(words) => Some(baseline),
+        _ => None,
+    });
+    lines.next().expect(words)
+}
+
+#[test]
+fn a_note_never_covers_the_buttons() {
+    let mut app = started();
+    app.setup.models.restore(with_eyes());
+    write(&mut app, "upcycle my gateway\n");
+    assert!(shows(&mut app, "photos you select go over the internet to"));
+    let button = line_of(&mut app, "Find out");
+    write(&mut app, "a");
+    assert_eq!(app.focus, Some(Action::Write));
+    let (note, _) = app.status();
+    assert!(line_of(&mut app, &note) < button - BUTTON);
+    app.hint = Some(("Wait.".into(), false));
+    assert!(line_of(&mut app, "Wait.") < button - BUTTON);
+    app.view();
+    let card = app
+        .hits
+        .iter()
+        .rfind(|(_, action)| *action == Action::Nothing);
+    assert!(card.unwrap().0.bottom() < button - BUTTON / 2);
 }
 
 #[test]

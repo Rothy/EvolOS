@@ -25,6 +25,7 @@ use crate::{
     other_keys, size,
     state::{FEW_ZONES, Question, zone_action},
     view::layout_name,
+    wifi,
 };
 
 type Scene<'a> = AnyScene<'a, Action>;
@@ -66,7 +67,11 @@ impl Setup {
                 self.draw_cloud(scene, &mut flow);
                 self.draw_other_models(scene, &mut flow);
             }
-            Section::Network => self.draw_network(scene, &mut flow),
+            Section::Network => {
+                self.draw_network(scene, &mut flow);
+                self.draw_wifi(scene, &mut flow);
+                self.draw_address(scene, &mut flow);
+            }
             Section::Hardware => self.draw_hardware(scene, &mut flow),
             Section::Sharing => self.draw_sharing(scene, &mut flow),
             Section::Place => self.draw_place(scene, &mut flow),
@@ -606,6 +611,12 @@ impl Setup {
         };
         let advice = network::advice(state).unwrap_or_default();
         flow.add(|at| scene.alert(at, tone, network::headline(state), &advice));
+    }
+
+    fn draw_address(&self, scene: &mut Scene, flow: &mut Flow) {
+        let Some(state) = &self.network else {
+            return;
+        };
         let details = network::details(state);
         let mut facts: Vec<(&str, &str)> = details
             .iter()
@@ -743,6 +754,7 @@ impl Setup {
                 let text = self.keys_question().into();
                 (title, text, other_keys::COPY.into(), Look::Strong)
             }
+            Some(Question::OpenNetwork(name)) => wifi::open_question(name),
         };
         let mut scroll = take(&mut self.dialog);
         scene.dialog(&title, &mut scroll, |scene, at| {

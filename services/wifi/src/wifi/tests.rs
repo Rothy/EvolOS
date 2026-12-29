@@ -190,6 +190,7 @@ struct Room {
     now: Duration,
     states: Vec<WifiState>,
     networks: Vec<WifiNetwork>,
+    is_complete: bool,
 }
 
 impl Room {
@@ -204,6 +205,7 @@ impl Room {
             now: START,
             states: Vec::new(),
             networks: Vec::new(),
+            is_complete: true,
         };
         room.tell(Input::Radio(RadioEvent::Card { address: OWN }));
         room
@@ -229,10 +231,11 @@ impl Room {
                         }
                     }
                     Output::Person(WifiEvent::State { state, .. }) => self.states.push(state),
-                    Output::Person(WifiEvent::Networks { first, networks }) => {
-                        if first {
+                    Output::Person(WifiEvent::Networks { networks, last }) => {
+                        if self.is_complete {
                             self.networks.clear();
                         }
+                        self.is_complete = last;
                         self.networks.extend(networks);
                     }
                 }
@@ -366,6 +369,10 @@ fn a_wrong_password_is_named() {
     }
     let mut room = Room::new(Some(Login::Password));
     room.join_with("short");
+    assert_eq!(room.problem(), Some(WifiProblem::WrongPassword));
+    let told = room.states.len();
+    room.join_with("small");
+    assert!(room.states.len() > told, "the person waits for an answer");
     assert_eq!(room.problem(), Some(WifiProblem::WrongPassword));
 }
 

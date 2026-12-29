@@ -10,7 +10,7 @@ use evolos_actions::Call;
 use evolos_elements::flow::Scroll;
 use evolos_protocol::{
     Addressing, FetchRequest, KeysRequest, KeysState, LibraryRequest, ModelList, ModelOffer,
-    ModelState, NetworkRequest, TimeRequest, UpdateRequest,
+    ModelState, NetworkRequest, TimeRequest, UpdateRequest, WifiKey, WifiRequest,
 };
 use evolos_zones::{ZONES, Zone};
 
@@ -107,7 +107,7 @@ impl Setup {
             && !self.library.is_loading()
     }
 
-    fn ask(&mut self, question: Question) {
+    pub(crate) fn ask(&mut self, question: Question) {
         self.question = Some(question);
         self.dialog = Scroll::default();
         self.focus = Some(Action::Cancel);
@@ -123,6 +123,8 @@ impl Setup {
                 if self.section != section {
                     self.section = section;
                     self.jumps = true;
+                    self.wifi.close();
+                    self.enter_wifi();
                 }
             }
             Action::Finish if self.is_finished => {}
@@ -226,6 +228,10 @@ impl Setup {
             }
             Action::Unlock | Action::LookAgain => {}
             Action::CheckNetwork => self.check_network(),
+            Action::ChooseWifi(place) => self.choose_wifi(place),
+            Action::JoinWifi => self.join_chosen_wifi(),
+            Action::LookForWifi => self.look_for_wifi(),
+            Action::LeaveWifi => self.effects.push(Effect::Wifi(WifiRequest::Leave)),
             Action::Agree => {
                 self.focus = None;
                 match self.question.take() {
@@ -236,6 +242,7 @@ impl Setup {
                     Some(Question::UseModel(index)) => self.use_model(index),
                     Some(Question::Install(disk)) => self.install(disk),
                     Some(Question::CopyKeys(stick)) => self.copy_keys(stick),
+                    Some(Question::OpenNetwork(name)) => self.join_wifi(name, WifiKey::Nothing),
                     None => {}
                 }
             }
@@ -716,6 +723,10 @@ mod tests {
                 Action::LookAgain,
                 Action::Agree,
                 Action::Recommended,
+                Action::ChooseWifi(place),
+                Action::JoinWifi,
+                Action::LookForWifi,
+                Action::LeaveWifi,
                 Action::Cancel,
             ] {
                 screen.setup.act(action);

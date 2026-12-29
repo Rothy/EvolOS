@@ -330,7 +330,8 @@ fn command(text: &str) -> Option<Action> {
         "hardware" | "show hardware" | "show devices" | "show drivers" | "about this pc" => {
             Some(Action::Run(Call::ShowHardware))
         }
-        "network" | "show network" => Some(Action::Open(Section::Network)),
+        "network" | "show network" | "wifi" | "wi fi" | "wlan" | "show wifi" | "show networks"
+        | "connect to wifi" | "join wifi" => Some(Action::Open(Section::Network)),
         "models" | "show models" => Some(Action::Open(Section::Model)),
         "sharing" | "show sharing" => Some(Action::Open(Section::Sharing)),
         "updates" | "show updates" | "check for updates" => Some(Action::Open(Section::Updates)),

@@ -139,7 +139,11 @@ impl Wifi {
                 self.failed = None;
                 self.stop();
             }
-            Input::Person(WifiRequest::Join { name, key }) => self.choose(name, key, now),
+            Input::Person(WifiRequest::Join { name, key }) => {
+                // The person waits for an answer, even if it is the same as before.
+                self.told = None;
+                self.choose(name, key, now);
+            }
             // A driver that told of a fault ends after that.
             Input::RadioLost => self.lose_card(),
             Input::Radio(event) => self.radio(event, now),
@@ -502,19 +506,17 @@ impl Wifi {
         if networks == self.told_networks {
             return;
         }
-        let mut parts = networks.chunks(NETWORKS_PER_MESSAGE);
-        let mut part = parts.next().unwrap_or_default();
-        let mut first = true;
+        let mut rest = &networks[..];
         loop {
+            let (part, after) = rest.split_at(rest.len().min(NETWORKS_PER_MESSAGE));
             self.out.push(Output::Person(WifiEvent::Networks {
-                first,
                 networks: part.into(),
+                last: after.is_empty(),
             }));
-            first = false;
-            part = match parts.next() {
-                Some(part) => part,
-                None => break,
-            };
+            rest = after;
+            if rest.is_empty() {
+                break;
+            }
         }
         self.told_networks = networks;
     }

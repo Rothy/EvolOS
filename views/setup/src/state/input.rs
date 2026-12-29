@@ -18,6 +18,7 @@ impl Setup {
             Field::Zone => &mut self.zone_search,
             Field::Computer => &mut self.remote,
             Field::Passphrase => &mut self.passphrase,
+            Field::WifiPassword => &mut self.wifi.password,
         }
     }
 
@@ -26,6 +27,7 @@ impl Setup {
         match field {
             Field::Try => None,
             Field::Passphrase => self.can_unlock().then_some(Action::Unlock),
+            Field::WifiPassword => self.can_join_wifi().then_some(Action::JoinWifi),
             Field::Zone if self.zone_search.is_blank() => None,
             Field::Zone => self.found_zones().first().map(|zone| zone_action(zone)),
             Field::Computer => {
@@ -158,6 +160,7 @@ impl Setup {
             Field::Zone => self.shows_all_zones = false,
             Field::Computer => self.is_computer_wrong = false,
             Field::Passphrase => self.keys.is_wrong = false,
+            Field::WifiPassword => self.wifi.is_wrong = false,
             Field::Try => {}
         }
     }

@@ -54,7 +54,7 @@ pub fn label(stage: NetworkStage) -> &'static str {
     match stage {
         NoCard | NoDriver => "No network",
         Starting | Asking | Checking => "Connecting",
-        NoCable => "No cable",
+        NoCable => "Not connected",
         NoAddress => "No address",
         NoRouter | RouterSilent => "No router",
         NamesFail | NoInternet => "No internet",
@@ -70,6 +70,7 @@ pub fn headline(state: &NetworkState) -> &'static str {
         NoDriver if has_driver(state) => "The network driver does not answer",
         NoDriver => "This network card needs a driver",
         Starting => "The network is starting",
+        NoCable if is_wireless(state) => "This PC is not connected to a Wi-Fi network",
         NoCable => "No network cable is connected",
         Asking => "Asking your network for an address",
         NoAddress => "Your network assigned no address",
@@ -92,6 +93,7 @@ pub fn advice(state: &NetworkState) -> Option<String> {
             "Anyone can add one: the folder drivers in the EvolOS repository shows how. \
              The numbers of the card are below."
         }
+        NoCable if is_wireless(state) => "Choose your network under Wi-Fi.",
         NoCable => "Plug in a cable that leads to your router.",
         NoAddress => {
             return Some(format!(
@@ -123,6 +125,10 @@ pub fn advice(state: &NetworkState) -> Option<String> {
         }
     };
     Some(text.to_string())
+}
+
+fn is_wireless(state: &NetworkState) -> bool {
+    state.card.is_some_and(|card| card.wireless)
 }
 
 fn has_driver(state: &NetworkState) -> bool {
@@ -361,6 +367,17 @@ pub(crate) mod tests {
             router: router.map(Into::into),
             names: names.map(Into::into),
         })
+    }
+
+    #[test]
+    fn a_wireless_card_asks_for_no_cable() {
+        let mut state = online();
+        state.stage = NetworkStage::NoCable;
+        assert!(headline(&state).contains("cable") && advice(&state).unwrap().contains("cable"));
+        state.card.as_mut().unwrap().wireless = true;
+        for text in [headline(&state), &advice(&state).unwrap()] {
+            assert!(!text.contains("cable"), "{text}");
+        }
     }
 
     const OWN: [u8; 4] = [192, 168, 1, 50];

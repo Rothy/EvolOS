@@ -112,11 +112,11 @@ pub enum WifiEvent {
         /// It looks for networks right now.
         looking: bool,
     },
-    /// The networks nearby, the strongest first. A new list begins if `first`
-    /// is set.
+    /// The networks nearby, the strongest first. The list is complete with the
+    /// part that has `last`.
     Networks {
-        first: bool,
         networks: Vec<WifiNetwork>,
+        last: bool,
     },
 }
 
@@ -170,8 +170,8 @@ mod tests {
             known: true,
         };
         let part = WifiEvent::Networks {
-            first: true,
             networks: std::vec![network; NETWORKS_PER_MESSAGE],
+            last: true,
         };
         assert!(link::encode(&part).len() <= MAX_MESSAGE);
     }

@@ -18,7 +18,7 @@ use evolos_elements::{
 use evolos_protocol::CellInfo;
 
 use crate::{
-    Action, Section, Setup,
+    Action, Field, Section, Setup,
     hardware::{self, OwnDriver, Undriven},
     map::draw_map,
     network,
@@ -104,6 +104,14 @@ impl Setup {
         if take(&mut self.seeks_keys) {
             self.scroll.by(self.cloud_at - self.scroll.area.y);
             items = self.draw(fonts, whole, known);
+        }
+        if take(&mut self.wifi.seeks_field) {
+            let field = Action::Write(Field::WifiPassword);
+            let stop = self.stops.iter().find(|stop| stop.action == field);
+            if let Some(&stop) = stop {
+                self.show(&stop);
+                items = self.draw(fonts, whole, known);
+            }
         }
         let is_there = |focus| self.stops.iter().any(|stop| stop.action == focus);
         if self.focus.is_some_and(|focus| !is_there(focus)) {

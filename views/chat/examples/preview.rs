@@ -12,9 +12,10 @@ use evolos_protocol::{
     DevicesEvent, DiskContent, DiskInfo, End, FromManager, FunctionInfo, Harm, InnerDisk,
     InstallEvent, Key, KeyFileFault, KeysEvent, KeysState, LibraryEvent, LibraryProblem,
     ListProblem, ModelEvent, ModelList, ModelOffer, ModelState, ModelsEvent, NetworkCard,
-    NetworkStage, NetworkState, Offers, Paper, RemoteModel, Said, Saving, Server, SettingsEvent,
-    SharingEvent, SharingProblem, SignIn, Speed, Step, TimeEvent, TimeSource, UpdateProblem,
-    UpdateState, UsbDevice, UsbEndpoint, UsbKind, WindowEvent, WorkshopEvent, WorkshopState, keys,
+    NetworkStage, NetworkState, Offers, Paper, RemoteModel, Safety, Said, Saving, Server,
+    SettingsEvent, SharingEvent, SharingProblem, SignIn, Speed, Step, TimeEvent, TimeSource,
+    UpdateProblem, UpdateState, UsbDevice, UsbEndpoint, UsbKind, WifiEvent, WifiNetwork,
+    WifiProblem, WifiState, WindowEvent, WorkshopEvent, WorkshopState, keys,
 };
 use evolos_setup::{Action as Change, Section};
 use evolos_workshop_view::Action as WorkshopChange;
@@ -541,6 +542,7 @@ fn devices(all: &mut Pictures) {
     all.save("network-problem", SMALL);
     all.app.setup.network = Some(network());
 
+    wifi(all);
     all.section(Section::Sharing, "sharing", OLD);
     all.save("sharing-small", SMALL);
     updates(all);
@@ -583,6 +585,83 @@ fn devices(all: &mut Pictures) {
     all.app.installer(InstallEvent::Done);
     all.save("installed", OLD);
     all.save("installed-small", SMALL);
+}
+
+fn wifi(all: &mut Pictures) {
+    let network = |name: &str, signal, safety| WifiNetwork {
+        name: name.into(),
+        signal,
+        safety,
+        known: false,
+    };
+    let mut networks = vec![
+        network("Lighthouse", -48, Safety::Wpa3),
+        network("Harbour", -66, Safety::Wpa2),
+        network("Cafe on the corner", -70, Safety::Open),
+        network("Old router", -75, Safety::Broken),
+        network("Office", -80, Safety::Company),
+    ];
+    networks[1].known = true;
+    let tell = |all: &mut Pictures, state| {
+        let looking = false;
+        all.app.setup.wifi(WifiEvent::State { state, looking });
+    };
+    let mut offline = all.app.setup.network.take().unwrap();
+    let online = offline.clone();
+    offline.stage = NetworkStage::NoCable;
+    (offline.address, offline.router, offline.names) = (None, None, None);
+    let wireless = |card: NetworkCard| NetworkCard {
+        wireless: true,
+        ..card
+    };
+    offline.card = offline.card.map(wireless);
+    all.app.setup.network = Some(offline);
+    tell(all, WifiState::Idle);
+    let last = true;
+    all.app.setup.wifi(WifiEvent::Networks { networks, last });
+    all.section(Section::Network, "wifi", USUAL);
+    all.save("wifi-old", OLD);
+    all.save("wifi-small", SMALL);
+    all.app.change(Change::ChooseWifi(0));
+    all.type_text("not a real one");
+    all.save("wifi-password", USUAL);
+    for (name, size) in [("wifi-password-small", SMALL), ("wifi-password-tiny", TINY)] {
+        all.app.change(Change::ChooseWifi(0));
+        all.save(name, size);
+        all.app.change(Change::ChooseWifi(0));
+        all.save(name, size);
+        all.type_text("not a real one");
+        all.save(name, size);
+    }
+    let name = String::from("Lighthouse");
+    all.app.change(Change::JoinWifi);
+    all.save("wifi-joining", USUAL);
+    let problem = WifiProblem::WrongPassword;
+    tell(all, WifiState::Failed { name, problem });
+    all.save("wifi-wrong", USUAL);
+    let name = String::from("Lighthouse");
+    let problem = WifiProblem::NoAnswer;
+    all.app.change(Change::ChooseWifi(3));
+    tell(all, WifiState::Failed { name, problem });
+    all.save("wifi-failed", OLD);
+    all.app.change(Change::ChooseWifi(2));
+    all.save("wifi-open", OLD);
+    all.save("wifi-open-small", SMALL);
+    all.app.change(Change::Cancel);
+    let joined = WifiState::Joined {
+        name: "Lighthouse".into(),
+        signal: -48,
+        safety: Safety::Wpa3,
+    };
+    tell(all, joined);
+    let card = online.card.map(wireless);
+    all.app.setup.network = Some(NetworkState {
+        card,
+        ..online.clone()
+    });
+    all.save("wifi-joined", USUAL);
+    all.app.setup.wifi_lost();
+    all.app.setup.network = Some(online);
 }
 
 fn views(all: &mut Pictures) {

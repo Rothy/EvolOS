@@ -33,6 +33,7 @@ use crate::{
     other_keys::OtherKeys,
     settings::{Setting, Settings},
     updates::Updates,
+    wifi::Wifi,
 };
 
 /// Zones below the field before somebody asks for all.
@@ -53,6 +54,8 @@ pub(crate) enum Question {
     Install(DiskInfo),
     /// Whether to copy the keys of the stick with this number.
     CopyKeys(u32),
+    /// Whether to join this network, where everybody nearby can listen.
+    OpenNetwork(String),
 }
 
 pub struct Setup {
@@ -96,6 +99,7 @@ pub struct Setup {
     pub(crate) zone_search: Editor,
     pub(crate) remote: Editor,
     pub(crate) passphrase: Editor,
+    pub(crate) wifi: Wifi,
 
     pub(crate) focus: Option<Action>,
     pub(crate) hover: Option<Action>,
@@ -164,6 +168,7 @@ impl Default for Setup {
             zone_search: Editor::line(40),
             remote: Editor::line(40),
             passphrase: Editor::secret(LONGEST_PASSPHRASE),
+            wifi: Wifi::default(),
             focus: None,
             hover: None,
             pressed: None,
@@ -399,6 +404,8 @@ impl Setup {
         self.awaits_models = false;
         self.seeks_keys = false;
         self.passphrase.clear();
+        self.wifi.close();
+        self.enter_wifi();
         self.other_keys.seen();
         self.leave();
         self.button = false;

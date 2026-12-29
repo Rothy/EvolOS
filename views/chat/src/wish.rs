@@ -222,7 +222,7 @@ pub(crate) mod tests {
         let handbook = context("Can I install apps on this PC?").unwrap();
         assert!(handbook.contains("no app store") && !handbook.contains("Router"));
         let both = context("Is there wifi or another network?").unwrap();
-        assert!(both.contains("Wi-Fi does not work yet") && both.contains("Router"));
+        assert!(both.contains("enter its password") && both.contains("Router"));
     }
 
     #[test]

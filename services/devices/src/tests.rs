@@ -129,7 +129,7 @@ impl Home {
             for output in waiting {
                 match output {
                     Output::Chat(event) => self.events.push(event),
-                    Output::Disconnect(_) => {}
+                    Output::Disconnect(_) | Output::Measured(_) => {}
                     Output::Control { .. } => panic!("Automation asked for nothing"),
                     Output::Send {
                         device,

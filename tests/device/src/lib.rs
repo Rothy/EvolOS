@@ -5,7 +5,12 @@ mod bare;
 mod calling;
 mod firmware;
 
-use std::{cell::RefCell, collections::BTreeMap, rc::Rc, time::Instant};
+use std::{
+    cell::{Cell, RefCell},
+    collections::BTreeMap,
+    rc::Rc,
+    time::{Duration, Instant},
+};
 
 use embedded_hal::i2c::{ErrorKind, ErrorType, I2c, NoAcknowledgeSource, Operation};
 use evolos_device::{
@@ -34,6 +39,8 @@ struct World {
     chip: &'static str,
     firmware: &'static str,
     started: Instant,
+    /// The clock of the device is so much later than the one of the test.
+    ahead: Duration,
     /// In seconds. `None` counts since the start of the test.
     uptime: Option<u32>,
     /// Which of the two places runs, and what the bootloader follows.
@@ -84,7 +91,7 @@ pub struct FakeBoard(Rc<RefCell<World>>, FakeBus);
 /// Two wires with the parts that a test plugs in: [`LIGHT_SENSOR`], [`SCREEN`]
 /// or something that answers without a driver.
 #[derive(Clone, Default)]
-pub struct FakeBus(Rc<RefCell<Vec<u8>>>);
+pub struct FakeBus(Rc<RefCell<Vec<u8>>>, Rc<Cell<Option<u8>>>);
 
 pub const LIGHT_SENSOR: u8 = 0x23;
 pub const SCREEN: u8 = 0x3C;
@@ -100,9 +107,10 @@ impl I2c for FakeBus {
         }
         for step in steps {
             if let Operation::Read(data) = step {
-                // 120 counts of light.
+                // Counts of light.
                 data.fill(0);
-                data.last_mut().into_iter().for_each(|last| *last = 120);
+                let light = self.1.get().unwrap_or(120);
+                data.last_mut().into_iter().for_each(|last| *last = light);
             }
         }
         Ok(())
@@ -123,6 +131,7 @@ impl Default for FakeBoard {
                 chip: "Fake",
                 firmware: "0.7.0",
                 started: Instant::now(),
+                ahead: Duration::ZERO,
                 uptime: None,
                 running: 0,
                 choices: [first_choice(), [0xFF; 32]],
@@ -161,6 +170,21 @@ impl FakeBoard {
     /// Puts a part on the bus. The device notices it with [`Node::work`].
     pub fn plug(&self, address: u8) {
         self.1.0.borrow_mut().push(address);
+    }
+
+    /// Takes it off the bus again.
+    pub fn unplug(&self, address: u8) {
+        self.1.0.borrow_mut().retain(|one| *one != address);
+    }
+
+    /// What [`LIGHT_SENSOR`] counts, 120 from the start. Six of them are 5 lx.
+    pub fn shine(&self, counts: u8) {
+        self.1.1.set(Some(counts));
+    }
+
+    /// Moves the clock of the device forward.
+    pub fn pass(&self, time: Duration) {
+        self.0.borrow_mut().ahead += time;
     }
 
     /// As if an older firmware ran there.
@@ -272,7 +296,8 @@ impl Board for FakeBoard {
     }
 
     fn milliseconds(&self) -> u64 {
-        self.0.borrow().started.elapsed().as_millis() as u64
+        let world = self.0.borrow();
+        (world.started.elapsed() + world.ahead).as_millis() as u64
     }
 
     fn load(&mut self, slot: usize, data: &mut [u8; MAX_KEPT]) -> bool {
@@ -334,6 +359,8 @@ pub struct FakeDevice {
     pub calling: Option<Calling>,
     /// Of which requests the answers get lost.
     pub is_silent: fn(&Request) -> bool,
+    /// What it says in place of its own answer, as if somebody had taken it over.
+    pub claims: fn(&Request) -> Option<Reply>,
     /// Every new firmware crashes on this device.
     pub is_broken: bool,
 }
@@ -349,6 +376,7 @@ impl FakeDevice {
             cable: Receiver::new(),
             calling: None,
             is_silent: |_| false,
+            claims: |_| None,
             is_broken: false,
         };
         let functions = Functions::from_slice(functions).expect("few functions");
@@ -440,6 +468,8 @@ impl FakeDevice {
             // Somebody can be removed while still connected.
             self.node.knows(key).then_some(())?;
             let reply = self.node.answer(Asker::Owner(*key), &request);
+            let claimed = request.content.as_ref().and_then(self.claims);
+            let reply = claimed.unwrap_or(reply);
             if request.content.as_ref().is_some_and(self.is_silent) {
                 continue;
             }

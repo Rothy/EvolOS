@@ -6,11 +6,11 @@
 
 extern crate alloc;
 
-use alloc::{collections::VecDeque, vec::Vec};
+use alloc::vec::Vec;
 use core::time::Duration;
 use evolos_cell::{Handle, api::Error, log, now, wait};
 use evolos_device::PublicKey;
-use evolos_devices::{Center, Effect, Pairing, Ports, Progress, Told, Wanted, retry_after};
+use evolos_devices::{Center, Effect, Pairing, Ports, Progress, Queue, Told, Wanted, retry_after};
 use evolos_protocol::{
     ConnectionEvent, Contact, ControlEvent, ControlRequest, DeviceConnectionRequest,
     DeviceListEvent, DeviceListRequest, DevicesEvent, DevicesRequest, FromManager, Joining, Link,
@@ -20,8 +20,6 @@ use evolos_protocol::{
 
 evolos_cell::main!(main, heap: 24 << 20);
 
-/// More would wait here for a chat that does not listen.
-const MOST_EVENTS: usize = 64;
 const RETRY: Duration = Duration::from_millis(1);
 
 struct Cell {
@@ -29,7 +27,7 @@ struct Cell {
     manager: Link<ToManager, FromManager>,
     chat: Option<Link<DevicesEvent, DevicesRequest>>,
     /// For the chat. A list of hundreds of devices is longer than a channel.
-    events: VecDeque<DevicesEvent>,
+    events: Queue,
     storage: Option<Link<DeviceListRequest, DeviceListEvent>>,
     ports: Ports,
     /// One at a time, because a person is there for it.
@@ -49,7 +47,7 @@ fn main() {
         center: Center::new(evolos_random::fill),
         manager: Link::new(Handle::given(MANAGER)),
         chat: None,
-        events: VecDeque::new(),
+        events: Queue::default(),
         storage: None,
         ports: Ports::default(),
         pairing: None,
@@ -228,8 +226,7 @@ impl Cell {
             Some(_) => PairingProblem::Busy,
             None => PairingProblem::NoKey,
         };
-        self.events
-            .push_back(DevicesEvent::NotPaired { id, problem });
+        self.events.push(DevicesEvent::NotPaired { id, problem });
     }
 
     fn pair_on(&mut self, progress: Option<Progress>) {
@@ -250,12 +247,11 @@ impl Cell {
                 Ok((effects, device)) => {
                     log!("paired a device");
                     self.follow(effects);
-                    self.events.push_back(DevicesEvent::Paired { id, device });
+                    self.events.push(DevicesEvent::Paired { id, device });
                 }
                 Err(problem) => {
                     log!("not paired: {problem:?}");
-                    self.events
-                        .push_back(DevicesEvent::NotPaired { id, problem });
+                    self.events.push(DevicesEvent::NotPaired { id, problem });
                 }
             }
         }
@@ -278,7 +274,7 @@ impl Cell {
     fn lose_driver(&mut self) {
         self.driver = None;
         if let Some(pairing) = self.pairing.take() {
-            self.events.push_back(DevicesEvent::NotPaired {
+            self.events.push(DevicesEvent::NotPaired {
                 id: pairing.wanted.id,
                 problem: PairingProblem::Unplugged,
             });
@@ -292,7 +288,7 @@ impl Cell {
             if let DevicesEvent::Plugged(plugged) = &event {
                 log_state(plugged.port, &plugged.state);
             }
-            self.events.push_back(event);
+            self.events.push(event);
         }
         let Some(driver) = &mut self.driver else {
             return;
@@ -361,7 +357,7 @@ impl Cell {
     /// The next message waits until the chat has heard of the last one.
     fn serve_network(&mut self) {
         for _ in 0..ROUND {
-            if self.events.len() >= MOST_EVENTS {
+            if self.events.is_long() {
                 break;
             }
             match self.network.as_mut().map(Link::receive) {
@@ -381,9 +377,10 @@ impl Cell {
         self.follow(effects);
     }
 
+    /// Also if the chat hangs. Then a manager may want to restart this computer.
     fn serve_units(&mut self) {
         for _ in 0..ROUND {
-            if self.events.len() >= MOST_EVENTS {
+            if self.events.is_full() {
                 break;
             }
             match self.units.as_mut().map(Link::receive) {
@@ -466,7 +463,7 @@ impl Cell {
             match effect {
                 Effect::Chat(event) => {
                     note(&event);
-                    self.events.push_back(event);
+                    self.events.push(event);
                 }
                 Effect::Network(request) => {
                     let sent = self.network.as_mut().map(|network| network.send(&request));
@@ -495,7 +492,7 @@ impl Cell {
         let mut result = chat.flush();
         while result.is_ok()
             && !chat.is_behind()
-            && let Some(event) = self.events.pop_front()
+            && let Some(event) = self.events.pop()
         {
             result = chat.send(&event);
         }

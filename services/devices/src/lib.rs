@@ -40,6 +40,7 @@ mod pairing;
 #[cfg(test)]
 mod pairing_tests;
 mod plugged;
+mod queue;
 mod remote;
 mod saved;
 mod stick;
@@ -64,4 +65,5 @@ pub use devices::{Devices, Input, NotAdded, Output};
 pub use list_file::{Change, ListFile};
 pub use pairing::{Paired, Pairing, Progress, Wanted};
 pub use plugged::{Ports, Told};
+pub use queue::Queue;
 pub use stick::OnStick;

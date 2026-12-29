@@ -26,6 +26,9 @@ QUESTION = (440, 246)
 TOO_EARLY = 0.5
 # Bytes in one.
 KEY = 32
+SAVED = "[storage] saved the state of automation"
+# Seconds between two of them, however often Automation wants it.
+PAUSE = 10
 # What the hostile cell logs of each message that it receives.
 MESSAGE = re.compile(r"\[automate\] intruder: from (?:devices|chat) #\d+ \+\d+: ([0-9a-f]*)\n")
 
@@ -159,12 +162,17 @@ def resist_intruder(guest: Guest, person: Person, device: FakeDevice, own: str) 
     chat = person.look()
     allow_control(person, device, own)
     attack = guest.expect("intruder: wants something that can do harm", REPLY_TIMEOUT)
+    began = time.monotonic()
     before = person.look()
     # The attack may have begun before this picture.
     assert before == chat and not before.shows_question(QUESTION), "nobody is asked"
     while " carried out\n" not in guest.output[attack:]:
         assert person.glance() == before, "nobody is asked"
         assert not device.light_is_on(), "nobody agreed"
+    saved = guest.output[attack:].count(SAVED)
+    # One may still be on its way when the attack begins, and one follows at once.
+    most = (time.monotonic() - began) / PAUSE + 2
+    assert 1 <= saved <= most, f"{saved} times saved, at most {most:.1f}"
     wishes, done = re.search(r"intruder: (\d+) wishes, (\d+) carried out", guest.output).groups()
     assert int(wishes) > 10 and done == "0", (wishes, done)
     guest.expect(": on purpose", REPLY_TIMEOUT, attack)

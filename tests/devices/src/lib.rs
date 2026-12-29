@@ -216,6 +216,8 @@ struct Machine {
     open: usize,
     /// Firmware on the stick.
     file: Vec<u8>,
+    /// What the stick got for Automation, in parts, and whether one is the last.
+    kept: Vec<(Vec<u8>, bool)>,
 }
 
 impl Machine {
@@ -252,6 +254,7 @@ impl Machine {
             light: None,
             open: 0,
             file: firmware_file("0.8.0", 1),
+            kept: Vec::new(),
         };
         let list = machine.list();
         machine.cell = Some(thread::spawn(move || {
@@ -372,6 +375,9 @@ impl Machine {
             && let Ok(Some((request, _))) = storage.receive()
         {
             is_new = true;
+            if let DeviceListRequest::SaveAutomation { data, last } = &request {
+                self.kept.push((data.clone(), *last));
+            }
             if let DeviceListRequest::Firmware { chip, start } = request {
                 let rest = self.file.get(start as usize..).unwrap_or_default();
                 let part = DeviceListEvent::Firmware {
@@ -540,6 +546,43 @@ fn a_wish_of_automation_goes_the_whole_way() {
     assert!(machine.is_on());
     assert_eq!(machine.has_question(), Some(false));
     assert_eq!(machine.heard.last(), Some(&switched));
+}
+
+/// Automation starts again, and hears what it wanted to keep before any thing.
+#[test]
+fn what_automation_keeps_reaches_the_stick_and_comes_back() {
+    let mut machine = Machine::new(Harm::Harmless);
+    let state = [&[1], &[7; 2000][..]].concat();
+    let parts = state.chunks(MAX_TEXT);
+    let count = parts.len();
+    for (at, part) in (1..).zip(parts) {
+        let (data, last) = (part.into(), at == count);
+        let keep = ControlRequest::Keep { data, last };
+        machine.control.as_mut().unwrap().send(&keep).unwrap();
+    }
+    machine.settle();
+    let lasts: Vec<bool> = machine.kept.iter().map(|(_, last)| *last).collect();
+    assert_eq!(lasts, [false, false, true]);
+    let kept: Vec<u8> = machine.kept.drain(..).flat_map(|(data, _)| data).collect();
+    assert!(kept.windows(state.len()).any(|part| part == state));
+
+    machine.control = Some(machine.connect(Service::Control));
+    machine.pass(1);
+    let mut heard = machine.heard.iter();
+    assert_eq!(heard.next(), Some(&ControlEvent::Active(true)));
+    let mut again = Vec::new();
+    let next = heard.find(|event| match event {
+        ControlEvent::State { data, .. } => {
+            again.extend_from_slice(data);
+            false
+        }
+        _ => true,
+    });
+    assert_eq!(again, state);
+    assert!(matches!(next, Some(ControlEvent::Thing(_))));
+    assert!(!machine.is_on(), "nothing is switched");
+    machine.pass(20);
+    assert_eq!(machine.kept, [], "nothing is new");
 }
 
 /// An Automation that hangs costs less and less, and holds up nobody.

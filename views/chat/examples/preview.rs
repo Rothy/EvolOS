@@ -13,7 +13,7 @@ use evolos_protocol::{
     FunctionInfo, Harm, InnerDisk, InstallEvent, KeepProblem, Keeping, Key, KeyFileFault,
     KeysEvent, KeysState, LibraryEvent, LibraryProblem, ListProblem, ModelEvent, ModelList,
     ModelOffer, ModelState, ModelsEvent, NetworkCard, NetworkStage, NetworkState, Offers, Paper,
-    Question, RemoteModel, Safety, Said, Saving, Server, SettingsEvent, SharingEvent,
+    PciRange, Question, RemoteModel, Safety, Said, Saving, Server, SettingsEvent, SharingEvent,
     SharingProblem, SignIn, Speed, Step, Tag, Thing, ThingId, ThingKind, TimeEvent, TimeSource,
     UpdateProblem, UpdateState, UsbDevice, UsbEndpoint, UsbKind, WifiEvent, WifiNetwork,
     WifiProblem, WifiState, WindowEvent, WorkshopEvent, WorkshopState, keys,
@@ -39,9 +39,11 @@ Devices: can reach all memory: this PC has no Intel VT-d, or it is off in the fi
 
 No driver yet
 Sound: Intel, 8086:a348, class 040300, revision 10, subsystem 1462:7b98, PCI 00:1f.3
-Webcam: HD Pro Webcam C920, 046d:082d, class 0e0100 0e0200 010100, USB 1-3.2
+Wi-Fi card: Intel, 8086:3166, class 028000, revision 99, PCI 02:00.0
+Card reader: 0bda:0129, class ff0000, USB 1-5
 
 With a driver
+Webcam: HD Pro Webcam C920, 046d:082d, class 0e0100 0e0200 010100, USB 1-3.2
 NVMe disk: Samsung, 144d:a808, class 010802, revision 00, subsystem 144d:a801, PCI 01:00.0
 USB controller: Intel, 8086:a36d, class 0c0330, revision 10, PCI 00:14.0, driver usb
 Input device: USB Keyboard, 046d:c31c, class 030101, USB 1-4, used as keyboard
@@ -596,6 +598,23 @@ fn devices(all: &mut Pictures) {
         vendor: 0x046D,
         product: 0x082D,
         name: "HD Pro Webcam C920".into(),
+        classes: vec![0x0E_0100, 0x0E_0200, 0x01_0100],
+        ..UsbDevice::default()
+    })));
+    all.app.manager(FromManager::Unused(Some(UsbDevice {
+        place: vec![1, 5],
+        vendor: 0x0BDA,
+        product: 0x0129,
+        name: "Card reader".into(),
+        ..UsbDevice::default()
+    })));
+    all.app.manager(FromManager::Unused(Some(UsbDevice {
+        place: vec![0, 2, 0],
+        vendor: 0x8086,
+        product: 0x3166,
+        name: "Wi-Fi card".into(),
+        classes: vec![0x02_8000],
+        pci: Some(PciRange::default()),
         ..UsbDevice::default()
     })));
     all.app.manager(FromManager::AllUnused);

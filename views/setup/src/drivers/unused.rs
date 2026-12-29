@@ -10,9 +10,10 @@ use evolos_elements::{
 use evolos_protocol::UsbDevice;
 
 use super::{DriverState, Scene, listed::AtKept, title};
-use crate::{Action, Setup, hardware};
+use crate::{Action, Setup};
 
-const CAMERA: &str = "This camera is off until you open it.";
+const CAMERA: &str = "EvolOS has a driver for it. The camera is off until you open it. If no picture \
+                      comes, build your own driver.";
 
 impl Setup {
     /// `None` comes before the first one, [`Setup::all_arrived`] after the last.
@@ -87,18 +88,15 @@ impl Setup {
         Some(state == Some(DriverState::Running))
     }
 
-    /// All devices without a driver of EvolOS. One that was just plugged in
-    /// is among the first.
+    /// All devices without a driver of EvolOS, and the cameras. They are one list,
+    /// because each says itself how it is connected and whether it has a driver.
+    /// One that was just plugged in is among the first.
     pub(crate) fn draw_all_unused(&self, scene: &mut Scene, flow: &mut Flow) {
-        let all = self.drivers.unused.iter().enumerate();
-        let (built_in, at_usb): (Vec<_>, Vec<_>) =
-            all.partition(|(_, device)| device.pci.is_some());
-        for (heading, devices) in [("Connected by USB", at_usb), (hardware::BUILT_IN, built_in)] {
-            if !devices.is_empty() {
-                flow.apart(|at| scene.heading(at, 3, heading));
-            }
-            for (index, _) in devices {
-                flow.near(|at| self.draw_unused(scene, at, index));
+        for is_built_in in [false, true] {
+            for (index, device) in self.drivers.unused.iter().enumerate() {
+                if device.pci.is_some() == is_built_in {
+                    flow.near(|at| self.draw_unused(scene, at, index));
+                }
             }
         }
     }
@@ -137,10 +135,10 @@ impl Setup {
             let start = Some(Action::StartAgain(index));
             buttons.push(Button::new(start, "Start again", Look::Outlined));
         }
-        if is_begun || state.is_some() || !self.can_open(index) {
-            let build = Some(Action::Build(index));
-            buttons.push(Button::new(build, label, Look::Outlined));
-        }
+        // Also for a camera, because nobody knows before whether its picture comes.
+        let build = Some(Action::Build(index));
+        buttons.push(Button::new(build, label, Look::Outlined));
+        let ids = format!("{ids}, {}", device.port());
         let mut text = format!("{ids}. {text}");
         if let Some(kept) = kept {
             buttons.extend(kept.share_and_remove());

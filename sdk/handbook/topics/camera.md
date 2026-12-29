@@ -4,4 +4,4 @@
 >
 > Covers: show_camera
 
-Plug in a USB camera and write `open the camera`. You can also select **Open camera** in the hardware list. Most webcams work at once. For another one, select **Build a driver** in the hardware list. The camera is on only while you see its picture, and briefly while its new driver is tried. **Back to chat** switches it off. Only you see the picture: the AI does not, and nothing is stored or sent. The microphone of a webcam does not work yet.
+Plug in a USB camera and write `open the camera`. You can also select **Open camera** in the hardware list. Most webcams work at once. If no picture comes, select **Build a driver** in the hardware list. The camera is on only while you see its picture, and briefly while its new driver is tried. **Back to chat** switches it off. Only you see the picture: the AI does not, and nothing is stored or sent. The microphone of a webcam does not work yet.

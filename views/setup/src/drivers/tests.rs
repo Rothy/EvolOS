@@ -67,7 +67,7 @@ fn a_device_without_a_driver_leads_to_the_workshop() {
 }
 
 #[test]
-fn a_camera_can_be_opened_without_the_workshop() {
+fn a_camera_can_be_opened_or_get_an_own_driver() {
     let device = |product, class| UsbDevice {
         place: vec![1, 1],
         vendor: 8,
@@ -80,7 +80,7 @@ fn a_camera_can_be_opened_without_the_workshop() {
     view.unused(Some(device(2, 0xFF_0000)));
     view.all_arrived();
     assert_eq!(view.cameras().count(), 1);
-    let first = [Action::OpenCamera(0), Action::Build(1)];
+    let first = [Action::OpenCamera(0), Action::Build(0), Action::Build(1)];
     for size in [SIZE, (320, 200)] {
         assert!(actions(&mut view, size).starts_with(&first));
     }

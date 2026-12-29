@@ -12,7 +12,6 @@ type Scene<'a> = AnyScene<'a, Action>;
 pub const FILE: &str = "EVOLOS/SAVED/HARDWARE.TXT";
 pub const THIS_PC: &str = "This PC";
 pub const MISSING: &str = "No driver yet";
-pub(crate) const BUILT_IN: &str = "Built into this PC";
 
 /// The headings of the report with their lines, split into a name and the rest.
 pub fn sections(report: &str) -> impl Iterator<Item = (&str, impl Iterator<Item = (&str, &str)>)> {

@@ -14,7 +14,9 @@ Everything that a person plugged in appeared in the view **Devices**, because at
 
 **What runs EvolOS Embedded is a device.** The view **Devices** has the microcontrollers that are plugged in and can be paired, those that are paired, and the units. It says nothing about drivers.
 
-**Each part of the PC is there once.** Under Hardware, the parts without a driver of EvolOS come first, those at USB before those that are built in. Then come the drivers that a person keeps for parts that are not there now. The report below leaves out what already stands above it.
+**Each part of the PC is there once.** Under Hardware, the parts without a driver of EvolOS and the cameras come first, in one list, those at USB before those that are built in. Each says how it is connected and whether it has a driver. Then come the drivers that a person keeps for parts that are not there now. The report below leaves out what already stands above it.
+
+**A driver can be built for each part in this list,** also for a camera that EvolOS can open. Whether its picture comes is known only after a try, and without this a camera that stays dark would lead nowhere.
 
 **A microcontroller is in both.** For the PC it is a serial port, for the person it is a device with a name. Neither view offers what the other one does.
 

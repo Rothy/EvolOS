@@ -96,6 +96,9 @@ pub const MAX_WISHES: usize = 4;
 /// Automation does not write over it.
 pub const STATE_FORM: u8 = 1;
 
+/// From this one up to [`STATE_FORM`], this version reads them all.
+pub const OLDEST_STATE_FORM: u8 = 1;
+
 /// A number belongs to one wish on one channel and comes back with its answer. A
 /// new channel ends all of them: their answers are dropped, and a question to the
 /// person is taken back. What a device was told already still happens.
@@ -107,8 +110,17 @@ pub enum ControlRequest {
     /// What Automation has to remember, as a whole and in parts of at most
     /// [`crate::MAX_TEXT`] bytes. Only while it is active and after
     /// [`ControlEvent::Complete`]. Begins with [`STATE_FORM`], or it does not count.
-    /// Nobody but Automation reads the rest, and there is no answer.
-    Keep { data: Vec<u8>, last: bool },
+    /// Nobody but Automation reads the rest. Each one with `last` gets one
+    /// [`ControlEvent::Kept`].
+    ///
+    /// Usually, the stick gets a new one every ten seconds. With `at_once` on any of its
+    /// parts, it does not wait. Only for what a person wrote: after six of them in a
+    /// row, they wait like all others.
+    Keep {
+        data: Vec<u8>,
+        last: bool,
+        at_once: bool,
+    },
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -165,6 +177,32 @@ pub enum ControlEvent {
         owner: [u8; 16],
         is_accepted: bool,
     },
+    /// What became of a [`ControlRequest::Keep`] with `last`. Each of them gets exactly
+    /// one, in their order, also after `Away` and `Active(false)`. So whoever counts them
+    /// knows which one is meant. Only a new channel ends them all.
+    ///
+    /// `Ok`: the stick where the devices are managed has it, or one that Automation sent
+    /// after it. It can take long if the storage says nothing, so do not make a person
+    /// wait for it without a limit.
+    Kept(Result<(), NotKept>),
+}
+
+/// Why nobody can say that the stick has a state. It can still get there later. The same
+/// one again is no work for the stick, and gets a yes as soon as it is there.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum NotKept {
+    /// The stick where the devices are managed takes nothing, or there is none.
+    Stick,
+    /// The EvolOS with the devices is not reached, or something moved in between.
+    Unreachable,
+    /// Automation runs on another EvolOS.
+    Passive,
+    /// The EvolOS with the devices has to be updated, because it cannot say it.
+    TooOld,
+    /// It is too long, or does not begin like one of this version.
+    Unfit,
+    /// Too much at once.
+    Busy,
 }
 
 /// Why something was not switched.

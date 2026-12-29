@@ -7,7 +7,15 @@ use super::*;
 /// beginning, so only the order says that it is not.
 fn part(apart: &mut Apart, at: usize, data: &[u8], last: bool) {
     let data = written(data);
-    apart.tell(at, ControlRequest::Keep { data, last });
+    let at_once = false;
+    apart.tell(
+        at,
+        ControlRequest::Keep {
+            data,
+            last,
+            at_once,
+        },
+    );
 }
 
 #[test]

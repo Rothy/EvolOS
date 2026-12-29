@@ -63,8 +63,8 @@ pub use cloud::{
     has_room, is_cloud, is_project,
 };
 pub use control::{
-    ControlEvent, ControlProblem, ControlRequest, DeviceSensor, DeviceThing, MAX_WISHES,
-    STATE_FORM, ThingId, ThingKind,
+    ControlEvent, ControlProblem, ControlRequest, DeviceSensor, DeviceThing, MAX_WISHES, NotKept,
+    OLDEST_STATE_FORM, STATE_FORM, ThingId, ThingKind,
 };
 pub use devices::{
     Board, BoardProblem, BoardStep, ChangeProblem, Changing, Contact, DeviceDetails, DeviceInfo,
@@ -1088,6 +1088,7 @@ mod tests {
         let keep = ControlRequest::Keep {
             data: data.clone(),
             last,
+            at_once: true,
         };
         assert!(link::encode(&keep).len() <= MAX_MESSAGE);
         let saved = DeviceListEvent::Automation {

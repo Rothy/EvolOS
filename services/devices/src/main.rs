@@ -198,6 +198,9 @@ impl Cell {
                 Some(Ok(Some((DeviceListEvent::SavingAutomation(saving), _)))) => {
                     self.center.automation_saved(saving);
                 }
+                Some(Ok(Some((DeviceListEvent::AutomationConfirmed(number), _)))) => {
+                    self.center.automation_confirmed(number);
+                }
                 Some(Err(_)) => self.storage = None,
                 _ => break,
             }
@@ -788,6 +791,7 @@ fn note_control(event: &ControlEvent, is_through: bool) {
         | ControlEvent::SensorGone(_)
         | ControlEvent::Bus { .. }
         | ControlEvent::State { .. }
+        | ControlEvent::Kept(_)
         | ControlEvent::Away => {}
     }
 }

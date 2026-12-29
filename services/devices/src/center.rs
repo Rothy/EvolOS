@@ -119,6 +119,11 @@ impl Center {
         }
     }
 
+    /// The stick has what the storage was asked for with this number.
+    pub fn automation_confirmed(&mut self, number: u32) {
+        self.on_stick.automation_confirmed(number);
+    }
+
     /// Looks where Automation runs now.
     pub(crate) fn look(&mut self) {
         let results = self.automation.look(&mut self.devices);
@@ -150,6 +155,7 @@ impl Center {
     /// The next message for the storage: a part of the list that is not on the
     /// stick yet, or a question for firmware.
     pub fn next_save(&mut self) -> Option<DeviceListRequest> {
+        self.on_stick.waits_for = self.automation.waits_for();
         let save = self.on_stick.next_request(&self.devices);
         save.or_else(|| self.devices.updating.next_request())
     }
@@ -342,16 +348,8 @@ impl Center {
         if new == self.unit.as_ref() {
             return;
         }
-        let new = new.cloned();
-        let is_there = |key| new.as_ref().is_some_and(|unit| unit.members.knows(key));
-        let mut before = self.unit.iter().flat_map(|unit| &unit.members.all);
-        let has_left = before.any(|one| !is_there(one.key));
-        self.unit = new;
+        self.unit = new.cloned();
         self.changed();
-        if has_left {
-            self.look();
-            self.automation.member_left(&mut self.devices);
-        }
     }
 
     fn act(&mut self, acts: Vec<Act<Vec<Output>>>, now: Duration) -> Vec<Effect> {
@@ -378,6 +376,11 @@ impl Center {
                 let devices = &mut self.devices;
                 let results = self.automation.answer(number, agreed, devices, now);
                 self.follow_results(results, now)
+            }
+            DevicesRequest::StartAutomationOver => {
+                self.look();
+                self.automation.start_over(&mut self.devices);
+                Vec::new()
             }
             request => self.asked(request, now),
         };
@@ -447,6 +450,8 @@ impl Center {
         // The others get the newest state together with who runs Automation.
         self.look();
         self.automation.keep(&mut self.devices, now);
+        let has = self.on_stick.has();
+        self.devices.is_keeping = self.automation.hear_stick(has, now);
         let acts = self.managers.go_on(&mut self.devices, now);
         // Somebody else can be the active manager now.
         self.look_at_unit();

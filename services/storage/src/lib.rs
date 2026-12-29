@@ -534,6 +534,9 @@ impl Storage {
             DeviceListRequest::SaveAutomation { data, last } => {
                 self.device_files.save_automation(data, last);
             }
+            DeviceListRequest::ConfirmAutomation(number) => {
+                self.device_files.confirm_automation(number);
+            }
         }
     }
 
@@ -1310,9 +1313,12 @@ mod tests {
                 data: state.into(),
                 last: true,
             });
+            storage.device_list_request(DeviceListRequest::ConfirmAutomation(7));
             work_on(&mut storage, &mut shelf);
             let done = DeviceListEvent::SavingAutomation(Saving::Done);
             assert_eq!(storage.next_device_list_event(), Some(done));
+            let confirmed = DeviceListEvent::AutomationConfirmed(7);
+            assert_eq!(storage.next_device_list_event(), Some(confirmed));
             let notes = storage.take_notes();
             assert!(
                 notes

@@ -82,7 +82,7 @@ This is an old and proven idea: distributed databases call it a term with fencin
 | 4 | The other one becomes active with the next number and visits all devices | The passive one becomes active with the next number and visits all devices |
 | Can be lost | Nothing | What the old one did after its last contact |
 
-Decided by the maintainer on 2026-12-29: once [Automation](0056-automation-beside-devices.md#active-and-passive-once-for-all) remembers what a person wanted from each thing, a planned change may lose what was wanted in the last two seconds. That is only a note, never a switch and never a device.
+[Automation](0056-automation-beside-devices.md#active-and-passive-once-for-all) remembers what a person wanted from each thing. The maintainer decided on 2026-12-29 that a planned change may lose what was wanted in the last two seconds. That is only a note, never a switch and never a device.
 
 If the planned way stops in the middle, the old one takes over again. Its number is higher by two, because the other one may have become active without being able to say so. If the broken one comes back, it hears the higher number and becomes passive. It shows what only it knew, and a person decides about that.
 
@@ -95,6 +95,7 @@ If the planned way stops in the middle, the old one takes over again. Its number
 | Sent | Not sent |
 |---|---|
 | Devices with names, tags, functions and rights, folders, the list of managers, centers, automations | The private key of the manager |
+| Who runs [Automation](0056-automation-beside-devices.md#active-and-passive-once-for-all), and what it remembers | |
 | | Keys from `keys.kdbx`: [EvolOS copies them only from a stick](0025-models-in-the-cloud-and-keys.md). How they get to another manager is [issue 5](https://github.com/Rothy/EvolOS/issues/5) |
 
 The state has a version made of the number of the active manager and a counter. A manager takes only a newer one, as a whole, and saves it. There is no merging, so there are no conflicts.
@@ -138,9 +139,9 @@ This is also how two computers with EvolOS get to know each other in general, se
 How it works in the code:
 
 - [`services/network`](../../services/network/src/units.rs) opens TCP port 48631 only while it announces a unit, and UDP port 5353 only while it announces one or looks for one. A connection from an address outside the home is ended before anybody reads from it. At most six can come from others. A search believes only the address from which an answer really came, not the one inside it.
-- [`sdk/unit`](../../sdk/unit/src/lib.rs) does everything else. It knows nothing about devices: a part, such as [device management](../../services/devices/src/devices.rs), only says what its state is. Who belongs to the unit and who is active are two values in it. So far, device management is the only part. The passive manager calls the active one, says every ten seconds which version it has, and gets the whole list if that is not the newest.
-- A second kind of part follows device management: a `Follower`, such as [Automation](0056-automation-beside-devices.md#active-and-passive-once-for-all). The active manager says on which member it runs, keeps its state and gives a copy to all. If the devices change hands, it comes along unless a person separated it. The maintainer decided this on 2026-12-29. It is being built: the messages exist, and nobody sends them yet.
-- For these messages, the first word of a passive manager that knows such parts will be a `Have` with the version number 0, which no unit has. An older EvolOS takes it as "has something else". Only whoever said it gets the new messages. From then on, a message that an EvolOS cannot read is skipped and does not end the line, so later ones need no such sign.
+- [`sdk/unit`](../../sdk/unit/src/lib.rs) does everything else. It knows nothing about devices: a part, such as [device management](../../services/devices/src/devices.rs), only says what its state is. Who belongs to the unit and who is active are two values in it. The passive manager calls the active one, says every ten seconds which version it has, and gets the whole list if that is not the newest.
+- A second kind of part follows device management: a `Follower`, such as [Automation](0056-automation-beside-devices.md#active-and-passive-once-for-all). The active manager says on which member it runs, keeps its state and gives a copy to all. If the devices change hands, it comes along unless a person separated it. The maintainer decided this on 2026-12-29. The copy leaves only after the list, and the next one only after the last one was confirmed. For a planned change, the next active manager has to confirm the newest one first.
+- For these messages, the first word of a passive manager that knows such parts is a `Have` with the version number 0, which no unit has. An older EvolOS takes it as "has something else". Only whoever said it gets the new messages. A message that an EvolOS cannot read is skipped and does not end the line, so later ones need no such sign.
 - The version has a third part besides the number and the counter: a stamp by chance. After a power cut, the active manager can have lost its last changes and counts the same numbers again. The stamp tells the two apart, and what the active one has counts.
 - When the active manager connects to a device, it asks for the list before anything else, says its number if somebody else leads there, and brings the list up to date. So every device learns a new or a removed manager with the next visit. While it is paired over USB, a device gets the list at once, also without a unit. A device of a unit that this EvolOS does not know stays in it.
 - If a device knows this EvolOS as its leader, but with a higher number, the unit goes on with that number.
@@ -175,7 +176,7 @@ How it works in the code:
 
 ## Open
 
-- If the new active manager loses its power in the second between its answer and the end of saving, both are passive. A person then lets one of them take over.
+- If the new active manager loses its power in the second between its answer and the end of saving, both are passive. A person then lets one of them take over. The same can happen if an active manager loses its power and forgets that it became active, while another one already has its new list: that one then looks for it until a person takes over there.
 - A manager that was removed while it was away still believes to be active when it comes back. The others ignore it, but it does not say so.
 
 - Devices that were paired without the right to develop cannot be introduced to a manager or get rules. They need the cable once more.

@@ -1,6 +1,6 @@
 # ADR 0056: Automation is a part of its own, beside device management
 
-- **Status:** Accepted by the maintainer on 2026-12-28. The [first step](#what-is-built) is built, the others are not. On 2026-12-29, the maintainer decided [who runs Automation](#active-and-passive-once-for-all) if there are several EvolOS. That is being built
+- **Status:** Accepted by the maintainer on 2026-12-28. The [first two steps](#what-is-built) are built, the others are not. On 2026-12-29, the maintainer decided [who runs Automation](#active-and-passive-once-for-all) if there are several EvolOS
 - **Date:** 2026-12-28
 
 ## Context
@@ -86,9 +86,9 @@ If something was switched elsewhere, for example at the wall, that is no fault. 
 
 The unit stays one list of EvolOS that trust each other. **What becomes shared is the role:** for each part, exactly one of them is active, with the [number that only grows](0051-units.md#each-change-of-the-active-manager-has-a-number), a copy for the others, a planned change and one after a failure.
 
-The code for this is in a library, [`sdk/unit`](../../sdk/unit/src/lib.rs). So far, only device management uses it.
+The code for this is in a library, [`sdk/unit`](../../sdk/unit/src/lib.rs). Device management has such a role in it, and Automation follows device management.
 
-**For Automation, the maintainer decided the following on 2026-12-29.** It is being built and does not work yet, see [issue 71](https://github.com/Rothy/EvolOS/issues/71).
+**For Automation, the maintainer decided the following on 2026-12-29.** The section [Automation on another EvolOS](#automation-on-another-evolos) says how it is built.
 
 **Device management decides who runs Automation.** Only the active manager can reach the devices, so without it, Automation can do nothing anyway. It therefore keeps one record: which EvolOS runs Automation, a number that grows with each change, and the state of Automation. There is no second election, and two EvolOS can never both switch something for Automation: the active manager carries out the wishes of one.
 
@@ -97,7 +97,7 @@ The code for this is in a library, [`sdk/unit`](../../sdk/unit/src/lib.rs). So f
 - **The state** is what a person wanted last from each thing, and whether it was measured that way. It is only shown and compared. No copy, no restart and no EvolOS that comes back after weeks switches anything.
 - **Its own file and its own copy.** `AUTOMATE.DAT` holds the record. The cell `devices` saves it and gives a copy to the other members, but does not look into the state. The list of the devices is not in it, and no key that is private, such as the one that signs firmware.
 - **If they are apart, wishes go through the encrypted connection of the unit.** The active manager treats them like those of its own Automation: it checks rights and harm, and asks. The question goes from `devices` to `devices` and appears on the EvolOS where the person pressed the switch. The cell `automate` never sees it, on neither side.
-- **What can be lost:** if Automation moves, what was wanted in the last two seconds. If a PC loses its power, about the last ten. This is only "it should be on", never a switch and never a device. **Before Automation keeps something that a person writes, such as a rule, saving needs an answer, and a planned change has to wait for it.**
+- **What can be lost:** if Automation moves, what was wanted in the last two seconds. If a PC loses its power or the cell `devices` starts again, about the last ten. If the stick takes nothing, all since it last did. Automation can then call its own last switch "Changed, but not from here". This is only "it should be on", never a switch and never a device. **Before Automation keeps something that a person writes, such as a rule, saving needs an answer, and a planned change has to wait for it.**
 
 A member that runs Automation can claim that its person agreed. The active manager has to believe that, because the screen is there. Each member can take over the devices anyway ([ADR 0051](0051-units.md)). The way out is to remove it.
 
@@ -117,7 +117,7 @@ An automation is made in the chat. The AI gets the things, groups and automation
 | | What | Issue | State |
 |---|---|---|---|
 | 1 | Automation as a part of its own, with one list of things | [#70](https://github.com/Rothy/EvolOS/issues/70) | Built, tested in QEMU, and tried with a real board |
-| 2 | One standard for active and passive | [#71](https://github.com/Rothy/EvolOS/issues/71) | Being built. The library works for only one part so far |
+| 2 | One standard for active and passive | [#71](https://github.com/Rothy/EvolOS/issues/71) | Built, and [tested without real PCs](#how-far-it-is-tested) |
 | 3 | Taking in and removing: never, manually, automatically | [#73](https://github.com/Rothy/EvolOS/issues/73) | Not built |
 | 4 | Groups | [#74](https://github.com/Rothy/EvolOS/issues/74) | Not built |
 | 5 | Find systems, and adapters from the community | [#72](https://github.com/Rothy/EvolOS/issues/72), [#46](https://github.com/Rothy/EvolOS/issues/46) | Not built |
@@ -127,11 +127,11 @@ The [net](0057-the-net-of-automations.md) shows all of it, and [views](0058-view
 
 ## What is built
 
-Only step 1, on 2026-12-28.
+Step 1 on 2026-12-28, and step 2 on 2026-12-29.
 
 **One list of things.** The cell [`automate`](../../services/automate/src/lib.rs) keeps it, and `show automation` opens it as a [view](../../views/automation/src/lib.rs), sorted by room. It has every output and every contact of a paired device whose functions a person accepted, with the name, the device, the room, and the desired and the reported state. A person can switch an output there. What was not measured is shown as not known.
 
-**The cell has no rights and two channels,** to the chat and to device management. The second one is `Service::Control`, with the messages in [`control.rs`](../../sdk/protocol/src/control.rs). Automation can wish one thing there: switch an output. No message contains a key, an address or a password. A device has a number there that does not lead back to its key.
+**The cell has no rights and two channels,** to the chat and to device management. The second one is `Service::Control`, with the messages in [`control.rs`](../../sdk/protocol/src/control.rs). Automation can wish one thing there: switch an output. It can also hand over a state to keep, which device management does not read. No message contains a key, an address or a password. A device has a number there that does not lead back to its key.
 
 **Device management asks the person itself.** An output that nobody called harmless waits until a person agreed. Device management sends the question to the chat, over its own channel, and believes only the answer from there. Automation learns that it has to wait, and cannot say that somebody agreed. The question ends after a minute, or as soon as something changes that the person looked at.
 
@@ -145,26 +145,42 @@ Only step 1, on 2026-12-28.
 
 **An old state says so.** If a state was measured more than a minute ago, the list says when. Without the right "observe", it says only what the device measured after a switch.
 
-### What the first step leaves out
+### Automation on another EvolOS
 
-- Everything in the steps 2 to 6. All accepted outputs and contacts are on the list, nobody chooses. The list shows no measured values such as a temperature.
+**Device management knows the place.** It follows from the unit and the record, and is never saved: Automation runs here with the devices, or here with the devices of another EvolOS, or there. If neither is here, the list shows the things without states. Nothing is told to `automate` before the list of devices and `AUTOMATE.DAT` were read, or cannot be.
+
+**The messages between the two** are in [`apart.rs`](../../services/devices/src/apart.rs). The EvolOS that runs Automation begins a visit with the number of the record that it has. Each new line, each change of the record and each start of `automate` is a new visit, and what belongs to an older one does not count. The active manager gives it a [`Control`](../../services/devices/src/control.rs) of its own, with the same checks and limits as the one for its own Automation: four open wishes, and one question. At most 32 events are on their way.
+
+**A question waits until the other EvolOS has the newest list,** so its card shows the names and the harm that count. If the line breaks, the question is over and nobody agreed. A wish that a device has already heard then ends as not confirmed.
+
+**What was wanted last** is a note for each thing, at most 1000 of them. The first state is saved at once, and then one every ten seconds at most. On the way to the active manager it is one every two seconds, and during a planned change the copies take a new one as often. If a wish was open when the line broke, the own note of `automate` stays, unless somebody else has changed the one that is kept.
+
+**If the stick does not take `AUTOMATE.DAT`,** devices, joining and changing hands work as before. *Run Automation there* is not offered then. The storage tries again every 30 seconds. A file that cannot be read stays as it is.
+
+**An EvolOS from before** never gets a message that it does not know. It cannot run Automation apart from the devices, and its page in the unit says what can be the reason. `DEVICES.DAT` has not changed.
+
+### What is left out
+
+- Everything in the steps 3 to 6. All accepted outputs and contacts are on the list, nobody chooses. The list shows no measured values such as a temperature.
 - Two of the three operations: keeping a rule on a device, and letting a device use another one. A person does the second one on the [page of a device](0050-devices-talk-directly.md#how-evolos-introduces-them), without Automation.
 - **Ending a wish.** If the device has a rule for an output, switching it here stops the rule until the device starts again. The view says so.
-- **A role of its own.** Automation follows device management. On a passive manager, the list is there without states, and nothing can be switched.
-- **Saving.** After a restart of the cell, nothing is desired until somebody switches again.
-- **Orders and actions of the AI.** An order in the chat, such as "Turn on the garden light", still goes directly to device management. The AI has no action for things.
+- **Orders and actions of the AI.** An order in the chat, such as "Turn on the garden light", still goes directly to device management, so it works only on the active manager. The AI has no action for things, and none for moving Automation.
 
 ### What a taken over Automation could do
 
 It could switch every output that a person called harmless, on each device with the right "control", as often as it likes. With this, it could also keep four of the six connections to devices busy, and fill the log. It would know the names and states of all things.
 
+It could also give false notes to keep, one record every ten seconds. The Automation on another EvolOS gets them after a move and reads them with all its limits. They switch nothing.
+
 ### How far it is tested
 
 - On a PC, device management was tested with the code of real devices on boards that exist only in memory. This includes a flood of wishes and an Automation that reads nothing. The list, the view and the card were tested with messages that we wrote.
+- Automation on another EvolOS was tested in the memory of a PC, with two and three EvolOS, the real encryption and the code of real devices. The line breaks at each message, one of the EvolOS lies and floods, and in long stories by chance they move everything, lose their power and start with old files. Nothing was ever switched without a yes where Automation runs, and in the end all agreed. The real `automate` went through the steps of the scene below.
+- The scene `tests/qemu/boot_test.py "runs Automation on another computer"` does the same with two computers in QEMU. It has not been played yet.
 - [`intruder`](../../tests/intruder/src/main.rs) is a cell that takes the place of Automation in EvolOS, lies, floods its channels, logs all it receives and crashes. In QEMU, none of its wishes was carried out, nobody saw a card, and it got no key.
 - In QEMU, a person switches the light of a fake device from the list, after a no and a yes, and again after Automation was ended.
 - On 2026-12-28, EvolOS in QEMU switched an output of a real board from the list, after a yes on the card. An agent watched this with the tool for the cable.
-- **Not tested:** a real PC, and a real device with an output that somebody called harmless.
+- **Not tested:** a real PC, two real PCs with Automation on the other one, a slow network between them, and a real device with an output that somebody called harmless.
 
 ## Alternatives
 

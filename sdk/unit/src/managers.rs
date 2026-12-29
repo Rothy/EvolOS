@@ -100,7 +100,8 @@ pub enum Act<T> {
         data: Vec<u8>,
     },
     /// A manager of the unit calls this EvolOS and has proved who it is. It waits for
-    /// [`Managers::answer`] with the same number.
+    /// [`Managers::answer`] with the same number. A question that only a newer EvolOS
+    /// understands does not come here: it gets [`RemoteRefusal::TooOld`] at once.
     Asked {
         id: u32,
         from: PublicKey,
@@ -113,8 +114,9 @@ pub enum Act<T> {
     },
     /// To a [`Managers::call`]. After `Ok` with [`Answer::Asks`], one more follows. `Err`
     /// is what this side found out: [`RemoteRefusal::Unreachable`],
-    /// [`RemoteRefusal::TooOld`] or [`RemoteRefusal::NotNow`]. Whether the answer fits
-    /// the question is not checked here.
+    /// [`RemoteRefusal::TooOld`] or [`RemoteRefusal::NotNow`]. An answer that only a
+    /// newer EvolOS understands is `Unreachable` too, because an order may have been
+    /// carried out. Whether the answer fits the question is not checked here.
     Answered {
         id: u32,
         from: PublicKey,

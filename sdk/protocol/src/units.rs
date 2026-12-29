@@ -62,8 +62,8 @@ pub enum UnitConnectionEvent {
     /// `Opened` with a number from [`FIRST_ACCEPTED`] on means that somebody
     /// else opened the connection.
     Connection(ConnectionEvent),
-    /// Where the connection with this number comes from. Right before its `Opened`,
-    /// and only if somebody else opened it. If no `Opened` follows, it means
-    /// nothing.
+    /// Where the connection with this number comes from. Before its `Opened`, and
+    /// only if somebody else opened it. Messages about other connections can come
+    /// between both. If no `Opened` follows, it means nothing.
     CameFrom { id: u32, at: IpAddr },
 }

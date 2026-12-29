@@ -347,7 +347,8 @@ pub enum DevicesRequest {
     /// is [`DevicesEvent::Remote`].
     AllowRemote(RemoteChoice),
     /// How this computer is. From the chat of each computer, right after it is
-    /// connected and after each change. The time since the start is no change.
+    /// connected and after each change. The time since the start is no change: the
+    /// service counts it on by itself.
     MyState(PcState),
     /// The page of this other computer is open. Asks it now and every ten seconds,
     /// until `None` comes. Each answer is a [`DevicesEvent::Pc`]. A new service has
@@ -360,7 +361,8 @@ pub enum DevicesRequest {
         order: PcOrder,
     },
     /// The answer to the [`DevicesEvent::RemoteQuestion`] or the
-    /// [`DevicesEvent::Restart`] with this number.
+    /// [`DevicesEvent::Restart`] with this number. Both count together, so no number
+    /// comes twice.
     AnswerRemote {
         number: u32,
         answer: RemoteAnswer,
@@ -575,13 +577,15 @@ pub enum DevicesEvent {
     Question(Option<Question>),
     /// What the managers of the unit may do at this computer. As long as there is a
     /// unit, it follows each [`DevicesEvent::Unit`], and it comes after every
-    /// [`DevicesRequest::AllowRemote`].
+    /// [`DevicesRequest::AllowRemote`]. After a start, it waits until the stick has
+    /// said what was chosen, so nobody is asked twice.
     Remote {
         choice: RemoteChoice,
         /// False: nobody here has chosen yet, so it is never. The chat asks once, as
         /// soon as there is another manager.
         was_asked: bool,
-        /// False: the choice is lost with a restart, and then it is never again.
+        /// False: a new choice counts only until the next start. Then the one on the
+        /// stick counts again, and never if it has none.
         can_save: bool,
     },
     /// What another computer says about itself, after a
@@ -595,7 +599,9 @@ pub enum DevicesEvent {
     /// at a time. `None`: nobody waits for an answer any more. The chat says
     /// [`RemoteAnswer::Seen`] when it shows the card.
     RemoteQuestion(Option<RemoteQuestion>),
-    /// A manager may do this here. The chat hands it on to the cell `updates`.
+    /// A manager may do this here. The chat hands it on to the cell `updates`, and
+    /// says nothing back. How far it is comes with the next
+    /// [`DevicesRequest::MyState`].
     Update(UpdateRequest),
     /// A manager may restart this computer. The chat says [`RemoteAnswer::Seen`] at
     /// once, tells the person, and restarts after so many seconds in the way of its

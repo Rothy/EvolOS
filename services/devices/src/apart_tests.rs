@@ -5,6 +5,7 @@ mod alone;
 mod hostile;
 mod moving;
 mod old;
+mod shown;
 mod sleeping;
 mod whole;
 

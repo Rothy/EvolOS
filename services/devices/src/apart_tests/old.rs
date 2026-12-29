@@ -130,6 +130,9 @@ fn with_files_from_before_all_agree_in_the_end() {
                 _ => apart.pass(chance.below(20) as u64),
             }
             apart.settle();
+            for at in 0..3 {
+                apart.assert_shown(at);
+            }
             assert!(!apart.is_on(0), "{seed}: nobody agreed");
         }
         apart.pass(200);

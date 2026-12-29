@@ -44,7 +44,7 @@ EvolOS starts from a USB stick and leaves your disks alone until you install it.
 
 ![The page of a real board with temperature, humidity, light, pressure and acceleration, and its small screen](wiki:device-page.png)
 
-[Boards](/embedded/), [many devices](/device-management/) and [whole places](/places/)
+[Boards](/embedded/), [automation](/features/automation/) and [device management](/features/device-management/)
 
 ## Is it finished?
 

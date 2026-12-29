@@ -539,9 +539,12 @@ fn report(before: &[NetworkState], after: &[NetworkState]) {
     if after.len() < 2 {
         return;
     }
+    // The first line had no name as long as it was alone.
+    let was_alone = before.len() < 2;
     for state in after {
         let is_same = |one: &&NetworkState| one.hardware_address == state.hardware_address;
-        let is_new = before.iter().find(is_same).map(|one| one.stage) != Some(state.stage);
+        let is_new =
+            was_alone || before.iter().find(is_same).map(|one| one.stage) != Some(state.stage);
         if let Some([.., a, b]) = state.hardware_address
             && is_new
         {

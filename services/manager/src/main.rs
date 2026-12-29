@@ -39,7 +39,7 @@ use evolos_manager::{
 };
 use evolos_protocol::{
     CellInfo, CellState, ChosenDisk, FromManager, Link, MAX_CARDS, NetworkCard, ROUND,
-    RunningModel, ToManager, VERSION, parts,
+    RunningModel, Service, ToManager, VERSION, parts,
 };
 use evolos_random::Seeds;
 use evolos_release::LIST_FILE;
@@ -190,6 +190,8 @@ struct Manager {
     cells: Vec<Cell>,
     /// The devices of the drivers that a model wrote, by the number of the cell.
     loans: BTreeMap<usize, own_drivers::Loan>,
+    /// The one of them whose card the network uses.
+    own_card: Option<usize>,
     /// PCI devices for such drivers. Empty if nothing limits them.
     lendable: Vec<Lendable>,
     /// When the last PCI device that came back is reset.
@@ -254,6 +256,7 @@ fn main() {
         network_cards: found.network_cards,
         report,
         loans: BTreeMap::new(),
+        own_card: None,
         lendable: found.lendable,
         is_reset: Duration::ZERO,
         start_disk: None,
@@ -437,18 +440,29 @@ impl Manager {
                 .iter()
                 .position(|cell| cell.name == connection.cells[1 - side])
                 .expect("checked by a test");
-            if self.cells[other].link.is_none() {
-                continue;
-            }
-            let message = FromManager::Connect {
-                service: connection.service,
-                version: VERSION,
-            };
-            let (mine, theirs) = Handle::channel()?;
-            self.give(index, message.clone(), mine, ENDPOINT)?;
-            // A neighbour that is just ending gets a new channel later.
-            let _ = self.give(other, message, theirs, ENDPOINT);
+            self.introduce(index, other, connection.service)?;
         }
+        match self.own_card {
+            Some(card) if index == own_drivers::network() => {
+                self.introduce(index, card, Service::Frames)
+            }
+            _ => Ok(()),
+        }
+    }
+
+    /// Creates a new channel between two cells, if the other one runs.
+    fn introduce(&mut self, index: usize, other: usize, service: Service) -> Result<(), Error> {
+        if self.cells[other].link.is_none() {
+            return Ok(());
+        }
+        let message = FromManager::Connect {
+            service,
+            version: VERSION,
+        };
+        let (mine, theirs) = Handle::channel()?;
+        self.give(index, message.clone(), mine, ENDPOINT)?;
+        // A neighbour that is just ending gets a new channel later.
+        let _ = self.give(other, message, theirs, ENDPOINT);
         Ok(())
     }
 

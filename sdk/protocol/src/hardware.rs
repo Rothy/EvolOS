@@ -104,6 +104,11 @@ impl UsbDevice {
         self.vendor != 0 && self.used_as.is_empty() && !self.classes.iter().any(is_hub)
     }
 
+    /// Whether EvolOS can use it for its network with a driver from the workshop.
+    pub fn is_network_card(&self) -> bool {
+        self.pci.is_some() && self.classes.iter().any(|class| class >> 16 == 0x02)
+    }
+
     /// Its place as the hardware report writes it, such as "USB 1-3.2".
     pub fn port(&self) -> String {
         if let (Some(_), [_, bus, function]) = (self.pci, self.place.as_slice()) {

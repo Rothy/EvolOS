@@ -55,7 +55,7 @@ pub use devices::{
     unit_name,
 };
 pub use disks::{DiskContent, DiskInfo};
-pub use driver::{Broken, Ethernet, InputDriver, NetworkDriver};
+pub use driver::{Broken, CardLink, Ethernet, InputDriver, NetworkDriver};
 pub use driver_list::{DriverNews, DriverProblem, DriverWish, ListedDriver};
 pub use frames::{FrameJoin, split_frame};
 pub use hardware::{

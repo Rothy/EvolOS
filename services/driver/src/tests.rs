@@ -1,6 +1,7 @@
 use super::*;
 use alloc::{collections::VecDeque, format, vec};
 
+mod network;
 mod ps2;
 mod usb;
 
@@ -10,6 +11,7 @@ const ALL: Rights = Rights {
     memory: true,
     input: true,
     usb: Some(Vec::new()),
+    network: true,
 };
 
 /// Remembers what a program did.
@@ -169,6 +171,7 @@ fn a_right_that_is_missing_is_refused_before_the_start() {
         ("memory", "memory.take(1)"),
         ("input", "input.wheel(1)"),
         ("usb", "usb.read(0x81, 8, 0)"),
+        ("network", "network.next(0)"),
     ] {
         let (result, fake) = start(&format!("log.write('a');\n{call};"), none.clone());
         let expected = format!("start, line 1: This driver has no right to use {ability}.");

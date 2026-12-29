@@ -54,7 +54,29 @@ fn words(device: &UsbDevice) -> &'static Words {
 /// What a driver can do for a person today.
 fn limits(device: &UsbDevice) -> String {
     let Words { can, cannot, .. } = words(device);
-    format!(include_str!("limits.md"), can = can, cannot = cannot)
+    let (network, a_network) = match device.is_network_card() {
+        true => (
+            "- It is the driver of a network card. Once the owner keeps it, EvolOS uses the card \
+             for its network if no other card has a driver.\n",
+            "",
+        ),
+        false => ("", "a network, "),
+    };
+    format!(
+        include_str!("limits.md"),
+        can = can,
+        cannot = cannot,
+        network = network,
+        a_network = a_network
+    )
+}
+
+fn functions(device: &UsbDevice) -> String {
+    let network = match device.is_network_card() {
+        true => include_str!("network.md"),
+        false => "",
+    };
+    format!("{RULES}{}{network}", words(device).functions)
 }
 
 /// The papers on the desk of the workshop.
@@ -219,8 +241,7 @@ pub fn review(known: &Known) -> String {
 
 /// The files come last and get the room that is left.
 fn ask(known: &Known, task: &str, papers: &[(&str, &str)]) -> String {
-    let functions = words(&known.device).functions;
-    let mut text = format!("{RULES}{functions}\n{}", about(&known.device));
+    let mut text = format!("{}\n{}", functions(&known.device), about(&known.device));
     if !known.goal.is_empty() {
         text += &format!("\n# What the driver is for\n\n{}\n", known.goal);
     }
@@ -367,6 +388,27 @@ pub(crate) mod tests {
             assert!(question.contains("registers.read8(place)") && question.contains("Taboo"));
         }
         assert!(all[4].contains("Sound controllers") && !all[4].contains("GET_PORT_STATUS"));
+    }
+
+    #[test]
+    fn only_a_network_card_gets_the_network() {
+        let sound = UsbDevice {
+            classes: vec![0x04_0300],
+            ..card()
+        };
+        for (device, is_card) in [(card(), true), (sound, false), (reader(), false)] {
+            let limits = guess(&device);
+            assert_eq!(
+                limits.contains("EvolOS uses the card for its network"),
+                is_card
+            );
+            assert_eq!(limits.contains("a network, a disk"), !is_card);
+            let known = Known {
+                device,
+                ..Known::default()
+            };
+            assert_eq!(write(&known).contains("network.receive("), is_card);
+        }
     }
 
     #[test]

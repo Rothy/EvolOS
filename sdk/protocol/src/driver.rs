@@ -127,11 +127,11 @@ const FRAMES_PER_ROUND: usize = 64;
 /// The part every driver of a network card has in common.
 pub struct NetworkDriver {
     manager: Link<ToManager, FromManager>,
-    network: Option<Network>,
+    network: Option<CardLink>,
 }
 
-/// The connection to the network.
-struct Network {
+/// The connection of a card to the network.
+pub struct CardLink {
     link: Link<FrameEvent, FrameRequest>,
     join: FrameJoin,
     /// The last state of the cable it knows.
@@ -165,11 +165,7 @@ impl NetworkDriver {
                     },
                     Some(channel),
                 ) => {
-                    self.network = Some(Network {
-                        link: Link::new(channel),
-                        join: FrameJoin::default(),
-                        cable: None,
-                    });
+                    self.network = Some(CardLink::new(channel));
                 }
                 other => return Some(other),
             }
@@ -182,7 +178,7 @@ impl NetworkDriver {
         let end = now() + LAST_WORDS;
         while now() < end {
             while self.next_grant().is_some() {}
-            if let Some(Network { link, .. }) = &mut self.network
+            if let Some(CardLink { link, .. }) = &mut self.network
                 && link.send(&FrameEvent::Fault(reason.into())) != Err(Error::Full)
             {
                 while link.flush().is_ok() && link.is_behind() && now() < end {
@@ -223,7 +219,8 @@ impl NetworkDriver {
     }
 }
 
-enum Problem {
+/// Who broke the rules or is gone.
+pub enum Problem {
     Card,
     Network,
 }
@@ -240,8 +237,17 @@ impl From<Error> for Problem {
     }
 }
 
-impl Network {
-    fn serve(&mut self, card: &mut impl Ethernet) -> Result<(), Problem> {
+impl CardLink {
+    pub fn new(channel: Handle) -> Self {
+        CardLink {
+            link: Link::new(channel),
+            join: FrameJoin::default(),
+            cable: None,
+        }
+    }
+
+    /// Passes on what waits on both sides.
+    pub fn serve(&mut self, card: &mut impl Ethernet) -> Result<(), Problem> {
         let link = &mut self.link;
         let (address, cable) = (card.address(), card.has_cable());
         if self.cable != Some(cable) {

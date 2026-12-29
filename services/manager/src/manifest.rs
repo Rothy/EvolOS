@@ -50,7 +50,7 @@ impl Grant {
             Grant::Random => "get random numbers",
             Grant::Overview => "see the list of cells",
             Grant::Control => "ask to end cells and to switch off",
-            Grant::Loan => "use the one device you chose",
+            Grant::Loan => "use the one device you chose, a network card for the network",
             Grant::Updates => "hand over new versions of EvolOS",
             Grant::Install => "erase and write the one disk you chose",
         }

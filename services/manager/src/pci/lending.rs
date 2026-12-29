@@ -3,7 +3,7 @@
 
 use alloc::{format, string::ToString, vec::Vec};
 use evolos_cell::api::PAGE;
-use evolos_protocol::{MAX_DEVICE_NAME, PciRange, UsbDevice, maker};
+use evolos_protocol::{MAX_DEVICE_NAME, NetworkCard, PciRange, UsbDevice, maker};
 
 use super::{
     BUS_MASTER, COMMAND, Configuration, Device, FIRST_BAR, HEADER, LAST_BAR, MEMORY, NO_INTERRUPTS,
@@ -37,6 +37,17 @@ pub fn is_offered(class: u32) -> bool {
         (0x02 | 0x04 | 0x07, _) => true,
         _ => false,
     }
+}
+
+/// Chooses this card for the network. There is only one network, so a card that
+/// has a driver already goes first.
+pub fn choose_card(cards: &mut [NetworkCard], device: &Device) -> bool {
+    if cards.iter().any(|card| card.has_driver) {
+        return false;
+    }
+    let mut cards = cards.iter_mut();
+    let own = cards.find(|card| (card.vendor, card.device) == (device.vendor, device.device));
+    own.map(|card| card.has_driver = true).is_some()
 }
 
 /// Looks for the registers of the devices that wait.
@@ -271,6 +282,24 @@ mod tests {
         ] {
             assert!(!is_offered(class), "{class:06x}");
         }
+    }
+
+    #[test]
+    fn a_card_serves_the_network_if_no_other_has_a_driver() {
+        let device = devices(&mut card()).remove(0);
+        let known = |device, has_driver| NetworkCard {
+            vendor: 0x10EC,
+            device,
+            wireless: false,
+            has_driver,
+        };
+        let mut cards = [known(1, false), known(0x8139, false)];
+        assert!(choose_card(&mut cards, &device));
+        assert_eq!(cards, [known(1, false), known(0x8139, true)]);
+        let mut cards = [known(1, true), known(0x8139, false)];
+        assert!(!choose_card(&mut cards, &device));
+        assert_eq!(cards, [known(1, true), known(0x8139, false)]);
+        assert!(!choose_card(&mut [known(1, false)], &device));
     }
 
     #[test]

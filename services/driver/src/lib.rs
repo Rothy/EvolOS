@@ -5,15 +5,20 @@
 extern crate alloc;
 
 mod calls;
+mod network;
 #[cfg(test)]
 mod tests;
 mod usb;
 
 use alloc::{boxed::Box, format, rc::Rc, string::String, vec::Vec};
 use calls::{Calls, State};
-use core::{cell::RefCell, time::Duration};
+use core::{
+    cell::{RefCell, RefMut},
+    time::Duration,
+};
 use evolos_protocol::{Bus, InputEvent, UsbEndpoint, UsbEvent, UsbRequest};
 use evolos_script::{Budget, Expression, Fault, Host, Kind, Machine, Program, Value, is_built_in};
+pub use network::Card;
 
 pub const LONGEST_PROGRAM: usize = 64 << 10;
 pub const PAGE: usize = 4096;
@@ -51,6 +56,8 @@ pub struct Rights {
     pub input: bool,
     /// The endpoints of its USB device.
     pub usb: Option<Vec<UsbEndpoint>>,
+    /// Frames of its network card.
+    pub network: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -129,6 +136,11 @@ impl Driver {
         // A slow program gets half of a core at most.
         Ok(self.state.borrow().elapsed().max(REST))
     }
+
+    /// The network card, as soon as the program told about it.
+    pub fn card(&mut self) -> Option<RefMut<'_, Card>> {
+        RefMut::filter_map(self.state.borrow_mut(), |state| state.card.as_mut()).ok()
+    }
 }
 
 fn call(
@@ -161,7 +173,7 @@ fn parse(source: &str) -> Result<Program, String> {
 pub fn check_for(bus: Bus, source: &str) -> Result<(), String> {
     let abilities: &[&str] = match bus {
         Bus::Usb => &["time", "log", "usb"],
-        Bus::Pci => &["time", "log", "registers", "memory"],
+        Bus::Pci => &["time", "log", "registers", "memory", "network"],
     };
     check(&parse(source)?, abilities)
 }

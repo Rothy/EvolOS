@@ -48,6 +48,7 @@ It can use only what its `driver.toml` names. The rest is missing in its cell, a
 | `registers` | `read8(place)`, `write8(place, value)`, the same with `16` and `32` | `device` on PCI, for drivers from the [workshop](../docs/adr/0065-own-drivers-for-pci-devices.md) |
 | `memory` | `take(bytes)` returns an address for the device. `read8(address)`, `write8(address, value)`, the same with `16` and `32` | `device-memory` |
 | `usb` | `endpoints()`, `control(kind, request, value, index, data or length)`, `read(endpoint, length, milliseconds)` and `write(endpoint, bytes)` | a USB device, for drivers from the [workshop](../docs/adr/0035-workshop-for-drivers.md) or the [signed list](../docs/adr/0054-drivers-from-a-signed-list.md) |
+| `network` | `card(address, hasCable)`, `receive(address, length)` hands over a frame in `memory`, and `next(address)` writes the next one to send there and returns its length, or 0 | a network card on PCI, for drivers from the [workshop](../docs/adr/0065-own-drivers-for-pci-devices.md#a-network-card-serves-the-network) |
 | `input` | `devices(keyboard, mouse)`, `key(usage, pressed)`, `move(x, y)`, `position(x, y)`, `button(number, pressed)`, `wheel(steps)` | `input` in `provides` |
 
 With `usb`, a program reaches exactly one device, which no other part of EvolOS uses. `endpoints()` lists its endpoints with `address`, `kind`, `size` and `interface`. Bytes are lists of numbers. For a kind from 0x80 on, `control` takes a length and returns the bytes of the device. Otherwise it takes the bytes for the device and returns whether the device took them. `read` returns `null` if nothing came in time, and the next call goes on waiting for the same transfer.
@@ -56,7 +57,7 @@ With `usb`, a program reaches exactly one device, which no other part of EvolOS 
 
 **Devices on PCI:** A program for one runs only while VT-d [limits the devices](../docs/adr/0060-devices-reach-only-their-memory.md). Without it, the program could make its device overwrite any memory. So EvolOS lends such a device only to a driver that a person built and keeps, and only if it is of a [kind that is allowed](../docs/adr/0065-own-drivers-for-pci-devices.md#which-devices-are-offered). The build refuses all other programs for PCI. The program cannot write the configuration of the device.
 
-**Not yet:** The services `frames` and `blocks` are missing. Of a USB device, only the first setting of each interface can be used, and only endpoints of the kinds bulk and interrupt.
+**Not yet:** The service `blocks` is missing, and `frames` exists only as `network`. Of a USB device, only the first setting of each interface can be used, and only endpoints of the kinds bulk and interrupt.
 
 **Locked:** For PS/2, the cell knows all commands of the controller and lets only those for keyboard and mouse through. For USB, the cell of the controller lets standard requests only read, and it lets nothing through to the interface for new firmware (class FE, subclass 01). For PCI, VT-d lets the device reach only the memory of its program. No lock can know which registers of a device, which requests that a manufacturer invented, or which commands to a keyboard or mouse, change something for good. There, only the rules above and the person who reads the program protect the hardware.
 

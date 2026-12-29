@@ -10,7 +10,10 @@ use evolos_cell::{
 };
 use evolos_manager::{
     manifest::{CELLS, KEPT, TRIAL},
-    pci::lending::Lendable,
+    pci::{
+        self,
+        lending::{Lendable, choose_card},
+    },
 };
 use evolos_protocol::{CellState, DRIVER_CELLS, FromManager, Link, MAX_SOURCE, Service, VERSION};
 
@@ -25,6 +28,12 @@ const MANAGER: usize = CELLS.len();
 const RESET: Duration = Duration::from_millis(100);
 /// Source: PCI Power Management Specification, from D3 to D0.
 const WAKING: Duration = Duration::from_millis(10);
+
+pub fn network() -> usize {
+    let mut cells = CELLS.iter();
+    let place = cells.position(|cell| cell.name == "network");
+    place.expect("part of EvolOS")
+}
 
 fn pause(time: Duration) {
     if !time.is_zero() {
@@ -88,8 +97,16 @@ impl Manager {
         self.connect(index)?;
         // From here on it has to come back, whatever happens.
         self.loans.insert(index, (owner, place.clone()));
+        // A keyboard could press the keys that agree, so nothing else is possible.
+        let mut provides = Vec::new();
         if owner == MANAGER {
-            self.lend_pci(index, &place)?;
+            let device = self.lend_pci(index, &place)?;
+            if device.is_network_card() {
+                provides.push(Service::Frames);
+            }
+            if index != TRIAL && device.is_network_card() {
+                self.offer_card(index, &device);
+            }
         } else {
             let (device, driver) = Handle::channel()?;
             self.give(owner, FromManager::Lend { place }, device, ENDPOINT)?;
@@ -99,8 +116,6 @@ impl Manager {
             };
             self.give(index, connect, driver, ENDPOINT)?;
         }
-        // It may offer nothing. A keyboard could press the keys that agree.
-        let provides = Vec::new();
         self.give(
             index,
             FromManager::Program { provides },
@@ -119,7 +134,7 @@ impl Manager {
         self.report.owner(place)
     }
 
-    fn lend_pci(&mut self, index: usize, place: &[u8]) -> Result<(), Error> {
+    fn lend_pci(&mut self, index: usize, place: &[u8]) -> Result<pci::Device, Error> {
         let mut all = self.lendable.iter();
         let device = all.find(|known| known.place() == *place);
         let device: Lendable = device.cloned().ok_or(Error::BadArgument)?;
@@ -139,13 +154,37 @@ impl Manager {
             device: device.device.device,
         };
         self.give(index, about, registers, ENDPOINT)?;
-        self.give(index, FromManager::Dma, authority, Rights::MANAGE)
+        self.give(index, FromManager::Dma, authority, Rights::MANAGE)?;
+        Ok(device.device)
+    }
+
+    /// The person keeps the driver, so the network may use its card. It works
+    /// without the network as well.
+    fn offer_card(&mut self, index: usize, device: &pci::Device) {
+        if choose_card(&mut self.network_cards, device) {
+            self.own_card = Some(index);
+            self.tell_cards();
+            let _ = self.introduce(index, network(), Service::Frames);
+        }
+    }
+
+    fn tell_cards(&mut self) {
+        let cards = FromManager::NetworkCards(self.network_cards.clone());
+        let _ = self.tell(network(), cards);
     }
 
     fn take_back(&mut self, index: usize) {
         let Some((_, place)) = self.loans.remove(&index) else {
             return;
         };
+        if self.own_card == Some(index) {
+            self.own_card = None;
+            // No other card had a driver when this one was chosen.
+            for card in &mut self.network_cards {
+                card.has_driver = false;
+            }
+            self.tell_cards();
+        }
         let mut all = self.lendable.iter();
         let device = all.find(|known| known.place() == *place);
         if let (Some(device), Ok(ports)) = (device, self.hardware.ports(0xCF8, 8))

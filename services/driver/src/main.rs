@@ -8,10 +8,10 @@ extern crate alloc;
 use alloc::{rc::Rc, string::String, vec::Vec};
 use core::{cell::RefCell, time::Duration};
 use evolos_cell::{DeviceMemory, Handle, Memory, Registers, Shared, exit, log, now, sleep, wait};
-use evolos_driver::{Area, Driver, Outside, Port, Rights};
+use evolos_driver::{Area, Card, Driver, Outside, Port, Rights};
 use evolos_protocol::{
-    FromManager, InputDriver, InputEvent, Link, MAX_TEXT, Service, TrialEvent, UsbEndpoint,
-    UsbEvent, UsbRequest, VERSION,
+    CardLink, FromManager, InputDriver, InputEvent, Link, MAX_TEXT, Service, TrialEvent,
+    UsbEndpoint, UsbEvent, UsbRequest, VERSION,
 };
 
 // The values of a program need 6 MiB at most.
@@ -30,6 +30,8 @@ struct Device {
     dma: Option<Handle>,
     memory: Vec<Shared>,
     usb: Option<Link<UsbRequest, UsbEvent>>,
+    /// Only of a driver that a person keeps, if the network uses its card.
+    network: Option<CardLink>,
     is_gone: bool,
     /// Only of a driver on trial.
     workshop: Option<Link<TrialEvent, ()>>,
@@ -72,6 +74,7 @@ impl Device {
                     match service {
                         Service::Usb => self.usb = Some(Link::new(channel)),
                         Service::Trial => self.workshop = Some(Link::new(channel)),
+                        Service::Frames => self.network = Some(CardLink::new(channel)),
                         _ => {}
                     }
                 }
@@ -80,6 +83,27 @@ impl Device {
                     let _ = wait(&[self.service.handle()], None);
                 }
             }
+        }
+    }
+
+    /// The network may start later or again.
+    fn find_network(&mut self) {
+        while let Some((message, channel)) = self.service.next_grant() {
+            if let FromManager::Connect {
+                service: Service::Frames,
+                version: VERSION,
+            } = message
+            {
+                self.network = channel.map(CardLink::new);
+            }
+        }
+    }
+
+    fn pass_frames(&mut self, card: &mut Card) {
+        if let Some(network) = &mut self.network
+            && network.serve(card).is_err()
+        {
+            self.network = None;
         }
     }
 
@@ -110,6 +134,7 @@ impl Device {
             registers: self.registers.as_ref().map(Registers::bytes),
             memory: self.dma.is_some(),
             input: provides.contains(&Service::Input),
+            network: provides.contains(&Service::Frames),
             usb,
         }
     }
@@ -258,9 +283,14 @@ fn run(program: &str, provides: &[Service], device: &Rc<RefCell<Device>>) -> Res
     }
     device.borrow_mut().tell(&TrialEvent::Started);
     loop {
-        while device.borrow_mut().service.next_grant().is_some() {}
+        device.borrow_mut().find_network();
         let rest = driver.round()?;
-        device.borrow_mut().flush();
+        let mut device = device.borrow_mut();
+        if let Some(mut card) = driver.card() {
+            device.pass_frames(&mut card);
+        }
+        device.flush();
+        drop(device);
         sleep(rest);
     }
 }

@@ -25,8 +25,9 @@ In English: why can I build a driver for one device only and not for the others?
 | The registers of this one device | The first memory range of the device that works, and not one byte of another device. If two devices share a page of memory, neither is offered |
 | Memory for the device | Up to 1 MiB, which only this program and this device reach. VT-d refuses everything else, and the kernel writes it to the log |
 | Time and a log | As for USB |
+| The network, only for a network card | See [below](#a-network-card-serves-the-network) |
 
-The functions are `registers` and `memory`, which drivers in this repository use already. There are no new ones, so a program from a person can become a driver here without a change.
+The functions for the device are `registers` and `memory`, which drivers in this repository use already, so a program from a person can become a driver here without a change. Only `network` is new.
 
 **It cannot write the configuration of the device,** not even through functions with a name. The manager does what is needed before the program starts: it wakes the device, restores its addresses and lets it reach memory. What a program cannot ask for, no reviewer has to find.
 
@@ -50,6 +51,20 @@ If the device knows a reset, it gets one, and the next driver waits until it is 
 | | Everything that has a driver, and everything that does not say what it is |
 
 This is a list of what is allowed. A kind that nobody thought of is not on it.
+
+### A network card serves the network
+
+A text on a page proves that a driver works, but it is of no use to the person. So a network card with a driver of its own can bring EvolOS online, through the same interface that the network cards of EvolOS use.
+
+- **Only after "Yes, it works".** During the try, what arrives goes nowhere, and there is nothing to send. The program shows with its log that the card works.
+- **From the next start of the PC on.** Until then, the driver goes on in the cell of its try, which has no way to the network.
+- **A card with a driver of EvolOS goes first.** The network uses one card, and a program from a model does not replace one that is tested.
+- **After a crash it waits for the person,** like every kept driver ([ADR 0037](0037-drivers-that-stay.md)). Until then, this PC has no network.
+- **Only network cards.** The manager looks at the kind of the device, not at what the program says about it. No other program gets the functions, and none can offer a keyboard or a disk.
+
+The driver of a network card sees everything that goes through it, and can change or drop it. That is true for every network card and every router. What EvolOS encrypts stays safe, and a wrong certificate ends the connection.
+
+A model from the network has to write the driver, so **the first network card of a PC cannot come from the workshop.** The person needs another card or adapter for the time of building. Afterwards the PC goes online without it.
 
 ### What no lock can know
 
@@ -79,11 +94,13 @@ A driver that works is kept and starts with its device. A driver for USB and one
 
 - The kernel did not change. The manager grew by one file for lending.
 - An older EvolOS cannot read a kept driver for PCI. It leaves the file alone.
-- Tried only in QEMU, with a network card that EvolOS has no driver for (`rtl8139`) and answers that we wrote. Its first program sent the card to memory that is not its own. VT-d refused, the program saw wrong data, and the model corrected it.
+- Tried only in QEMU, with a network card that EvolOS has no driver for (`rtl8139`) and answers that we wrote. Its first program sent the card to memory that is not its own. VT-d refused, the program saw wrong data, and the model corrected it. After that, a PC with this card alone went online with the kept driver, also after the cell of the network and the one of the driver started again.
 - No real model wrote a driver for a PCI device yet, and nobody tried one on a real PC.
 
 ## Open
 
 - The [signed list](0054-drivers-from-a-signed-list.md) has only drivers for USB. A shared one for PCI lies in the repository, but nobody can load it from the list yet.
 - PCs with a processor from AMD, because EvolOS does not know AMD-Vi yet.
+- A kept driver for a network card works only after a restart. To hand it over at once, the cell of the try would need a way to the network.
+- Several cards at the same time. The network uses one.
 - Sound needs a way from a driver to the programs that play something.

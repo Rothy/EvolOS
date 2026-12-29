@@ -948,7 +948,7 @@ round: a card is there";
             name: DRIVER_CELLS[0].into(),
             state: CellState::Failed,
             restarts: 0,
-            rights: "use the one device that you chose".into(),
+            rights: "use the one device that you chose, a network card for the network".into(),
             talks_to: "none".into(),
         },
     });

@@ -1,7 +1,6 @@
 """Boots EvolOS in QEMU from a virtual USB stick and uses it like a person:
 with a keyboard, a mouse and a look at the screen."""
 
-import contextlib
 import re
 import shutil
 import struct
@@ -21,6 +20,7 @@ from build import CELLS as ALL_CELLS  # noqa: E402
 from build import build_system  # noqa: E402
 from chain_model import write_gguf  # noqa: E402
 from devices import NEW_FIRMWARE, install_firmware, pair_over_usb, start_paired, switch_light, use_device  # noqa: E402
+from failed import FAILED, report  # noqa: E402
 from fake_camera import FakeCamera  # noqa: E402
 import fake_odd_camera  # noqa: E402
 from fake_disks import SECRET, FakeDisks  # noqa: E402
@@ -38,6 +38,7 @@ from page_script import allow_scripts, find_scripts  # noqa: E402
 from introduction import introduce_devices  # noqa: E402
 from qemu import OLD_AMD, Guest, key_name, vt_d  # noqa: E402
 from two_lines import TwoLines, in_one_network, in_two_networks  # noqa: E402
+from units import let_in, neighbor, start_unit, take_over, to_the_chat  # noqa: E402
 from web_page import end_view, find_page, open_page, trust_test_sites  # noqa: E402
 
 BOOT_TIMEOUT = 300
@@ -47,7 +48,6 @@ REST = 0.5
 SOLITAIRE = ROOT / "sdk" / "parts" / "examples" / "solitaire.txt"
 KEYS = ROOT / "tests" / "keys" / "with-project.kdbx"
 OTHER_KEYS = ROOT / "tests" / "keys" / "aes-aes.kdbx"
-FAILED = ROOT / "target" / "boot-test-failed.png"
 
 HEADER = 56
 COLUMN = 760
@@ -59,8 +59,6 @@ PANEL = 420
 BIG = 150
 # What the clock may use in the corner at the bottom right.
 CLOCK = 120
-# In the middle of the dialog that asks for them.
-DIGITS = (740, 440, 1180, 560)
 QUESTION = (440, 190)
 ADDRESS_QUESTION = (440, 216)
 SHARE_QUESTION = (560, 362)
@@ -1613,19 +1611,6 @@ def with_a_damaged_file(guest: Guest, person: Person, image: Path) -> None:
     guest.stop()
 
 
-@contextlib.contextmanager
-def neighbor(image: Path, folder: Path, network: FakeNetwork) -> Iterator[Guest]:
-    """The second computer. If something fails, it can be the one that shows why."""
-    second = Guest(image, folder, devices=network.neighbor.devices(), keeps=True)
-    try:
-        yield second
-    except Exception:
-        report(second, folder, FAILED.with_stem(f"{FAILED.stem}-second"))
-        raise
-    finally:
-        second.stop()
-
-
 def join_a_unit(guest: Guest, person: Person, network: FakeNetwork) -> None:
     """Two computers find each other, two people compare the digits, and the second
     one keeps a copy, also after a restart."""
@@ -1641,43 +1626,11 @@ def join_a_unit(guest: Guest, person: Person, network: FakeNetwork) -> None:
             one.finish_setup()
             one.guest.expect("[network] Online", REPLY_TIMEOUT)
             one.look()
-        person.ask("start a unit")
-        person.look()
-        person.type("home")
-        person.press("ret")
-        guest.expect("[network] others can connect: true", REPLY_TIMEOUT)
-        person.look()
+        start_unit(person)
         person.press("tab")
         person.press("ret")  # The unit
-        person.look()
-        person.press("shift-tab")
-        person.press("ret")  # Let another EvolOS join
-        person.look()
-        person.type("kitchen")
-        person.press("ret")
-        guest.expect("[devices] joining: Allowed", REPLY_TIMEOUT)
-
-        other.ask("join a unit")
-        found = second.expect("[devices] found a unit", REPLY_TIMEOUT)
-        second.expect("[devices] searched for units", REPLY_TIMEOUT, found)
-        other.look()
-        other.press("shift-tab")
-        other.press("ret")
-        for one in both:
-            one.guest.expect("two people compare digits", REPLY_TIMEOUT)
-        shown = [one.look().part(*DIGITS) for one in both]
-        assert shown[0] == shown[1], "the same digits"
-        assert TEXT in shown[0], "there are digits"
-        for one in both:
-            one.press("tab")
-            one.guest.key("ret")
-        for one in both:
-            one.guest.expect("[devices] joining: Joined", REPLY_TIMEOUT)
-        guest.expect("other managers: 1, connected: 1, up to date: 1", REPLY_TIMEOUT)
-        for _ in ["the dialog", "the list"]:
-            other.look()
-            second.key("esc")
-        other.look()
+        let_in(person, other)
+        to_the_chat(other)
         other.shut_down()
         assert b"kitchen" in image.read_bytes(), "the copy is on its stick"
 
@@ -1699,10 +1652,7 @@ def join_a_unit(guest: Guest, person: Person, network: FakeNetwork) -> None:
 
     # The new active manager loses its power, and the first one takes over again.
     log = guest.expect("other managers: 1, connected: 0", REPLY_TIMEOUT, log)
-    for _ in ["the dialog", "the list"]:
-        person.look()
-        guest.key("esc")
-    person.look()
+    to_the_chat(person)
     take_over(person)
     with neighbor(image, folder, network) as second:
         second.expect("another manager has taken over", BOOT_TIMEOUT)
@@ -1712,16 +1662,6 @@ def join_a_unit(guest: Guest, person: Person, network: FakeNetwork) -> None:
     sent = b"".join(network.passed + network.neighbor.passed)
     assert b"home" in sent, "the name of the unit is known to all"
     assert b"kitchen" not in sent, "everything else is encrypted"
-
-
-def take_over(person: Person) -> None:
-    """The EvolOS in front of the person becomes the active manager."""
-    log = len(person.guest.output)
-    person.ask("take over the devices")
-    person.look()
-    person.press("tab")
-    person.guest.key("ret")
-    person.guest.expect("changing the active manager: Done", REPLY_TIMEOUT, log)
 
 
 USB = (
@@ -2015,14 +1955,6 @@ SCENES = [
         (),
     ),
 ]
-
-
-def report(guest: Guest, folder: Path, picture: Path) -> None:
-    print(guest.output[-6000:])
-    if guest.process.poll() is None:
-        guest.screenshot(folder / picture.name)
-        shutil.copyfile(folder / picture.name, picture)
-        print(f"The screen: {picture}")
 
 
 def play(name: str, scene: Callable, guest: Guest, folder: Path, *more: object) -> None:

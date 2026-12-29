@@ -107,6 +107,81 @@ fn whoever_runs_it_names_the_evolos_with_the_devices() {
     );
 }
 
+/// The kitchen runs Automation and does not get to the devices of the cellar.
+fn cut_off(contact: Contact) -> String {
+    let mut app = at_home();
+    let mut event = unit(KITCHEN, CELLAR, KITCHEN);
+    if let DevicesEvent::Unit(Some(unit)) = &mut event {
+        unit.managers[0].contact = contact;
+    }
+    app.device(event);
+    app.automation(AutomationEvent::Devices(DevicesState::Missing));
+    let all = all_texts(&mut app);
+    all.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+#[test]
+fn whoever_was_removed_learns_what_helps() {
+    let all = cut_off(Contact::Refused);
+    assert!(
+        all.contains("leave it, and join again") && all.contains("Show devices"),
+        "{all}"
+    );
+    assert!(!all.contains("switched on"), "it is on: {all}");
+}
+
+/// It is older, or it could not read who runs Automation. Then it runs it itself.
+#[test]
+fn a_connected_manager_that_does_not_help_is_no_question_of_its_power() {
+    let all = cut_off(Contact::Connected);
+    assert!(
+        all.contains("is connected") && all.contains("switch your things there"),
+        "{all}"
+    );
+    assert!(!all.contains("switched on"), "it is on: {all}");
+    let all = cut_off(Contact::Lost(Duration::ZERO));
+    assert!(all.contains("switched on"), "{all}");
+}
+
+/// The page of the device here is only a copy, which shows no rights.
+#[test]
+fn why_something_cannot_be_switched_is_on_the_other_evolos() {
+    let mut app = at_home();
+    app.device(unit(KITCHEN, CELLAR, KITCHEN));
+    app.change_thing(ThingChange::Switch(1, true));
+    let effects = app.take_effects();
+    let mut wishes = effects.iter().filter_map(|effect| match effect {
+        Effect::Automation(AutomationRequest::Switch { id, thing, .. }) => Some((*id, thing)),
+        _ => None,
+    });
+    let (id, thing) = wishes.next().expect("a wish");
+    let problem = evolos_protocol::ControlProblem::NotAllowed;
+    let thing = thing.clone();
+    app.automation(AutomationEvent::Failed { id, problem });
+    let all = all_texts(&mut app);
+    let text = "The page of the device on the active manager says why.";
+    assert!(all.contains(text), "{all}");
+
+    app.automation(AutomationEvent::Gone(thing.clone()));
+    app.automation(AutomationEvent::Thing(evolos_protocol::Thing {
+        id: thing,
+        kind: evolos_protocol::ThingKind::Output,
+        about: String::new(),
+        harm: Harm::Harmless,
+        from: "Box in the hall".into(),
+        room: None,
+        desired: None,
+        reported: Some(true),
+        measured: None,
+        changed_elsewhere: None,
+        is_reached: true,
+        may_switch: false,
+    }));
+    let all = all_texts(&mut app);
+    let text = "Only to look at. The active manager says why";
+    assert!(all.contains(text), "{all}");
+}
+
 /// The question comes from the active manager. The names on the card come from the
 /// copy of the list here.
 #[test]

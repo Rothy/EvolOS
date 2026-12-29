@@ -112,7 +112,8 @@ impl App {
             Runs::Here
         } else if runs.is_me {
             let manager = manager_name(active);
-            Runs::With { manager }
+            let contact = active.contact;
+            Runs::With { manager, contact }
         } else {
             let on = manager_name(runs);
             let back = match (me.is_active, me.can_run_automation) {

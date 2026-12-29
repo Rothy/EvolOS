@@ -20,7 +20,7 @@ use evolos_elements::{
 use evolos_protocol::{ControlProblem, DevicesState, ThingKind};
 
 use crate::{
-    apart::{MOVED, Runs},
+    apart::{MOVED, NOT_ALLOWED, Runs},
     rooms::Room,
     state::{Action, Automation, Paired},
     things::Kept,
@@ -299,6 +299,7 @@ impl Automation {
             let place = At::new(at.x + INSET, at.y + height, at.width - 2 * INSET);
             let text = match (problem, &self.runs) {
                 (ControlProblem::Passive, Runs::Elsewhere { .. }) => MOVED,
+                (ControlProblem::NotAllowed, Runs::With { .. }) => NOT_ALLOWED,
                 _ => explain(problem),
             };
             height += scene.alert(place, Tone::Warning, "", text) + BESIDE;
@@ -411,7 +412,11 @@ impl Automation {
             return Some((text.into(), MUTED));
         }
         let only_shows = one.kind == ThingKind::Output && !one.may_switch;
-        let text = "Only to look at. The page of the device says why";
+        // The page here is only a copy then, without any rights.
+        let text = match self.runs {
+            Runs::With { .. } => "Only to look at. The active manager says why",
+            _ => "Only to look at. The page of the device says why",
+        };
         only_shows.then_some((text.into(), MUTED))
     }
 }

@@ -8,7 +8,7 @@ use evolos_elements::{
     flow::{At, Flow},
     scene::{Button, Look},
 };
-use evolos_protocol::DevicesState;
+use evolos_protocol::{Contact, DevicesState};
 
 use crate::{
     state::{Action, Automation},
@@ -22,7 +22,7 @@ pub enum Runs {
     #[default]
     Here,
     /// On this EvolOS, with the devices of another one.
-    With { manager: String },
+    With { manager: String, contact: Contact },
     /// On another EvolOS than the one with the devices.
     Elsewhere { on: String, back: Return },
 }
@@ -42,11 +42,31 @@ const ELSEWHERE: &str = "Automation runs on another EvolOS";
 /// For a wish that came in the moment in which Automation moved.
 pub(crate) const MOVED: &str =
     "Automation runs on another EvolOS now, so nothing happened. Switch this there.";
+/// The rights of a device are only on its page there.
+pub(crate) const NOT_ALLOWED: &str =
+    "EvolOS may not switch this. The page of the device on the active manager says why.";
 const NOT_REACHED: &str = "Your devices are not reached, so nothing can be switched here now. Is \
                            the EvolOS that manages them switched on, in the same network, and as \
                            new as this one?";
+const NOT_SERVED: &str = "The EvolOS that manages your devices is connected. If your things do not \
+                          appear here in a moment, it is older than this one, or it cannot save on \
+                          its stick who runs Automation. Until then, switch your things there.";
+const NOT_KNOWN: &str = "The EvolOS that manages your devices does not know this one any more, so \
+                         nothing can be switched here. Open the unit of your devices, leave it, \
+                         and join again.";
 const PAIR_THERE: &str = "Pair devices and accept their functions on the EvolOS that manages them. \
                           Their outputs and contacts then appear here.";
+
+/// Why the things of the EvolOS with the devices are missing.
+const fn why_missing(contact: Contact) -> &'static str {
+    match contact {
+        Contact::None | Contact::Lost(_) => NOT_REACHED,
+        // They are on their way, or it runs Automation itself.
+        Contact::Connected => NOT_SERVED,
+        // A person removed this EvolOS from the unit there.
+        Contact::Refused => NOT_KNOWN,
+    }
+}
 
 impl Return {
     const fn text(self) -> &'static str {
@@ -87,7 +107,7 @@ impl Automation {
             Runs::With { .. } if self.devices == DevicesState::Active => {
                 ("Nothing to show yet", PAIR_THERE)
             }
-            Runs::With { .. } => ("Waiting for your devices", NOT_REACHED),
+            Runs::With { contact, .. } => ("Waiting for your devices", why_missing(contact)),
             Runs::Elsewhere { back, .. } => (ELSEWHERE, back.text()),
         };
         let mut flow = Flow::new(at);
@@ -100,7 +120,7 @@ impl Automation {
     pub(crate) fn draw_apart(&self, scene: &mut Scene, at: At) -> i32 {
         let (tone, title, text) = match self.runs {
             Runs::Here => return 0,
-            Runs::With { .. } => (Tone::Warning, "", NOT_REACHED),
+            Runs::With { contact, .. } => (Tone::Warning, "", why_missing(contact)),
             Runs::Elsewhere { back, .. } => (Tone::Info, ELSEWHERE, back.text()),
         };
         let mut flow = Flow::new(at);
@@ -109,17 +129,26 @@ impl Automation {
         flow.height()
     }
 
-    /// The name of the other EvolOS, and the way back.
+    /// The name of the other EvolOS, and the way out.
     fn draw_other(&self, scene: &mut Scene, at: At) -> i32 {
-        let (fact, can_return) = match &self.runs {
+        let (fact, way) = match &self.runs {
             Runs::Here => return 0,
-            Runs::With { manager } => (("Managed by", manager.as_str()), false),
-            Runs::Elsewhere { on, back } => (("Runs on", on.as_str()), *back == Return::Now),
+            Runs::With { manager, contact } => {
+                let is_missing = self.devices == DevicesState::Missing;
+                let is_refused = is_missing && *contact == Contact::Refused;
+                let way = is_refused.then_some((Action::ShowDevices, "Show devices"));
+                (("Managed by", manager.as_str()), way)
+            }
+            Runs::Elsewhere { on, back } => {
+                let can_return = *back == Return::Now;
+                let way = can_return.then_some((Action::RunHere, "Run it here"));
+                (("Runs on", on.as_str()), way)
+            }
         };
-        let button = Button::new(Some(Action::RunHere), "Run it here", Look::Outlined);
+        let button = way.map(|(action, label)| Button::new(Some(action), label, Look::Outlined));
         let mut flow = Flow::new(at);
         flow.add(|at| scene.facts(at, &[fact]));
-        flow.add(|at| scene.buttons(at, can_return.then_some(button).as_slice()));
+        flow.add(|at| scene.buttons(at, button.as_slice()));
         flow.height()
     }
 }

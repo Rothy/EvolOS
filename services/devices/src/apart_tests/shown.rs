@@ -97,3 +97,29 @@ fn a_handover_that_fails_gives_the_button_back() {
     apart.pass(60);
     assert_eq!(apart.assert_shown(0), before);
 }
+
+/// Its stick has no file for who runs Automation, so it knows nothing about the
+/// kitchen and runs Automation itself. In the kitchen, the view has to say
+/// something else than that nobody is there.
+#[test]
+fn an_active_manager_without_a_record_is_connected_and_runs_it_itself() {
+    let mut apart = Apart::separated(3, 1);
+    apart.home.switch_off(0);
+    apart.pass(30);
+    apart.ask(2, DevicesRequest::TakeOver);
+    apart.pass(30);
+    assert_eq!(apart.minds[1].active, Some(true));
+    apart.home.switch_off(2);
+    apart.home.switch_on_without_record(2);
+    apart.home.connect_things(2);
+    apart.start(2);
+    apart.pass(60);
+    assert!(apart.minds[2].is_complete);
+    assert_eq!(
+        (apart.minds[1].active, apart.minds[2].active),
+        (None, Some(true))
+    );
+    let there = apart.home.manager(1, 2).unwrap();
+    assert!(there.is_active && there.contact == evolos_protocol::Contact::Connected);
+    assert!(apart.assert_shown(1)[1][1], "as its own record says");
+}

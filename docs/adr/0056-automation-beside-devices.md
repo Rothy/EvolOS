@@ -155,7 +155,7 @@ Step 1 on 2026-12-28, and step 2 on 2026-12-29.
 
 **What was wanted last** is a note for each thing, at most 1000 of them. The first state is saved at once, and then one every ten seconds at most. On the way to the active manager it is one every two seconds, each only after the last one has arrived, and during a planned change the copies take a new one as often. If a wish was open when the line broke, the own note of `automate` stays, unless somebody else has changed the one that is kept.
 
-**If the stick does not take `AUTOMATE.DAT`,** devices, joining and changing hands work as before. *Run Automation there* is not offered then. The storage tries again every 30 seconds. A file that cannot be read stays as it is.
+**If the stick does not take `AUTOMATE.DAT`,** devices, joining and changing hands work as before. *Run Automation there* is not offered then. An active manager without the file knows no name after a restart and runs Automation itself. The EvolOS that is named in its own copy waits then, and its list says why. The storage tries again every 30 seconds. A file that cannot be read stays as it is.
 
 **The state of a newer version is never written over.** So a member that lies could keep Automation from remembering anything. Therefore, if somebody leaves the unit or is removed while Automation runs with the devices, device management drops a state that this version cannot read. This also loses the notes of a member that was really newer.
 

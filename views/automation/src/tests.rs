@@ -6,8 +6,8 @@ use evolos_elements::{
     paint::{Rect, Shape},
 };
 use evolos_protocol::{
-    AutomationEvent, AutomationRequest, ControlProblem, DevicesState, Harm, Key, MAX_THINGS, Thing,
-    ThingId, ThingKind, keys,
+    AutomationEvent, AutomationRequest, Contact, ControlProblem, DevicesState, Harm, Key,
+    MAX_THINGS, Thing, ThingId, ThingKind, keys,
 };
 
 use crate::{Action, Automation, Paired, Return, Runs, things::MAX_TEXTS, words::in_order};
@@ -1105,6 +1105,12 @@ fn has(view: &mut Automation, action: Action, size: (i32, i32)) -> bool {
     view.stops.iter().any(|stop| stop.action == action)
 }
 
+/// Automation runs here, with the devices of the cellar.
+fn with_cellar(contact: Contact) -> Runs {
+    let manager = "Cellar".into();
+    Runs::With { manager, contact }
+}
+
 const APART: &str = "Automation runs on another EvolOS";
 
 /// With things in the list and without any.
@@ -1181,9 +1187,7 @@ fn a_passive_manager_only_says_where_automation_runs() {
 
 #[test]
 fn whoever_runs_automation_says_why_the_devices_are_not_reached() {
-    let runs = || Runs::With {
-        manager: "Cellar".into(),
-    };
+    let runs = || with_cellar(Contact::None);
     for mut view in two_views(DevicesState::Missing) {
         assert!(!says(&mut view, "Managed by"));
         view.set_runs(runs());
@@ -1195,6 +1199,10 @@ fn whoever_runs_automation_says_why_the_devices_are_not_reached() {
             assert!(says(&mut view, text), "{text}");
         }
         assert!(!says(&mut view, "Device management"));
+        assert!(!has(&mut view, Action::ShowDevices, SIZE));
+        let before = texts(&mut view, SIZE);
+        view.set_runs(with_cellar(Contact::Lost(Duration::ZERO)));
+        assert_eq!(texts(&mut view, SIZE), before);
     }
     let mut view = with([thing("lamp", None, Some(false))]);
     let before = texts(&mut view, SIZE);
@@ -1202,13 +1210,37 @@ fn whoever_runs_automation_says_why_the_devices_are_not_reached() {
     assert_eq!(texts(&mut view, SIZE), before, "all is well");
 }
 
+/// The other EvolOS is switched on and in the same network, so asking for that would
+/// not help.
+#[test]
+fn whoever_is_connected_or_refused_learns_something_else() {
+    for mut view in two_views(DevicesState::Missing) {
+        view.set_runs(with_cellar(Contact::Connected));
+        assert!(says(
+            &mut view,
+            "The EvolOS that manages your devices is connected. If your things do not appear \
+             here in a moment, it is older than this one, or it cannot save on its stick who \
+             runs Automation. Until then, switch your things there."
+        ));
+        assert!(!has(&mut view, Action::ShowDevices, SIZE));
+        view.set_runs(with_cellar(Contact::Refused));
+        assert!(says(
+            &mut view,
+            "The EvolOS that manages your devices does not know this one any more, so nothing \
+             can be switched here. Open the unit of your devices, leave it, and join again."
+        ));
+        assert!(says(&mut view, "Managed by Cellar"));
+        for size in [SIZE, NARROW] {
+            assert!(has(&mut view, Action::ShowDevices, size), "{size:?}");
+        }
+    }
+}
+
 /// Devices belong to the other EvolOS, so nobody can pair one here.
 #[test]
 fn whoever_runs_automation_without_things_says_where_to_pair() {
     let mut view = with([]);
-    view.set_runs(Runs::With {
-        manager: "Cellar".into(),
-    });
+    view.set_runs(with_cellar(Contact::Connected));
     for paired in [
         Paired::Nothing,
         Paired::NothingConnected,
@@ -1265,8 +1297,7 @@ fn a_late_wish_is_forgotten_once_automation_is_back() {
         view.event(AutomationEvent::Devices(DevicesState::Passive));
         view
     };
-    let manager = "Cellar".into();
-    for runs in [Runs::Here, Runs::With { manager }] {
+    for runs in [Runs::Here, with_cellar(Contact::None)] {
         for state in [DevicesState::Active, DevicesState::Missing] {
             let mut view = with();
             view.set_runs(elsewhere(Return::NotYet));

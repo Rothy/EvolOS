@@ -12,8 +12,8 @@ use evolos_elements::{
     paint::{Picture, Rect},
 };
 use evolos_protocol::{
-    AutomationEvent, AutomationRequest, ControlProblem, DevicesState, Harm, Thing, ThingId,
-    ThingKind,
+    AutomationEvent, AutomationRequest, Contact, ControlProblem, DevicesState, Harm, Thing,
+    ThingId, ThingKind,
 };
 
 const NOW: Duration = Duration::from_secs(4000);
@@ -293,17 +293,24 @@ fn save_apart(folder: &Path) {
             (320, 200),
         );
     }
-    let with = || Runs::With {
+    let with = |contact| Runs::With {
         manager: "The EvolOS that started the unit".into(),
+        contact,
     };
     let mut view = home();
     view.event(AutomationEvent::Devices(DevicesState::Missing));
-    view.set_runs(with());
-    save(&mut view, folder, "18-not-reached", USUAL);
-    save(&mut view, folder, "18-not-reached-narrow", (400, 700));
-    empty.set_runs(with());
     empty.event(AutomationEvent::Devices(DevicesState::Missing));
-    save(&mut empty, folder, "19-not-reached-empty", USUAL);
+    for (name, contact) in [
+        ("not-reached", Contact::None),
+        ("not-served", Contact::Connected),
+        ("not-known", Contact::Refused),
+    ] {
+        view.set_runs(with(contact));
+        save(&mut view, folder, &format!("18-{name}"), USUAL);
+        save(&mut view, folder, &format!("18-{name}-narrow"), (400, 700));
+        empty.set_runs(with(contact));
+        save(&mut empty, folder, &format!("19-{name}-empty"), USUAL);
+    }
     empty.event(AutomationEvent::Devices(DevicesState::Active));
     save(&mut empty, folder, "20-pair-there", USUAL);
 }

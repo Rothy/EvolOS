@@ -17,7 +17,6 @@ from fake_models import ModelServer
 from frames import ACK, ICMP_6, RST, SYN, TCP, UDP, ipv4, ipv6, packed, tcp, udp
 
 ROUTER = "192.168.76.1"
-ASSIGNED = "192.168.76.15"
 NETMASK = "255.255.255.0"
 ANSWER = "203.0.113.5"  # Reserved for documentation.
 
@@ -43,8 +42,13 @@ class FakeNetwork:
         more: tuple[str, ...] = (),
         internet: type[FakeGitHub] = FakeGitHub,
         neighbor: "FakeNetwork | None" = None,
+        number: int = 76,
+        name: str = "net",
     ):
         self.card = card
+        self.name = name
+        self.router = f"192.168.{number}.1"
+        self.mac = MAC[:4] + bytes([number - 76]) + MAC[5:]
         self.assigns = assigns
         self.server = server
         self.device = device
@@ -58,7 +62,7 @@ class FakeNetwork:
         self.more = more
         # The guest there is in the same network and has other addresses.
         self.neighbor = neighbor
-        self.assigned = ASSIGNED
+        self.assigned = f"192.168.{number}.15"
         self.guest_mac = "52:54:00:12:34:56"
         if neighbor:
             neighbor.neighbor = self
@@ -89,8 +93,8 @@ class FakeNetwork:
         local = "local." + address.format("local", self.port)
         remote = "remote." + address.format("remote", own)
         return (
-            "-netdev", f"dgram,id=net,{local},{remote}",
-            "-device", f"{self.card},netdev=net,mac={self.guest_mac}",
+            "-netdev", f"dgram,id={self.name},{local},{remote}",
+            "-device", f"{self.card},netdev={self.name},mac={self.guest_mac}",
             *(self.device.usb if self.device else ()),
             *(("-rtc", f"base={self.clock}") if self.clock else ()),
             *self.more,
@@ -110,14 +114,14 @@ class FakeNetwork:
 
     def send_garbage(self) -> None:
         """Frames that are too short, cut off, or lie about their length."""
-        header = self.guest + MAC
+        header = self.guest + self.mac
         for size in (1, 13, 14, 20, 60, 1514):
             self._send(os.urandom(size))
         for kind in (ARP, IPV4):
             for size in (0, 1, 19, 27, 200, 1500):
                 self._send(header + struct.pack("!H", kind) + os.urandom(size))
         for protocol in (TCP, UDP):
-            source, target = packed(ANSWER), packed(ASSIGNED)
+            source, target = packed(ANSWER), packed(self.assigned)
             packet = ipv4(protocol, source, target, os.urandom(40))
             for size in (20, 21, 28, 60):
                 self._send(header + struct.pack("!H", IPV4) + packet[:size])
@@ -125,7 +129,7 @@ class FakeNetwork:
     def _send_again(self) -> None:
         servers = [(other.mac, other) for other in self.others.values() if other.is_on]
         if self.has_internet:
-            servers.append((MAC, self.github))
+            servers.append((self.mac, self.github))
         for mac, server in servers:
             for packet in server.late():
                 self._send(self.guest + mac + struct.pack("!H", IPV4) + packet)
@@ -145,7 +149,7 @@ class FakeNetwork:
             except OSError:
                 return
             self.guest = frame[6:12]
-            if self.neighbor and frame[:6] != MAC:
+            if self.neighbor and frame[:6] != self.mac:
                 self.passed.append(frame)
                 self.neighbor._send(frame)
             kind = int.from_bytes(frame[12:14])
@@ -161,10 +165,10 @@ class FakeNetwork:
                     self._send(self.guest + other.mac + head + answer)
                 continue
             for answer in {ARP: self._arp, IPV4: self._ipv4}.get(kind, lambda _: [])(frame[14:]):
-                self._send(self.guest + MAC + head + answer)
+                self._send(self.guest + self.mac + head + answer)
 
     def _arp(self, packet: bytes) -> list[bytes]:
-        macs = {packed(ROUTER): MAC}
+        macs = {packed(self.router): self.mac}
         macs |= {address: other.mac for address, other in self.others.items() if other.is_on}
         operation, wanted = int.from_bytes(packet[6:8]), packet[24:28]
         if operation != 1 or wanted not in macs:
@@ -211,14 +215,14 @@ class FakeNetwork:
         ports = self._note(packet)
         if packet[9] == UDP and ports[1] == DHCP_SERVER and self.assigns:
             answer = udp(DHCP_SERVER, DHCP_CLIENT, self._dhcp(content[8:]))
-            return [ipv4(UDP, packed(ROUTER), b"\xff" * 4, answer)]
-        if packet[9] == UDP and target == packed(ROUTER) and ports[1] == DNS_PORT:
+            return [ipv4(UDP, packed(self.router), b"\xff" * 4, answer)]
+        if packet[9] == UDP and target == packed(self.router) and ports[1] == DNS_PORT:
             answer = udp(DNS_PORT, ports[0], self._dns(content[8:]))
             return [ipv4(UDP, target, source, answer)]
         if packet[9] == UDP and ports[1] == fake_time.PORT and self.has_internet:
             now = fake_time.answer(str(ipaddress.IPv4Address(target)), content[8:])
             return [ipv4(UDP, target, source, udp(*ports[::-1], now))] if now else []
-        if packet[9] == TCP and target == packed(ROUTER) and content[13] == SYN:
+        if packet[9] == TCP and target == packed(self.router) and content[13] == SYN:
             numbers = (0, int.from_bytes(content[4:8]) + 1)
             refusal = tcp(target, source, ports[::-1], numbers, RST | ACK)
             return [ipv4(TCP, target, source, refusal)]
@@ -230,14 +234,14 @@ class FakeNetwork:
         options = question[240:]
         kind = options[options.index(b"\x35\x01") + 2]
         reply = {DISCOVER: OFFER, REQUEST: CONFIRM}[kind]
-        head = b"\x02" + question[1:16] + packed(self.assigned) + packed(ROUTER) + question[24:240]
+        head = b"\x02" + question[1:16] + packed(self.assigned) + packed(self.router) + question[24:240]
         values = [
             (53, bytes([reply])),
-            (54, packed(ROUTER)),
+            (54, packed(self.router)),
             (51, struct.pack("!I", 3600)),
             (1, packed(NETMASK)),
-            (3, packed(ROUTER)),
-            (6, packed(ROUTER)),
+            (3, packed(self.router)),
+            (6, packed(self.router)),
         ]
         return head + b"".join(bytes([key, len(value)]) + value for key, value in values) + b"\xff"
 

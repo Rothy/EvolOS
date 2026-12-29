@@ -523,6 +523,11 @@ fn a_pulled_cable_moves_only_what_was_there() {
     assert_eq!(world.events(Side::Home, 1), opened(1));
 
     world.cable(0, false);
+    assert_eq!(
+        world.preferred(),
+        B,
+        "nobody hears that the network is gone"
+    );
     let events = world.network.take_events(Side::Internet, 9);
     assert_eq!(events, closed(1), "without a timeout");
     assert_eq!(world.into_the_internet(2), 1, "at once");

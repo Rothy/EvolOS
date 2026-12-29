@@ -124,6 +124,7 @@ impl Network {
             entry.speed = state.speed;
             entry.line.set_cable(state.cable, now);
         }
+        self.choice.update(&self.candidates(), now);
         self.assign();
     }
 

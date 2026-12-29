@@ -3,7 +3,7 @@
 
 use alloc::{vec, vec::Vec};
 use evolos_saved::{
-    DEVICES, FOLDER, Id, Layout, MAX_VIEW, Record, SETTINGS, VIEW, VIEWS, VIEWS_BYTES,
+    AUTOMATE, DEVICES, FOLDER, Id, Layout, MAX_VIEW, Record, SETTINGS, VIEW, VIEWS, VIEWS_BYTES,
 };
 use evolos_storage::{UNFINISHED_MODEL, fat::short_name};
 
@@ -31,7 +31,12 @@ pub fn kind(path: &[Name], name: &Name, bytes: u32) -> Option<Saved> {
         step: VIEW,
         most: MAX_VIEW,
     };
-    let known = [of(SETTINGS), of(DEVICES), (VIEWS, VIEWS_BYTES, views)];
+    let known = [
+        of(SETTINGS),
+        of(DEVICES),
+        of(AUTOMATE),
+        (VIEWS, VIEWS_BYTES, views),
+    ];
     let folder = ["EVOLOS", FOLDER].map(short_name);
     if !path.iter().copied().map(Some).eq(folder) {
         return None;
@@ -121,6 +126,9 @@ mod tests {
     fn other_files_stay_as_they_are() {
         assert!(kind(&PATH, b"DEVICES DAT", 4 << 20).is_some());
         assert_eq!(kind(&PATH, b"DEVICES DAT", 5), None);
+        assert!(kind(&PATH, b"AUTOMATEDAT", 1 << 20).is_some());
+        assert_eq!(kind(&PATH, b"AUTOMATEDAT", 4 << 20), None);
+        assert_eq!(kind(&PATH[..1], b"AUTOMATEDAT", 1 << 20), None);
         assert_eq!(kind(&PATH, b"MODEL1  GGU", 1 << 20), None);
         assert_eq!(kind(&PATH[..1], b"SETTINGSDAT", 1 << 20), None);
         assert_eq!(kind(&[], b"SETTINGSDAT", 1 << 20), None);

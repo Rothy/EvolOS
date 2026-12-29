@@ -1,5 +1,5 @@
 use super::*;
-use evolos_saved::{Record, SETTINGS};
+use evolos_saved::{AUTOMATE, Record, SETTINGS};
 use evolos_storage::{
     clusters, fat,
     fat::{IS_FOLDER, IS_LONG_NAME, IS_VOLUME, LAST_CLUSTER},
@@ -190,6 +190,21 @@ fn settings(id: u8) -> Vec<u8> {
     data
 }
 
+/// Both halves are full, and the second one is newer.
+fn automation(id: u8) -> Vec<u8> {
+    let half = |counter: u64| {
+        let record = Record {
+            id: [id; 16],
+            counter,
+            content: vec![counter as u8; AUTOMATE.most],
+        };
+        let mut data = record.write(AUTOMATE.most).unwrap();
+        data.resize(AUTOMATE.half, 0);
+        data
+    };
+    [half(8), half(9)].concat()
+}
+
 fn stick_with(model: usize) -> Fake {
     let mut stick = Stick {
         disk: Fake::new(BLOCKS),
@@ -210,6 +225,7 @@ fn stick_with(model: usize) -> Fake {
     let saved = [
         stick.file(b"SETTINGSDAT", &settings(1)),
         stick.file(b"HARDWARETXT", &bytes(32 << 10, 2)),
+        stick.file(b"AUTOMATEDAT", &automation(1)),
     ];
     let versions = [
         stick.file(b"A       EVO", &bytes(200_000, 6)),
@@ -275,9 +291,13 @@ fn contents(disk: &mut Fake) -> Option<Vec<(Vec<Name>, Vec<u8>)>> {
 
 fn expected() -> Vec<(Vec<Name>, Vec<u8>)> {
     let mut files = contents(&mut stick()).unwrap();
-    let is_settings = |path: &[Name]| path.last() == Some(b"SETTINGSDAT");
-    let file = files.iter_mut().find(|(path, _)| is_settings(path));
-    file.unwrap().1 = settings(2);
+    for (name, content) in [
+        (b"SETTINGSDAT", settings(2)),
+        (b"AUTOMATEDAT", automation(2)),
+    ] {
+        let file = files.iter_mut().find(|(path, _)| path.last() == Some(name));
+        file.unwrap().1 = content;
+    }
     files
 }
 
@@ -313,7 +333,7 @@ fn everything_arrives_and_nothing_private() {
     assert!(heard.is_sorted() && heard.first() == Some(&0) && heard.last() == Some(&99));
 
     let files = contents(&mut to).unwrap();
-    assert_eq!(files.len(), 10);
+    assert_eq!(files.len(), 11);
     assert!(files == expected());
     let choice = [b"EVOLOS     ", b"SYSTEM     ", b"CHOICE  DAT"];
     let choice = files.iter().find(|(path, _)| path.iter().eq(choice));

@@ -508,13 +508,13 @@ impl Manager {
 
     /// A cell that does not read the messages of the manager hangs.
     fn end_if_stuck(&mut self, index: usize, result: Result<(), Error>) -> Result<(), Error> {
-        if result == Err(Error::Full) {
+        if result == Err(Error::Full) && CELLS[index].essential {
+            // As a crash, the sixth one in a row would stop the PC.
+            self.misses_a_message(index);
+        } else if result == Err(Error::Full) {
             log!("{} does not answer", CELLS[index].name);
-            let cell = &mut self.cells[index];
-            if let Some(handle) = &cell.handle {
-                // As a crash, the sixth one in a row would stop the PC.
-                cell.ended_by_request |= CELLS[index].essential;
-                let _ = handle.kill();
+            if let Some(cell) = &self.cells[index].handle {
+                let _ = cell.kill();
             }
         }
         result

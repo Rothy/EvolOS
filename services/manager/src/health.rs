@@ -33,6 +33,8 @@ pub struct Health {
     asked: u32,
     /// When it had to end.
     ends: Vec<Duration>,
+    /// A message to it got lost, so it can only go on after a new start.
+    missed_something: bool,
 }
 
 #[derive(Default)]
@@ -56,15 +58,35 @@ impl Health {
     /// What happened to it before still counts.
     pub fn started(&mut self, now: Duration) {
         self.state = State::Fine { next: now };
+        self.missed_something = false;
     }
 
     pub fn ended(&mut self) {
         self.state = State::Ended;
     }
 
-    /// Another program runs in the cell from the next start on.
+    /// Other programs run from now on, in this cell or beside it, so what happened
+    /// before says nothing any more.
     pub fn forget(&mut self) {
         self.ends.clear();
+    }
+
+    pub fn is_given_up(&self) -> bool {
+        matches!(self.state, State::GivenUp)
+    }
+
+    /// So many messages wait for the cell that one got lost. That counts like
+    /// silence, but nobody has to wait for it.
+    pub fn misses_a_message(&mut self, now: Duration) -> Option<Step> {
+        if matches!(self.state, State::Ended) {
+            return None;
+        }
+        self.missed_something = true;
+        (!self.is_given_up()).then(|| self.hangs(now))
+    }
+
+    pub fn has_missed_something(&self) -> bool {
+        self.missed_something
     }
 
     /// Has to come at [`Health::due`], and may come more often.
@@ -101,7 +123,8 @@ impl Health {
     }
 
     /// The cell answers. With an older number, it is still at work, and the wait
-    /// begins again. Returns whether it was given up.
+    /// begins again. Returns whether it was given up. If it missed something
+    /// meanwhile, it has to start again.
     pub fn answers(&mut self, number: u32, now: Duration) -> bool {
         let was_given_up = matches!(self.state, State::GivenUp);
         if matches!(self.state, State::Waiting { .. } | State::GivenUp) {
@@ -271,6 +294,62 @@ mod tests {
             assert_eq!(wait(&mut health, &mut now), Step::End);
             now += MEMORY / MOST as u32;
         }
+    }
+
+    /// Such a chat needs no minute to hang, so without a count it would start again
+    /// every few seconds for ever.
+    #[test]
+    fn one_that_reads_nothing_starts_again_only_so_often() {
+        let mut health = Health::default();
+        assert_eq!(health.misses_a_message(START), None, "it does not run yet");
+        let mut now = START;
+        for _ in 0..MOST {
+            health.started(now);
+            asked(&mut health, now);
+            now += seconds(2);
+            assert_eq!(health.misses_a_message(now), Some(Step::End));
+            assert_eq!(health.misses_a_message(now), None, "it is ending");
+            health.ended();
+        }
+        health.started(now);
+        assert_eq!(health.misses_a_message(now), Some(Step::GiveUp));
+        assert_eq!(health.misses_a_message(now), None, "said once");
+        assert!(health.is_given_up());
+        // If it reads again after all, it does not know everything.
+        assert!(health.answers(health.asked, now) && health.has_missed_something());
+        health.ended();
+        health.started(now);
+        assert!(!health.has_missed_something());
+    }
+
+    #[test]
+    fn one_that_was_given_up_hears_of_nothing_that_it_missed() {
+        let mut health = Health::default();
+        let mut now = START;
+        for _ in 0..=MOST {
+            health.started(now);
+            wait(&mut health, &mut now);
+        }
+        assert!(health.is_given_up() && !health.has_missed_something());
+        assert_eq!(health.misses_a_message(now), None, "it stays as it is");
+        assert!(health.answers(health.asked, now) && health.has_missed_something());
+    }
+
+    #[test]
+    fn beside_other_programs_it_may_hang_as_often_again() {
+        let mut health = Health::default();
+        let mut now = START;
+        for _ in 0..=MOST {
+            health.started(now);
+            wait(&mut health, &mut now);
+        }
+        assert!(health.is_given_up());
+        health.forget();
+        assert!(health.is_given_up(), "it still has to start again");
+        health.ended();
+        health.started(now);
+        assert!(!health.is_given_up());
+        assert_eq!(wait(&mut health, &mut now), Step::End);
     }
 
     /// Otherwise a new version whose chat hangs would stay after half a minute.

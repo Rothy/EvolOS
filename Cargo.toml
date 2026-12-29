@@ -18,6 +18,7 @@ members = [
     "start",
     "tests/device",
     "tests/devices",
+    "tests/flood",
     "tests/intruder",
     "tests/probe",
     "tests/stuck",

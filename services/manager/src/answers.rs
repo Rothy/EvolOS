@@ -14,8 +14,19 @@ impl Manager {
         if self.cells[index].handle.is_none() || self.switching_off.is_some() {
             return;
         }
+        let step = self.cells[index].health.look(now());
+        self.care_for(index, step);
+    }
+
+    /// It did not take a message.
+    pub fn misses_a_message(&mut self, index: usize) {
+        let step = self.cells[index].health.misses_a_message(now());
+        self.care_for(index, step);
+    }
+
+    fn care_for(&mut self, index: usize, step: Option<Step>) {
         let name = CELLS[index].name;
-        match self.cells[index].health.look(now()) {
+        match step {
             Some(Step::Ask(number)) => {
                 let _ = self.tell(index, FromManager::Check(number));
             }
@@ -32,8 +43,16 @@ impl Manager {
     }
 
     pub fn answered(&mut self, index: usize, number: u32) {
-        if self.cells[index].health.answers(number, now()) {
-            log!("{} answers again", CELLS[index].name);
+        let health = &mut self.cells[index].health;
+        if !health.answers(number, now()) {
+            return;
+        }
+        let name = CELLS[index].name;
+        if health.has_missed_something() {
+            log!("{name} answers again, but missed something, so it starts again");
+            self.end_cell(index);
+        } else {
+            log!("{name} answers again");
             self.set_state(index, CellState::Running);
         }
     }

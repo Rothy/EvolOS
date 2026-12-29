@@ -25,7 +25,7 @@ pub enum Verdict {
 
 pub struct Trial {
     end: Duration,
-    /// Cells that may fail.
+    /// Cells that may fail. None of [`NEEDED`], even if it failed before.
     without: Vec<String>,
     steady_since: Option<Duration>,
 }
@@ -33,6 +33,7 @@ pub struct Trial {
 impl Trial {
     pub fn new(list: &str, now: Duration) -> Trial {
         let without = list.lines().filter_map(|line| line.strip_prefix(WITHOUT));
+        let without = without.filter(|name| !NEEDED.contains(name));
         Trial {
             end: now + LONGEST,
             without: without.map(String::from).collect(),
@@ -161,5 +162,19 @@ mod tests {
         let mut trial = Trial::new(&text, Duration::ZERO);
         let verdict = look(&mut trial, &with("network", Failed), 0);
         assert_eq!(verdict, Some(Verdict::Fails));
+    }
+
+    /// A chat that was given up in the old version is no reason to keep a new one
+    /// that nobody can use.
+    #[test]
+    fn what_everybody_needs_may_never_fail() {
+        for name in NEEDED {
+            let text = with_failures("EvolOS list 1", [name].into_iter());
+            let mut trial = Trial::new(&text, Duration::ZERO);
+            assert_eq!(look(&mut trial, &with(name, Restarting), 0), None);
+            assert_eq!(look(&mut trial, &with(name, Restarting), 40), None);
+            let verdict = look(&mut trial, &with(name, Failed), 41);
+            assert_eq!(verdict, Some(Verdict::Fails), "{name}");
+        }
     }
 }

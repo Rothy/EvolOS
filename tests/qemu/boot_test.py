@@ -33,7 +33,7 @@ from fake_network import ANSWER, ROUTER, FakeNetwork  # noqa: E402
 from fake_site import FakeSite  # noqa: E402
 from fat32 import write_image  # noqa: E402
 from files_test import Volume  # noqa: E402
-from hanging import SILENT, hanging_chat, replace_chat  # noqa: E402
+from hanging import SILENT, deaf_chat, hanging_chat, replace_chat  # noqa: E402
 from large_disks import LargeDisks  # noqa: E402
 from no_screen import NO_SCREEN, without_screen  # noqa: E402
 from page_script import allow_scripts, find_scripts  # noqa: E402
@@ -1749,6 +1749,7 @@ SCENES = [
     ("does the same with a driver that is a program", driver_as_program, None, ()),
     ("runs without a screen, and hears the keyboard", without_screen, None, NO_SCREEN),
     ("starts a chat that hangs again, but not for ever", hanging_chat, None, ()),
+    ("does the same with a chat that reads nothing", deaf_chat, None, ()),
     (
         "finds the way into the internet again after every fault",
         into_the_internet,
@@ -2024,6 +2025,10 @@ SCENES = [
 ]
 
 
+# The program in the place of the chat.
+REPLACED_CHAT = {hanging_chat: "stuck", deaf_chat: "flood"}
+
+
 def report(guest: Guest, folder: Path, picture: Path) -> None:
     print(guest.output[-6000:])
     if guest.process.poll() is None and guest.has_screen:
@@ -2035,7 +2040,7 @@ def report(guest: Guest, folder: Path, picture: Path) -> None:
 def play(name: str, scene: Callable, guest: Guest, folder: Path, *more: object) -> None:
     try:
         scene(guest, Person(guest, folder), *more)
-        if scene is not hanging_chat:
+        if scene not in REPLACED_CHAT:
             assert not SILENT.search(guest.output), "nothing hangs"
     except Exception as error:
         report(guest, folder, FAILED)
@@ -2075,8 +2080,8 @@ def run(*parts: str) -> None:
             if scene is without_screen:
                 # Nobody would see that Setup is open.
                 save_settings(saved, "setup finished\n")
-            if scene is hanging_chat:
-                replace_chat(folder / "stick")
+            if scene in REPLACED_CHAT:
+                replace_chat(folder / "stick", REPLACED_CHAT[scene])
             if scene is with_intruder:
                 replace_automation(folder / "stick")
             (folder / "stick" / "EVOLOS" / NEW_FIRMWARE).unlink(missing_ok=True)

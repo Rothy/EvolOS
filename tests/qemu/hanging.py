@@ -1,4 +1,4 @@
-"""The chat hangs, and EvolOS starts it again, but not for ever."""
+"""The chat hangs or reads nothing, and EvolOS starts it again, but not for ever."""
 
 from __future__ import annotations
 
@@ -23,8 +23,8 @@ MIDDLE = (960, 540)
 SILENT = re.compile(r"\] \[manager\] (?:chat|display) does not answer")
 
 
-def replace_chat(stick: Path) -> None:
-    shutil.copyfile(compile_cell("stuck"), stick / "EVOLOS" / "CHAT.ELF")
+def replace_chat(stick: Path, program: str) -> None:
+    shutil.copyfile(compile_cell(program), stick / "EVOLOS" / "CHAT.ELF")
 
 
 def hanging_chat(guest: Guest, person: Person) -> None:
@@ -45,3 +45,23 @@ def hanging_chat(guest: Guest, person: Person) -> None:
     assert person.glance().color(*MIDDLE) == COLORS[-1]
     assert len(re.findall(r"\bstart chat\n", guest.output)) == len(COLORS)
     assert "[manager] display does not answer" not in guest.output
+
+
+def deaf_chat(guest: Guest, person: Person) -> None:
+    """Another program asks for much and never reads the answers. That needs no
+    minute, so without a count it would start again and again."""
+    log = 0
+    for start in range(4):
+        log = guest.expect(f"[chat] flood: start {start}\n", BOOT_TIMEOUT, log)
+        if start < 3:
+            log = guest.expect("chat does not answer, so it starts again", REPLY_TIMEOUT, log)
+    log = guest.expect("so it stays as it is", REPLY_TIMEOUT, log)
+    log = guest.expect("[chat] flood: reads again", REPLY_TIMEOUT, log)
+    log = guest.expect("but missed something, so it starts again", REPLY_TIMEOUT, log)
+    log = guest.expect("[chat] flood: start 4\n", REPLY_TIMEOUT, log)
+    log = guest.expect("so it stays as it is", REPLY_TIMEOUT, log)
+    # Everything else goes on.
+    guest.do("device_add usb-kbd,id=late")
+    guest.expect(": keyboard", REPLY_TIMEOUT, log)
+    assert guest.is_running()
+    assert "flood: start 5" not in guest.output

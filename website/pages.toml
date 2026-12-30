@@ -1,5 +1,6 @@
 # The pages of the website: where each one gets its text from, and what search engines show.
 # `source` is a file in this repository, `wiki` a page of the wiki, `part` one heading of the source.
+# `headline` replaces the title of a wiki page, and its text then begins below the heading `section`.
 # `lead` is one sentence below the title that names the subject. `answers` are topics of the handbook at the end of the page.
 
 [[page]]
@@ -23,7 +24,7 @@ picture = "install-question.png"
 [[page]]
 address = "local-ai-old-pc"
 name = "Local AI on an old PC"
-title = "Local AI on an old PC: what runs with 4 to 8 GB of memory"
+title = "Local AI on an old PC: what runs with 2 to 8 GB of memory"
 description = "An office PC from 2017 answers at about 12 tokens per second, without a cloud. What your PC needs, which model fits and when something else is better."
 source = "website/local-ai-old-pc.md"
 picture = "welcome.png"
@@ -53,17 +54,19 @@ devices = true
 [[page]]
 address = "features"
 name = "Features"
-title = "Features of EvolOS: automation and device management"
-description = "What EvolOS does with your devices: see and switch their outputs, and keep an overview of many boards by place and room."
+title = "Features of EvolOS: automation, device management, remote maintenance"
+description = "What EvolOS does with your devices: switch their outputs, keep an overview of many boards, and look after other PCs from afar."
 index = true
 
 [[page]]
 address = "features/automation"
 name = "Automation"
-title = "Automation with EvolOS: a home that asks before it acts"
+title = "Home automation with AI: a home that asks before it acts"
 description = "Say what you want in the chat. EvolOS knows what can do harm, such as a heater, and asks before it switches it."
 wiki = "Places"
-lead = "Automation in EvolOS brings the switches, contacts and sensors of your home into one list. You switch from the chat, and EvolOS asks first unless you said that it is harmless."
+headline = "Automation, rethought with AI"
+section = "Home automation with AI"
+lead = "You say what you want, and the AI finds the right switch. EvolOS asks first, unless you said that it is harmless. The switches, contacts and sensors of your home are together in one list."
 answers = ["automation", "sensors", "run-automation"]
 picture = "device-question.png"
 
@@ -76,6 +79,16 @@ wiki = "Device-management"
 lead = "Device management in EvolOS is one list for all your microcontrollers with EvolOS Embedded, in one home or at many places. A second computer can keep a copy."
 answers = ["units", "join-a-unit", "device-firmware"]
 picture = "devices.png"
+
+[[page]]
+address = "features/remote-maintenance"
+name = "Remote maintenance"
+title = "Remote maintenance with EvolOS: PCs and microcontrollers"
+description = "See how another PC is, restart it, see its screen and update boards over the network. Without an account, and never in secret."
+source = "website/remote-maintenance.md"
+lead = "Remote maintenance in EvolOS means: you look after your other PCs and boards from the one in front of you, in your own network and without an account."
+picture = "see-another-screen.png"
+answers = ["other-computers", "other-screens", "device-firmware"]
 
 [[page]]
 address = "security"

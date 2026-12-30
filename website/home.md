@@ -4,7 +4,7 @@ Only what you need, instead of one size fits all. An open AI model that you can 
 
 ## Can my old PC run this?
 
-**Probably, if it has 4 GB of memory.** It needs a 64-bit processor from Intel or AMD and UEFI. On an office PC with a processor from 2017, which Windows 11 does not officially support, the AI answers at about 12 tokens per second, without any network.
+**Probably, even with 2 GB of memory.** A small AI model fits there, and from 4 GB on the one that comes with EvolOS. The PC needs a 64-bit processor from Intel or AMD and UEFI. On an office PC with a processor from 2017, which Windows 11 does not officially support, the AI answers at about 12 tokens per second, without any network.
 
 EvolOS starts from a USB stick and leaves your disks alone until you install it. [Local AI on an old PC](website/local-ai-old-pc.md)
 

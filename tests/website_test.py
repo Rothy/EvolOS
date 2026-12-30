@@ -30,7 +30,7 @@ class Website(unittest.TestCase):
         for name in cls.site.by_wiki:
             (wiki / f"{name}.md").write_text(f"# {name}\n\n[[Embedded]]\n\n# Second\n\n<script>alert(1)</script>\n", encoding="utf-8")
         used = {page["picture"] for page in cls.site.pages if "picture" in page}
-        used |= {part.split(")")[0] for part in (build.HERE / "home.md").read_text(encoding="utf-8").split("(wiki:")[1:]}
+        used |= {name for file in build.HERE.glob("*.md") for name in re.findall(r"\(wiki:([^)]+)\)", file.read_text(encoding="utf-8"))}
         for name in used:
             shutil.copyfile(ROOT / "docs/images/chat.png", wiki / "images" / name)
         cls.site.build()
@@ -79,6 +79,9 @@ class Website(unittest.TestCase):
     def test_pages_name_their_subject_and_bring_answers(self) -> None:
         for page in self.site.pages:
             text = self.page(page["address"])
+            if "headline" in page:
+                self.assertIn(f">{page['headline']}</h1>", text)
+                self.assertIn(f">{page['section']}</h2>", text)
             if "lead" in page:
                 self.assertIn('</h1><p class="lead">', text)
             self.assertEqual('id="questions"' in text, "answers" in page)
@@ -157,7 +160,7 @@ class Pictures(unittest.TestCase):
         self.assertEqual(self.make(), 2)
         self.assertEqual(list(pictures.versions(self.file, self.folder)), [480, 1200])
         who, order = self.asked[0]
-        self.assertEqual(base64.b64decode(who.removeprefix("Basic ")), b"id|website:secret")
+        self.assertEqual(base64.b64decode(who.removeprefix("Basic ")), b"id:secret")
         self.assertEqual(base64.b64decode(order["content"]), self.file.read_bytes())
 
     def test_the_page_offers_them_to_the_browser(self) -> None:
@@ -165,7 +168,7 @@ class Pictures(unittest.TestCase):
         site = build.Site(self.folder, self.folder / "site", live=False)
         with mock.patch.object(build, "versions", lambda file: pictures.versions(file, self.folder)):
             text = site.image("docs/images/chat.png", PurePosixPath("."), "A chat", True)
-        self.assertIn('srcset="/images/chat-480.webp 480w, /images/chat-1200.webp 1200w"', text)
+        self.assertIn('srcset="/images/chat-480.webp 480w, /images/chat-1200.webp 1200w, /images/chat.png 1920w"', text)
         self.assertTrue((self.folder / "site/images/chat-1200.webp").is_file())
 
     def test_larger_or_wrong_versions_are_not_used(self) -> None:

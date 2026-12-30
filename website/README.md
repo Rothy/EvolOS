@@ -5,6 +5,7 @@ Builds evolos.org as plain files, without JavaScript. Nothing is written twice: 
 | Page | Comes from |
 |---|---|
 | Home | [`home.md`](home.md). Each heading is a question, the text below it the answer |
+| Remote maintenance | [`remote-maintenance.md`](remote-maintenance.md) |
 | Local AI on an old PC | [`local-ai-old-pc.md`](local-ai-old-pc.md), with the [models of EvolOS](../services/library/models.json) |
 | Each device | [`upcycling/`](../upcycling). A new folder there is a new page |
 | Tour, computers, embedded, upcycling, automation, device management, security | The [wiki](https://github.com/Rothy/EvolOS/wiki), which search engines may not read at GitHub |
@@ -25,6 +26,7 @@ Then open http://localhost:8080. The files are in `target/website/site`.
 
 - **A text:** change it where it comes from.
 - **A new page:** add it to `pages.toml`, with a title and a description for search engines. The menu is `MENU` in [`build.py`](build.py). A page below `features/` appears in its list by itself.
+- **A title that names the subject of a wiki page:** `headline` and `section` in `pages.toml`.
 - **The sentence below a title, and the answers at the end of a page:** `lead` and `answers` in `pages.toml`. The answers are topics of the handbook.
 - **The look:** [`style.css`](style.css) on top of [Bootstrap](../vendor/bootstrap). Colors and fonts are those of EvolOS, from [`style.rs`](../elements/src/style.rs).
 

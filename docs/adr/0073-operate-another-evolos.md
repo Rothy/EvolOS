@@ -1,6 +1,6 @@
 # ADR 0073: The managers of a unit operate all its computers
 
-- **Status:** What the maintainer decided is marked. The way to it is proposed. The first step, state and orders, is built and has passed its tests in memory. It has not run in QEMU or on real PCs yet. The screen, mouse and keyboard are not built
+- **Status:** What the maintainer decided is marked. The way to it is proposed. The first step, state and orders, is built and has passed its tests, also in QEMU. It has not run on real PCs yet. The screen, mouse and keyboard are not built
 - **Date:** 2026-12-29
 - **Builds on:** [ADR 0027](0027-device-management.md), [ADR 0051](0051-units.md)
 
@@ -59,7 +59,7 @@ How it works in the code:
 ### What is tested
 
 - The tests of [`services/devices`](../../services/devices/src/operating_tests.rs) and of the [chat](../../views/chat/src/remote/whole_tests.rs) let two and three computers operate each other in memory, with the real calls, rules, files and views, and with the keys that a person presses. This includes a chat that hangs, an active manager that is off, one that was removed, lost messages, and "never" while a page is open.
-- `tests/qemu/boot_test.py "restarts another computer"` does this with three virtual PCs. **It was written, but nobody has run it yet.** Updating another computer is not in it.
+- `tests/qemu/boot_test.py "restarts another computer"` does this with three virtual PCs. It passed on 2026-12-30. Updating another computer is not in it.
 - Two real PCs have not been tested.
 
 ## Alternatives

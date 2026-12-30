@@ -220,14 +220,17 @@ impl Devices {
             };
             return text.into();
         }
-        let (contact, ago) = match one.contact {
+        let (contact, last) = match one.contact {
             Contact::Connected => (true, String::new()),
-            Contact::Lost(time) => (false, since(Some(time), self.now).to_lowercase()),
+            Contact::Lost(time) => {
+                let ago = since(Some(time), self.now).to_lowercase();
+                (false, format!("Last contact: {ago}"))
+            }
             Contact::Refused => {
                 return "It does not know this EvolOS any more. Leave the unit, and join again."
                     .into();
             }
-            Contact::None => (false, since(None, self.now).to_lowercase()),
+            Contact::None => (false, "Not reached yet".into()),
         };
         // Only the page of a passive manager asks another passive one how it is.
         if is_passive && !one.is_active {
@@ -235,13 +238,13 @@ impl Devices {
         }
         match (one.is_active, contact) {
             (true, true) => "Active manager. Connected".into(),
-            (true, false) => format!("Active manager. Last contact: {ago}"),
+            (true, false) => format!("Active manager. {last}"),
             (false, _) if one.cannot_save => {
                 "Passive manager. Its stick does not take the list".into()
             }
             (false, true) if one.has_all => "Passive manager. Has the whole list".into(),
             (false, true) => "Passive manager. Gets the list now".into(),
-            (false, false) => format!("Passive manager. Last contact: {ago}"),
+            (false, false) => format!("Passive manager. {last}"),
         }
     }
 

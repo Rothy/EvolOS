@@ -286,6 +286,27 @@ fn a_passive_manager_asks_the_active_one_only_if_it_is_there() {
     assert!(!actions(&mut view).contains(&Action::ChangeActive));
 }
 
+/// The line under the name of a manager has no room for more.
+#[test]
+fn a_manager_says_in_one_short_line_when_it_was_there() {
+    let mut view = Devices::default();
+    view.now = Duration::from_secs(12 * 60);
+    let state = |contact, is_active| {
+        let mut other = manager(2, "Kitchen");
+        (other.contact, other.is_active) = (contact, is_active);
+        view.manager_state(&other, false)
+    };
+    let lost = Contact::Lost(Duration::ZERO);
+    for (contact, is_active, text) in [
+        (Contact::None, true, "Active manager. Not reached yet"),
+        (Contact::None, false, "Passive manager. Not reached yet"),
+        (lost, true, "Active manager. Last contact: 12 minutes ago"),
+        (lost, false, "Passive manager. Last contact: 12 minutes ago"),
+    ] {
+        assert_eq!(state(contact, is_active), text);
+    }
+}
+
 #[test]
 fn a_manager_that_was_away_says_what_got_lost() {
     let mut view = Devices::default();

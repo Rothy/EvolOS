@@ -1,6 +1,6 @@
 # ADR 0073: The managers of a unit operate all its computers
 
-- **Status:** What the maintainer decided is marked. The way to it is proposed. State and orders are built and have passed their tests, also in QEMU. The screen is built and has passed its tests in memory. Its test in QEMU is written, but has not run yet. Nothing of both has run on real PCs. Mouse and keyboard are not built
+- **Status:** What the maintainer decided is marked. The way to it is proposed. State, orders and the screen are built and have passed their tests, also in QEMU. Nothing of it has run on real PCs. Mouse and keyboard are not built
 - **Date:** 2026-12-29
 - **Builds on:** [ADR 0027](0027-device-management.md), [ADR 0051](0051-units.md)
 
@@ -114,7 +114,7 @@ The password of a Wi-Fi is in the [file of keys](0066-wi-fi.md), which nobody op
 - `tests/qemu/boot_test.py "restarts another computer"` does this with three virtual PCs. It passed on 2026-12-30. Updating another computer is not in it.
 - For the screen, the same tests of the [chat](../../views/chat/src/remote/whole_tests/sees.rs) go the whole way from the click to the picture, with the real chat, rules, small cells and display. Both screens are compared point for point. They stop a session there with a chat that hangs, break the line and connect again, let two managers want the same computer, and let one computer be seen while it looks at a third one.
 - [`tests/session`](../../tests/session/src/tests.rs) runs the main programs of `display`, `remote` and `afar` on a small kernel in memory, and [`tests/devices`](../../tests/devices/src/session.rs) the one of `devices`. There, nobody can write into the copy, and nothing of it is left after a stop.
-- `tests/qemu/boot_test.py "sees another computer"` does it with two virtual PCs, also over a slow line, with a chat that hangs and without a screen. **It has not run yet.**
+- `tests/qemu/boot_test.py "sees another computer"` does it with two virtual PCs, also over a slow line, with a chat that hangs and without a screen. It passed on 2026-12-30.
 - [One test](../../services/wifi/src/wifi/tests/whole.rs) goes from the order at the manager of the cells to being in the Wi-Fi again, with the real code of `wifi`, `keys` and `storage`, a made-up access point and a stick in memory. It includes a new version that goes back, a stick that takes nothing, and a second start. QEMU has no Wi-Fi card that EvolOS knows, so the scenes there only show that a restart from far away, updates and the file of keys still work. The way of a password through the running cells was compiled, but never run.
 - Two real PCs have not been tested, and neither has a real Wi-Fi card.
 

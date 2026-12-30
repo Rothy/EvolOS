@@ -1714,12 +1714,12 @@ def start_chosen_model(guest: Guest, person: Person, image: Path) -> None:
     person.wait_for_chat()
     lines = answer_next(person, 0, REMOTE_LIST)
 
-    # EvolOS recommends the included model above the list, because it is stronger.
-    steps = ["tab"] * 7
-    person.use_model([*steps, "ret"], INCLUDED)
+    # Into the section. EvolOS recommends the included model above the list, because it
+    # is stronger.
+    person.use_model(["ret", "ret"], INCLUDED)
     lines = answer_next(person, lines, LIST)
     assert "model chosen-1.5\n" not in read_settings(image)
-    person.use_model([*steps, "ret", "tab", "ret"], "chosen-1.5")
+    person.use_model(["ret", "ret", "tab", "ret"], "chosen-1.5")
     answer_next(person, lines, REMOTE_LIST)
     assert "model chosen-1.5\n" in read_settings(image)
     starts = [guest.output.count(f"start {name}\n") for name in ("chat", "model")]

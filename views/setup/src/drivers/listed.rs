@@ -297,6 +297,7 @@ mod tests {
         Section,
         drivers::tests::{READER, SIZE, actions},
     };
+    use evolos_actions::Layout;
     use evolos_elements::font::Fonts;
     use evolos_protocol::{Key, TriedDevice, UsbDevice, keys};
 
@@ -412,7 +413,7 @@ mod tests {
                 usage: keys::ENTER,
                 ..Key::default()
             };
-            view.key(&mut Fonts::new(), key)
+            view.key(&mut Fonts::new(), key, Layout::Us)
                 .into_iter()
                 .for_each(|action| view.act(action));
         };
@@ -584,7 +585,7 @@ mod tests {
                 usage: keys::ENTER,
                 ..Key::default()
             };
-            if let Some(action) = view.key(&mut Fonts::new(), key) {
+            if let Some(action) = view.key(&mut Fonts::new(), key, Layout::Us) {
                 view.act(action);
             }
             assert_eq!(view.question, None);

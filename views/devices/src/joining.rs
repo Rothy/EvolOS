@@ -81,6 +81,7 @@ impl Devices {
             return;
         }
         self.joining = Some(joining);
+        self.needs_a_hand = false;
         if joining == Joining::Joined {
             self.ask_unit();
         }
@@ -194,6 +195,7 @@ impl Devices {
                     let text = "Compare them with the other screen. If they are different, somebody \
                                 is between the two PCs.";
                     flow.add(|at| scene.body(at, text));
+                    self.draw_needs_a_hand(scene, &mut flow);
                     flow.add(|at| {
                         let no = Action::Cancel;
                         let no = Button::new(Some(no), "They are different", Look::Outlined);

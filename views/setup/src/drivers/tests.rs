@@ -17,6 +17,7 @@ pub(super) fn actions(setup: &mut Setup, size: (i32, i32)) -> Vec<Action> {
         cells: &[],
         model: OwnModel::Missing,
         has_keyboard: true,
+        is_operated: false,
     };
     setup.view(&mut Fonts::new(), size, &known);
     let all = setup.stops.iter().map(|stop| stop.action);

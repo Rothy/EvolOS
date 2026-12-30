@@ -26,6 +26,8 @@ pub(crate) struct Visits {
     was_asked: bool,
     /// Somebody sees this screen now.
     goes_on: bool,
+    /// Also with mouse and keyboard.
+    is_operated: bool,
 }
 
 impl Devices {
@@ -52,7 +54,13 @@ impl Devices {
     /// Another visit has begun, or it is over.
     pub(crate) fn show_session(&mut self, session: &RemoteSession) {
         self.visits.goes_on = session.end.is_none();
+        self.visits.is_operated = self.visits.goes_on && session.what == What::Operate;
         self.visits.was_asked = false;
+    }
+
+    /// Somebody operates this computer from another one of the unit.
+    pub(crate) fn is_operated(&self) -> bool {
+        self.visits.is_operated
     }
 
     pub(crate) fn forget_visits(&mut self) {
@@ -84,7 +92,7 @@ impl Devices {
         let mut scroll = take(&mut self.dialog);
         scene.dialog("Who was here", &mut scroll, |scene, at| {
             let mut flow = Flow::new(at);
-            let text = "From these computers of the unit, somebody has seen this screen.";
+            let text = "From these computers of the unit, somebody has seen or operated this one.";
             flow.add(|at| scene.body(at, text));
             flow.add(|at| self.draw_some_visits(scene, at, MOST_VISITS));
             flow.add(|at| {

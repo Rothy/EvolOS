@@ -145,6 +145,7 @@ impl App {
                     cells: &self.cells,
                     model: own_model(&self.model, &self.model_name),
                     has_keyboard: self.keyboard != Some(false),
+                    is_operated: false,
                 };
                 self.setup.view(fonts, size, &known)
             }

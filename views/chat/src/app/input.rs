@@ -248,7 +248,8 @@ impl App {
             return self.move_focus_around(!key.shift);
         }
         if self.is_in_setup() {
-            if let Some(change) = self.setup.key(&mut self.fonts, key) {
+            let layout = self.setup.layout;
+            if let Some(change) = self.setup.key(&mut self.fonts, key, layout) {
                 self.change(change);
             }
             return;

@@ -33,6 +33,9 @@ fn outlined(action: Option<Action>, label: &str) -> Button<'_, Action> {
     Button::new(action, label, Look::Outlined)
 }
 
+/// For somebody who uses this computer from another one, before they cut themselves off.
+pub const LOSES_NETWORK: &str = "If this network does not work, nobody can reach this computer from \
+                                 elsewhere until somebody here changes it.";
 const USE: &str = "Use this model";
 const REMOVE: &str = "Remove this model";
 
@@ -67,6 +70,9 @@ impl Setup {
                 self.draw_other_models(scene, &mut flow);
             }
             Section::Network => {
+                if known.is_operated {
+                    flow.add(|at| scene.alert(at, Tone::Warning, "", LOSES_NETWORK));
+                }
                 self.draw_network(scene, &mut flow);
                 self.draw_wifi(scene, &mut flow);
                 self.draw_address(scene, &mut flow);

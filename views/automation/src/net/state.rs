@@ -11,7 +11,7 @@ use evolos_elements::{
     paint::Rect,
 };
 use evolos_protocol::{Key, keys};
-use evolos_setup::keyboard;
+use evolos_setup::{key_of, keyboard};
 
 use super::{
     camera::Camera,
@@ -148,6 +148,33 @@ impl NetView {
             self.camera.drag(place.0 - last.0, place.1 - last.1);
         }
         grabbed.is_moving
+    }
+
+    /// What a step means now. Its number is another one as soon as the net is built anew.
+    pub(crate) fn about(&self, step: Step) -> u64 {
+        let node = |number: u32| self.net.node(number).map(|node| (&node.what, &node.name));
+        match step {
+            Step::Select(number) => key_of(&node(number)),
+            Step::Spot(number) => {
+                let spot = self.whole.spots.get(number as usize);
+                key_of(&spot.and_then(|spot| node(spot.node)))
+            }
+            Step::Room(number) => {
+                let room = self.whole.rooms.get(number as usize);
+                key_of(&room.map(|room| room.name(&self.net)))
+            }
+            Step::Explain(number) => {
+                let link = self.net.links().get(number as usize);
+                key_of(&link.map(|link| (node(link.from), &link.does, node(link.to))))
+            }
+            Step::Back => key_of(&(self.explained.is_some(), self.selected.and_then(node))),
+            Step::Open
+            | Step::ToList
+            | Step::ToWhole
+            | Step::ShowAll
+            | Step::Closer
+            | Step::Farther => 0,
+        }
     }
 
     /// Brings what has the focus now into sight.

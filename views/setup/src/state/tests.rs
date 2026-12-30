@@ -33,6 +33,7 @@ pub(crate) struct Screen {
     pub(crate) fonts: Fonts,
     pub(crate) size: (i32, i32),
     pub(crate) has_model: bool,
+    pub(crate) is_operated: bool,
 }
 
 impl Screen {
@@ -44,6 +45,7 @@ impl Screen {
             fonts: Fonts::new(),
             size: (1024, 768),
             has_model: true,
+            is_operated: false,
         };
         screen.draw();
         screen
@@ -76,6 +78,7 @@ impl Screen {
                 false => OwnModel::Missing,
             },
             has_keyboard: true,
+            is_operated: self.is_operated,
         };
         self.setup.view(&mut self.fonts, self.size, &known);
     }
@@ -91,7 +94,7 @@ impl Screen {
     }
 
     pub(crate) fn key(&mut self, key: Key) -> Option<Action> {
-        let action = self.setup.key(&mut self.fonts, key);
+        let action = self.setup.key(&mut self.fonts, key, self.setup.layout);
         self.carry_out(action);
         action
     }

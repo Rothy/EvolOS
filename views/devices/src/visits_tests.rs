@@ -170,3 +170,38 @@ fn without_a_clock_or_a_unit_nothing_wrong_is_said() {
     view.act(Action::AskUnit);
     assert!(!text(&mut view).contains("Study"));
 }
+
+#[test]
+fn whoever_operates_this_computer_hears_what_ends_it_for_good() {
+    let nobody = "nobody can operate this computer from elsewhere";
+    let session = |what, end| {
+        DevicesEvent::Session(RemoteSession {
+            with: "Study".into(),
+            what,
+            layout: String::new(),
+            end,
+        })
+    };
+    for is_active in [true, false] {
+        let mut view = opened();
+        if !is_active {
+            let DevicesEvent::Unit(Some(mut unit)) = unit() else {
+                unreachable!();
+            };
+            unit.managers[0].is_active = false;
+            view.event(DevicesEvent::Unit(Some(unit)));
+        }
+        assert!(!text(&mut view).contains(nobody));
+        view.event(session(What::See, None));
+        assert!(!text(&mut view).contains(nobody), "only the screen");
+        view.event(session(What::Operate, None));
+        let shown = text(&mut view);
+        let first = match is_active {
+            true => "If you end the unit, nobody",
+            false => "If you leave the unit, nobody",
+        };
+        assert!(shown.contains(first), "{shown}");
+        view.event(session(What::Operate, Some(RemoteEnd::Closed)));
+        assert!(!text(&mut view).contains(nobody));
+    }
+}

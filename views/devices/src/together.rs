@@ -55,6 +55,11 @@ impl Choice {
     pub fn ending(&self) -> Option<&Introduction> {
         self.ends.as_ref()
     }
+
+    /// The device whose outputs are shown.
+    pub fn acts(&self) -> Option<PublicKey> {
+        self.acts
+    }
 }
 
 /// What a device does when two of them work together.

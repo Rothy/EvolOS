@@ -112,7 +112,8 @@ fn a_fast_person_writes_into_the_field() {
         usage: keys::SPACE,
         ..Key::default()
     };
-    assert_eq!(screen.setup.key(&mut screen.fonts, space), None);
+    let layout = screen.setup.layout;
+    assert_eq!(screen.setup.key(&mut screen.fonts, space, layout), None);
     assert_eq!(screen.setup.wifi.password.text(), " ");
 }
 

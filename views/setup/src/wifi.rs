@@ -68,6 +68,20 @@ impl Wifi {
         self.networks.iter().chain(gone)
     }
 
+    /// Of the network with this place in the list.
+    pub(crate) fn name_at(&self, place: usize) -> Option<&str> {
+        self.shown().nth(place).map(|it| it.name.as_str())
+    }
+
+    /// Of the chosen one, and of the one in use.
+    pub(crate) fn names(&self) -> [Option<&str>; 2] {
+        let in_use = match &self.state {
+            WifiState::Joining(name) | WifiState::Joined { name, .. } => Some(name.as_str()),
+            _ => None,
+        };
+        [self.chosen.as_ref().map(|it| it.name.as_str()), in_use]
+    }
+
     fn place(&self, name: &str) -> Option<usize> {
         self.shown().position(|it| it.name == name)
     }
@@ -476,4 +490,4 @@ fn outlined(action: Option<Action>, label: &str) -> Button<'_, Action> {
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;

@@ -124,7 +124,9 @@ impl LongName {
         }
         let long = core::mem::take(self);
         let attributes = entry[11];
-        if entry[0] == WAS_REMOVED || attributes & (IS_VOLUME | IS_HIDDEN) != 0 {
+        // Each folder has an entry for itself and one for the folder around it.
+        let is_way_back = entry[0] == b'.';
+        if entry[0] == WAS_REMOVED || is_way_back || attributes & (IS_VOLUME | IS_HIDDEN) != 0 {
             return None;
         }
         let is_whole = long.missing == 0 && !long.units.is_empty();

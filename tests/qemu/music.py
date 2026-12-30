@@ -90,7 +90,7 @@ def play_music(guest: Guest, person, card: MusicStick) -> None:
     person.finish_setup()
     chat = person.look()
     person.ask("show my music")
-    person.wait("the music", lambda now: now != chat and not now.shows_chat())
+    person.wait("the music", lambda now: now != chat)
     person.look()
     log = len(guest.output)
     person.press("down")

@@ -207,13 +207,14 @@ fn main() {
                 log!("the model does not get its file: {error:?}");
             }
         }
+        // Each one hands on what the one before it found, or this would sleep.
+        storage.search_own_files(&mut blocks, now());
+        serve_own_files(&mut served.own_files, &mut storage);
         let player = &mut served.player;
         if serve_player(player, &mut player_window, &mut storage, &mut blocks).is_err() {
             served.player = None;
             storage.player_connected();
         }
-        serve_own_files(&mut served.own_files, &mut storage);
-        storage.search_own_files(&mut blocks, now());
         let installer = &mut served.installer;
         installer.take_if(|installer| installer.serve(&mut blocks).is_err());
         for found in storage.take_found() {

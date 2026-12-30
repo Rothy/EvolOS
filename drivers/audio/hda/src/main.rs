@@ -103,6 +103,10 @@ fn main() {
         for output in &mut outputs {
             output.go_on();
         }
+        // Afterwards, because nothing wakes this cell once the sound is over.
+        if let Some(user) = &mut user {
+            tell(user, &mut outputs);
+        }
         let _ = manager.flush();
         let mut is_behind = manager.is_behind();
         let mut handles = Vec::from([manager.handle()]);
@@ -151,6 +155,11 @@ fn serve(user: &mut Link<SpeakerEvent, SpeakerRequest>, outputs: &mut [Output]) 
             _ => {}
         }
     }
+    user.flush().is_ok()
+}
+
+/// Says how far the sound is, if that is new enough.
+fn tell(user: &mut Link<SpeakerEvent, SpeakerRequest>, outputs: &mut [Output]) {
     for (number, output) in (0..).zip(outputs) {
         let news = (output.player.heard(), output.player.gaps());
         let is_new = news.0 >= output.told.0 + NEWS || news.1 != output.told.1;
@@ -164,7 +173,6 @@ fn serve(user: &mut Link<SpeakerEvent, SpeakerRequest>, outputs: &mut [Output]) 
             });
         }
     }
-    user.flush().is_ok()
 }
 
 impl Output {

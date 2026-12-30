@@ -46,7 +46,10 @@ fn entry(short: &[u8; 11], attributes: u8, cluster: u32, bytes: usize) -> [u8; 3
 /// With a top folder that has music in it and in the folder "Sommer & Meer".
 fn with_music() -> Stick {
     let mut stick = stick(1);
-    let mut inner = Vec::new();
+    let mut inner = vec![
+        entry(b".          ", 0x10, 200, 0),
+        entry(b"..         ", 0x10, 0, 0),
+    ];
     inner.extend(long_names("Über den Wolken, live.mp3", b"BERDEN~1MP3"));
     inner.push(entry(b"BERDEN~1MP3", 0x20, 100, 9000));
     inner.push(entry(b"HIDDEN  MP3", 0x22, 300, 9000));

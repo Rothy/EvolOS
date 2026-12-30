@@ -41,9 +41,12 @@ mod view;
 mod visits;
 #[cfg(test)]
 mod visits_tests;
+#[cfg(test)]
+mod wifi_tests;
 mod words;
 
-pub use setup::{Choose, Sort};
+pub use plugged::not_paired;
+pub use setup::{Choose, Sort, access};
 pub use state::{Action, Devices, Field, Known, Show};
 pub use unit::manager_name;
 pub use words::explain;

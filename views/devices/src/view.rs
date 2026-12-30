@@ -20,7 +20,7 @@ use evolos_elements::{
         MUTED, NEAR, RADIUS, RAISED, ROW, ROW_WITH_DETAIL, SMALL, TEXT,
     },
 };
-use evolos_protocol::{DeviceKind, MAX_FOLDERS, Standing, tags_text};
+use evolos_protocol::{DeviceInfo, DeviceKind, MAX_FOLDERS, Standing, tags_text};
 
 use crate::{
     Action, Devices, Field, Show, board, firmware,
@@ -433,6 +433,7 @@ impl Devices {
                 details
                     .network
                     .as_ref()
+                    .filter(|_| !self.hides_wifi)
                     .map(|one| ("Wi-Fi", words::wifi(one))),
             );
             facts.push(("Running for", words::span(details.uptime_seconds.into())));
@@ -653,10 +654,18 @@ impl Devices {
             Some(Question::RemoveManager(key)) => self.is_operated_from(key),
             _ => false,
         };
+        let about_wifi = match (self.question, self.current()) {
+            (Some(Question::RemoveManager(key)), _) => self.wifi_of_manager(key),
+            (Some(Question::Remove), Some(device)) => wifi_of_removed(&device.info).into(),
+            _ => String::new(),
+        };
         let mut scroll = take(&mut self.dialog);
         scene.dialog(&title, &mut scroll, |scene, at| {
             let mut flow = Flow::new(at);
             flow.add(|at| scene.body(at, &text));
+            if !about_wifi.is_empty() {
+                flow.add(|at| scene.body(at, &about_wifi));
+            }
             if cuts_off {
                 let text = "Whoever operates this computer from there is cut off at once. To come \
                             back, that EvolOS has to join the unit again, and somebody has to be \
@@ -673,6 +682,19 @@ impl Devices {
             flow.height()
         });
         self.dialog = scroll;
+    }
+}
+
+/// What becomes of the Wi-Fi password on a device that a person removes. A computer has
+/// no such password from EvolOS.
+fn wifi_of_removed(info: &DeviceInfo) -> &'static str {
+    match (info.kind, info.is_connected) {
+        (DeviceKind::Computer, _) => "",
+        (DeviceKind::Embedded, true) => "It also forgets your Wi-Fi.",
+        (DeviceKind::Embedded, false) => {
+            "It still knows your Wi-Fi password, and whoever has it can read it. If you remove it \
+             while it is connected, it forgets the password."
+        }
     }
 }
 

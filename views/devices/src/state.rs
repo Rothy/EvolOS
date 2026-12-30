@@ -297,6 +297,8 @@ pub struct Devices {
     /// What is wrong with the written tags.
     pub(crate) tags_problem: String,
     pub(crate) draft: Draft,
+    /// Nobody draws for a person right now, so no name of a network is in the picture.
+    pub(crate) hides_wifi: bool,
     /// What a person said about a function that the device does not have yet.
     pub(crate) say_after: Option<(u32, DevicesRequest)>,
     is_shown: bool,
@@ -356,6 +358,7 @@ impl Default for Devices {
             edits_tags: false,
             tags_problem: String::new(),
             draft: Draft::default(),
+            hides_wifi: false,
             say_after: None,
             is_shown: false,
             watched: None,
@@ -415,6 +418,25 @@ impl Devices {
 
     pub fn is_empty(&self) -> bool {
         self.all.is_empty()
+    }
+
+    /// What a person calls this device, if it is in the list.
+    pub fn name_of(&self, key: PublicKey) -> Option<&str> {
+        Some(&self.device(key)?.info.name)
+    }
+
+    pub fn is_connected(&self, key: PublicKey) -> bool {
+        self.device(key).is_some_and(|one| one.info.is_connected)
+    }
+
+    /// Leaves out the names of networks, for a picture that no person sees.
+    pub fn hide_wifi(&mut self, hides: bool) {
+        self.hides_wifi = hides;
+    }
+
+    /// Whether a dialog is open in which a person writes the name of a Wi-Fi.
+    pub fn asks_for_wifi(&self) -> bool {
+        matches!(self.question, Some(Question::Pair(_) | Question::Network))
     }
 
     pub fn functions(&self) -> impl Iterator<Item = Known<'_>> {
@@ -554,7 +576,7 @@ impl Devices {
             DevicesEvent::Away { .. } => {}
             // The analysis shows it.
             DevicesEvent::Probed { .. } | DevicesEvent::Installing { .. } => {}
-            // A card in the chat is to show it, which is not built yet.
+            // The card in the chat shows it.
             DevicesEvent::Met(_) => {}
             DevicesEvent::Remote {
                 choice,

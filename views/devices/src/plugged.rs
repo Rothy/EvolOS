@@ -4,7 +4,7 @@ use alloc::{
     format,
     string::{String, ToString},
 };
-use evolos_device::MAX_NAME;
+use evolos_device::{MAX_NAME, PublicKey};
 use evolos_elements::{
     editor::Editor,
     field::Field as TextField,
@@ -19,7 +19,7 @@ use evolos_protocol::{
 
 use crate::{
     Action, Devices, Field,
-    setup::{Draft, access, is_name},
+    setup::{Draft, is_name},
     state::{Device, Question},
     words::{explain, network, plain},
 };
@@ -73,7 +73,7 @@ impl Devices {
         let wifi = if is_without {
             PairWifi::Keep
         } else {
-            PairWifi::Typed(access(&self.draft)?)
+            PairWifi::Typed(self.draft.access()?)
         };
         let id = self.next_number();
         self.draft.saving = Some(id);
@@ -104,8 +104,7 @@ impl Devices {
             DevicesEvent::Paired { device, .. } => {
                 self.draft.saving = None;
                 if let Some(Question::Pair(port)) = self.question {
-                    self.paired.retain(|&(one, _)| one != port);
-                    self.paired.push((port, device));
+                    self.note_paired(port, device);
                 }
                 self.close_dialog();
                 // Now a person decides what EvolOS may do there.
@@ -119,6 +118,12 @@ impl Devices {
             _ => {}
         }
         true
+    }
+
+    /// The device at this port was paired outside of this view.
+    pub fn note_paired(&mut self, port: u32, device: PublicKey) {
+        self.paired.retain(|&(one, _)| one != port);
+        self.paired.push((port, device));
     }
 
     /// Whether there is anything to see: a paired device, or something at USB.
@@ -135,7 +140,8 @@ const fn step_text(step: PairingStep) -> &'static str {
     }
 }
 
-fn not_paired(problem: &PairingProblem) -> String {
+/// Why a device at the cable did not get into the list or into its Wi-Fi.
+pub fn not_paired(problem: &PairingProblem) -> String {
     match problem {
         PairingProblem::Unplugged => "The device is not connected any more.".into(),
         PairingProblem::Silent => {

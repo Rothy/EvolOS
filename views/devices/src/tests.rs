@@ -13,7 +13,7 @@ use evolos_protocol::{
 
 use crate::{Action, Choose, Devices, Field, Show, Sort, explain, state::Question};
 
-const KEY: PublicKey = PublicKey([1; 32]);
+pub(crate) const KEY: PublicKey = PublicKey([1; 32]);
 const OTHER: PublicKey = PublicKey([2; 32]);
 pub(crate) const SIZE: (i32, i32) = (1366, 768);
 
@@ -71,7 +71,7 @@ fn three() -> [FunctionInfo; 3] {
     ]
 }
 
-fn view(rights: Rights) -> Devices {
+pub(crate) fn view(rights: Rights) -> Devices {
     let mut view = Devices::default();
     add(&mut view, KEY, rights, &three());
     view.act(Action::Open(KEY));
@@ -363,7 +363,7 @@ fn only_an_open_page_is_watched() {
     assert_eq!(view.take_effects(), watch(None));
 }
 
-fn details(parts: u8) -> DevicesEvent {
+pub(crate) fn details(parts: u8) -> DevicesEvent {
     DevicesEvent::Details {
         device: KEY,
         details: Box::new(DeviceDetails {

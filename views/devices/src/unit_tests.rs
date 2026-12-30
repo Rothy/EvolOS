@@ -12,13 +12,13 @@ fn named(name: &str) -> DevicesEvent {
     with_managers(name, [manager(1, "")].into())
 }
 
-fn with_managers(name: &str, managers: Vec<ManagerInfo>) -> DevicesEvent {
+pub(crate) fn with_managers(name: &str, managers: Vec<ManagerInfo>) -> DevicesEvent {
     let name = name.into();
     DevicesEvent::Unit(Some(UnitInfo { name, managers }))
 }
 
 /// The first one is active, and is this EvolOS.
-fn manager(number: u8, name: &str) -> ManagerInfo {
+pub(crate) fn manager(number: u8, name: &str) -> ManagerInfo {
     ManagerInfo {
         key: PublicKey([number; 32]),
         name: name.into(),

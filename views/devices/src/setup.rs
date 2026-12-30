@@ -99,6 +99,11 @@ impl Default for Draft {
 }
 
 impl Draft {
+    /// The Wi-Fi that a person wrote.
+    pub(crate) fn access(&self) -> Result<Access, String> {
+        access(&self.network.text(), &self.password.text())
+    }
+
     fn read(&mut self, function: &Function, said: &Said) {
         self.name.set(&function.name);
         self.about.set(&said.about);
@@ -169,10 +174,8 @@ pub(crate) fn is_name(name: &str) -> bool {
     !name.is_empty() && name.len() <= MAX_NAME && name.chars().all(is_fine)
 }
 
-/// The Wi-Fi that a person wrote.
-pub(crate) fn access(draft: &Draft) -> Result<Access, String> {
-    let name = draft.network.text();
-    let password = draft.password.text();
+/// The Wi-Fi that a person wrote. The errors never contain it.
+pub fn access(name: &str, password: &str) -> Result<Access, String> {
     if name.is_empty() {
         return Err("Write the name of the Wi-Fi.".into());
     }
@@ -181,8 +184,8 @@ pub(crate) fn access(draft: &Draft) -> Result<Access, String> {
     }
     let long = |_| String::from("This name is too long for a Wi-Fi.");
     Ok(Access {
-        name: name.as_str().try_into().map_err(long)?,
-        password: Password(password.as_str().try_into().map_err(long)?),
+        name: name.try_into().map_err(long)?,
+        password: Password(password.try_into().map_err(long)?),
     })
 }
 
@@ -299,7 +302,7 @@ impl Devices {
     }
 
     fn save_network(&mut self) -> Result<(), String> {
-        let access = access(&self.draft)?;
+        let access = self.draft.access()?;
         if let Some(key) = self.current().map(|device| device.info.key) {
             self.set_up(key, DeviceSetup::Join(access));
         }

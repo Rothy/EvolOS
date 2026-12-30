@@ -51,7 +51,7 @@ The keys of EvolOS lie in `EVOLOS/keys.kdbx`, which only its cell `keys` opens (
 So one EvolOS hands them out:
 
 - **Best is not to hand out at all.** The device asks through the EvolOS that has the secret. This can be ended at any time.
-- **Otherwise one secret for one device.** The cell `keys` encrypts it for the key of this device. The chat, the cell `devices` and the network see only encrypted bytes. The cell `devices` says who the device is, so `keys` shows its name and key in the question to the person.
+- **Otherwise one secret for one device.** The cell `keys` encrypts it for the key of this device. The chat, the cell `devices` and the network see only encrypted bytes. The cell `devices` says who the device is, so `keys` shows its name and key in the question to the person. This is not built. **The password of a Wi-Fi is the exception:** the cell `devices` sees it for a moment, see [ADR 0076](0076-wi-fi-for-devices.md#the-cell-devices-sees-the-password-for-a-moment).
 - Only a person hands out a secret, never a model and never a tag.
 - The list says which device got which secret. **Taking back does not delete it for sure.** The view says that it has to be replaced at its provider.
 - A computer with EvolOS keeps it only in memory and gets it again after a start, so the stick still holds no key except in `keys.kdbx`. A microcontroller has to keep its Wi-Fi password in its memory, where whoever holds the device can read it. So it should get only secrets that are worth no more than itself.
@@ -63,7 +63,7 @@ The new cell `devices` in `services/devices` keeps the list, holds the connectio
 ```text
     chat ---- devices ---- network ---- device
       |        |   |
-      |        |   +------ storage, usb
+      |        |   +------ storage, usb, keys
       |        |
       +---- automate
 ```
@@ -75,6 +75,7 @@ The new cell `devices` in `services/devices` keeps the list, holds the connectio
 | `UnitConnections`, with the network | The other managers of a [unit](0051-units.md) |
 | `DeviceList`, with the storage | What has to survive a restart |
 | `Serial`, with the USB driver | What is [plugged in](0032-devices-over-usb.md) |
+| `DeviceWifi`, with `keys` | The password of [one Wi-Fi for one device](0076-wi-fi-for-devices.md), and whether it worked |
 | `Control`, with [Automation](0056-automation-beside-devices.md#what-is-built) | Names and states of outputs and contacts, and wishes to switch. No key and no address |
 | Manager | As for every cell |
 
@@ -213,7 +214,7 @@ With the right to develop, a person can change on the page what is connected, th
 
 - **What is connected** is one description for the whole device. Changing a part of it replaces all of it, and the outputs go to their state after a start. The dialog says so.
 - What is written stays in the dialog until the device has taken it, so a refused pin can be corrected.
-- **The Wi-Fi password** goes only to the device, over the encrypted connection. No cell saves it and no message of the device contains it. The device goes back to the old Wi-Fi if the new one does not work. EvolOS cannot know whether it reaches the device in the new one, so the dialog warns of that.
+- **The Wi-Fi password** that a person types here goes only to the device, over the encrypted connection. No cell saves it and no message of the device contains it. The device goes back to the old Wi-Fi if the new one does not work. EvolOS cannot know whether it reaches the device in the new one, so the dialog warns of that.
 - The name in EvolOS can be changed without this right, because it is only here. With it, the device gets the same name.
 
 ### Together with other devices
@@ -222,7 +223,7 @@ A device can use an output of another one directly, also while EvolOS is off. A 
 
 ### Removing a device
 
-Removing asks first. It deletes the key of the device here, and the text explains that the device itself forgets its owner only over the cable.
+Removing asks first. It deletes the key of the device here, and the text explains that the device itself forgets its owner only over the cable. If the device is connected at that moment, EvolOS tells it to [forget its Wi-Fi](0076-wi-fi-for-devices.md#a-device-that-is-removed-forgets-the-wi-fi).
 
 ### Saving
 

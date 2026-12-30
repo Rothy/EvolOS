@@ -135,6 +135,18 @@ fn press_with_control(app: &mut App, usage: u8) {
 }
 
 #[test]
+fn whoever_only_looks_opens_the_menu_here() {
+    let (mut app, id) = looking();
+    press(&mut app, keys::MENU);
+    assert!(app.shown.is_some());
+    press(&mut app, keys::MENU);
+    assert_eq!(
+        (app.shown, app.view),
+        (None, View::Made(Origin::Remote(id)))
+    );
+}
+
+#[test]
 fn the_cell_of_the_view_comes_before_the_session() {
     let mut app = page_of(KITCHEN);
     let id = calls(&mut app);

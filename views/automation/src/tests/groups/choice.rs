@@ -1,6 +1,7 @@
 //! Selecting what belongs to a group.
 
 use super::*;
+use crate::net::Step;
 
 /// Two boards in the kitchen, and one with a window in the bath.
 fn things() -> Vec<Thing> {
@@ -22,6 +23,12 @@ fn choosing() -> Automation {
     }));
     step(&mut view, GroupStep::New);
     view
+}
+
+/// Closes the view, and opens the page with the groups later.
+fn close(view: &mut Automation) {
+    view.act(Action::Close);
+    view.act(Action::Net(Step::Things));
 }
 
 fn pick(view: &mut Automation, id: &ThingId) {
@@ -252,7 +259,9 @@ fn everything_can_be_done_with_the_keyboard() {
     // Escape leaves only the choice.
     press(&mut view, keys::ESCAPE);
     assert!(!view.is_choosing());
-    assert_eq!(press(&mut view, keys::ESCAPE), Some(Action::Close));
+    let back = Some(Action::Net(Step::ToNet));
+    assert_eq!(press(&mut view, keys::ESCAPE), back);
+    view.act(Action::Net(Step::Things));
 
     // Somebody else removes it.
     step(&mut view, GroupStep::Change(5));
@@ -314,7 +323,7 @@ fn a_group_can_be_changed_and_removed() {
             assert!(says(&mut view, "EvolOS could not remove the group"));
         }
     }
-    assert!(!view.is_choosing() && !view.is_waiting() && view.groups.is_empty());
+    assert!(!view.is_choosing() && !view.is_waiting() && view.groups.all().next().is_none());
     assert!(!says(&mut view, "Somebody else"));
 }
 
@@ -487,9 +496,9 @@ fn the_view_says_if_there_is_no_room() {
 }
 
 #[test]
-fn whoever_closes_the_view_begins_with_the_list() {
+fn whoever_closes_the_view_leaves_the_choice() {
     let mut view = choosing();
-    view.act(Action::Close);
+    close(&mut view);
     assert!(!view.is_choosing() && says(&mut view, "New group"));
     step(&mut view, GroupStep::New);
     view.show_alerts();
@@ -550,7 +559,7 @@ fn whoever_goes_somewhere_else_can_go_on_later() {
         pick(&mut view, &from(3, "window"));
         let leave = |view: &mut Automation| match by_alert {
             true => view.show_alerts(),
-            false => view.act(Action::Close),
+            false => close(view),
         };
         leave(&mut view);
         assert!(!view.is_choosing() && !says(&mut view, "selected"));
@@ -582,13 +591,13 @@ fn nothing_is_kept_that_nobody_did() {
     tell(&mut view, 4, &old, Watched::Well);
     for begin in [GroupStep::New, GroupStep::Change(4)] {
         step(&mut view, begin);
-        view.act(Action::Close);
+        close(&mut view);
         assert!(view.groups.choice.is_none() && says(&mut view, "New group"));
     }
     step(&mut view, GroupStep::Change(4));
     step(&mut view, GroupStep::When(Tells::Never));
     step(&mut view, GroupStep::AskToRemove(true));
-    view.act(Action::Close);
+    close(&mut view);
     step(&mut view, GroupStep::Change(4));
     let choice = view.groups.choice.as_ref().unwrap();
     assert_eq!(choice.tells, Some(Tells::Never), "it goes on with this one");
@@ -605,7 +614,7 @@ fn a_choice_that_is_saved_later_does_not_disturb() {
     pick(&mut view, &from(3, "window"));
     step(&mut view, GroupStep::Save);
     let (id, _, group) = sent(&mut view);
-    view.act(Action::Close);
+    close(&mut view);
     write(&mut view, "lamp");
     let focus = view.focus;
     tell(&mut view, 1, &group, Watched::Well);
@@ -620,10 +629,13 @@ fn whoever_is_somewhere_else_hears_that_it_was_not_saved() {
     pick(&mut view, &from(3, "window"));
     step(&mut view, GroupStep::Save);
     let (id, ..) = sent(&mut view);
-    view.act(Action::Close);
+    close(&mut view);
     let text = "What you did with the group is not saved. Select \"Go on with the group\".";
     assert!(!says(&mut view, text));
     view.event(AutomationEvent::NotChosen { id });
+    view.act(Action::Net(Step::ToNet));
+    assert!(says(&mut view, "What you did with a group is not saved."));
+    view.act(Action::Net(Step::Notice));
     assert!(says(&mut view, text));
     step(&mut view, GroupStep::GoOn);
     step(&mut view, GroupStep::Save);

@@ -17,6 +17,7 @@ use evolos_protocol::{
 
 use crate::{
     Action, Automation, Paired, Return, Runs,
+    net::Step,
     things::MAX_TEXTS,
     words::{FORGET, UNREADABLE},
 };
@@ -50,6 +51,8 @@ fn thing(name: &str, room: Option<&str>, reported: Option<bool>) -> Thing {
 
 fn with(things: impl IntoIterator<Item = Thing>) -> Automation {
     let mut view = Automation::default();
+    // The view begins with the net.
+    view.act(Action::Net(Step::Things));
     view.tick(Duration::from_secs(1000));
     view.connected();
     view.event(AutomationEvent::Devices(DevicesState::Active));
@@ -488,7 +491,9 @@ fn everything_works_with_the_keyboard() {
     assert_eq!(view.focus, Some(Action::Search), "who writes means it");
     press(&mut view, keys::ENTER);
     assert!(matches!(view.focus, Some(Action::Switch(..))));
-    assert_eq!(press(&mut view, keys::ESCAPE), Some(Action::Close));
+    // One step back leads to the net.
+    let back = Some(Action::Net(Step::ToNet));
+    assert_eq!(press(&mut view, keys::ESCAPE), back);
 }
 
 #[test]
@@ -514,7 +519,10 @@ fn the_view_says_what_a_switch_does_to_a_rule() {
         &mut view,
         "stops that rule until the device starts again"
     ));
-    assert!(says(&mut view, "EvolOS switches nothing here by itself"));
+    assert!(says(
+        &mut view,
+        "What EvolOS switches by itself is in the net."
+    ));
 }
 
 /// How far down this text is.

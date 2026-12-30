@@ -12,7 +12,7 @@ const WINDOW: &[&str] = &["window", "fenster"];
 const DOOR: &[&str] = &["door", "tür", "tuer"];
 /// These have the letters of a door in them.
 const NO_DOOR: &[&str] = &["indoor", "outdoor", "doorbell"];
-const LIGHT: &[&str] = &["light", "lamp", "bulb", "licht", "leuchte"];
+pub(crate) const LIGHT: &[&str] = &["light", "lamp", "bulb", "licht", "leuchte"];
 
 /// What all things of a group are.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -26,7 +26,7 @@ pub(crate) enum Sort {
     Other,
 }
 
-fn has_one_of(text: &str, words: &[&str]) -> bool {
+pub(crate) fn has_one_of(text: &str, words: &[&str]) -> bool {
     words.iter().any(|word| has_letters(text, word))
 }
 

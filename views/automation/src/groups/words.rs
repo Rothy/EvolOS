@@ -168,7 +168,7 @@ pub(super) fn open(
     })
 }
 
-pub(super) fn in_room(name: &str, room: &str) -> String {
+pub(crate) fn in_room(name: &str, room: &str) -> String {
     format!("{name} ({room})")
 }
 
@@ -443,15 +443,6 @@ pub(crate) fn gone_title(name: &str) -> String {
 pub(crate) const GONE_TEXT: &str = "It does not exist any more, so nobody watches it. Select \
                                     \"Change\" at the group to take it out.";
 
-/// The start of the automation of a group in the net.
-pub(crate) const fn start(tells: Tells) -> Option<&'static str> {
-    match tells {
-        Tells::Never => None,
-        Tells::AfterAWhile => Some("One is open for 15 minutes"),
-        Tells::AtOnce => Some("One is open"),
-    }
-}
-
 /// The whole automation in one sentence.
 pub(crate) fn plan(tells: Tells, name: &str) -> String {
     match tells {
@@ -463,9 +454,4 @@ pub(crate) fn plan(tells: Tells, name: &str) -> String {
             format!("EvolOS tells you as soon as one contact of \"{name}\" is open.")
         }
     }
-}
-
-/// Whoever opens a group in the net reads this about each of its members.
-pub(crate) fn belongs(member: &str, name: &str) -> String {
-    format!("{member} belongs to the group \"{name}\".")
 }

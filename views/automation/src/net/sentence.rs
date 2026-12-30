@@ -1,0 +1,256 @@
+//! Fills a sentence of an automation. The same sentence is what a person reads, what a
+//! model reads, and the editor in which each part can be tapped.
+
+use alloc::{string::String, vec::Vec};
+use evolos_protocol::PlanDoes;
+
+use super::words::{self, Begins};
+
+/// What can be different in an automation.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Part {
+    /// What starts it. Also the way from a time to a contact.
+    Start,
+    Time,
+    Days,
+    /// Whether the contact goes on or off.
+    On,
+    /// The value, and its side.
+    Limit,
+    Target,
+    Does,
+    For,
+    /// Only at some time of day.
+    Between,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct Piece {
+    pub text: String,
+    pub part: Option<Part>,
+    /// A person still has to choose it.
+    pub is_open: bool,
+}
+
+/// What stands in a sentence.
+#[derive(Clone, Debug)]
+pub(super) struct Said {
+    pub begins: Begins,
+    /// The contact or the value. `None` if there is no start yet, and for a time.
+    pub start: Option<String>,
+    pub minute: u16,
+    pub days: u8,
+    pub value: String,
+    pub target: Option<String>,
+    pub does: PlanDoes,
+    pub between: Option<(u16, u16)>,
+}
+
+impl Said {
+    /// The text of a slot, and what it belongs to.
+    fn slot(&self, name: &str) -> (Option<Part>, String, bool) {
+        let time = |of: fn((u16, u16)) -> u16| self.between.map(of).map(words::time);
+        let (part, text) = match name {
+            "start" => {
+                let text = self.start.clone();
+                let is_open = text.is_none();
+                let text = text.unwrap_or_else(|| words::CHOOSE_START.into());
+                return (Some(Part::Start), text, is_open);
+            }
+            "target" => {
+                let text = self.target.clone();
+                let is_open = text.is_none();
+                let text = text.unwrap_or_else(|| words::CHOOSE_TARGET.into());
+                return (Some(Part::Target), text, is_open);
+            }
+            "time" => (Part::Time, words::time(self.minute)),
+            "days" => (Part::Days, words::days_in_sentence(self.days)),
+            "value" => (Part::Limit, self.value.clone()),
+            "for" => {
+                let PlanDoes::OnFor(seconds) = self.does else {
+                    return (None, String::new(), false);
+                };
+                (Part::For, words::span(seconds))
+            }
+            "from" => (Part::Between, time(|both| both.0).unwrap_or_default()),
+            "to" => (Part::Between, time(|both| both.1).unwrap_or_default()),
+            _ => return (None, String::new(), false),
+        };
+        (Some(part), text, false)
+    }
+
+    fn fill(&self, template: &str, pieces: &mut Vec<Piece>) {
+        let mut rest = template;
+        while let Some((before, after)) = rest.split_once('{') {
+            let (inside, after) = after.split_once('}').unwrap_or((after, ""));
+            push(pieces, before);
+            let (part, text, is_open) = match inside.split_once('|') {
+                Some((name, text)) => {
+                    let part = match name {
+                        "on" => Part::On,
+                        "limit" => Part::Limit,
+                        "between" => Part::Between,
+                        _ => Part::Does,
+                    };
+                    (Some(part), text.into(), false)
+                }
+                None => self.slot(inside),
+            };
+            pieces.push(Piece {
+                text,
+                part,
+                is_open,
+            });
+            rest = after;
+        }
+        push(pieces, rest);
+    }
+
+    /// With `asks`, it also says what a person could add.
+    pub fn pieces(&self, asks: bool) -> Vec<Piece> {
+        let mut pieces = Vec::new();
+        self.fill(words::sentence(self.begins, self.does), &mut pieces);
+        let can_be_limited = !matches!(self.begins, Begins::Time | Begins::Nothing);
+        if self.between.is_some() {
+            push(&mut pieces, " ");
+            self.fill(words::ONLY_FROM, &mut pieces);
+        } else if asks && can_be_limited {
+            push(&mut pieces, " ");
+            self.fill(words::ALWAYS, &mut pieces);
+        }
+        pieces
+    }
+
+    pub fn text(&self) -> String {
+        let pieces = self.pieces(false);
+        let text: String = pieces.iter().map(|piece| piece.text.as_str()).collect();
+        // A name can stand at the beginning.
+        let mut letters = text.chars();
+        let first = letters.next().map(char::to_uppercase);
+        first.into_iter().flatten().chain(letters).collect()
+    }
+}
+
+fn push(pieces: &mut Vec<Piece>, text: &str) {
+    if !text.is_empty() {
+        pieces.push(Piece {
+            text: text.into(),
+            part: None,
+            is_open: false,
+        });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::collections::BTreeSet;
+
+    const ALL: [Begins; 8] = [
+        Begins::Nothing,
+        Begins::Time,
+        Begins::GoesOn,
+        Begins::GoesOff,
+        Begins::Opens,
+        Begins::Closes,
+        Begins::Above,
+        Begins::Below,
+    ];
+    const DOES: [PlanDoes; 5] = [
+        PlanDoes::TurnsOn,
+        PlanDoes::TurnsOff,
+        PlanDoes::Turns,
+        PlanDoes::OnFor(600),
+        PlanDoes::While,
+    ];
+
+    fn said(begins: Begins, does: PlanDoes) -> Said {
+        Said {
+            begins,
+            start: Some("the door".into()),
+            minute: 22 * 60,
+            days: evolos_protocol::EVERY_DAY,
+            value: "25 °C".into(),
+            target: Some("Garden lights".into()),
+            does,
+            between: None,
+        }
+    }
+
+    #[test]
+    fn each_combination_is_a_whole_sentence_of_its_own() {
+        let mut seen = BTreeSet::new();
+        for begins in ALL {
+            for does in DOES {
+                let text = said(begins, does).text();
+                assert!(
+                    text.ends_with('.') && text.contains("Garden lights"),
+                    "{text}"
+                );
+                assert!(!text.contains(['{', '}', '|']), "{text}");
+                assert!(!text.contains("  ") && !text.contains(" ."), "{text}");
+                assert_eq!(text.contains("10 minutes"), does == PlanDoes::OnFor(600));
+                assert!(seen.insert(text.clone()), "{text}");
+            }
+        }
+    }
+
+    #[test]
+    fn it_reads_like_somebody_said_it() {
+        let text = |begins, does| said(begins, does).text();
+        assert_eq!(
+            text(Begins::Time, PlanDoes::TurnsOff),
+            "Every day at 22:00, EvolOS turns Garden lights off."
+        );
+        let night = Said {
+            between: Some((22 * 60, 6 * 60)),
+            ..said(Begins::Opens, PlanDoes::OnFor(600))
+        };
+        assert_eq!(
+            night.text(),
+            "When the door opens, EvolOS turns Garden lights on for 10 minutes. EvolOS does this \
+             only from 22:00 to 06:00."
+        );
+        assert_eq!(
+            text(Begins::Above, PlanDoes::While),
+            "While the door is above 25 °C, EvolOS keeps Garden lights on."
+        );
+    }
+
+    #[test]
+    fn what_is_not_chosen_yet_can_be_tapped() {
+        let empty = Said {
+            start: None,
+            target: None,
+            ..said(Begins::Nothing, PlanDoes::TurnsOn)
+        };
+        let pieces = empty.pieces(true);
+        let open = pieces.iter().filter(|piece| piece.is_open);
+        let open: Vec<Option<Part>> = open.map(|piece| piece.part).collect();
+        assert_eq!(open, [Some(Part::Start), Some(Part::Target)]);
+        let parts = said(Begins::Below, PlanDoes::TurnsOn).pieces(true);
+        let parts = parts.iter().filter_map(|piece| piece.part);
+        let parts: Vec<Part> = parts.collect();
+        use Part::{Between, Does, Limit, Start, Target};
+        assert_eq!(parts, [Start, Limit, Limit, Target, Does, Between]);
+    }
+
+    #[test]
+    fn days_are_read_at_a_glance() {
+        for (days, short, long) in [
+            (0b111_1111, "every day", "Every day"),
+            (0b001_1111, "Monday to Friday", "From Monday to Friday"),
+            (0b110_0000, "Saturday and Sunday", "On Saturday and Sunday"),
+            (
+                0b001_0101,
+                "Mon, Wed, Fri",
+                "On Monday, Wednesday and Friday",
+            ),
+            (0b100_0000, "Sunday", "On Sunday"),
+            (0, "on no day", "Choose a day, and"),
+        ] {
+            assert_eq!(words::days(days), short);
+            assert_eq!(words::days_in_sentence(days), long);
+        }
+    }
+}

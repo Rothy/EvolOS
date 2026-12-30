@@ -310,14 +310,6 @@ impl How<'_> {
         all.join(" ")
     }
 
-    /// How it goes with the contacts, without any names.
-    pub fn short(&self) -> String {
-        let count = |known| self.contacts_that_are(known).len();
-        let (open, closed) = (count(Known::Yes(true)), count(Known::Yes(false)));
-        let (whole, is_complete) = (self.contacts.len(), self.missing == 0);
-        words::open(open, closed, whole, is_complete, "").unwrap_or_default()
-    }
-
     /// Since when one is open, if that is still one that is known to be open. `then` and
     /// `ago` come from Automation, which also counts one that is not reached now.
     pub fn since<'t>(&self, then: Duration, ago: Option<&'t str>) -> Since<'t> {

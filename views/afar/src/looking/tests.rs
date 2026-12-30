@@ -15,10 +15,14 @@ fn at(ms: u64) -> Duration {
 }
 
 fn start() -> SessionRequest {
+    start_to(What::See)
+}
+
+fn start_to(what: What) -> SessionRequest {
     SessionRequest::Start(SessionStart {
         secret: SECRET,
         seed: Seed([1; 32]),
-        what: What::See,
+        what,
     })
 }
 
@@ -33,12 +37,16 @@ struct Test {
 impl Test {
     /// The window is there, and the session has begun.
     fn new() -> Test {
+        Test::with(What::See)
+    }
+
+    fn with(what: What) -> Test {
         let mut looking = Looking::new(random);
         let (width, height) = SIZE;
         looking.take(ToView::Size { width, height }, at(0));
         looking.take(ToView::Visible(true), at(0));
         assert!(!looking.can_hear());
-        looking.request(start(), at(0));
+        looking.request(start_to(what), at(0));
         let mut test = Test {
             looking,
             other: Talk::show(SECRET, random),
@@ -276,3 +284,5 @@ fn it_ends_without_a_word_from_the_other_side() {
     assert_eq!(looking.next_event(false, at(0)), ended(RemoteEnd::Closed));
     assert!(looking.is_over() && !looking.can_hear());
 }
+
+mod operated;

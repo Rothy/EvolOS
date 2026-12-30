@@ -7,7 +7,7 @@
 | 802.11 | IEEE Std 802.11-2020, for the frames in the air |
 | Program | Version 77 of the programs for the cards from [`linux-firmware`](https://gitlab.com/kernel-firmware/linux-firmware/-/tree/fe666e9bba6ff276756a8ea02e8fb4393f0f5b2a/intel/iwlwifi). Each says which version of each command it understands |
 
-Intel has no public data sheet for these cards. No code from Linux was used.
+Intel has no public data sheet for these cards. No code from Linux was used. What the older cards do in the same way is in the library [`intel-wifi`](../intel-wifi/SOURCES.md), with its own sources.
 
 A script compared all constants and structures that both drivers define. They are the same, apart from two structures, of which we use only what is the same in both. FreeBSD is no independent source, because its driver comes from the other one. It does show that a second system works with these numbers.
 
@@ -15,17 +15,17 @@ A script compared all constants and structures that both drivers define. They ar
 | --- | --- | --- |
 | Ids in `driver.toml`, `chip.rs` | OpenBSD `iwx_devices`, `iwx_dev_info_table`, `iwx_find_device_cfg`, `iwx_attach` | FreeBSD |
 | `registers.rs` | OpenBSD `if_iwxreg.h` | FreeBSD |
-| Waking and stopping in `boot.rs` | OpenBSD `iwx_prepare_card_hw`, `iwx_start_hw`, `iwx_apm_init`, `iwx_apm_stop`, `iwx_force_power_gating`, `iwx_stop_device` | FreeBSD |
+| Waking and stopping in `boot.rs` | OpenBSD `iwx_start_hw`, `iwx_apm_init`, `iwx_apm_stop`, `iwx_force_power_gating`, `iwx_stop_device` | FreeBSD |
 | Loading in `boot.rs` | OpenBSD `iwx_ctxt_info_init`, `iwx_ctxt_info_gen3_init`, `iwx_ctxt_info_gen3_set_pnvm`, `iwx_set_ltr` | FreeBSD |
 | `image.rs` | OpenBSD `iwx_read_firmware`, `iwx_pnvm_parse`, `iwx_pnvm_handle_section` | FreeBSD, and the files |
-| `card.rs` | OpenBSD `iwx_send_cmd`, `iwx_rx_pkt`, `iwx_run_init_mvm_ucode`, `iwx_nvm_get`, `iwx_set_mac_addr_from_csr`, `iwx_nic_error` | FreeBSD |
-| `commands.rs` | OpenBSD `iwx_init_hw`, `iwx_send_bt_init_conf`, `iwx_send_soc_conf`, `iwx_send_update_mcc_cmd` | FreeBSD, and the versions in Program |
+| `card.rs` | OpenBSD `iwx_run_init_mvm_ucode`, `iwx_nvm_get`, `iwx_set_mac_addr_from_csr`, `iwx_rx_pkt` | FreeBSD |
+| `commands.rs` | OpenBSD `iwx_init_hw`, `iwx_send_bt_init_conf`, `iwx_send_soc_conf` | FreeBSD, and the versions in Program |
 | `ring.rs` | OpenBSD `iwx_alloc_rx_ring`, `iwx_update_rx_desc`, `iwx_alloc_tx_ring`, `iwx_tx_update_byte_tbl`, `iwx_tx` | FreeBSD |
 | `scan.rs` | OpenBSD `iwx_umac_scan_v14`, `iwx_scan_umac_dwell_v10`, `iwx_umac_scan_fill_channels`, `iwx_fill_probe_req` | FreeBSD |
-| `station.rs` | OpenBSD `iwx_auth`, `iwx_run`, `iwx_mac_ctxt_cmd`, `iwx_phy_ctxt_cmd`, `iwx_add_sta_cmd`, `iwx_enable_txq`, `iwx_rs_init_v3`, `iwx_sf_config`, `iwx_flush_sta`, `iwx_enable_beacon_filter` | FreeBSD |
+| `station.rs` | OpenBSD `iwx_auth`, `iwx_run`, `iwx_phy_ctxt_cmd`, `iwx_add_sta_cmd`, `iwx_enable_txq`, `iwx_rs_init_v3`, `iwx_flush_sta`, `iwx_enable_beacon_filter` | FreeBSD |
 | Keys in `station.rs` | OpenBSD `iwx_mld_set_sta_key_cmd` | Only the version in Program. FreeBSD uses an older command |
-| Notes of the card in `frames.rs` | OpenBSD `iwx_rx_mpdu_mq`, `iwx_rx_hwdecrypt`, `iwx_ccmp_decap`, `iwx_rxmq_get_signal_strength` | FreeBSD |
-| Frames in `frames.rs` and `scan.rs` | 802.11, 9.2 to 9.4 and 12.5.3 | OpenBSD |
+| `frames.rs` | OpenBSD `iwx_rx_mpdu_mq`, `iwx_tx` | FreeBSD |
+| The call in `scan.rs` | 802.11, 9.3.3.9 and 9.4.2 | OpenBSD |
 
 ## Numbers in an error message
 

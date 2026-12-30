@@ -17,7 +17,7 @@ Functions are `audio`, `disk`, `input`, `net` and `usb` today. Drivers from the 
 ## Add a driver
 
 1. Look for a driver of the same chip family or class. Another id there is better than another driver.
-2. Create the folder with a [`driver.toml`](#drivertoml). The build, the checks and the manager find the driver by this file. In `usb`, a driver in Rust also needs its line in the [`Cargo.toml`](../Cargo.toml) of EvolOS, because folders there can be without a crate.
+2. Create the folder with a [`driver.toml`](#drivertoml). The build, the checks and the manager find the driver by this file. In `usb`, a driver in Rust also needs its line in the [`Cargo.toml`](../Cargo.toml) of EvolOS, because folders there can be without a crate. A folder without a `driver.toml` is no driver. It is a library that several drivers share, such as [`net/intel-wifi`](net/intel-wifi).
 3. Keep everything that needs no hardware in the library, so that it can be tested on any PC. [`net/virtio`](net/virtio) is a small example.
 4. Test in QEMU if it can emulate the device, then on a real PC.
 

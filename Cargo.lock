@@ -1905,6 +1905,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "evolos-intel-wifi"
+version = "0.1.0"
+dependencies = [
+ "evolos-cell",
+ "evolos-protocol",
+]
+
+[[package]]
 name = "evolos-intruder"
 version = "0.1.0"
 dependencies = [
@@ -1920,6 +1928,7 @@ name = "evolos-iwx"
 version = "0.1.0"
 dependencies = [
  "evolos-cell",
+ "evolos-intel-wifi",
  "evolos-protocol",
 ]
 

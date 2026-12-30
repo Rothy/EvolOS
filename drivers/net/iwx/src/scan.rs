@@ -1,8 +1,8 @@
 //! The order for the card to listen on all channels.
 
-use crate::bytes::Bytes;
-use crate::card::LAST_OF_LOW_BAND;
 use alloc::vec::Vec;
+use evolos_intel_wifi::bytes::Bytes;
+use evolos_intel_wifi::station::band;
 
 /// More channels do not fit into one order.
 const MAX_CHANNELS: usize = 67;
@@ -25,17 +25,6 @@ const TIMES: usize = 8 + 576;
 const CALL: usize = 8 + 588;
 const NAMES: usize = CALL + 536;
 const LENGTH: usize = 1940;
-
-/// The numbers of the bands in messages.
-const LOW_BAND: u8 = 1;
-const HIGH_BAND: u8 = 0;
-
-pub fn band(channel: u8) -> u8 {
-    match channel {
-        ..=LAST_OF_LOW_BAND => LOW_BAND,
-        _ => HIGH_BAND,
-    }
-}
 
 const PROBE_REQUEST: u8 = 0x40;
 const RATES: [u8; 8] = [2, 4, 11, 22, 12, 18, 24, 36];
@@ -118,7 +107,8 @@ pub fn scan(own: [u8; 6], channels: &[u8], name: &[u8], is_joined: bool) -> Vec<
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::bytes::{u16_at, u32_at};
+    use evolos_intel_wifi::bytes::{u16_at, u32_at};
+    use evolos_intel_wifi::station::{HIGH_BAND, LOW_BAND};
 
     const OWN: [u8; 6] = [2, 3, 4, 5, 6, 7];
 

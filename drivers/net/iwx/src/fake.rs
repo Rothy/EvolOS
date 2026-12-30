@@ -1,20 +1,19 @@
 //! A made-up card for tests. It reads the shared memory as a real one does and
 //! answers at once.
 
-use crate::bytes::{Bytes, u16_at, u32_at};
 use crate::commands::{self, Name};
-use crate::hardware::{Host, millis};
 use crate::image::tests::{CARD, program, settings};
 use crate::registers::*;
 use crate::ring::{PLACES, RECEIVED};
 use evolos_cell::fake::Ram;
-use evolos_cell::{DeviceMemory, Memory, Word};
+use evolos_cell::{Memory, Word};
+use evolos_intel_wifi::bytes::{Bytes, u16_at, u32_at};
+use evolos_intel_wifi::fake::{Computer, OWN};
+use evolos_intel_wifi::hardware::NEW_OFFSET;
 use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
-use std::time::Duration;
 
-pub const OWN: [u8; 6] = [2, 0, 0, 0, 0, 1];
 pub const OLD: u16 = 0x2723;
 pub const NEW: u16 = 0x2725;
 /// Where the program in the card notes its errors.
@@ -44,12 +43,10 @@ struct Program {
 }
 
 struct State {
+    computer: Computer,
     is_new: bool,
     registers: Ram,
     parts: RefCell<BTreeMap<u32, u32>>,
-    clock: Cell<Duration>,
-    memories: RefCell<Vec<(usize, Ram)>>,
-    files: RefCell<BTreeMap<String, &'static [u8]>>,
     causes: Cell<u32>,
     program: RefCell<Option<Program>>,
     commands: RefCell<Vec<(u8, u8, Vec<u8>)>>,
@@ -74,12 +71,10 @@ impl Fake {
             (0x340, 0x10a100)
         };
         let fake = Fake(Rc::new(State {
+            computer: Computer::default(),
             is_new,
             registers: Ram::new(0x2000, 0),
             parts: RefCell::default(),
-            clock: Cell::default(),
-            memories: RefCell::default(),
-            files: RefCell::default(),
             causes: Cell::default(),
             program: RefCell::default(),
             commands: RefCell::default(),
@@ -97,9 +92,9 @@ impl Fake {
         fake.put_register(ADDRESS_OF_CARD, u32::from_le_bytes([d, c, b, a]));
         fake.put_register(ADDRESS_OF_CARD + 4, u32::from_le_bytes([f, e, 0, 0]));
         let file = if is_new { "IWXTY.FW" } else { "IWXCC.FW" };
-        fake.put_file(file, program(is_new));
+        fake.computer().put_file(file, program(is_new));
         if is_new {
-            fake.put_file("IWXTYP.FW", settings(0x42, 0x10d));
+            fake.computer().put_file("IWXTYP.FW", settings(0x42, 0x10d));
         }
         fake
     }
@@ -112,13 +107,8 @@ impl Fake {
         self.0.registers.write(register, value);
     }
 
-    pub fn put_file(&self, name: &str, file: Vec<u8>) {
-        let mut files = self.0.files.borrow_mut();
-        files.insert(name.into(), file.leak());
-    }
-
-    pub fn remove_files(&self) {
-        self.0.files.borrow_mut().clear();
+    pub fn computer(&self) -> &Computer {
+        &self.0.computer
     }
 
     pub fn switch_radio(&self, is_off: bool) {
@@ -154,10 +144,6 @@ impl Fake {
         self.0.causes.set(self.0.causes.get() | bits);
     }
 
-    pub fn wait(&self, time: Duration) {
-        self.0.clock.set(self.0.clock.get() + time);
-    }
-
     /// The commands since the last question.
     pub fn commands(&self) -> Vec<(u8, u8, Vec<u8>)> {
         self.0.commands.take()
@@ -178,30 +164,15 @@ impl Fake {
     }
 
     fn moved(&self, address: u32) -> u32 {
-        address + u32::from(self.0.is_new) * part::NEW_OFFSET
-    }
-
-    fn memory_at(&self, address: u64, length: usize) -> (Ram, usize) {
-        let memories = self.0.memories.borrow();
-        let found = memories.iter().find_map(|(bytes, ram)| {
-            let offset = usize::try_from(address.checked_sub(ram.bus())?).ok()?;
-            (offset + length <= *bytes).then(|| (ram.clone(), offset))
-        });
-        found.expect("the card reaches outside of its memory")
+        address + u32::from(self.0.is_new) * NEW_OFFSET
     }
 
     fn load(&self, address: u64, length: usize) -> Vec<u8> {
-        let (ram, start) = self.memory_at(address, length);
-        (start..start + length)
-            .map(|offset| ram.read(offset))
-            .collect()
+        self.0.computer.load(address, length)
     }
 
     fn store(&self, address: u64, data: &[u8]) {
-        let (ram, start) = self.memory_at(address, data.len());
-        for (index, byte) in data.iter().enumerate() {
-            ram.write(start + index, *byte);
-        }
+        self.0.computer.store(address, data);
     }
 
     fn address(&self, address: u64) -> u64 {
@@ -520,31 +491,5 @@ impl Memory for Fake {
         let register = offset & !3;
         self.0.registers.write(offset, value);
         self.write_register(register, self.0.registers.read(register));
-    }
-}
-
-impl Host for Fake {
-    type Memory = Ram;
-
-    fn now(&self) -> Duration {
-        self.0.clock.get()
-    }
-
-    fn pause(&self, time: Duration) {
-        assert!(time < millis(100));
-        self.wait(time);
-    }
-
-    fn memory(&self, bytes: usize) -> Option<Ram> {
-        let mut memories = self.0.memories.borrow_mut();
-        // The address needs more than 32 bits, so that a lost half is seen.
-        let bus = 0x1_0000_0000 + memories.len() as u64 * 0x100_0000;
-        let ram = Ram::new(bytes, bus);
-        memories.push((bytes, ram.clone()));
-        Some(ram)
-    }
-
-    fn file(&self, name: &str) -> Option<&'static [u8]> {
-        self.0.files.borrow().get(name).copied()
     }
 }

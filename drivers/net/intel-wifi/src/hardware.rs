@@ -5,6 +5,9 @@ use alloc::string::String;
 use core::time::Duration;
 use evolos_cell::{DeviceMemory, Memory};
 
+/// What the new cards add to the address of some parts.
+pub const NEW_OFFSET: u32 = 0x0030_0000;
+
 /// What the driver needs of the computer.
 pub trait Host {
     type Memory: DeviceMemory;
@@ -127,7 +130,7 @@ impl<R: Memory, H: Host> Hardware<R, H> {
 
     /// The address of a part that moved in the new cards.
     pub fn moved(&self, address: u32) -> u32 {
-        address + u32::from(self.is_new) * part::NEW_OFFSET
+        address + u32::from(self.is_new) * NEW_OFFSET
     }
 
     /// Reads two numbers from the memory inside the card.

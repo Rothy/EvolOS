@@ -48,7 +48,7 @@ fn add(view: &mut Devices, key: PublicKey, rights: Rights, functions: &[Function
         address: None,
         last_contact: Some(Duration::ZERO),
         chip: "Fake".into(),
-        firmware: "1".into(),
+        firmware: "0.9.1".into(),
         functions: functions.len() as u8,
         standing: evolos_protocol::Standing::Unknown,
         updates: evolos_protocol::Updates::Manual,
@@ -343,6 +343,23 @@ fn a_password_goes_to_the_device_and_stays_nowhere() {
     write(&mut view, Field::Password, "something else");
     view.act(Action::Cancel);
     assert_eq!(view.draft.password.text(), "");
+}
+
+#[test]
+fn old_firmware_gets_no_dialog_for_another_network() {
+    let mut view = view(Rights::ALL);
+    let mut info = view.all[0].info.clone();
+    info.firmware = "0.9.0".into();
+    view.event(DevicesEvent::Device(info));
+    view.take_effects();
+    view.act(Action::AskNetwork);
+    let stops = actions(&mut view, (900, 700));
+    assert!(stops.contains(&Action::Cancel), "{stops:?}");
+    let more = [Action::Save, Action::Write(Field::Password)];
+    assert!(!more.iter().any(|one| stops.contains(one)), "{stops:?}");
+    write(&mut view, Field::Network, "Home");
+    view.act(Action::Save);
+    assert_eq!(view.take_effects(), []);
 }
 
 #[test]

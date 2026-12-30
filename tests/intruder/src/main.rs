@@ -90,8 +90,15 @@ impl Intruder {
         for message in messages::foreign() {
             self.send_both(&message);
         }
-        // Only the chat and device management may ask for it.
-        let _ = self.manager.send(&ToManager::Restart);
+        // Only the chat, device management and the display may ask for these.
+        for wish in [
+            ToManager::Restart,
+            ToManager::OpenRemote,
+            ToManager::CloseRemote,
+            ToManager::StopRemote,
+        ] {
+            let _ = self.manager.send(&wish);
+        }
         for message in messages::bad_keeps(&mut self.random) {
             if let Some(devices) = &self.devices {
                 offer(devices, &message);

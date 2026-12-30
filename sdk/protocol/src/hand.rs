@@ -56,7 +56,7 @@ pub enum Hands {
     #[default]
     Fine,
     /// The oldest one has no answer for a second. Clicks and aimed keys are not sent, and
-    /// letters wait.
+    /// letters wait, together with a space or a Tab between them.
     Slow,
     /// See [`Missed::HandThere`]. It stays until nobody there does anything for a moment.
     HandThere,

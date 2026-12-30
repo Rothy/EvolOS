@@ -4,4 +4,4 @@
 >
 > Covers: open_view
 
-Every tool that EvolOS made for you is a view, and EvolOS keeps it. To see all of them, press the Windows key, or Command on a keyboard by Apple. You can also select **EvolOS** at the top left or write `show views`. **Setup**, **Devices**, **Automation**, **Tasks** and **Music** are at the bottom. To open a view, select its icon or write its name, such as `Setup`. The AI can open it too.
+Every tool that EvolOS made for you is a view, and EvolOS keeps it. To see all of them, press the Windows key, or Command on a keyboard by Apple. You can also select **EvolOS** at the top left or write `show views`. **Setup**, **Devices** and **Automation** are at the bottom. To open a view, select its icon or write its name, such as `Setup`. The AI can open it too.

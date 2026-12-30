@@ -195,9 +195,13 @@ mod tests {
         for _ in 0..9 {
             press(&mut app, keys::RIGHT);
         }
-        assert_eq!(app.focus, Some(Action::OpenMusic), "it is the last one");
+        assert_eq!(
+            app.focus,
+            Some(Action::OpenAutomation),
+            "it is the last one"
+        );
         press(&mut app, keys::ENTER);
-        assert_eq!(app.view, View::Music);
+        assert_eq!(app.view, View::Automation);
     }
 
     #[test]

@@ -7,6 +7,9 @@
 //! data CONNECTION BYTES    bytes from the network
 //! cable BYTES              bytes from USB
 //! wifi ADDRESS...          gives the device these in any Wi-Fi it joins
+//! network NAME PASSWORD ADDRESS...
+//!                          the same, but only in this Wi-Fi and with this password
+//! login                    which Wi-Fi it has, with the password, or `none`
 //! pin NUMBER               what the board does with a pin
 //! trust KEY                what `cable publishers add` does
 //! pack VERSION             a new firmware, signed by somebody it does not know
@@ -21,15 +24,21 @@
 //! call                     where its rules want something, and what to send there
 //! hear [BYTES]             the answer. Returns what to send next, or `done`
 //! ```
+//!
+//! It has a garden light, a light sensor and a screen. With the argument `thermometer`, it
+//! has only that, so it measures and can switch nothing.
 
 use std::{
     collections::BTreeMap,
+    env,
     io::{BufRead, stdin},
     net::IpAddr,
 };
 
 use evolos_cable::{key, rights};
-use evolos_device::{Function, Kind, Owner, Publisher, Reply, Request, Rule, TIMES, When};
+use evolos_device::{
+    Access, Function, Kind, NetworkProblem, Owner, Publisher, Reply, Request, Rule, TIMES, When,
+};
 use evolos_fake_device::{
     BareBoard, FakeDevice, LIGHT_SENSOR, Place, SCREEN, THERMOMETER, firmware_file, signed,
 };
@@ -38,6 +47,32 @@ const LIGHT: u8 = 8;
 /// What a new board gets.
 const CHIP: &str = "ESP32-C3";
 const VERSION: &str = "0.9.0";
+const ONLY_THERMOMETER: &str = "thermometer";
+
+/// The only Wi-Fi around the device.
+struct Wifi {
+    /// Name and password. Without them, it takes everybody.
+    login: Option<(String, String)>,
+    addresses: Vec<IpAddr>,
+}
+
+impl Wifi {
+    fn new(login: Option<(&str, &str)>, addresses: &[&str]) -> Self {
+        let addresses = addresses.iter().map(|address| address.parse());
+        Self {
+            login: login.map(|(name, password)| (name.into(), password.into())),
+            addresses: addresses.collect::<Result<_, _>>().expect("addresses"),
+        }
+    }
+
+    fn refuses(&self, access: &Access) -> Option<NetworkProblem> {
+        let (name, password) = self.login.as_ref()?;
+        if *name != access.name.as_str() {
+            return Some(NetworkProblem::NotFound);
+        }
+        (*password != access.password.0.as_str()).then_some(NetworkProblem::Password)
+    }
+}
 
 fn main() {
     let light = Function {
@@ -53,10 +88,17 @@ fn main() {
         pin: 6,
         kind: Kind::Bus { clock: 7 },
     };
-    let mut device = FakeDevice::new(&[light, bus]);
-    device.board.plug(LIGHT_SENSOR);
-    device.board.plug(SCREEN);
-    let mut addresses: Vec<IpAddr> = Vec::new();
+    let mut device = if env::args().nth(1).as_deref() == Some(ONLY_THERMOMETER) {
+        let device = FakeDevice::new(&[bus]);
+        device.board.plug(THERMOMETER);
+        device
+    } else {
+        let device = FakeDevice::new(&[light, bus]);
+        device.board.plug(LIGHT_SENSOR);
+        device.board.plug(SCREEN);
+        device
+    };
+    let mut wifi: Option<Wifi> = None;
     let mut joined = device.node.network().0;
     let mut places: BTreeMap<String, Place> = BTreeMap::new();
     let mut bare: Option<BareBoard> = None;
@@ -69,10 +111,17 @@ fn main() {
             places.clear();
         }
         let (turn, access) = device.node.network();
-        if turn != joined && access.is_some() && !addresses.is_empty() {
-            let addresses = addresses.iter().copied().collect();
-            device.node.network_connected(&addresses, -50);
-            joined = turn;
+        if turn != joined
+            && let (Some(access), Some(wifi)) = (&access, &wifi)
+        {
+            // It is asked again and again, as often as a real one tries.
+            if let Some(problem) = wifi.refuses(access) {
+                device.node.network_failed(problem);
+            } else {
+                let addresses = wifi.addresses.iter().copied().collect();
+                device.node.network_connected(&addresses, -50);
+                joined = turn;
+            }
         }
         let words: Vec<&str> = line.split(' ').collect();
         let answer = match words[..] {
@@ -125,10 +174,17 @@ fn main() {
                 "done".into()
             }
             ["wifi", ref places @ ..] => {
-                let places = places.iter().map(|place| place.parse());
-                addresses = places.collect::<Result<_, _>>().expect("addresses");
+                wifi = Some(Wifi::new(None, places));
                 "done".into()
             }
+            ["network", name, password, ref places @ ..] => {
+                wifi = Some(Wifi::new(Some((name, password)), places));
+                "done".into()
+            }
+            ["login"] => match device.node.network().1 {
+                Some(access) => format!("{} {}", access.name, access.password.0),
+                None => "none".into(),
+            },
             ["pin", number] => match device.board.pin(number.parse().expect("a pin")) {
                 Some(true) => "high".into(),
                 Some(false) => "low".into(),

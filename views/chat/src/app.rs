@@ -37,7 +37,7 @@ use crate::{
     card::Seen,
     devices::Ordered,
     drivers::Drivers,
-    hands::Hands,
+    hands::{Deed, Hands},
     hosted::{Order, Places},
     kept::Views,
     line::Line,
@@ -609,6 +609,11 @@ impl App {
         rests.into_iter().flatten().min()
     }
 
+    /// Somebody has a keyboard, here or at the computer from which they operate this one.
+    pub(crate) fn can_write(&self) -> bool {
+        self.keyboard != Some(false) || self.is_operated()
+    }
+
     /// The line below the text field, and whether it is a warning.
     pub fn status(&self) -> (String, bool) {
         let failed = self.cells.iter().find(|cell| {
@@ -622,7 +627,7 @@ impl App {
         });
         if let Some(hint) = &self.hint {
             hint.clone()
-        } else if self.keyboard == Some(false) {
+        } else if !self.can_write() {
             ("Connect a USB keyboard to write.".into(), true)
         } else if let Some(cell) = failed {
             let name = &cell.name;
@@ -934,6 +939,8 @@ impl App {
         match change {
             DeviceChange::Close => self.lead_back(self.before_devices),
             DeviceChange::SeeScreen => self.see_screen(),
+            DeviceChange::Operate => self.operate_screen(),
+            _ if self.waits_for_a_hand(Deed::Devices(change)) => {}
             _ => self.devices.act(change),
         }
     }

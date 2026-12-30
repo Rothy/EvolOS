@@ -57,15 +57,16 @@ impl App {
                 moved,
                 hand,
             } => self.far(count, scene, moved, hand),
-            _ if self.is_for_bar(event) => {}
+            WindowEvent::Key(_) | WindowEvent::Pointer { .. } => {
+                self.hand_here();
+                self.key_or_pointer(event);
+            }
             _ if self.unlocking(event) => {}
             WindowEvent::Surface { width, height } => {
                 self.resize((width as i32, height as i32));
                 self.card_is_hidden();
             }
             WindowEvent::Devices { keyboard, .. } => self.keyboard = Some(keyboard),
-            WindowEvent::Key(key) => self.key(key),
-            WindowEvent::Pointer { x, y, pressed } => self.point((x as i32, y as i32), pressed),
             WindowEvent::Wheel(steps) if self.question.is_none() && self.is_over_line() => {
                 if self.line.is_open {
                     self.scroll.wheel(steps);
@@ -96,6 +97,23 @@ impl App {
         self.open_sign_in();
     }
 
+    fn key_or_pointer(&mut self, event: WindowEvent) {
+        let was_down = self.button;
+        if !self.is_for_bar(event) && !self.unlocking(event) {
+            match event {
+                WindowEvent::Key(key) => self.key(key),
+                WindowEvent::Pointer { x, y, pressed } => {
+                    self.point((x as i32, y as i32), pressed);
+                }
+                _ => {}
+            }
+        }
+        // A movement chooses nothing.
+        if matches!(event, WindowEvent::Key(_)) || self.button != was_down {
+            self.has_chosen();
+        }
+    }
+
     /// How much earlier than now the next keys and clicks can have happened,
     /// because this program was busy.
     pub fn set_late(&mut self, late: Duration) {
@@ -105,7 +123,19 @@ impl App {
     /// A click that goes on while a card comes or goes means nothing any more: it
     /// began on something else than what is there now.
     pub(super) fn watch_click(&mut self) {
-        if !self.button || self.is_spent || self.began_on == self.question {
+        if self.began_on != self.question {
+            self.spend_click();
+        }
+    }
+
+    /// Whether nothing comes of the button that is down.
+    pub(crate) fn is_click_spent(&self) -> bool {
+        self.button && self.is_spent
+    }
+
+    /// Nothing comes of the button that is down.
+    pub(crate) fn spend_click(&mut self) {
+        if !self.button || self.is_spent {
             return;
         }
         self.is_spent = true;
@@ -136,7 +166,7 @@ impl App {
             self.is_in_view = above.is_none();
             self.began_on = self.question;
             // The person still saw another picture.
-            self.is_spent = self.drawn_question != self.question;
+            self.is_spent = self.drawn_question != self.question && !self.is_from_afar();
             if self.is_in_view && self.view != View::Chat {
                 self.focus = None;
                 self.hint = None;
@@ -238,7 +268,10 @@ impl App {
     }
 
     fn key(&mut self, key: Key) {
-        if self.leads_back(key) || self.question.is_none() && self.key_of_line(key) {
+        if self.leads_back(key) || self.goes_there(key) {
+            return;
+        }
+        if self.question.is_none() && self.key_of_line(key) {
             return;
         }
         if self.is_around_view() {
@@ -247,22 +280,20 @@ impl App {
         if key.usage == keys::TAB && self.is_in_system_view() {
             return self.move_focus_around(!key.shift);
         }
+        let layout = self.layout();
         if self.is_in_setup() {
-            let layout = self.setup.layout;
             if let Some(change) = self.setup.key(&mut self.fonts, key, layout) {
                 self.change(change);
             }
             return;
         }
         if self.is_at_devices() {
-            let layout = self.setup.layout;
             if let Some(change) = self.devices.key(&mut self.fonts, key, layout) {
                 self.change_device(change);
             }
             return;
         }
         if self.is_at_automation() {
-            let layout = self.setup.layout;
             if let Some(change) = self.automation.key(&mut self.fonts, key, layout) {
                 self.change_thing(change);
             }
@@ -275,14 +306,12 @@ impl App {
             return;
         }
         if self.is_at_music() {
-            let layout = self.setup.layout;
             if let Some(change) = self.player.key(&mut self.fonts, key, layout) {
                 self.change_music(change);
             }
             return;
         }
         if self.is_in_workshop() {
-            let layout = self.setup.layout;
             if let Some(change) = self.workshop.key(&mut self.fonts, key, layout) {
                 self.change_workshop(change);
             }
@@ -390,7 +419,7 @@ impl App {
     }
 
     fn is_letter(&self, key: Key) -> bool {
-        let edit = keyboard::edit(self.setup.layout, key);
+        let edit = keyboard::edit(self.layout(), key);
         key.usage != keys::SPACE && matches!(edit, Some(Edit::Insert(_)))
     }
 
@@ -403,7 +432,7 @@ impl App {
             keys::ENTER | keys::KEYPAD_ENTER if !key.shift => return self.press(Action::Send),
             keys::ENTER | keys::KEYPAD_ENTER => Some(Edit::Insert('\n')),
             N if shortcut => return self.act(Action::NewChat),
-            _ => keyboard::edit(self.setup.layout, key),
+            _ => keyboard::edit(self.layout(), key),
         };
         if let Some(edit) = edit {
             self.editor.edit(&mut self.fonts, edit);

@@ -50,10 +50,15 @@ impl App {
         origin: Origin,
     ) -> Drawn<Action> {
         let (menus, is_covered) = (self.menus(whole), self.is_covered());
+        // Else its cell would hear that a picture is on the screen that nobody has seen.
+        let only_looks = self.only_looks();
         let places = self.places();
         let open = self.open.last_mut().filter(|_| !is_covered);
         let (of_view, notice, card) = open.map_or((Vec::new(), None, None), |open| {
-            let of_view = open.content.view(places.view);
+            let of_view = match only_looks {
+                true => Vec::new(),
+                false => open.content.view(places.view),
+            };
             (of_view, open.notice(), open.card())
         });
 
@@ -87,6 +92,8 @@ impl App {
         self.draw_line(&mut scene, &places);
         if self.has_header() {
             self.draw_title(&mut scene, whole, origin);
+        } else if let Some(text) = self.trouble_there() {
+            scene.toast(Tone::Info, &text, None);
         }
         if let Some((views, cells)) = menus {
             self.draw_menu(&mut scene, views);
@@ -95,6 +102,13 @@ impl App {
         let mut drawn = scene.finish();
         items.append(&mut drawn.items);
         Drawn { items, ..drawn }
+    }
+
+    /// Without the header, nothing else would say it.
+    fn trouble_there(&self) -> Option<String> {
+        let open = self.open.last()?;
+        let look = open.look.as_ref()?;
+        look.trouble_in_full(open.content.has_picture())
     }
 
     /// The header stays above every view. Below the title are the news, or where
@@ -218,7 +232,7 @@ impl App {
             });
             return Head {
                 title,
-                line: line.into(),
+                line,
                 color,
                 buttons: real.into_iter().chain([full]).collect(),
             };

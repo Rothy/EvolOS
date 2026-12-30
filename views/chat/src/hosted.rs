@@ -395,11 +395,16 @@ impl Hosted {
     /// Whether the view gets this key. It says so if it has no use for it.
     pub fn key(&mut self, key: Key, letter: Option<char>) -> bool {
         if key.usage == keys::ESCAPE && self.is_silent() || self.kind == ViewKind::Remote {
-            // Nobody operates another computer from here yet.
+            // See [`Hosted::key_there`].
             return false;
         }
         self.tell(ToView::Key { key, letter });
         true
+    }
+
+    /// For the computer whose screen it shows. That one knows the letters by itself.
+    pub fn key_there(&mut self, key: Key) {
+        self.tell(ToView::Key { key, letter: None });
     }
 
     pub fn step(&mut self, forward: bool) -> bool {

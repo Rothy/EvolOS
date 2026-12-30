@@ -2,6 +2,7 @@
 
 use super::{Action, App, Effect, Question, STARTERS, View};
 use crate::{
+    hands::Deed,
     made::Origin,
     share::Page,
     upcycling, web,
@@ -141,6 +142,7 @@ impl App {
             Action::BackToOffers => _ = self.leave_page(),
             Action::Share => self.share(),
             Action::Agree | Action::AskHere | Action::AllowNothing if self.is_card_new() => {}
+            Action::Agree if self.waits_for_a_hand(Deed::Chat(action)) => {}
             Action::Agree if self.question == Some(Question::Automation) => {
                 self.question = None;
                 self.focus = None;
@@ -208,7 +210,14 @@ impl App {
             Call::ReadDevice(function) => self.order(function, None, agreed),
             Call::SwitchDevice(function, on) => self.order(function, Some(on), agreed),
             Call::ShowCamera => self.show_camera(),
-            Call::Restart => self.effects.push(Effect::Manager(ToManager::Restart)),
+            Call::Restart => {
+                // Nobody is here then to join a Wi-Fi again.
+                let restart = match self.is_from_afar() {
+                    true => ToManager::RestartFromAfar,
+                    false => ToManager::Restart,
+                };
+                self.effects.push(Effect::Manager(restart));
+            }
             Call::ShutDown => self.effects.push(Effect::Manager(ToManager::ShutDown)),
         }
     }

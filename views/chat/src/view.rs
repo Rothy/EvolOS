@@ -77,8 +77,10 @@ impl App {
             self.fonts = fonts;
             return items;
         }
-        for open in &mut self.open {
-            open.content.begin_drawing();
+        if !self.only_looks() {
+            for open in &mut self.open {
+                open.content.begin_drawing();
+            }
         }
         let whole = Rect::new(0, 0, self.size.0, self.size.1);
         let mut fonts = core::mem::take(&mut self.fonts);
@@ -144,8 +146,8 @@ impl App {
                 let known = Known {
                     cells: &self.cells,
                     model: own_model(&self.model, &self.model_name),
-                    has_keyboard: self.keyboard != Some(false),
-                    is_operated: false,
+                    has_keyboard: self.can_write(),
+                    is_operated: self.is_operated(),
                 };
                 self.setup.view(fonts, size, &known)
             }

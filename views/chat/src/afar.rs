@@ -33,9 +33,12 @@ pub(crate) struct Afar {
 pub(crate) struct Look {
     id: u32,
     to: PublicKey,
+    what: What,
     /// Of the other computer, empty for the one that started the unit.
     name: String,
     state: RemoteAway,
+    /// How mouse and keyboard get on there.
+    hands: Hands,
     /// How the view shows it, if a person can choose.
     real_size: Option<bool>,
     /// Nobody sees it any more. It ends now, at the latest at this time.
@@ -86,7 +89,7 @@ impl Look {
                 |name| format!("Opening the screen of {name}"),
                 "Opening the screen of the EvolOS that started the unit",
             )),
-            RemoteAway::Refused(refusal) => refused(refusal, name),
+            RemoteAway::Refused(refusal) => refused(refusal, self.what, name),
             RemoteAway::Ended(_) if has_picture => return None,
             RemoteAway::Ended(end) => Notice {
                 text: String::new(),
@@ -105,9 +108,17 @@ impl Look {
 
     /// The line in the header. While somebody sees this computer too, Control and Escape
     /// first stop that, so another way out is named.
-    pub fn line(&self, has_picture: bool, is_seen_too: bool) -> (&'static str, u32) {
+    pub fn line(&self, has_picture: bool, is_seen_too: bool) -> (String, u32) {
         let text = match self.state {
-            RemoteAway::Ended(_) if has_picture => return (LAST_PICTURE, AMBER),
+            RemoteAway::Ended(_) if has_picture => return (LAST_PICTURE.into(), AMBER),
+            RemoteAway::Open(What::Operate) if has_picture => {
+                let text = self.trouble().unwrap_or_else(|| self.operates(is_seen_too));
+                let color = match self.hands {
+                    Hands::Fine => MUTED,
+                    _ => AMBER,
+                };
+                return (text, color);
+            }
             RemoteAway::Open(What::See) if has_picture && is_seen_too => {
                 "You see this screen. The arrow leads back."
             }
@@ -117,7 +128,49 @@ impl Look {
             _ if is_seen_too => "The arrow leads back.",
             _ => "Control + Escape leads back.",
         };
-        (text, MUTED)
+        (text.into(), MUTED)
+    }
+
+    fn operates(&self, is_seen_too: bool) -> String {
+        let name = Name(&self.name);
+        if is_seen_too {
+            return name.put(
+                |name| format!("You operate {name}. The arrow leads back."),
+                "You operate this computer. The arrow leads back.",
+            );
+        }
+        name.put(
+            |name| format!("You operate {name}. Control + Escape leads back."),
+            "You operate this computer. Control + Escape leads back.",
+        )
+    }
+
+    /// Why mouse and keyboard do nothing there right now.
+    fn trouble(&self) -> Option<String> {
+        Some(match self.hands {
+            Hands::Fine => return None,
+            Hands::Slow => {
+                "The connection is slow. Your last click or key has not arrived yet.".into()
+            }
+            Hands::HandThere => Name(&self.name).put(
+                |name| format!("Somebody at {name} is using it. Your mouse and keyboard wait."),
+                "Somebody there is using it. Your mouse and keyboard wait.",
+            ),
+            Hands::MissedClick => "The screen there has just changed. Please click again.".into(),
+            Hands::MissedKey => {
+                "The screen there has just changed. Please press the key again.".into()
+            }
+        })
+    }
+
+    /// The same, for a full screen without a header.
+    pub fn trouble_in_full(&self, has_picture: bool) -> Option<String> {
+        self.trouble().filter(|_| self.is_operating(has_picture))
+    }
+
+    /// Mouse and keyboard belong to the other computer.
+    fn is_operating(&self, has_picture: bool) -> bool {
+        has_picture && self.state == RemoteAway::Open(What::Operate)
     }
 
     pub fn real_size(&self) -> Option<bool> {
@@ -125,9 +178,17 @@ impl Look {
     }
 }
 
-fn refused(refusal: &RemoteRefusal, name: Name) -> Notice {
+fn refused(refusal: &RemoteRefusal, what: What, name: Name) -> Notice {
     let again = || Some((Action::OpenAgain, String::from("Try again")));
     let (title, text, button) = match refusal {
+        RemoteRefusal::Never if what == What::Operate => (
+            name.put(
+                |name| format!("{name} cannot be operated from other computers"),
+                "The other computer cannot be operated from here",
+            ),
+            "Somebody can change that there, in its unit.",
+            again(),
+        ),
         RemoteRefusal::Never => (
             name.put(
                 |name| format!("{name} does not show its screen"),
@@ -247,6 +308,12 @@ const fn layout_name(layout: Layout) -> &'static str {
     }
 }
 
+/// `None` if this version does not know it.
+pub(crate) fn layout_of(name: &str) -> Option<Layout> {
+    let all = [Layout::Us, Layout::German];
+    all.into_iter().find(|&layout| layout_name(layout) == name)
+}
+
 impl App {
     pub(crate) fn is_afar(&self) -> bool {
         matches!(self.view, View::Made(Origin::Remote(_)))
@@ -256,11 +323,19 @@ impl App {
     pub(crate) fn see_screen(&mut self) {
         let wanted = self.devices.screen_to_see();
         if let Some((to, name)) = wanted.map(|(key, name)| (key, String::from(name))) {
-            self.open_screen(to, name, false);
+            self.open_screen(to, name, What::See, false);
         }
     }
 
-    fn open_screen(&mut self, to: PublicKey, name: String, instead: bool) {
+    /// The same, with mouse and keyboard.
+    pub(crate) fn operate_screen(&mut self) {
+        let wanted = self.devices.screen_to_operate();
+        if let Some((to, name)) = wanted.map(|(key, name)| (key, String::from(name))) {
+            self.open_screen(to, name, What::Operate, false);
+        }
+    }
+
+    fn open_screen(&mut self, to: PublicKey, name: String, what: What, instead: bool) {
         self.leave_screens();
         let now = self.now.as_millis() as u32;
         let id = self.afar.last.wrapping_add(1).max(now);
@@ -268,16 +343,18 @@ impl App {
         self.afar.wish = Some(DevicesRequest::OpenRemote {
             id,
             to,
-            what: What::See,
-            layout: layout_name(self.setup.layout).into(),
+            what,
+            layout: layout_name(self.layout()).into(),
             instead,
         });
         let title = Name(&name).put(|name| name.into(), "The EvolOS that started the unit");
         let look = Look {
             id,
             to,
+            what,
             name,
             state: RemoteAway::Calls,
+            hands: Hands::Fine,
             real_size: None,
             closes: None,
         };
@@ -302,8 +379,8 @@ impl App {
             look.state,
             RemoteAway::Refused(RemoteRefusal::Busy(_) | RemoteRefusal::Elsewhere(_))
         );
-        let (to, name) = (look.to, look.name.clone());
-        self.open_screen(to, name, instead);
+        let (to, name, what) = (look.to, look.name.clone(), look.what);
+        self.open_screen(to, name, what, instead);
     }
 
     /// Nobody sees another screen any more. What still runs says goodbye first.
@@ -400,8 +477,22 @@ impl App {
         }
     }
 
-    /// How mouse and keyboard get on there, for the line above the view. Nobody says it yet.
-    pub(crate) fn hands_are(&mut self, _serial: u32, _hands: Hands) {}
+    /// How mouse and keyboard get on there, for the line above the view.
+    pub(crate) fn hands_are(&mut self, serial: u32, hands: Hands) {
+        let look = self.looks().find(|(view, _)| view.serial == serial);
+        if let Some((_, look)) = look {
+            look.hands = hands;
+        }
+    }
+
+    /// While a person operates another computer, every key belongs to it, also those that
+    /// do something here otherwise. The text field below keeps its own.
+    pub(crate) fn goes_there(&mut self, key: Key) -> bool {
+        let open = self.open.last().filter(|_| self.focus.is_none());
+        let look = open.and_then(|open| Some((&open.content, open.look.as_ref()?)));
+        let is_operating = look.is_some_and(|(view, look)| look.is_operating(view.has_picture()));
+        is_operating && self.on_screen(|view| view.key_there(key)).is_some()
+    }
 
     pub(crate) fn toggle_real_size(&mut self) {
         self.focus = None;
@@ -412,8 +503,8 @@ impl App {
         }
     }
 
-    /// The way out that always works, also when the keyboard belongs to the other
-    /// computer one day.
+    /// The way out that always works, also while the keyboard belongs to the other
+    /// computer.
     pub(crate) fn leads_back(&mut self, key: Key) -> bool {
         let is_way_out = key.usage == keys::ESCAPE && key.control;
         let leads = is_way_out && self.is_afar() && self.question.is_none();

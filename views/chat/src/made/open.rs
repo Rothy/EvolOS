@@ -144,9 +144,10 @@ impl App {
 
     /// The view had no use for this key.
     pub(crate) fn unused_key(&mut self, serial: u32, key: Key) {
+        let is_meant = self.still_means(key);
         let view = self.open.last();
         let is_last = view.is_some_and(|open| open.content.serial == serial);
-        if !is_last || !self.is_on_screen() || self.focus.is_some() {
+        if !is_meant || !is_last || !self.is_on_screen() || self.focus.is_some() {
             return;
         }
         match key.usage {
@@ -171,8 +172,11 @@ impl App {
             }
             _ => {}
         }
-        let letter = keyboard::letter(self.setup.layout, key);
+        let letter = keyboard::letter(self.layout(), key);
         let is_used = self.on_screen(|view| view.key(key, letter));
+        if is_used == Some(true) {
+            self.has_sent(key);
+        }
         if is_used != Some(true) && key.usage == keys::ESCAPE {
             self.escape();
         }

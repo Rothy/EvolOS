@@ -39,11 +39,21 @@ const WARM: Watched = Watched::Alert {
     since: Duration::ZERO,
 };
 
-pub(crate) fn alarmed(view: Action) -> App {
+/// Before anything is wrong.
+pub(crate) fn at_rest(view: Action) -> App {
     let mut app = at_home();
     app.act(view);
+    app
+}
+
+pub(crate) fn warms(app: &mut App) {
     app.automation(freezer(WARM));
     app.view();
+}
+
+pub(crate) fn alarmed(view: Action) -> App {
+    let mut app = at_rest(view);
+    warms(&mut app);
     app
 }
 

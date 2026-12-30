@@ -708,8 +708,8 @@ impl Home {
     /// Where the button to shut down is in the card that opens there.
     fn ask_for_power(&mut self) -> Place {
         self.write(0, "restart\n");
-        let (left, top, _, bottom) = self.pink_button(1).expect("the card there");
-        (left + 20, u32::midpoint(top, bottom))
+        let (left, top, right, bottom) = self.pink_button(1).expect("the card there");
+        (u32::midpoint(left, right), u32::midpoint(top, bottom))
     }
 }
 
@@ -777,8 +777,9 @@ fn the_keys_of_the_test_in_qemu_lead_through_it() {
     home.pass(1);
     home.assert_sees(0, CLICK_AGAIN);
     assert!(home.warns(0));
-    let (left, top, _, bottom) = home.pink_button(1).expect("the card there");
-    assert_eq!(shut_down, (left + 20, u32::midpoint(top, bottom)));
+    let (left, top, right, bottom) = home.pink_button(1).expect("the card there");
+    let middle = (u32::midpoint(left, right), u32::midpoint(top, bottom));
+    assert_eq!(shut_down, middle);
     home.press(0, &[ESCAPE]);
     assert_eq!(home.pink_button(1), None);
     assert!(!home.warns(0));

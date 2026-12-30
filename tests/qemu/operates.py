@@ -154,7 +154,7 @@ def meet_a_card(person: Person, kitchen: Person, network: FakeNetwork) -> None:
     """The card opens there while the click is on its way, and the click is exactly where
     the button to shut down is then."""
     shut_down = ask_for_power(person, kitchen)
-    middle = shut_down[0] + 20, (shut_down[1] + shut_down[3]) // 2
+    middle = middle_of(shut_down)
     person.press("esc")
     kitchen.wait("no card there", lambda now: pink_button(now) is None)
     point(person, middle)
@@ -181,7 +181,7 @@ def cut_the_line(person: Person, kitchen: Person, network: FakeNetwork) -> None:
     """With the button down, above the one that shuts down."""
     shut_down = ask_for_power(person, kitchen)
     log, beyond = len(person.guest.output), len(kitchen.guest.output)
-    point(person, (shut_down[0] + 20, (shut_down[1] + shut_down[3]) // 2))
+    point(person, middle_of(shut_down))
     person.guest.hold(True)
     person.look()
     network.cut()
@@ -262,6 +262,13 @@ def pink_button(picture: Picture) -> tuple[int, int, int, int] | None:
         return None
     lefts, rows, rights = zip(*found, strict=True)
     return min(lefts), min(rows), max(rights), max(rows)
+
+
+def middle_of(button: tuple[int, int, int, int]) -> tuple[int, int]:
+    """There, the pointer covers no edge of the button, so `pink_button` still measures the
+    same."""
+    left, top, right, bottom = button
+    return (left + right) // 2, (top + bottom) // 2
 
 
 def shows_setup(picture: Picture) -> bool:

@@ -60,10 +60,12 @@ How it works in the code:
 
 Nothing of this works yet. The messages are fixed, so that several people can build it at the same time: [`session.rs`](../../sdk/protocol/src/session.rs), [`show.rs`](../../sdk/protocol/src/show.rs) and [`talk.rs`](../../sdk/remote/src/talk.rs).
 
-- Each computer has one session at a time, on either side. So nobody can look in a circle. Whoever takes over an empty computer that looks at a third one closes that view first.
+- Each computer shows its screen to one manager at a time, and looks at one other computer at a time. It can do both at once: whoever operates it from elsewhere may look at a third computer from there. But a computer that looks lets nobody new in, so nobody can look in a circle. Whoever takes over an empty computer that looks at a third one closes that view first.
 - The small cell of the shown computer is `remote`, and the one of the manager is `afar`. Both have no rights. `remote` can only read the copy of the screen, and `afar` runs in the cell of a view.
 - Both sides of a session prove one secret. The manager makes a new one for each session and sends it with its call.
-- A session ends with a reason, so each side can say who ended it.
+- A session ends with a reason, so each side can say who ended it. The names in it come from the other computer, so they are cut and never go to a model.
+- After the end, the view keeps the last picture until the person closes it.
+- Of what the cell `afar` says, the chat takes only the picture and its size. So whoever takes over that cell from the other computer can press nothing and name nothing here.
 - A screen can have up to 4096 x 2304 points.
 
 ### What is tested

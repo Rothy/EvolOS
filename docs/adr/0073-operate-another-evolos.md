@@ -60,15 +60,15 @@ How it works in the code:
 
 ### Back into the Wi-Fi
 
-The password of a Wi-Fi is in the [file of keys](0066-wi-fi.md), which nobody opens after a restart from far away. A PC without a cable was lost for its managers then, until somebody went there.
+The password of a Wi-Fi is in the [file of keys](0066-wi-fi.md), which nobody opens after a restart from far away. A PC that is reached over Wi-Fi was lost for its managers then, until somebody went there.
 
 | | What happens |
 |---|---|
 | The order | It is `RestartFromAfar`, for the PC a different message than the restart of a person. It comes from the chat after the ten seconds, or from `devices` if the chat hangs |
-| Is it needed? | `network` tells the manager of the cells whether a cable leads into a network. With one, the PC restarts at once |
+| With a cable too | The password is kept all the same. A PC can be in two networks at once, and its managers only in the one of the Wi-Fi |
 | Writing | The manager of the cells asks `wifi`. The name and the password of the network in use go through `keys` to `storage`, over channels that exist anyway, and into the file `RESTART.DAT` |
 | The restart | It comes as soon as `storage` is done, and after ten seconds in any case. If the stick takes nothing or a cell hangs, the PC restarts as before, only without the password |
-| The next start | `storage` reads the file and overwrites both copies in it before it gives the password to `keys`, and so to `wifi`. Whether the PC then gets into the Wi-Fi makes no difference |
+| The next start | `storage` reads the file and overwrites both copies in it before it gives the password to `keys`, and so to `wifi`. While the stick does not take that, nobody gets the password. Whether the PC then gets into the Wi-Fi makes no difference |
 
 **A chat that hangs changes nothing.** None of these cells asks it for anything.
 
@@ -77,9 +77,10 @@ The password of a Wi-Fi is in the [file of keys](0066-wi-fi.md), which nobody op
 **What is true and what is not:**
 
 - The password is readable on the stick or disk from the moment of writing until the next start of EvolOS, and for a new version until it works. Whoever takes the stick in between can read it. If the power goes in between, the next start uses it up, whenever that is.
+- A stick that can still be read but takes nothing any more keeps the password. EvolOS does not use it then, because it would work for every later start too. This PC waits for a person.
 - Overwriting is not erasing. A USB stick or an SSD can write to another place inside and keep the old block for a while. EvolOS cannot see or change that. Somebody who takes the memory apart could find the password.
 - **A power cut, a crash and a restart by a person write nothing.** After them, a PC with only Wi-Fi still waits for a person.
-- **An open network is not kept.** It has no password, and it needs [a new yes after each start](0066-wi-fi.md). A stick without the file keeps nothing either. EvolOS creates it at the first start with this version. The page of the computer warns in these cases before a restart.
+- **An open network is not kept.** It has no password, and it needs [a new yes after each start](0066-wi-fi.md). A stick without the file keeps nothing either. EvolOS creates it at the first start with this version. The page of the computer warns in these cases before a restart, unless a cable leads into the same network as the Wi-Fi.
 - The file is of this EvolOS alone. An installation copies it empty, and no view, model, log or other computer gets its content. An older EvolOS ignores it, so it would stay there until a newer version starts again.
 
 ### What is tested

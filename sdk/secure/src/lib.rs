@@ -12,9 +12,11 @@
 extern crate alloc;
 
 mod meeting;
+mod session;
 mod signed;
 
 pub use meeting::{LONGEST, Meeting, Met, Step};
+pub use session::{GREETING, Greeting, greeted};
 pub use signed::{Mark, Publisher, is_publisher, is_signed};
 
 use alloc::boxed::Box;

@@ -10,7 +10,7 @@ use evolos_protocol::{
 
 const TITLE: &str = "The freezer is getting warm: Board";
 
-fn freezer(watched: Watched) -> AutomationEvent {
+pub(crate) fn freezer(watched: Watched) -> AutomationEvent {
     AutomationEvent::Sensor(Sensor {
         id: ThingId {
             owner: [9; 16],

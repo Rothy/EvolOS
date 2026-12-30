@@ -20,12 +20,16 @@ use evolos_display::{
     canvas::Points,
     stage::{Done, Stage, Viewer},
 };
-use evolos_elements::paint::{Picture, damage};
+use evolos_elements::{
+    fit::place,
+    paint::{Picture, damage},
+};
 use evolos_fake_device::random;
 use evolos_manager::session::{self, Cells, Part};
 use evolos_protocol::{
-    Area, FromView, InputEvent, MAX_TEXT, POSITION_MAX, RemoteEnd, RemoteSide, Scene as Asked,
-    Screen, Service, SessionEvent, SessionRequest, ShowEvent, ShowRequest, ToView, ViewKind,
+    Area, FromView, Hand, InputEvent, MAX_TEXT, POSITION_MAX, RemoteEnd, RemoteSide,
+    Scene as Asked, Screen, Service, SessionEvent, SessionRequest, ShowEvent, ShowRequest, ToView,
+    ViewKind, WindowRequest,
 };
 use evolos_remote::{Next, Showing};
 
@@ -107,6 +111,15 @@ impl Viewer for Remote {
     }
 }
 
+/// What a mouse says at this point of the screen.
+fn position(x: u32, y: u32) -> InputEvent {
+    let place = |value: u32, size: u32| (value * u32::from(POSITION_MAX)).div_ceil(size - 1) as u16;
+    InputEvent::Position {
+        x: place(x, SIZE.0),
+        y: place(y, SIZE.1),
+    }
+}
+
 /// The channel of a small cell to `devices`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Channel {
@@ -145,6 +158,8 @@ pub(super) struct Screens {
     picture: Picture,
     items: Vec<Item>,
     told: Option<Asked>,
+    /// What the window knows of the pointer here.
+    told_pointer: Option<WindowEvent>,
     remote: Option<SmallCell<Showing>>,
     show: Option<Rc<Show>>,
     /// By their place among the cells for views.
@@ -165,6 +180,7 @@ impl Screens {
             picture: Picture::new(SIZE.0 as i32, SIZE.1 as i32),
             items: Vec::new(),
             told: None,
+            told_pointer: None,
             remote: None,
             show: None,
             views: BTreeMap::new(),
@@ -380,9 +396,29 @@ impl Home {
         if self.is_cut {
             return;
         }
+        if self.is_late == Some(at) {
+            return self.on_the_way.push((other, there, bytes.to_vec()));
+        }
         let passed = &mut self.all[other].screens.passed;
         let arrived = passed.get_mut(&there).expect("nobody else may read this");
         arrived.extend(bytes.chunks(MAX_TEXT).map(<[u8]>::to_vec));
+    }
+
+    /// From now on, nothing that leaves this computer in a session arrives at the other
+    /// one, and nothing gets lost.
+    pub(super) fn be_late(&mut self, at: usize) {
+        self.is_late = Some(at);
+    }
+
+    /// Now all of it arrives, in its order.
+    pub(super) fn arrive(&mut self) {
+        self.is_late = None;
+        for (other, there, bytes) in core::mem::take(&mut self.on_the_way) {
+            if let Some(arrived) = self.all[other].screens.passed.get_mut(&there) {
+                arrived.extend(bytes.chunks(MAX_TEXT).map(<[u8]>::to_vec));
+            }
+        }
+        self.settle();
     }
 
     /// Both ends of this connection close.
@@ -419,6 +455,62 @@ impl Home {
             is_new |= self.run_view(at, place);
         }
         is_new
+    }
+
+    /// One round of the display, in the order of `services/display/src/main.rs`. Returns
+    /// whether somebody far away did something.
+    pub(super) fn run_display(&mut self, at: usize) -> bool {
+        let now = self.clock(at);
+        self.all[at].screens.stage.serve_viewer(now);
+        let mut is_new = self.tell_far(at);
+        self.all[at].screens.stage.show_pointer();
+        is_new |= self.tell_far(at);
+        let screens = &self.all[at].screens;
+        let input = screens.stage.input();
+        let pointer = input.pointer_event();
+        let has_pointer = input.pointer().is_some() || screens.told_pointer.is_some();
+        if has_pointer && screens.told_pointer != Some(pointer) {
+            self.tell_window(at, pointer);
+        }
+        if is_new {
+            // It can have been several of them, and only now the chat draws.
+            self.draw(at);
+        }
+        is_new
+    }
+
+    fn tell_far(&mut self, at: usize) -> bool {
+        let now = self.clock(at);
+        let mut is_new = false;
+        while let Some(event) = self.all[at].screens.stage.next_far(now) {
+            self.tell_window(at, event);
+            is_new = true;
+        }
+        is_new
+    }
+
+    /// What a chat that hangs gets waits there for ever.
+    fn tell_window(&mut self, at: usize, event: WindowEvent) {
+        let one = &mut self.all[at];
+        let stage = &mut one.screens.stage;
+        match event {
+            WindowEvent::Pointer { .. } => one.screens.told_pointer = Some(event),
+            WindowEvent::Far {
+                hand: Hand::Pointer { .. },
+                ..
+            } => one.screens.told_pointer = Some(stage.input().pointer_event()),
+            WindowEvent::Far {
+                hand: Hand::LetGo, ..
+            } => one.screens.told_pointer = None,
+            _ => {}
+        }
+        if one.hangs {
+            return;
+        }
+        one.app.window(event);
+        while let Some(WindowRequest::Took { count, missed }) = one.app.take_took() {
+            stage.took(count, missed);
+        }
     }
 
     fn run_remote(&mut self, at: usize) -> bool {
@@ -643,14 +735,8 @@ impl Home {
     pub(super) fn click(&mut self, at: usize, (x, y): (u32, u32)) -> bool {
         // The chat has drawn what the person clicks at.
         self.draw(at);
-        let place =
-            |value: u32, size: u32| (value * u32::from(POSITION_MAX)).div_ceil(size - 1) as u16;
-        let (x, y) = (place(x, SIZE.0), place(y, SIZE.1));
         let button = |pressed| InputEvent::Button { button: 0, pressed };
-        self.input(
-            at,
-            [InputEvent::Position { x, y }, button(true), button(false)],
-        )
+        self.input(at, [position(x, y), button(true), button(false)])
     }
 
     fn input(&mut self, at: usize, events: impl IntoIterator<Item = InputEvent>) -> bool {
@@ -659,9 +745,9 @@ impl Home {
             let now = self.clock(at);
             let one = &mut self.all[at];
             for done in one.screens.stage.event(1, event, now) {
+                self.tell_far(at);
                 match done {
-                    Done::Window(_) if self.all[at].hangs => {}
-                    Done::Window(event) => self.all[at].app.window(event),
+                    Done::Window(event) => self.tell_window(at, event),
                     Done::Stopped => {
                         has_stopped = true;
                         session::stop(&mut Manager(self, at));
@@ -671,6 +757,42 @@ impl Home {
         }
         self.settle();
         has_stopped
+    }
+
+    /// The mouse is at this point of the screen here, and its button is up or down.
+    pub(super) fn point(&mut self, at: usize, (x, y): (u32, u32), pressed: bool) {
+        self.draw(at);
+        let button = InputEvent::Button { button: 0, pressed };
+        let has_stopped = self.input(at, [position(x, y), button]);
+        assert!(!has_stopped, "nobody wanted to stop it");
+    }
+
+    /// A key of the keyboard here, pressed and up again.
+    pub(super) fn real_key(&mut self, at: usize, usage: u8) {
+        let key = |pressed| InputEvent::Key { usage, pressed };
+        self.input(at, [key(true), key(false)]);
+    }
+
+    pub(super) fn wheel(&mut self, at: usize, steps: i8) {
+        self.input(at, [InputEvent::Wheel(steps)]);
+    }
+
+    /// Where a point of the other screen is in the view that shows all of it, on the screen
+    /// here.
+    pub(super) fn in_view(&self, at: usize, (x, y): (u32, u32)) -> (u32, u32) {
+        let area = self.all[at].app.open.last().expect("a view").content.area;
+        let screen = (SIZE.0 as usize, SIZE.1 as usize);
+        let (left, top, width, height) = place(screen, (area.width as usize, area.height as usize));
+        let along =
+            |point: u32, all: usize, room: usize| (point as usize * 2 + 1) * room / (2 * all);
+        let x = area.x as usize + left + along(x, screen.0, width);
+        let y = area.y as usize + top + along(y, screen.1, height);
+        (x as u32, y as u32)
+    }
+
+    /// The points that are on the screen here.
+    pub(super) fn picture(&self, at: usize) -> &Picture {
+        &self.all[at].screens.picture
     }
 
     /// Whether the frame is on the screen there.

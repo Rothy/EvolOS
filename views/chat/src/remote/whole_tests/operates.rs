@@ -1,0 +1,502 @@
+//! A person uses mouse and keyboard of another computer, with nobody there: from the
+//! mouse here to the button there, and back to the picture. A click counts only for what
+//! the person saw.
+
+use super::{screens::SIZE, *};
+use crate::{
+    app::{Question, View},
+    automation::alert_tests::freezer,
+    unlock::Unlock,
+};
+use evolos_actions::Layout;
+use evolos_elements::paint::Shape;
+use evolos_protocol::{
+    AutomationEvent, Choice, DevicesState, KeysEvent, KeysRequest, KeysState, RemoteChoice, Safety,
+    Watched, WifiEvent, WifiNetwork, WifiRequest, WifiState,
+};
+use evolos_setup::Effect as Request;
+
+const OPERATE: &str = "remote: Operate was accepted";
+const FIRST: &str = "The EvolOS that started the unit";
+const CLICK_AGAIN: &str = "The screen there has just changed. Please click again.";
+/// The gear at the upper right corner, which opens Setup, and closes it as an X.
+const GEAR: (u32, u32) = (SIZE.0 - 30, 16);
+const CONTROL_ESCAPE: Key = Key {
+    usage: keys::ESCAPE,
+    shift: false,
+    control: true,
+    alt: false,
+    alt_graph: false,
+    caps_lock: false,
+};
+
+type Place = (u32, u32);
+
+impl Home {
+    /// On the page of the other computer, whose first button it is.
+    fn operate(&mut self, at: usize) {
+        self.assert_sees(at, "Operate");
+        self.press(at, &[TAB, ENTER]);
+        self.assert_logged(at, OPERATE);
+        self.pass(1);
+    }
+
+    /// The first one operates the kitchen, which shows an empty chat.
+    fn operated(count: usize) -> Home {
+        let mut home = Home::together(count);
+        home.open_page(0, count + 1);
+        home.operate(0);
+        home.assert_logged(1, "remote: begins: Operate");
+        home.press(0, &[ESCAPE, ESCAPE]);
+        assert_eq!(home.all[1].app.view, View::Chat);
+        home
+    }
+
+    /// Where this text is on the screen there.
+    #[track_caller]
+    fn place_of(&mut self, at: usize, text: &str) -> Place {
+        let items = self.all[at].app.view().into_iter();
+        let mut places = items.filter_map(|item| match item.shape {
+            Shape::Text {
+                x,
+                baseline,
+                text: one,
+                ..
+            } if one.trim() == text => Some((x as u32 + 4, baseline as u32 - 4)),
+            _ => None,
+        });
+        // A card is drawn last.
+        let place = places.by_ref().last();
+        place.unwrap_or_else(|| panic!("{text:?} is not there"))
+    }
+
+    /// With the mouse here, at this point of the screen there.
+    fn hold(&mut self, at: usize, there: Place) {
+        let place = self.in_view(at, there);
+        self.point(at, place, false);
+        self.point(at, place, true);
+    }
+
+    fn release(&mut self, at: usize, there: Place) {
+        let place = self.in_view(at, there);
+        self.point(at, place, false);
+    }
+
+    fn click_there(&mut self, at: usize, there: Place) {
+        self.hold(at, there);
+        self.release(at, there);
+        self.pass(1);
+    }
+
+    fn key(&mut self, at: usize, key: Key) {
+        let app = &mut self.all[at].app;
+        app.view();
+        app.window(WindowEvent::Key(key));
+        self.settle();
+        self.pass(1);
+    }
+
+    fn may(&mut self, at: usize, choice: Choice) {
+        let now = self.clock(at);
+        let request = DevicesRequest::AllowRemote(RemoteChoice::new(choice, choice));
+        let effects = self.all[at].center.chat(request, now);
+        self.follow(at, effects);
+        self.pass(1);
+    }
+
+    /// The networks that Setup there wanted to join since the last time.
+    fn joined(&mut self, at: usize) -> Vec<String> {
+        let asked = self.all[at].asked.drain(..);
+        let names = asked.filter_map(|request| match request {
+            Request::Wifi(WifiRequest::Join { name, .. }) => Some(name),
+            _ => None,
+        });
+        names.collect()
+    }
+
+    /// Setup there has these networks in its list, and is open.
+    fn with_wifi(&mut self, at: usize, names: &[&str]) {
+        let networks = names.iter().map(|name| WifiNetwork {
+            name: (*name).into(),
+            signal: -50,
+            safety: Safety::Wpa2,
+            known: true,
+        });
+        self.all[at].app.wifi(WifiEvent::Networks {
+            networks: networks.collect(),
+            last: true,
+        });
+    }
+}
+
+#[test]
+fn a_click_and_letters_do_there_what_they_do_here() {
+    let mut home = Home::operated(2);
+    home.assert_sees(0, "You operate kitchen. Control + Escape leads back.");
+    home.assert_sees(1, &format!("{FIRST} operates this computer."));
+    let own = home.all[0].app.view;
+
+    for expected in [View::Setup, View::Chat, View::Setup, View::Chat] {
+        home.click_there(0, GEAR);
+        assert_eq!(home.all[1].app.view, expected);
+        assert_eq!(home.all[0].app.view, own);
+    }
+    home.write(0, "hello there");
+    assert_eq!(home.all[1].app.editor.text(), "hello there");
+    assert_eq!(home.all[0].app.editor.text(), "");
+    // Nothing of it was a hand there, and the person reads of no trouble.
+    home.assert_sees(0, "You operate kitchen.");
+
+    home.key(0, CONTROL_ESCAPE);
+    home.assert_logged(0, "remote: over: Closed");
+    home.assert_logged(1, "remote: over: Closed");
+    home.assert_quiet(0);
+    home.assert_quiet(1);
+    home.assert_sees(0, "All parts work.");
+    assert_eq!(home.all[1].app.editor.text(), "hello there");
+}
+
+/// The button goes down at one place and up at another one, and longer than anybody waits
+/// for a sign of life.
+#[test]
+fn a_drag_moves_the_picture_there() {
+    let mut home = Home::operated(2);
+    let kitchen = &mut home.all[1].app;
+    kitchen.automation_connected();
+    kitchen.automation(AutomationEvent::Devices(DevicesState::Active));
+    for number in 1..9 {
+        let AutomationEvent::Sensor(mut sensor) = freezer(Watched::Well) else {
+            panic!("a sensor");
+        };
+        sensor.id.owner = [number; 16];
+        sensor.from = format!("Board {number}");
+        kitchen.automation(AutomationEvent::Sensor(sensor));
+    }
+    home.write(0, "show automation\n");
+    let net = home.place_of(1, "Show the net");
+    home.click_there(0, net);
+    let (x, y) = (SIZE.0 / 2 + 100, SIZE.1 / 2 + 100);
+    let picture = |home: &mut Home| {
+        home.draw(1);
+        home.picture(1).pixels.clone()
+    };
+    let whole = picture(&mut home);
+    // The wheel makes it larger at the place of the pointer.
+    home.release(0, (x, y));
+    home.wheel(0, 5);
+    home.pass(1);
+    let before = picture(&mut home);
+    assert!(before != whole);
+    home.hold(0, (x, y));
+    let pull = |home: &mut Home, by: u32| {
+        let place = home.in_view(0, (x - by, y - by));
+        home.point(0, place, true);
+        home.pass(3);
+    };
+    [20, 60, 90].into_iter().for_each(|by| pull(&mut home, by));
+    let moved = picture(&mut home);
+    assert!(moved != before);
+    home.release(0, (x - 90, y - 90));
+    home.pass(1);
+    assert!(picture(&mut home) == moved, "the end of it chooses nothing");
+}
+
+/// Each person gets what is printed on their own keys.
+#[test]
+fn letters_are_those_of_the_keyboard_here() {
+    const A: u8 = keys::A;
+    let german = [
+        (A + 25, false), // y
+        (A + 4, false),
+        (A + 18, false),
+        (A + 16, true),  // @
+        (A + 24, false), // z
+    ];
+    for (layout, expected) in [(Layout::German, "yes@z"), (Layout::Us, "zesqy")] {
+        let mut home = Home::together(2);
+        home.all[0].app.setup.layout = layout;
+        home.open_page(0, 3);
+        home.operate(0);
+        home.press(0, &[ESCAPE, ESCAPE]);
+        for (usage, alt_graph) in german {
+            let key = Key {
+                usage,
+                alt_graph,
+                ..Key::default()
+            };
+            home.key(0, key);
+        }
+        assert_eq!(home.all[1].app.editor.text(), expected);
+        // The keyboard there keeps its own.
+        home.press(0, &[(keys::BACKSPACE, false)].repeat(5));
+        home.pass(3);
+        home.write(1, "yz");
+        assert_eq!(home.all[1].app.editor.text(), "yz");
+    }
+}
+
+#[test]
+fn tab_and_escape_belong_to_the_other_computer() {
+    let mut home = Home::operated(2);
+    let own = home.all[0].app.view;
+    home.write(0, "restart\n");
+    assert_eq!(home.all[1].app.question, Some(Question::Power));
+    let before = home.all[1].app.focus;
+    home.press(0, &[TAB]);
+    assert_ne!(home.all[1].app.focus, before, "Tab arrives");
+    home.press(0, &[BACK]);
+    assert_eq!(home.all[1].app.focus, before);
+    home.press(0, &[ESCAPE]);
+    assert_eq!(home.all[1].app.question, None, "and so does Escape");
+    assert_eq!(home.all[0].app.view, own);
+    assert_eq!(home.all[1].restarts, 0);
+
+    // These two together stay here, and that computer never hears of them.
+    home.write(0, "restart\n");
+    home.key(0, CONTROL_ESCAPE);
+    assert_ne!(home.all[0].app.view, own);
+    assert_eq!(home.all[1].app.question, Some(Question::Power));
+}
+
+/// Another manager wants to take over, and somebody there would have to agree.
+#[test]
+fn a_card_that_opens_while_the_click_is_on_its_way_is_not_answered() {
+    let mut home = Home::together(3);
+    home.may(1, Choice::Ask);
+    home.open_page(0, 4);
+    home.press(0, &[TAB, ENTER]);
+    home.assert_sees(1, "operate this computer?");
+    // Somebody there agrees once.
+    home.press(1, &[TAB, ENTER]);
+    home.assert_logged(0, OPERATE);
+    home.pass(3);
+    home.press(0, &[ESCAPE, ESCAPE]);
+    home.open_page(2, 2);
+    home.press(2, &[TAB, ENTER]);
+    home.assert_sees(2, &format!("{FIRST} is connected there already"));
+
+    // Where the answers of the card are, by one that was there before.
+    home.press(2, &[TAB, ENTER]);
+    home.pass(1);
+    let yes = home.place_of(1, "Yes, this time");
+    let no = home.place_of(1, "No");
+    home.press(0, &[ESCAPE]);
+    home.assert_logged(1, "remote: refused: No");
+    assert_eq!(home.all[1].app.question, None);
+
+    for (place, text) in [(no, "No"), (yes, "Yes, this time")] {
+        home.press(2, &[TAB, ENTER]);
+        home.assert_sees(2, &format!("{FIRST} is connected there already"));
+        // The person here still sees the chat there.
+        home.be_late(0);
+        home.hold(0, place);
+        home.release(0, place);
+        home.press(2, &[TAB, ENTER]);
+        home.arrive();
+        home.pass(1);
+        home.assert_sees(1, "May attic operate this computer?");
+        assert_eq!(home.all[1].app.question, Some(Question::Remote), "{text}");
+        home.assert_sees(0, CLICK_AGAIN);
+        if text == "No" {
+            // Now the person has seen it. No is always possible.
+            home.click_there(0, place);
+            home.assert_logged(1, "remote: refused: No");
+            home.assert_sees(0, "You operate kitchen.");
+        }
+    }
+    // The same yes on purpose. Somebody has to sit there for it.
+    home.click_there(0, yes);
+    assert_eq!(home.all[1].app.question, Some(Question::Remote));
+    home.assert_sees(
+        1,
+        "Only somebody who sits at this computer can agree to this.",
+    );
+    home.assert_sees(0, "You operate kitchen.");
+    // Enter is no way around it.
+    home.press(0, &[ENTER]);
+    assert_eq!(home.all[1].app.question, Some(Question::Remote));
+}
+
+/// The strongest network is always at the top.
+#[test]
+fn a_list_that_moves_below_the_pointer_gives_nothing_else() {
+    let mut home = Home::operated(2);
+    let state = WifiState::Idle;
+    let looking = false;
+    home.all[1].app.wifi(WifiEvent::State { state, looking });
+    home.with_wifi(1, &["Harbour", "Lighthouse"]);
+    home.write(0, "wifi\n");
+    assert_eq!(home.all[1].app.view, View::Setup);
+    let harbour = home.place_of(1, "Harbour");
+
+    // The list turns around while the click is on its way.
+    home.be_late(0);
+    home.hold(0, harbour);
+    home.release(0, harbour);
+    home.with_wifi(1, &["Lighthouse", "Harbour"]);
+    home.pass(1);
+    home.arrive();
+    home.pass(1);
+    assert_eq!(home.joined(1), [""; 0]);
+    home.assert_sees(0, CLICK_AGAIN);
+
+    // Something else on the screen moves, and the button is still the same one.
+    home.be_late(0);
+    let harbour = home.place_of(1, "Harbour");
+    home.hold(0, harbour);
+    home.release(0, harbour);
+    home.with_wifi(1, &["Lighthouse", "Harbour", "Office"]);
+    home.pass(1);
+    home.arrive();
+    home.pass(1);
+    assert_eq!(home.joined(1), ["Harbour"]);
+    home.assert_sees(0, "You operate kitchen.");
+}
+
+/// Their mouse and keyboard always go first.
+#[test]
+fn a_hand_there_in_the_middle_of_a_click_ends_it() {
+    let mut home = Home::operated(2);
+    home.hold(0, GEAR);
+    home.real_key(1, keys::A + 7);
+    home.pass(1);
+    let wait = "Somebody at kitchen is using it. Your mouse and keyboard wait.";
+    home.assert_sees(0, wait);
+    home.release(0, GEAR);
+    home.pass(3);
+    assert_eq!(home.all[1].app.view, View::Chat, "nothing is pressed");
+    assert_eq!(home.all[1].app.editor.text(), "h");
+    home.assert_sees(0, "You operate kitchen.");
+
+    // The other one clicks while the button here is down: that is theirs alone.
+    let new = GEAR;
+    home.hold(0, (400, 300));
+    assert!(!home.click(1, new));
+    assert_eq!(home.all[1].app.view, View::Setup);
+    home.write(0, "x");
+    home.release(0, (400, 300));
+    home.pass(3);
+    assert_eq!(home.all[1].app.view, View::Setup);
+    home.click_there(0, GEAR);
+    assert_eq!(home.all[1].app.view, View::Chat, "and then it works again");
+}
+
+#[test]
+fn a_line_that_breaks_with_the_button_down_presses_nothing() {
+    for is_silent in [false, true] {
+        let mut home = Home::operated(2);
+        home.write(0, "restart\n");
+        let restart = home.place_of(1, "Restart");
+        home.hold(0, restart);
+        home.pass(3);
+        if is_silent {
+            home.is_cut = true;
+        } else {
+            home.break_session(0);
+        }
+        home.release(0, restart);
+        home.pass(20);
+        home.is_cut = false;
+        home.assert_sees(0, "The connection ended");
+        home.assert_quiet(1);
+        assert_eq!(home.all[1].app.question, Some(Question::Power));
+        assert_eq!(home.all[1].restarts, 0);
+
+        // The person comes back and does it, still with nobody there.
+        home.pass(90);
+        home.press(0, &[TAB, ENTER]);
+        home.assert_logged(0, OPERATE);
+        home.pass(1);
+        home.click_there(0, restart);
+        assert_eq!(home.all[1].restarts, 1);
+    }
+}
+
+/// Nobody is there to join a Wi-Fi again, so its password is kept for one start.
+#[test]
+fn a_restart_by_a_click_from_far_away_comes_back() {
+    let mut home = Home::operated(2);
+    home.write(0, "restart\n");
+    let restart = home.place_of(1, "Restart");
+    home.click_there(0, restart);
+    assert_eq!(home.all[1].restarts_from_afar, 1);
+    home.switch_off(1);
+    home.pass(5);
+    home.assert_sees(0, "The connection ended");
+    home.switch_on(1);
+    home.press(0, &[TAB, ENTER]);
+    home.assert_logged(0, OPERATE);
+    home.pass(1);
+    home.write(0, "hello");
+    assert_eq!(home.all[1].app.editor.text(), "hello");
+}
+
+/// It comes before everything else after a start, and nobody is there.
+#[test]
+fn the_passphrase_can_be_given_from_far_away() {
+    let mut home = Home::together(2);
+    home.open_page(0, 3);
+    home.switch_off(1);
+    home.switch_on(1);
+    let app = &mut home.all[1].app;
+    app.unlock = Unlock::waiting();
+    app.setup.keys(KeysEvent::State(KeysState::Locked));
+    home.pass(12);
+    home.operate(0);
+    home.write(0, "open it\n");
+    let mut asked = home.all[1].asked.drain(..);
+    let is_open =
+        |request| matches!(request, Request::Keys(KeysRequest::Open(text)) if text == "open it");
+    assert!(asked.any(is_open));
+    drop(asked);
+    let app = &mut home.all[1].app;
+    app.setup.keys(KeysEvent::State(KeysState::Open));
+    home.pass(1);
+    assert!(!home.all[1].app.unlock.is_open());
+    home.write(0, "hello");
+    assert_eq!(home.all[1].app.editor.text(), "hello");
+}
+
+/// The mouse here is that of the third one, through the screen of the second one.
+#[test]
+fn from_the_operated_computer_a_third_one_can_be_operated() {
+    let mut home = Home::operated(3);
+    home.write(0, "show unit\n");
+    // Over what others may do here, letting somebody in, and the attic.
+    home.press(0, &[BACK, BACK, ENTER]);
+    home.assert_logged(
+        1,
+        "remote: another computer has version 0.6.0, failed cells: 0",
+    );
+    home.press(0, &[TAB, ENTER]);
+    home.assert_logged(1, OPERATE);
+    home.assert_logged(2, "remote: begins: Operate");
+    home.pass(1);
+    home.assert_sees(1, "You operate attic. The arrow leads back.");
+    home.press(0, &[ESCAPE, ESCAPE]);
+    home.write(0, "hello");
+    assert_eq!(home.all[2].app.editor.text(), "hello");
+    assert_eq!(home.all[1].app.editor.text(), "");
+    for expected in [View::Setup, View::Chat] {
+        let there = home.in_view(1, GEAR);
+        home.click_there(0, there);
+        assert_eq!(home.all[2].app.view, expected);
+    }
+    // A button that is down in the third one goes up with the first line that breaks.
+    let there = home.in_view(1, GEAR);
+    home.hold(0, there);
+    home.break_session(0);
+    home.release(0, there);
+    home.pass(3);
+    assert_eq!(home.all[2].app.view, View::Chat);
+    home.assert_sees(0, "The connection ended");
+
+    // An empty computer that still shows a third one can be reached again.
+    home.press(0, &[TAB, ENTER]);
+    home.assert_sees(0, "Somebody there looks at attic now");
+    home.press(0, &[TAB, ENTER]);
+    home.pass(1);
+    home.assert_quiet(2);
+    home.write(0, "x");
+    home.assert_sees(0, "You operate kitchen.");
+}

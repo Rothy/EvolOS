@@ -1,8 +1,9 @@
 //! Whole computers in one home: the chat with its views, and the cell `devices` with
-//! its rules and calls. The people use only the keyboard, with the same keys as in
-//! `tests/qemu/remote.py` and `tests/qemu/sees.py`, so a new button on the way shows here
+//! its rules and calls. The people use the same keys as `tests/qemu/remote.py`,
+//! `tests/qemu/sees.py` and `tests/qemu/operates.py`, so a new button on the way shows here
 //! first.
 
+mod operates;
 mod screens;
 mod sees;
 
@@ -51,6 +52,10 @@ struct Computer {
     log: Vec<String>,
     /// Somebody asked the manager of the cells for it.
     restarts: usize,
+    /// And so many of them with mouse or keyboard from another computer.
+    restarts_from_afar: usize,
+    /// What Setup wanted from the cells that nobody plays here.
+    asked: Vec<evolos_setup::Effect>,
     screens: Screens,
     /// Its cell `remote` does nothing any more.
     remote_hangs: bool,
@@ -64,6 +69,9 @@ struct Home {
     hangs_next: bool,
     /// Nothing gets from one computer to another one, and nobody hears of it.
     is_cut: bool,
+    /// What leaves this computer in a session waits, and where it goes.
+    is_late: Option<usize>,
+    on_the_way: Vec<(usize, u32, Vec<u8>)>,
 }
 
 fn address(at: usize) -> IpAddr {
@@ -90,6 +98,8 @@ fn computer(list: &[u8], unit_file: Vec<u8>, since: Duration) -> Computer {
         saving: Vec::new(),
         log: Vec::new(),
         restarts: 0,
+        restarts_from_afar: 0,
+        asked: Vec::new(),
         screens: Screens::new(),
         remote_hangs: false,
     }
@@ -104,6 +114,8 @@ impl Home {
             waiting: VecDeque::new(),
             hangs_next: false,
             is_cut: false,
+            is_late: None,
+            on_the_way: Vec::new(),
         };
         (0..count).for_each(|at| home.start(at));
         home.pass(1);
@@ -179,6 +191,7 @@ impl Home {
                     self.serve_chat(at);
                 }
                 is_new |= self.serve_devices(at);
+                is_new |= self.run_display(at);
                 is_new |= self.run_small(at);
             }
             if self.waiting.is_empty() && !is_new {
@@ -195,9 +208,13 @@ impl Home {
                     let effects = self.all[at].center.chat(request, now);
                     self.follow(at, effects);
                 }
-                Effect::Manager(ToManager::RestartFromAfar) => self.all[at].restarts += 1,
+                Effect::Manager(ToManager::RestartFromAfar) => {
+                    self.all[at].restarts += 1;
+                    self.all[at].restarts_from_afar += 1;
+                }
                 Effect::Manager(ToManager::Restart) => self.all[at].restarts += 1,
                 Effect::Cells(order) => self.order(at, order),
+                Effect::Setup(request) => self.all[at].asked.push(request),
                 _ => {}
             }
         }

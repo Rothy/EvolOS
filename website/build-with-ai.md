@@ -30,6 +30,6 @@ It can help everybody with the same wish or the same device. EvolOS asks you the
 |---|---|---|
 | Fill in a ready-made tool, or build a small one | The one on your PC | In QEMU |
 | Build games and boards | A strong one, in your home network or the cloud | In QEMU |
-| Write a driver | A strong one, in your home network or the cloud | In QEMU, not yet with a real device |
+| Write a driver | A strong one, in your home network or the cloud | In QEMU, and once on a real PC, where a driver played a test tone on the [built-in sound](../drivers/audio/hda/SOURCES.md#tried-on-a-real-device) |
 
 You build on the PC in front of you. Programs for microcontrollers, also built with an AI, are [an idea that you can follow](https://github.com/Rothy/EvolOS/issues/13).

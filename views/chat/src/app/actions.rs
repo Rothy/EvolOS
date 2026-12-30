@@ -95,6 +95,7 @@ impl App {
             }
             Action::SeeAlert => self.automation.see_alert(),
             Action::OpenTasks => self.show(View::Tasks),
+            Action::OpenMusic => self.open_music(),
             Action::SelectCell(index) => self.shown = Some(index),
             Action::Open(section) => self.open(section),
             Action::OpenModels => self.open(Section::Model),
@@ -278,6 +279,9 @@ impl App {
         } else if let Some(view) = self.kept.named(&text) {
             self.editor.clear();
             self.open_kept(view);
+        } else if let Some(wish) = self.music_wish(&text) {
+            self.editor.clear();
+            self.follow_music(&wish);
         } else if let Some(is_on) = wanted_camera(&text) {
             self.order_camera(is_on);
         } else if let Some(address) = web::typed(&text) {

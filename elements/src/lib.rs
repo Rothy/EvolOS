@@ -17,6 +17,7 @@ pub mod icon;
 pub mod layout;
 pub mod list;
 pub mod markdown;
+pub mod names;
 pub mod outline;
 mod overlay;
 pub mod paint;

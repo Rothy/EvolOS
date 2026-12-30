@@ -16,7 +16,6 @@ We build from the branch `evolos` of [our fork](https://github.com/Rothy/blitz).
 | [`src/wishes.rs`](src/wishes.rs) | What a page asks for: files, links, forms and cookies |
 | [`src/forms.rs`](src/forms.rs) | Writes down what a person entered into a form |
 | [`src/reading.rs`](src/reading.rs) | Text and links for the AI |
-| [`src/system.rs`](src/system.rs) | What Rust's `std` needs from a cell |
 | [`tools/blitz.py`](../../tools/blitz.py) | Fetches, builds, checks and updates |
 
 ## Build
@@ -41,7 +40,7 @@ The setting always names the commit, also for a tag, because a tag can move. The
 
 ## How it fits into a cell
 
-Blitz needs `std`, and cells have none. Rust has a `std` for a system called `zkvm`, with one thread and only ten functions of its own. [`cell-target.json`](cell-target.json) names that system, and `system.rs` supplies the functions. The kernel got nothing new.
+Blitz needs `std`, and cells have none. Rust has a `std` for a system called `zkvm`, with one thread and only ten functions of its own. [`sdk/std`](../../sdk/std/src/lib.rs) names that system and supplies the functions. The kernel got nothing new.
 
 - Stable Rust only builds `std` with `RUSTC_BOOTSTRAP=1`. This can change with every version of Rust.
 - `Instant::now()` stops the cell. The time comes from outside, also for scripts. They wait in no thread: `view.rs` wakes the page when a timer is due.

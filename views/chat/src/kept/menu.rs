@@ -52,7 +52,7 @@ const CHAT: Entry = Entry {
     picture: Picture::Icon(Icon::Chat),
 };
 /// From the left. New ones come behind the others.
-const OF_EVOLOS: [Entry; 4] = [
+const OF_EVOLOS: [Entry; 5] = [
     Entry {
         action: Action::OpenKept(SETUP),
         name: "Setup",
@@ -76,6 +76,12 @@ const OF_EVOLOS: [Entry; 4] = [
         name: "Tasks",
         color: EDGE,
         picture: Picture::Icon(Icon::Check),
+    },
+    Entry {
+        action: Action::OpenMusic,
+        name: "Music",
+        color: EDGE,
+        picture: Picture::Icon(Icon::Play),
     },
 ];
 

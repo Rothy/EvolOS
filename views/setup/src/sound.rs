@@ -63,6 +63,26 @@ impl Setup {
         self.sound.state = Some(state);
     }
 
+    /// Whether something plays, the volume in percent, and whether it is muted.
+    pub fn loudness(&self) -> Option<(bool, u8, bool)> {
+        let has_output = !self.sound.state.as_ref()?.outputs.is_empty();
+        let Loudness { volume, is_muted } = self.sound.loudness()?;
+        Some((has_output, volume, is_muted))
+    }
+
+    /// While a person still moves the volume, nothing is saved.
+    pub fn play_at(&mut self, volume: u8, is_last: bool) {
+        let loudness = Loudness {
+            volume: volume.min(100),
+            is_muted: false,
+        };
+        if is_last {
+            self.set_loudness(loudness);
+        } else {
+            self.restore_loudness(loudness);
+        }
+    }
+
     fn tell_loudness(&mut self) {
         if let Some(Loudness { volume, is_muted }) = self.sound.chosen {
             let requests = [MixerRequest::Volume(volume), MixerRequest::Mute(is_muted)];
@@ -170,6 +190,14 @@ mod tests {
         let [volume, mute] = told(60, true);
         assert_eq!(setup.take_effects(), [volume, mute, saved("60 muted")]);
         assert_eq!(setup.sound.summary(), "Muted");
+        setup.play_at(35, false);
+        assert_eq!(setup.take_effects(), told(35, false), "it still moves");
+        setup.play_at(60, true);
+        let [volume, mute] = told(60, false);
+        assert_eq!(setup.take_effects(), [volume, mute, saved("60")]);
+        assert_eq!(setup.loudness(), Some((true, 60, false)));
+        setup.act(Action::Mute);
+        setup.take_effects();
         // Its cell started again.
         setup.sound_lost();
         setup.sound_connected();

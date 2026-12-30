@@ -139,10 +139,11 @@ fn the_chat_is_first_and_what_belongs_to_evolos_is_at_the_bottom() {
         let setup = place(&app, Action::OpenKept(SETUP));
         let devices = place(&app, Action::OpenDevices);
         assert!(setup.x == chat.x && setup.y == devices.y && devices.x > setup.x);
-        // The newest one of EvolOS is in the last row.
+        // The newest ones of EvolOS are in the last row.
         let tasks = place(&app, Action::OpenTasks);
+        let music = place(&app, Action::OpenMusic);
         assert!(tasks.x == setup.x && tasks.y > setup.y);
-        assert!(height as i32 - tasks.bottom() < 30);
+        assert!(music.y == tasks.y && height as i32 - music.bottom() < 30);
 
         app.window(WindowEvent::Pointer {
             x: chat.x as u32,

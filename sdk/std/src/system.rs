@@ -9,11 +9,9 @@ use std::{
 use evolos_cell::{Handle, api::Call, exit, log, raw_call, spawn_thread, sync::Mutex};
 use linked_list_allocator::Heap;
 
-/// The heap grows by this much. It never shrinks, because a cell ends with its page.
+/// The heap grows by this much. It never shrinks.
 const HEAP_STEP: usize = 16 << 20;
 const MOST_PARTS: usize = 16;
-/// Styles and layout go deep. The first stack of a cell has only 256 KiB.
-const STACK_BYTES: u64 = 4 << 20;
 
 struct Parts {
     parts: [Heap; MOST_PARTS],
@@ -89,9 +87,9 @@ pub fn memory() -> (usize, usize) {
     (parts.used >> 20, parts.most >> 20)
 }
 
-#[unsafe(no_mangle)]
-extern "C" fn _start() -> ! {
-    if spawn_thread(STACK_BYTES, crate::show).is_err() {
+/// Runs the program with a stack of this size.
+pub fn start(main: fn(), stack_bytes: u64) -> ! {
+    if spawn_thread(stack_bytes, main).is_err() {
         log!("no memory for the stack");
         exit(102)
     }

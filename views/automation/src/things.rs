@@ -4,9 +4,10 @@
 
 use alloc::{boxed::Box, collections::BTreeMap, string::String, vec::Vec};
 use core::{cmp::Ordering, time::Duration};
+use evolos_elements::names::{in_order, same_letters};
 use evolos_protocol::{ControlProblem, MAX_THINGS, Thing, ThingId, ThingKind};
 
-use crate::words::{in_order, plain, same_letters};
+use crate::words::plain;
 
 /// In bytes. A name comes back with each wish, so a longer one is not cut. Its
 /// thing is ignored.

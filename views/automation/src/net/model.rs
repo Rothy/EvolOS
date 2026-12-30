@@ -7,7 +7,7 @@ use core::{
     time::Duration,
 };
 
-use crate::words::in_order;
+use evolos_elements::names::in_order;
 
 /// Days of the week.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]

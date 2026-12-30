@@ -2,8 +2,6 @@
 //! program with the window.
 #![no_main]
 
-mod system;
-
 use std::{slice, time::Duration};
 
 use evolos_cell::{Handle, api::Error, log, now, wait};
@@ -59,7 +57,7 @@ fn serve(program: &mut Program) -> Result<(), Error> {
         view.draw(memory, start);
         let took = now() - start;
         if took > SLOW {
-            let (used, most) = system::memory();
+            let (used, most) = evolos_std::memory();
             log!("drawn in {took:?}, uses {used} of {most} MiB");
         }
         program.flush()?;
@@ -79,6 +77,9 @@ fn serve(program: &mut Program) -> Result<(), Error> {
         }
     }
 }
+
+// Styles and layout go deep.
+evolos_std::main!(show, stack: 4 << 20);
 
 fn show() {
     log!("{ENGINE}");

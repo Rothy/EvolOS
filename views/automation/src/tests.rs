@@ -6,6 +6,7 @@ use std::{collections::BTreeSet, time::Duration};
 use evolos_actions::Layout;
 use evolos_elements::{
     font::Fonts,
+    names::in_order,
     paint::{Rect, Shape},
 };
 use evolos_protocol::{
@@ -16,7 +17,7 @@ use evolos_protocol::{
 use crate::{
     Action, Automation, Paired, Return, Runs,
     things::MAX_TEXTS,
-    words::{FORGET, UNREADABLE, in_order},
+    words::{FORGET, UNREADABLE},
 };
 
 pub(crate) const SIZE: (i32, i32) = (1366, 768);

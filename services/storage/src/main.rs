@@ -16,11 +16,11 @@ use evolos_cell::{
 use evolos_protocol::{
     BLOCK, BlockEvent, BlockRequest, DeviceListEvent, DeviceListRequest, FromManager, KeyFileEvent,
     KeyFileRequest, Link, MANAGER, MANY_BLOCKS, ModelFileEvent, ModelFileRequest, ModelFilesEvent,
-    ModelFilesRequest, PIECE, PhotosEvent, PhotosRequest, ROUND, Service, SettingsEvent,
-    SettingsRequest, StoreRequest, TaskFileEvent, TaskFileRequest, TextJoin, ToManager, VERSION,
-    ViewsEvent, ViewsRequest,
+    ModelFilesRequest, OpenFileEvent, OpenFileRequest, OwnFilesEvent, OwnFilesRequest, PIECE,
+    PhotosEvent, PhotosRequest, ROUND, Service, SettingsEvent, SettingsRequest, StoreRequest,
+    TaskFileEvent, TaskFileRequest, TextJoin, ToManager, VERSION, ViewsEvent, ViewsRequest,
 };
-use evolos_storage::{Answer, Disks, Job, Storage, fat::Disk, numbers::Numbers};
+use evolos_storage::{Answer, Disks, Job, OpenFileAnswer, Storage, fat::Disk, numbers::Numbers};
 
 use lending::Lending;
 
@@ -63,6 +63,9 @@ type Views = Option<Link<ViewsEvent, ViewsRequest>>;
 type Devices = Option<Link<DeviceListEvent, DeviceListRequest>>;
 type Tasks = Option<Link<TaskFileEvent, TaskFileRequest>>;
 type Model = Option<Link<ModelFileEvent, ModelFileRequest>>;
+type OwnFiles = Option<Link<OwnFilesEvent, OwnFilesRequest>>;
+/// It can only read the file that a person opened.
+type Player = Option<Link<OpenFileEvent, OpenFileRequest>>;
 
 /// The cells that this one serves.
 #[derive(Default)]
@@ -76,9 +79,11 @@ struct Served {
     tasks: Tasks,
     model: Model,
     installer: Option<Lending>,
+    own_files: OwnFiles,
+    player: Player,
 }
 
-/// Carries the parts of a model to the cell that runs it, which can only read.
+/// Carries the parts of a file to another cell, which can only read.
 struct Window {
     memory: Handle,
     place: Registers<'static>,
@@ -89,6 +94,7 @@ fn main() {
     let mut served = Served::default();
     // Stays for the next model, because a cell cannot give memory back.
     let mut window: Option<Window> = None;
+    let mut player_window: Option<Window> = None;
     let mut blocks = Blocks::default();
     let mut storage = Storage::default();
     let mut report = TextJoin::default();
@@ -156,6 +162,14 @@ fn main() {
                         served.installer = Lending::new(channel, storage.start_disk()).ok();
                     }
                     Service::Blocks => blocks.add(Link::new(channel)),
+                    Service::OwnFiles => {
+                        served.own_files = Some(Link::new(channel));
+                        storage.own_files_connected();
+                    }
+                    Service::OpenFile => {
+                        served.player = Some(Link::new(channel));
+                        storage.player_connected();
+                    }
                     _ => {}
                 },
                 _ => {}
@@ -207,6 +221,14 @@ fn main() {
             if error != Error::Closed {
                 log!("the model does not get its file: {error:?}");
             }
+        }
+        // Each one hands on what the one before it found, or this would sleep.
+        storage.search_own_files(&mut blocks, now());
+        serve_own_files(&mut served.own_files, &mut storage);
+        let player = &mut served.player;
+        if serve_player(player, &mut player_window, &mut storage, &mut blocks).is_err() {
+            served.player = None;
+            storage.player_connected();
         }
         let installer = &mut served.installer;
         installer.take_if(|installer| installer.serve(&mut blocks).is_err());
@@ -322,6 +344,58 @@ fn tell_tasks(tasks: &mut Tasks, storage: &mut Storage) {
     }
 }
 
+fn serve_own_files(program: &mut OwnFiles, storage: &mut Storage) {
+    match program.as_mut().map(Link::receive) {
+        Some(Ok(Some((request, _)))) => storage.own_files_request(request),
+        Some(Err(_)) => *program = None,
+        _ => {}
+    }
+    program.take_if(|program| program.flush().is_err());
+    while let Some(link) = program.as_mut().filter(|link| !link.is_behind())
+        && let Some(event) = storage.next_own_files_event()
+    {
+        if link.send(&event).is_err() {
+            *program = None;
+        }
+    }
+}
+
+fn serve_player(
+    player: &mut Player,
+    window: &mut Option<Window>,
+    storage: &mut Storage,
+    blocks: &mut Blocks,
+) -> Result<(), Error> {
+    let Some(link) = player else {
+        return Ok(());
+    };
+    link.flush()?;
+    if let Some((request, _)) = link.receive()? {
+        storage.open_file_request(request);
+    }
+    while !link.is_behind()
+        && let Some(answer) = storage.next_open_file_answer(blocks, now())
+    {
+        let window = match window {
+            Some(window) => &*window,
+            None => window.insert(Window::new()?),
+        };
+        match answer {
+            OpenFileAnswer::Event(event @ OpenFileEvent::Opened { .. }) => {
+                let memory = window.memory.duplicate(Rights::ALL)?;
+                link.give(&event, memory, Rights::READ)?;
+            }
+            OpenFileAnswer::Event(event) => link.send(&event)?,
+            OpenFileAnswer::Part { file, at, data } => {
+                fill(&window.place, &data);
+                let bytes = data.len() as u32;
+                link.send(&OpenFileEvent::Part { file, at, bytes })?;
+            }
+        }
+    }
+    Ok(())
+}
+
 /// Works on the files with models. Settings come first, so it does little.
 fn serve(library: &mut Library, storage: &mut Storage, blocks: &mut Blocks) {
     for _ in 0..ROUND {
@@ -361,6 +435,8 @@ fn sleep(
         tasks,
         model,
         installer,
+        own_files,
+        player,
     } = served;
     let mut handles = Vec::from([manager.handle()]);
     handles.extend(user.as_ref().map(Link::handle));
@@ -371,6 +447,8 @@ fn sleep(
     handles.extend(tasks.as_ref().map(Link::handle));
     handles.extend(model.as_ref().map(Link::handle));
     handles.extend(installer.as_ref().map(Lending::handle));
+    handles.extend(own_files.as_ref().map(Link::handle));
+    handles.extend(player.as_ref().map(Link::handle));
     // Its requests wait in the channel until there is time for them.
     let listens = storage.takes_model_requests() && !is_behind(library);
     let library_handle = library.as_ref().filter(|_| listens).map(Link::handle);
@@ -391,6 +469,8 @@ fn sleep(
         || tasks.as_ref().is_some_and(Link::is_behind)
         || model.as_ref().is_some_and(Link::is_behind)
         || installer.as_ref().is_some_and(Lending::is_behind)
+        || own_files.as_ref().is_some_and(Link::is_behind)
+        || player.as_ref().is_some_and(Link::is_behind)
     {
         limit = Some(limit.map_or(RETRY, |limit| limit.min(RETRY)));
     }

@@ -45,6 +45,7 @@ from page_script import allow_scripts, find_scripts  # noqa: E402
 from sensors import shorten_minutes, watch_freezer  # noqa: E402
 from introduction import introduce_devices  # noqa: E402
 from qemu import OLD_AMD, Guest, key_name, vt_d  # noqa: E402
+from music import MusicStick, play_music  # noqa: E402
 from remote import operate_other_computers  # noqa: E402
 from sees import see_another_computer  # noqa: E402
 from sound import SoundCard, play_melody  # noqa: E402
@@ -1900,6 +1901,12 @@ SCENES = [
         play_melody,
         None,
         SoundCard,
+    ),
+    (
+        "plays music of each format from a stick, jumps in it, and survives a damaged file",
+        play_music,
+        None,
+        MusicStick,
     ),
     (
         "stays online by cable without a Wi-Fi card, also if the cell for Wi-Fi restarts",

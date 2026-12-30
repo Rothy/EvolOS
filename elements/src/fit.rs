@@ -25,6 +25,18 @@ pub fn place(picture: (usize, usize), window: (usize, usize)) -> (usize, usize, 
     (left, top, width, height)
 }
 
+/// Fills the window around this area with this color.
+pub fn surround(area: Area, window: &mut [u32], width: usize, ground: u32) {
+    for (y, line) in (0..).zip(window.chunks_exact_mut(width)) {
+        if (area.y..area.bottom()).contains(&y) {
+            line[..area.x as usize].fill(ground);
+            line[area.right() as usize..].fill(ground);
+        } else {
+            line.fill(ground);
+        }
+    }
+}
+
 /// The middle of each new point lies between two old ones.
 fn places(from: usize, to: usize) -> Vec<Place> {
     let step = from * ONE / to;
@@ -68,16 +80,13 @@ impl Fit {
         }
     }
 
-    /// Fills the window around the picture with this color.
-    pub fn surround(&self, window: &mut [u32], width: usize, ground: u32) {
-        let bottom = self.top + self.rows.len();
-        for (y, line) in window.chunks_exact_mut(width).enumerate() {
-            if (self.top..bottom).contains(&y) {
-                line[..self.left].fill(ground);
-                line[self.left + self.columns.len()..].fill(ground);
-            } else {
-                line.fill(ground);
-            }
+    /// Where the picture is in the window.
+    pub fn area(&self) -> Area {
+        Area {
+            x: self.left as u32,
+            y: self.top as u32,
+            width: self.columns.len() as u32,
+            height: self.rows.len() as u32,
         }
     }
 
@@ -149,7 +158,7 @@ mod tests {
     fn drawn(size: (usize, usize), colors: &[u32], window: (usize, usize)) -> Vec<u32> {
         let mut all = vec![0xBAD; window.0 * window.1];
         let fit = Fit::new(size, place(size, window));
-        fit.surround(&mut all, window.0, GROUND);
+        surround(fit.area(), &mut all, window.0, GROUND);
         let line = |y: usize| &colors[y * size.0..][..size.0];
         fit.draw(line, |color| *color, &mut all, window.0, whole(window));
         all

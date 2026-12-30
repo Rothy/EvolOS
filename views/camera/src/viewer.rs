@@ -2,7 +2,7 @@
 
 use alloc::{collections::VecDeque, vec::Vec};
 use evolos_elements::{
-    fit::{Fit, place},
+    fit::{Fit, place, surround},
     style::GROUND,
 };
 use evolos_protocol::{
@@ -242,7 +242,7 @@ impl Viewer {
             Some(picture) => {
                 let size = (picture.width, picture.height);
                 let fit = Fit::new(size, place(size, self.size));
-                fit.surround(window, width, GROUND);
+                surround(fit.area(), window, width, GROUND);
                 let line = |y| picture.line(y);
                 fit.draw(line, |it| u32::from_le_bytes(*it), window, width, area);
             }

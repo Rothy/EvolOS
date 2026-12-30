@@ -85,6 +85,8 @@ struct Window {
     button: Option<(bool, Place, Option<u64>)>,
     /// Where a click far away began, and what it did.
     did: Vec<(Place, u64)>,
+    /// The keys that choose something, and what they did.
+    chose: Vec<(Key, u64)>,
     here: Vec<Place>,
     letters: Vec<u8>,
 }
@@ -134,11 +136,31 @@ impl Window {
                 }
                 _ => {}
             },
+            Hand::Key(key) if key.is_aimed() => {
+                if scene == 0 || action(scene) != action(self.scene) {
+                    return Some(Missed::Key);
+                }
+                self.chose.push((key, action(scene)));
+            }
             Hand::Key(key) => self.letters.push(key.usage),
             Hand::Wheel(_) => {}
             Hand::LetGo => self.button = None,
         }
         None
+    }
+}
+
+/// They choose something, and look the same again only after a long time.
+fn nth_key(number: usize) -> Key {
+    let usages = [keys::ENTER, keys::ESCAPE, keys::TAB, keys::DOWN, keys::UP];
+    let held = number / usages.len();
+    Key {
+        usage: usages[number % usages.len()],
+        shift: held & 1 != 0,
+        control: held & 2 != 0,
+        alt: held & 4 != 0,
+        alt_graph: held & 8 != 0,
+        caps_lock: held & 16 != 0,
     }
 }
 
@@ -166,6 +188,7 @@ struct Both {
     is_down: bool,
     /// Each press has a place of its own, and what the person means with it.
     presses: Vec<(Place, Option<u64>)>,
+    chosen: Vec<(Key, Option<u64>)>,
     typed: Vec<u8>,
     is_down_here: bool,
     real_presses: usize,
@@ -209,6 +232,7 @@ impl Both {
             is_visible: true,
             is_down: false,
             presses: Vec::new(),
+            chosen: Vec::new(),
             typed: Vec::new(),
             is_down_here: false,
             real_presses: 0,
@@ -348,15 +372,21 @@ impl Both {
             return;
         }
         self.looking.take(ToView::Shown, self.now);
-        let scene = u64::from(self.memory[0]);
-        // The pointer never comes to the edges.
-        let edges = self.memory[..WIDTH].iter();
-        let mut edges = edges.chain(&self.memory[WIDTH * (HEIGHT - 1)..]);
-        assert!(edges.all(|point| u64::from(*point) == scene));
+        let scene = self.color_there();
         let is_new = self.fronts.last().is_none_or(|last| last.0 != scene);
         if self.is_visible && is_new && scene != 0 {
             self.fronts.push((scene, self.now));
         }
+    }
+
+    /// The scene in the window of the one far away. Only the pointer can be above it, and its
+    /// colors are far from those of all scenes.
+    fn color_there(&self) -> u64 {
+        let scene = *self.memory.iter().min().unwrap();
+        let is_pointer = |point: u32| point > 0x10_0000;
+        let mut all = self.memory.iter();
+        assert!(all.all(|point| *point == scene || is_pointer(*point)));
+        scene.into()
     }
 
     /// One thing that somebody does, or time that passes.
@@ -383,6 +413,13 @@ impl Both {
                     usage,
                     ..Key::default()
                 };
+                self.looking
+                    .take(ToView::Key { key, letter: None }, self.now);
+            }
+            27 | 28 if self.is_visible => {
+                let key = nth_key(self.chosen.len());
+                let meant = self.meant();
+                self.chosen.push((key, meant));
                 self.looking
                     .take(ToView::Key { key, letter: None }, self.now);
             }
@@ -441,7 +478,7 @@ impl Both {
 
 #[test]
 fn whatever_two_people_do_nothing_happens_that_nobody_meant() {
-    let (mut clicks, mut refused, mut letters) = (0, 0, 0);
+    let (mut clicks, mut chose, mut refused, mut letters) = (0, 0, 0, 0);
     for seed in 1..=60 {
         let mut both = Both::new(seed);
         both.change();
@@ -462,6 +499,12 @@ fn whatever_two_people_do_nothing_happens_that_nobody_meant() {
             let (_, meant) = press.expect("in their order, and none of them twice");
             assert_eq!(*meant, Some(*did), "{seed}: {place:?}");
         }
+        let mut chosen = both.chosen.iter();
+        for (key, did) in &both.window.chose {
+            let (_, meant) = chosen.find(|(own, _)| own == key).expect("in their order");
+            assert_eq!(*meant, Some(*did), "{seed}: {key:?}");
+        }
+        chose += both.window.chose.len();
         clicks += both.window.did.len();
         refused += both
             .said
@@ -477,8 +520,7 @@ fn whatever_two_people_do_nothing_happens_that_nobody_meant() {
         let last = both.said.last();
         let is_calm = !matches!(last, Some(Hands::Slow | Hands::HandThere));
         assert!(is_calm, "{seed}: {last:?}");
-        let there = both.memory[0];
-        assert_eq!(u64::from(there), both.window.scene);
+        assert_eq!(both.color_there(), both.window.scene);
 
         // And now it works, at the first click.
         both.point((210, 150), true);
@@ -492,10 +534,12 @@ fn whatever_two_people_do_nothing_happens_that_nobody_meant() {
         assert_eq!(both.window.did.last(), Some(&((210, 150), did)), "{seed}");
         assert_eq!(both.said.last().unwrap_or(&Hands::Fine), &Hands::Fine);
     }
-    assert!(
-        clicks > 500 && refused > 100 && letters > 2000,
-        "{clicks} {refused} {letters}"
-    );
+    let all = [clicks, chose, refused, letters];
+    let is_enough = all
+        .iter()
+        .zip([300, 300, 100, 1000])
+        .all(|(one, least)| *one > least);
+    assert!(is_enough, "{all:?}");
 }
 
 /// The line breaks at each moment of a click, and of what the person does around it.

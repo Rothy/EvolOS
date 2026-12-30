@@ -504,7 +504,7 @@ fn damaged_notes_count_as_none() {
 #[test]
 fn notes_of_another_version_are_never_written_over() {
     let mut foreign = light_is_wanted();
-    foreign[0] = 3;
+    foreign[0] = STATE_FORM + 1;
     let mut home = Home::empty();
     home.automation.devices_connected(home.time);
     let notes = home.tell_all(Some(&foreign), &[("light", OFF)]);
@@ -550,7 +550,7 @@ fn a_late_state_adds_to_what_was_wanted_since() {
 fn after_an_empty_state_notes_are_kept_again() {
     let mut home = Home::empty();
     home.automation.devices_connected(home.time);
-    home.tell_all(Some(&[3]), &[("light", OFF)]);
+    home.tell_all(Some(&[STATE_FORM + 1]), &[("light", OFF)]);
     home.switch("light", true);
     assert!(home.kept.is_empty());
     let (data, last) = (Vec::new(), true);

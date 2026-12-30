@@ -10,7 +10,9 @@
 
 use alloc::{string::String, vec::Vec};
 use core::time::Duration;
+use evolos_device::PublicKey;
 use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
 
 use crate::Harm;
 
@@ -22,6 +24,16 @@ pub struct ThingId {
     pub owner: [u8; 16],
     /// Its name there.
     pub name: String,
+}
+
+/// Names the device to Automation. The same on every EvolOS of a unit and after
+/// each start, and the way back to the key is closed.
+pub fn owner(key: &PublicKey) -> [u8; 16] {
+    let mut hash = Sha256::new();
+    hash.update(b"EvolOS names a device for automations 1");
+    hash.update(key.0);
+    let hash: [u8; 32] = hash.finalize().into();
+    *hash.first_chunk().expect("a hash has 32 bytes")
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -94,7 +106,7 @@ pub const MAX_WISHES: usize = 4;
 /// The first byte of what Automation of this version keeps with
 /// [`ControlRequest::Keep`]. With another one, it is from another version, and
 /// Automation does not write over it.
-pub const STATE_FORM: u8 = 2;
+pub const STATE_FORM: u8 = 3;
 
 /// From this one up to [`STATE_FORM`], this version reads them all.
 pub const OLDEST_STATE_FORM: u8 = 1;
@@ -232,4 +244,20 @@ pub enum ControlProblem {
     Passive,
     /// The device did not want it, or its answer made no sense.
     Refused,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Notes of Automation are saved under these names, so they can never change. The
+    /// value was calculated without this code.
+    #[test]
+    fn a_device_keeps_its_name_for_automation() {
+        let name = [
+            0xA9, 0x03, 0xC2, 0x93, 0xC6, 0x6A, 0xA8, 0xA5, 0xE6, 0x7A, 0x32, 0x4E, 0xDA, 0x9F,
+            0x6C, 0x77,
+        ];
+        assert_eq!(owner(&PublicKey([3; 32])), name);
+    }
 }

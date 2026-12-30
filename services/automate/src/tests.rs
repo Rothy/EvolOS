@@ -1,3 +1,4 @@
+mod grouping;
 mod remembering;
 mod sensing;
 
@@ -6,10 +7,28 @@ use core::time::Duration;
 use evolos_device::MAX_NAME;
 use evolos_protocol::{
     AutomationEvent, AutomationRequest, ControlEvent, ControlProblem, ControlRequest, DeviceThing,
-    DevicesState, Harm, MAX_SAID, MAX_TAG, MAX_TEXT, MAX_THINGS, MAX_WISHES, Sensor, Thing,
-    ThingId, ThingKind,
+    DevicesState, Harm, KnownGroup, MAX_SAID, MAX_TAG, MAX_TEXT, MAX_THINGS, MAX_WISHES, Parts,
+    STATE_FORM, Sensor, Thing, ThingId, ThingKind,
 };
 use std::{collections::BTreeMap, format, string::String, vec, vec::Vec};
+
+std::thread_local! {
+    /// Each new home looks after every message and every few seconds, as the cell does
+    /// if there is much to do. Otherwise, it looks only when it has to.
+    // Clippy overlooks the `const` where the source of `std` is installed.
+    #[allow(clippy::missing_const_for_thread_local)]
+    static IS_BUSY: core::cell::Cell<bool> = const { core::cell::Cell::new(false) };
+}
+
+/// The same has to come of it, however often Automation looks.
+fn quiet_and_busy(story: fn()) {
+    for is_busy in [false, true] {
+        IS_BUSY.set(is_busy);
+        std::println!("busy: {is_busy}");
+        story();
+    }
+    IS_BUSY.set(false);
+}
 
 /// Automation between a chat and device management that both listen at once.
 struct Home {
@@ -19,6 +38,9 @@ struct Home {
     state: Option<DevicesState>,
     things: BTreeMap<ThingId, Thing>,
     sensors: BTreeMap<ThingId, Sensor>,
+    groups: BTreeMap<u32, KnownGroup>,
+    /// The parts of the next one.
+    arriving: Parts,
     /// All that the chat heard since a test looked.
     heard: Vec<AutomationEvent>,
     /// What device management was asked for.
@@ -29,6 +51,9 @@ struct Home {
     unsaved: usize,
     /// The parts of the next one.
     keeping: Vec<u8>,
+    is_busy: bool,
+    /// What a busy one said while a test did not ask.
+    looked: Vec<Note>,
 }
 
 fn id(name: &str) -> ThingId {
@@ -61,11 +86,15 @@ impl Home {
             state: None,
             things: BTreeMap::new(),
             sensors: BTreeMap::new(),
+            groups: BTreeMap::new(),
+            arriving: Parts::default(),
             heard: Vec::new(),
             asked: Vec::new(),
             kept: Vec::new(),
             unsaved: 0,
             keeping: Vec::new(),
+            is_busy: IS_BUSY.get(),
+            looked: Vec::new(),
         };
         home.connect_chat();
         home
@@ -84,6 +113,8 @@ impl Home {
         self.state = None;
         self.things.clear();
         self.sensors.clear();
+        self.groups.clear();
+        self.arriving = Parts::default();
         self.go_on();
     }
 
@@ -120,8 +151,21 @@ impl Home {
                 }
             }
         }
+        let mut is_telling = false;
         while let Some(event) = self.automation.next_for_chat(self.time) {
+            let is_group = matches!(event, AutomationEvent::Group { .. });
+            assert!(is_group || !is_telling, "nothing comes in between");
             match &event {
+                AutomationEvent::Group { data, last } => {
+                    assert!(data.len() <= MAX_TEXT);
+                    if let Some(group) = self.arriving.add::<KnownGroup>(data, *last) {
+                        let group = group.expect("a group");
+                        self.groups.insert(group.number, group);
+                    }
+                }
+                AutomationEvent::GroupGone(number) => {
+                    assert!(self.groups.remove(number).is_some(), "the chat knew it");
+                }
                 AutomationEvent::Devices(state) => self.state = Some(*state),
                 AutomationEvent::Thing(thing) => {
                     self.things.insert(thing.id.clone(), thing.clone());
@@ -138,6 +182,7 @@ impl Home {
                 _ => {}
             }
             self.heard.push(event);
+            is_telling = self.automation.is_telling_group();
         }
     }
 
@@ -145,7 +190,15 @@ impl Home {
         self.time += Duration::from_secs(1);
         let note = self.automation.devices(event, self.time);
         self.go_on();
+        if self.is_busy {
+            self.look();
+        }
         note
+    }
+
+    fn look(&mut self) {
+        self.looked.extend(self.automation.look(self.time));
+        self.go_on();
     }
 
     fn measure(&mut self, name: &str, on: Option<bool>) -> Option<Note> {
@@ -172,6 +225,25 @@ impl Home {
         let id = self.want(1, name, on);
         self.measure(name, Some(on));
         self.tell(ControlEvent::Switched { id, on });
+    }
+
+    /// Device management answers each state that it got until now.
+    fn save(&mut self, is_saved: bool) -> Option<Note> {
+        let states = 0..core::mem::take(&mut self.unsaved);
+        let notes = states.map(|_| self.automation.saved(is_saved, self.time));
+        let note = notes.fold(None, Option::or);
+        self.go_on();
+        note
+    }
+
+    /// Each answer to a choice, and whether it was a yes.
+    fn answers(&self) -> Vec<(u32, bool)> {
+        let answers = self.heard.iter().filter_map(|event| match event {
+            AutomationEvent::Chosen { id } => Some((*id, true)),
+            AutomationEvent::NotChosen { id } => Some((*id, false)),
+            _ => None,
+        });
+        answers.collect()
     }
 
     fn fail(&mut self, id: u32, problem: ControlProblem) {

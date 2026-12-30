@@ -159,6 +159,7 @@ impl App {
             Question::Power | Question::NewChat | Question::Call(_) => 0,
             Question::Remote => self.number_of_manager().map_or(0, Into::into),
             Question::Automation => self.number_of_automation().map_or(0, Into::into),
+            Question::Group => self.key_of_group(),
             Question::Sites => key_of(&self.web.asked.as_ref().map(|asked| asked.words())),
             Question::Share | Question::SignIn => self.sharing.question_key(),
             Question::Stopped => key_of(&self.shown_to.stopped()),
@@ -189,7 +190,8 @@ impl App {
             Some(Question::Device) => self.arriving.asks(),
             Some(Question::Call(_)) => self.model_wants,
             Some(Question::Sites) => self.web.asked.as_ref().is_some_and(|it| it.is_of_page()),
-            Some(Question::Power | Question::NewChat | Question::Share) | None => false,
+            Some(Question::Power | Question::NewChat | Question::Share | Question::Group)
+            | None => false,
         };
         let of_view = match self.view {
             View::Devices => self.devices.asks_by_itself(),

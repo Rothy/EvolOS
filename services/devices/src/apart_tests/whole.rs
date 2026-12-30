@@ -5,10 +5,11 @@ use std::collections::BTreeMap;
 
 use super::*;
 use evolos_automate::{Automation, Note};
-use evolos_device::{Function, Functions, Kind};
+use evolos_device::{Function, Functions, Kind, Pull};
 use evolos_fake_device::THERMOMETER;
 use evolos_protocol::{
-    AutomationEvent, AutomationRequest, DevicesState, Sensor, Thing, Use, Watched,
+    AutomationEvent, AutomationRequest, DevicesState, Group, KnownGroup, Member, Parts, Sensor,
+    Tells, Thing, Use, Watched, in_parts,
 };
 
 use crate::apart::ToLeader;
@@ -21,6 +22,9 @@ struct Whole {
     lists: Vec<BTreeMap<ThingId, Thing>>,
     ends: Vec<Vec<Result<bool, ControlProblem>>>,
     sensors: Vec<BTreeMap<ThingId, Sensor>>,
+    groups: Vec<BTreeMap<u32, KnownGroup>>,
+    /// The parts of the next one.
+    arriving: Vec<Parts>,
     /// Whether each choice of a person was saved.
     chosen: Vec<Vec<bool>>,
 }
@@ -35,6 +39,8 @@ impl Whole {
             lists: vec![BTreeMap::new(); pcs],
             ends: vec![Vec::new(); pcs],
             sensors: vec![BTreeMap::new(); pcs],
+            groups: vec![BTreeMap::new(); pcs],
+            arriving: (0..pcs).map(|_| Parts::default()).collect(),
             chosen: vec![Vec::new(); pcs],
         };
         for thing in 0..things {
@@ -68,6 +74,8 @@ impl Whole {
         self.cells[at].chat_connected(now);
         self.lists[at].clear();
         self.sensors[at].clear();
+        self.groups[at].clear();
+        self.arriving[at] = Parts::default();
         let effects = self.home.pcs[at].center.control_connected();
         self.home.follow(at, effects);
     }
@@ -117,6 +125,15 @@ impl Whole {
                 }
                 AutomationEvent::SensorGone(id) => {
                     self.sensors[at].remove(&id);
+                }
+                AutomationEvent::Group { data, last } => {
+                    if let Some(group) = self.arriving[at].add::<KnownGroup>(&data, last) {
+                        let group = group.expect("a group");
+                        self.groups[at].insert(group.number, group);
+                    }
+                }
+                AutomationEvent::GroupGone(number) => {
+                    self.groups[at].remove(&number);
                 }
                 AutomationEvent::Chosen { .. } => self.chosen[at].push(true),
                 AutomationEvent::NotChosen { .. } => self.chosen[at].push(false),
@@ -523,25 +540,30 @@ impl Whole {
     /// A person puts the first device into the freezer and accepts its sensor.
     fn with_thermometer(pcs: usize) -> Whole {
         let mut whole = Whole::new(pcs, 1);
-        let bus = Function {
+        let board = &whole.home.things[0].0.board;
+        board.plug(THERMOMETER);
+        board.warm(COLD);
+        whole.accept(Function {
             name: "sensors".try_into().unwrap(),
             pin: 4,
             kind: Kind::Bus { clock: 5 },
-        };
-        let functions = vec![crate::tests::output(LIGHT, PIN), bus];
-        let thing = &mut whole.home.things[0].0;
+        });
+        whole
+    }
+
+    /// The first device gets this function too, and a person accepts it.
+    fn accept(&mut self, function: Function) {
+        let functions = vec![crate::tests::output(LIGHT, PIN), function];
+        let thing = &mut self.home.things[0].0;
         let described = Functions::from_slice(&functions).unwrap();
         thing.over_cable(Request::Describe(described));
         thing.board.set_firmware("0.8.0");
-        thing.board.plug(THERMOMETER);
-        thing.board.warm(COLD);
         thing.node.work();
         thing.node.work();
         let device = thing.key();
-        whole.pass(15);
-        whole.ask(0, DevicesRequest::Accept { device, functions });
-        whole.pass(35);
-        whole
+        self.pass(15);
+        self.ask(0, DevicesRequest::Accept { device, functions });
+        self.pass(35);
     }
 
     fn sensor(&self, at: usize) -> &Sensor {
@@ -613,4 +635,103 @@ fn a_freezer_that_thaws_is_seen_from_the_other_evolos_too() {
     // The value has to stay for 20 minutes.
     let minutes = minutes.expect("an alert");
     assert!((19..=22).contains(&minutes), "{minutes}");
+}
+
+const WINDOW: &str = "window";
+const WINDOW_PIN: u8 = 9;
+
+impl Whole {
+    /// The first device has a contact at a window, and the window is closed.
+    fn with_window(pcs: usize) -> Whole {
+        let mut whole = Whole::new(pcs, 1);
+        whole.open_window(false);
+        whole.accept(Function {
+            name: WINDOW.try_into().unwrap(),
+            pin: WINDOW_PIN,
+            kind: Kind::Input {
+                active_low: true,
+                pull: Pull::Up,
+            },
+        });
+        whole
+    }
+
+    /// A closed contact leads to the ground.
+    fn open_window(&mut self, is_open: bool) {
+        self.home.things[0].0.board.force(WINDOW_PIN, is_open);
+    }
+
+    /// Returns what the person hears within the seconds.
+    fn say(&mut self, at: usize, request: AutomationRequest, seconds: u64) -> Vec<bool> {
+        let now = self.home.now_of(at);
+        let note = self.cells[at].chat(request, now);
+        self.log[at].extend(note);
+        self.pass(seconds);
+        core::mem::take(&mut self.chosen[at])
+    }
+
+    fn save_group(&mut self, at: usize, number: Option<u32>, group: &Group) -> Vec<bool> {
+        let parts = in_parts(group).into_iter();
+        let requests = parts.map(|(data, last)| AutomationRequest::SaveGroup {
+            id: 8,
+            number,
+            data,
+            last,
+        });
+        requests.flat_map(|part| self.say(at, part, 5)).collect()
+    }
+}
+
+/// From what a person says to the stick and back, and to another EvolOS.
+#[test]
+fn a_group_is_saved_and_watched_wherever_automation_goes() {
+    let mut whole = Whole::with_window(2);
+    let owner = whole.light(0).owner;
+    let mut group = Group {
+        name: "Downstairs".into(),
+        members: vec![Member::Device(owner)],
+        tells: Some(Tells::AfterAWhile),
+        turned: Vec::new(),
+    };
+    let known = |whole: &Whole, at: usize| {
+        let all = whole.groups[at].values();
+        let all = all.map(|one| (one.number, one.group.clone(), one.watched));
+        all.collect::<Vec<_>>()
+    };
+    assert_eq!(whole.save_group(0, None, &group), [true]);
+    let expected = [(1, group.clone(), Watched::Well)];
+    assert_eq!(known(&whole, 0), expected);
+    assert!(whole.groups[1].is_empty(), "it runs with the devices");
+    whole.restart(0);
+    whole.pass(35);
+    assert_eq!(known(&whole, 0), expected);
+
+    // The other one takes it over, and changes it.
+    whole.run_on(0, 1);
+    whole.pass(35);
+    assert!(whole.groups[0].is_empty());
+    assert_eq!(known(&whole, 1), expected);
+    whole.open_window(true);
+    whole.pass(5 * 60);
+    let watched = whole.groups[1][&1].watched;
+    assert!(matches!(watched, Watched::Beyond { .. }), "{watched:?}");
+    whole.pass(11 * 60);
+    let watched = whole.groups[1][&1].watched;
+    assert!(matches!(watched, Watched::Alert { .. }), "{watched:?}");
+    whole.open_window(false);
+    whole.pass(60);
+    group.name = "Upstairs".into();
+    assert_eq!(whole.save_group(1, Some(1), &group), [true]);
+    whole.restart(1);
+    whole.pass(35);
+    assert_eq!(known(&whole, 1), [(1, group.clone(), Watched::Well)]);
+
+    // Its number is never used again, wherever that is.
+    let remove = AutomationRequest::RemoveGroup { id: 9, number: 1 };
+    assert_eq!(whole.say(1, remove, 5), [true]);
+    whole.run_on(0, 0);
+    whole.pass(35);
+    assert!(whole.groups.iter().all(BTreeMap::is_empty));
+    assert_eq!(whole.save_group(0, None, &group), [true]);
+    assert_eq!(known(&whole, 0), [(2, group, Watched::Well)]);
 }

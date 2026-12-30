@@ -31,6 +31,9 @@ impl App {
         if question == Question::Automation {
             return self.draw_automation_question(scene);
         }
+        if question == Question::Group {
+            return self.draw_group_question(scene);
+        }
         if question == Question::Remote {
             return self.draw_remote_question(scene);
         }
@@ -178,6 +181,7 @@ impl App {
             Question::Share
             | Question::SignIn
             | Question::Automation
+            | Question::Group
             | Question::Remote
             | Question::Stopped
             | Question::Device => return,

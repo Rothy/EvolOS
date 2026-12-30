@@ -67,6 +67,8 @@ fn questions_about_this_computer_find_their_topic() {
         ("Where do I see all my switches?", "automation"),
         ("Wo sehe ich alle Kontakte?", "automation"),
         ("Can you warn me when my freezer gets warm?", "sensors"),
+        ("How do I turn all lights off at once?", "groups"),
+        ("Sag mir, wenn ein Fenster offen ist", "groups"),
         (
             "Sag mir Bescheid, bevor der Gefrierschrank auftaut",
             "sensors",

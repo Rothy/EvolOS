@@ -1,9 +1,9 @@
 //! What Automation sees of a device, and what becomes of its wishes there.
 
 use alloc::{string::String, vec::Vec};
-use evolos_device::{Function, Kind, PublicKey, Rights};
+use evolos_device::{Function, Kind, Rights};
+pub use evolos_protocol::owner;
 use evolos_protocol::{DeviceProblem, DeviceThing, Said, Tag, ThingId, ThingKind};
-use sha2::{Digest, Sha256};
 
 use super::{Asker, Device, Wish};
 
@@ -17,16 +17,6 @@ pub struct Basis {
     rights: Rights,
     function: Function,
     said: Said,
-}
-
-/// Names the device to Automation. The same on every EvolOS of a unit and after
-/// each start, and the way back to the key is closed.
-pub fn owner(key: &PublicKey) -> [u8; 16] {
-    let mut hash = Sha256::new();
-    hash.update(b"EvolOS names a device for automations 1");
-    hash.update(key.0);
-    let hash: [u8; 32] = hash.finalize().into();
-    *hash.first_chunk().expect("a hash has 32 bytes")
 }
 
 impl Device {

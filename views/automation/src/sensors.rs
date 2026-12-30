@@ -23,7 +23,6 @@ pub(crate) struct Sensors {
     all: BTreeMap<ThingId, (u32, Sensor)>,
     last_number: u32,
     choices: Vec<Choice>,
-    last_id: u32,
     /// The person wants to say something else about this one.
     changing: Option<u32>,
     /// What was said about this one is not saved.
@@ -33,17 +32,22 @@ pub(crate) struct Sensors {
 }
 
 /// All values of one device.
-pub(crate) struct Group<'a> {
+pub(crate) struct Card<'a> {
     /// The value that has a purpose, or that can get one.
     pub main: Option<(u32, &'a Sensor)>,
     pub others: Vec<&'a Sensor>,
 }
 
-impl Group<'_> {
-    /// Any of them. A device without values has no group.
+impl Card<'_> {
+    /// Any of them. A device without values has no card.
     pub fn one(&self) -> Option<&Sensor> {
         let main = self.main.map(|(_, sensor)| sensor);
         main.or_else(|| self.others.first().copied())
+    }
+
+    /// Whether it asks or says something that a person has to know.
+    pub fn needs_person(&self) -> bool {
+        self.rank() < 3
     }
 
     /// What needs a person is at the top.
@@ -74,7 +78,6 @@ impl Sensors {
     pub fn clear(&mut self) {
         *self = Sensors {
             last_number: self.last_number,
-            last_id: self.last_id,
             ..Sensors::default()
         };
     }
@@ -109,7 +112,8 @@ impl Sensors {
         all.filter(|(_, sensor)| sensor.limit.is_some() && !sensor.is_quiet)
     }
 
-    pub fn learn(&mut self, sensor: Sensor) {
+    /// Returns whether it is new or has another name now.
+    pub fn learn(&mut self, sensor: Sensor) -> bool {
         let texts = |text: &str| plain(text).collect::<String>();
         let sensor = Sensor {
             what: texts(&sensor.what),
@@ -126,12 +130,18 @@ impl Sensors {
             if known.what_for != sensor.what_for {
                 self.not_saved.take_if(|one| one == number);
             }
+            let is_other = (&known.what, &known.from, &known.room)
+                != (&sensor.what, &sensor.from, &sensor.room);
             *known = sensor;
-        } else if self.all.len() < MAX_SENSORS {
+            return is_other;
+        }
+        let has_room = self.all.len() < MAX_SENSORS;
+        if has_room {
             self.last_number = self.last_number.wrapping_add(1);
             self.all
                 .insert(sensor.id.clone(), (self.last_number, sensor));
         }
+        has_room
     }
 
     pub fn remove(&mut self, id: &ThingId) {
@@ -142,44 +152,46 @@ impl Sensors {
         }
     }
 
-    pub fn groups(&self, words: &[&str], fits: impl Fn(&Sensor, &str) -> bool) -> Vec<Group<'_>> {
-        let mut groups: Vec<Group> = Vec::new();
+    pub fn cards(&self, words: &[&str], fits: impl Fn(&Sensor, &str) -> bool) -> Vec<Card<'_>> {
+        let mut cards: Vec<Card> = Vec::new();
         let mut owner = None;
         for (id, (number, sensor)) in &self.all {
             if owner != Some(id.owner) {
                 owner = Some(id.owner);
-                groups.push(Group {
+                cards.push(Card {
                     main: None,
                     others: Vec::new(),
                 });
             }
-            let Some(group) = groups.last_mut() else {
+            let Some(card) = cards.last_mut() else {
                 continue;
             };
-            if sensor.is_asked && group.main.is_none() {
-                group.main = Some((*number, sensor));
+            if sensor.is_asked && card.main.is_none() {
+                card.main = Some((*number, sensor));
             } else {
-                group.others.push(sensor);
+                card.others.push(sensor);
             }
         }
-        groups.retain(|group| {
-            let mut all = group
+        cards.retain(|card| {
+            let mut all = card
                 .main
                 .map(|(_, one)| one)
                 .into_iter()
-                .chain(group.others.iter().copied());
+                .chain(card.others.iter().copied());
             words.is_empty() || all.any(|one| words.iter().all(|word| fits(one, word)))
         });
-        groups.sort_by_key(|group| {
-            let owner = group.one().map(|sensor| sensor.id.owner);
+        cards.sort_by_key(|card| {
+            let owner = card.one().map(|sensor| sensor.id.owner);
             let is_first = self.first.is_some() && owner == self.first;
-            (!is_first, group.rank())
+            (!is_first, card.rank())
         });
-        groups
+        cards
     }
 
+    /// The number of the wish comes back with its answer.
     pub fn choose(
         &mut self,
+        id: u32,
         number: u32,
         what_for: Option<Use>,
         now: Duration,
@@ -188,8 +200,6 @@ impl Sensors {
             return None;
         }
         let sensor = self.id_of(number)?.clone();
-        self.last_id = self.last_id.wrapping_add(1);
-        let id = self.last_id;
         self.choices.push(Choice {
             id,
             number,
@@ -258,7 +268,16 @@ impl Sensors {
         self.not_saved == Some(number)
     }
 
-    fn id_of(&self, number: u32) -> Option<&ThingId> {
+    /// All values of a device.
+    pub fn of(&self, owner: [u8; 16]) -> impl Iterator<Item = (u32, &Sensor)> {
+        let name = String::new();
+        let all = self.all.range(ThingId { owner, name }..);
+        let own = all.take_while(move |(id, _)| id.owner == owner);
+        own.map(|(_, (number, sensor))| (*number, sensor))
+    }
+
+    /// Slow. Only for what a person selects.
+    pub fn id_of(&self, number: u32) -> Option<&ThingId> {
         let mut all = self.all.iter();
         all.find(|(_, (one, _))| *one == number).map(|(id, _)| id)
     }

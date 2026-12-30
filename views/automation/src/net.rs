@@ -5,6 +5,7 @@ mod camera;
 mod columns;
 #[cfg(test)]
 mod example;
+mod groups;
 mod list;
 mod model;
 mod nodes;

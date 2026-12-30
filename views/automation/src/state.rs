@@ -19,6 +19,7 @@ use evolos_setup::keyboard;
 use crate::{
     alerts::{Over, Seen},
     apart::Runs,
+    groups::{GroupStep, Groups},
     net::{NetView, Step},
     rooms::Shown,
     sensors::Sensors,
@@ -34,12 +35,17 @@ const JUST: Duration = Duration::from_secs(30);
 /// answer. A cell that hangs would otherwise hold back a new version of EvolOS.
 const PATIENCE: Duration = Duration::from_secs(90);
 
-/// A thing is named by the number that it has in this view.
+/// A thing is named by the number that it has in this view, and a group by its own.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Action {
     Close,
     Search,
     Switch(u32, bool),
+    /// All outputs of a group. The program does it, because it asks first: see
+    /// [`Automation::outputs_to_switch`] and [`Automation::switch_group`].
+    SwitchGroup(u32, bool),
+    /// Everything else about groups.
+    Group(GroupStep),
     /// The person says what a sensor is for.
     Choose(u32, Use),
     /// Ends the automation of a sensor.
@@ -76,6 +82,7 @@ impl Action {
     fn turned(self) -> Option<Action> {
         match self {
             Action::Switch(number, on) => Some(Action::Switch(number, !on)),
+            Action::SwitchGroup(number, on) => Some(Action::SwitchGroup(number, !on)),
             _ => None,
         }
     }
@@ -107,11 +114,16 @@ pub(crate) struct Wish {
     pub waits: bool,
     /// What the person said, or `false` if they said nothing in time.
     pub agreed: Option<bool>,
+    /// The group whose switch the person used.
+    pub group: Option<u32>,
+    /// The program expects a question about it.
+    pub needs_yes: bool,
 }
 
 pub struct Automation {
     pub(crate) things: Things,
     pub(crate) sensors: Sensors,
+    pub(crate) groups: Groups,
     /// The alerts that a person has seen, while their reason lasts.
     pub(crate) seen: Vec<Seen>,
     /// The alerts that ended before a person saw them.
@@ -119,6 +131,8 @@ pub struct Automation {
     /// `None` after a change, until somebody looks at the list.
     pub(crate) shown: Option<Shown>,
     pub(crate) devices: DevicesState,
+    /// Since when Automation can say everything.
+    pub(crate) active_since: Option<Duration>,
     /// The cell with the things is there.
     pub(crate) is_there: bool,
     /// Another version wrote what is saved.
@@ -132,7 +146,7 @@ pub struct Automation {
     /// about these.
     pub(crate) unanswered: Vec<(ControlProblem, String)>,
     pub(crate) now: Duration,
-    effects: Vec<AutomationRequest>,
+    pub(crate) effects: Vec<AutomationRequest>,
 
     pub(crate) search: Editor,
     pub(crate) focus: Option<Action>,
@@ -155,10 +169,12 @@ impl Default for Automation {
         Automation {
             things: Things::default(),
             sensors: Sensors::default(),
+            groups: Groups::default(),
             seen: Vec::new(),
             over: Vec::new(),
             shown: None,
             devices: DevicesState::Missing,
+            active_since: None,
             is_there: false,
             is_unreadable: false,
             is_asked_to_forget: false,
@@ -189,10 +205,14 @@ impl Automation {
     pub fn tick(&mut self, now: Duration) {
         self.now = now;
         self.sensors.tick(now);
+        self.groups.tick(now);
+        self.follow_missing_group();
         while let Some(place) = self.wishes.iter().position(|wish| wish.is_late(now)) {
             let wish = self.wishes.remove(place);
-            self.fail(wish.number, wish.without_answer());
+            self.fail_wish(&wish, wish.without_answer());
         }
+        self.end_late_groups();
+        self.go_on_with_groups();
     }
 
     pub fn set_paired(&mut self, paired: Paired) {
@@ -216,16 +236,23 @@ impl Automation {
     /// The cell is gone, and with it every answer.
     pub fn lost(&mut self) {
         self.is_there = false;
-        self.devices = DevicesState::Missing;
+        (self.devices, self.active_since) = (DevicesState::Missing, None);
         let lost = self.wishes.iter().filter_map(|wish| {
             let one = self.things.get(wish.number)?;
             Some((wish.without_answer(), full_name(one)))
         });
         self.unanswered.extend(lost);
+        let waiting = self.groups.runs.iter().flat_map(|run| &run.waiting);
+        let not_sent = waiting.filter_map(|(number, _)| {
+            let one = self.things.get(*number)?;
+            Some((ControlProblem::Busy, full_name(one)))
+        });
+        self.unanswered.extend(not_sent);
         self.wishes.clear();
         self.effects.clear();
         self.things.clear();
         self.sensors.clear();
+        self.groups.clear();
         self.over.clear();
         (self.is_unreadable, self.is_asked_to_forget) = (false, false);
         self.net.changed();
@@ -237,11 +264,15 @@ impl Automation {
             AutomationEvent::Devices(state) => {
                 self.devices = state;
                 if state == DevicesState::Active {
+                    self.active_since.get_or_insert(self.now);
                     self.things.forget_passive();
+                } else {
+                    self.active_since = None;
                 }
             }
             AutomationEvent::Thing(thing) => {
-                let has_changed = self.things.learn(thing);
+                let has_changed = self.things.learn(thing, self.now);
+                self.follow_dropped();
                 self.follow(has_changed);
             }
             AutomationEvent::Gone(id) => {
@@ -257,17 +288,28 @@ impl Automation {
             AutomationEvent::Switched { id, on } => self.switched(id, on),
             AutomationEvent::Sensor(sensor) => {
                 self.follow_alert(&sensor);
-                self.sensors.learn(sensor);
+                if self.sensors.learn(sensor) {
+                    self.follow_things();
+                }
                 self.net.changed();
                 self.forget_seen();
             }
             AutomationEvent::SensorGone(id) => {
                 self.sensors.remove(&id);
+                self.follow_things();
                 self.net.changed();
                 self.forget_seen();
             }
-            AutomationEvent::Chosen { id } => self.sensors.chosen(id, true),
-            AutomationEvent::NotChosen { id } => self.sensors.chosen(id, false),
+            AutomationEvent::Chosen { id } => {
+                self.sensors.chosen(id, true);
+                self.group_answered(id, true);
+            }
+            AutomationEvent::NotChosen { id } => {
+                self.sensors.chosen(id, false);
+                self.group_answered(id, false);
+            }
+            AutomationEvent::Group { data, last } => self.learn_group(&data, last),
+            AutomationEvent::GroupGone(number) => self.group_gone(number),
             AutomationEvent::Unreadable(is_unreadable) => {
                 (self.is_unreadable, self.is_asked_to_forget) = (is_unreadable, false);
             }
@@ -277,7 +319,8 @@ impl Automation {
                         ControlProblem::Unconfirmed => wish.without_answer(),
                         _ => problem,
                     };
-                    self.fail(wish.number, problem);
+                    self.fail_wish(&wish, problem);
+                    self.go_on_with_groups();
                 }
             }
         }
@@ -288,10 +331,15 @@ impl Automation {
 impl Automation {
     /// The list is another one now, perhaps without what somebody wanted.
     fn follow(&mut self, has_changed: bool) {
+        if !self.groups.is_empty() {
+            self.net.changed();
+        }
         if has_changed {
             self.shown = None;
             let things = &self.things;
             self.wishes.retain(|wish| things.get(wish.number).is_some());
+            self.follow_things();
+            self.go_on_with_groups();
         }
     }
 
@@ -314,9 +362,17 @@ impl Automation {
                 at: now,
             });
         }
+        self.go_on_with_groups();
     }
 
-    fn fail(&mut self, number: u32, problem: ControlProblem) {
+    fn fail_wish(&mut self, wish: &Wish, problem: ControlProblem) {
+        if let Some(group) = wish.group {
+            self.note_failure(group, wish.number);
+        }
+        self.fail(wish.number, problem);
+    }
+
+    pub(crate) fn fail(&mut self, number: u32, problem: ControlProblem) {
         let is_same = |did: &mut Action| did.number() == Some(number);
         self.did.take_if(is_same);
         if let Some(one) = self.things.get_mut(number) {
@@ -330,7 +386,10 @@ impl Automation {
 
     /// Whether a person waits for an answer.
     pub fn is_waiting(&self) -> bool {
-        !self.wishes.is_empty() || self.sensors.is_waiting()
+        !self.wishes.is_empty()
+            || self.is_switching_any()
+            || self.sensors.is_waiting()
+            || self.groups.is_waiting()
     }
 
     /// Whether the person wanted exactly this just now. A wish can have only one
@@ -382,11 +441,13 @@ impl Automation {
             Action::Search => self.go(Some(action)),
             Action::Switch(number, on) => self.switch(number, on),
             Action::Choose(number, what_for) => {
-                let wish = self.sensors.choose(number, Some(what_for), self.now);
+                let id = self.next_id();
+                let wish = self.sensors.choose(id, number, Some(what_for), self.now);
                 self.effects.extend(wish);
             }
             Action::End(number) => {
-                let wish = self.sensors.choose(number, None, self.now);
+                let id = self.next_id();
+                let wish = self.sensors.choose(id, number, None, self.now);
                 self.effects.extend(wish);
             }
             Action::Quiet(number, is_quiet) => {
@@ -394,15 +455,19 @@ impl Automation {
             }
             Action::Change(number) => self.sensors.change(number),
             Action::Prove(number) => self.effects.extend(self.sensors.prove(number)),
+            Action::Group(step) => self.group_step(step),
             Action::Close => {
                 self.unanswered.clear();
+                self.put_choice_aside();
+                self.groups.was_removed = false;
                 self.net.close();
                 self.sensors.show_none_first();
             }
             Action::Net(step) => self.step(step),
             Action::AskToForget(is_asked) => self.is_asked_to_forget = is_asked,
             Action::Forget => self.is_asked_to_forget = false,
-            Action::ShowDevices | Action::ShowCells | Action::RunHere => {}
+            Action::SwitchGroup(..) | Action::ShowDevices | Action::ShowCells | Action::RunHere => {
+            }
         }
     }
 
@@ -414,11 +479,41 @@ impl Automation {
         if self.wish_for(number).is_some() || !self.may_switch(one) {
             return;
         }
-        let Some(thing) = self.things.id_of(number).cloned() else {
+        // What the person wants now counts, and not what they wanted of the group.
+        self.forget_in_runs(|one| one == number);
+        if !self.send_wish(number, on, None, false) {
             return;
-        };
+        }
+        self.unanswered.clear();
+        self.did_with(Action::Switch(number, on));
+        if let Some(one) = self.things.get_mut(number) {
+            (one.problem, one.answer) = (None, None);
+        }
+    }
+
+    /// If it was done with Enter, the person means the way back once it has worked.
+    pub(crate) fn did_with(&mut self, action: Action) {
+        self.did = (self.focus == Some(action)).then_some(action);
+    }
+
+    /// No answer of the cell fits to two requests.
+    pub(crate) fn next_id(&mut self) -> u32 {
         self.last_id = self.last_id.wrapping_add(1);
-        let id = self.last_id;
+        self.last_id
+    }
+
+    /// The time for a question begins now. Returns whether the thing is there.
+    pub(crate) fn send_wish(
+        &mut self,
+        number: u32,
+        on: bool,
+        group: Option<u32>,
+        needs_yes: bool,
+    ) -> bool {
+        let Some(thing) = self.things.id_of(number).cloned() else {
+            return false;
+        };
+        let id = self.next_id();
         self.wishes.push(Wish {
             id,
             number,
@@ -428,15 +523,12 @@ impl Automation {
             was_asked: false,
             waits: false,
             agreed: None,
+            group,
+            needs_yes,
         });
         self.effects
             .push(AutomationRequest::Switch { id, thing, on });
-        self.unanswered.clear();
-        let action = Some(Action::Switch(number, on));
-        self.did = action.filter(|_| self.focus == action);
-        if let Some(one) = self.things.get_mut(number) {
-            (one.problem, one.answer) = (None, None);
-        }
+        true
     }
 
     pub(crate) fn clear_search(&mut self) {
@@ -467,9 +559,15 @@ impl Automation {
         }
         let action = self.pressed.take().filter(|&action| hit == Some(action))?;
         self.go(None);
-        if action == Action::Search {
+        let name = self.groups.choice.as_mut().map(|choice| &mut choice.name);
+        let editor = match action {
+            Action::Search => Some(&mut self.search),
+            Action::Group(GroupStep::Name) => name,
+            _ => None,
+        };
+        if let Some(editor) = editor {
+            editor.point(fonts, place);
             self.go(Some(action));
-            self.search.point(fonts, place);
             return None;
         }
         Some(action)
@@ -485,12 +583,17 @@ impl Automation {
         if self.is_net_shown() {
             return self.key_in_net(key, layout);
         }
-        let writes = self.focus == Some(Action::Search);
+        let writes = self.writes();
+        let is_choosing = self.is_choosing();
         match key.usage {
+            keys::ESCAPE if is_choosing => return Some(Action::Group(GroupStep::Cancel)),
             keys::ESCAPE => return Some(Action::Close),
             keys::TAB => self.move_focus(!key.shift),
             keys::PAGE_UP | keys::PAGE_DOWN => self.list.page(key.usage == keys::PAGE_DOWN),
             keys::UP | keys::DOWN => self.move_focus(key.usage == keys::DOWN),
+            keys::ENTER | keys::KEYPAD_ENTER if writes && is_choosing => {
+                return self.enter_in_choice();
+            }
             // From the search to what it found.
             keys::ENTER | keys::KEYPAD_ENTER if writes => self.move_focus(true),
             keys::LEFT | keys::RIGHT if !writes => self.move_focus(key.usage == keys::RIGHT),
@@ -513,6 +616,9 @@ impl Automation {
 
     /// Whoever just begins to write means the search.
     fn edit(&mut self, fonts: &mut Fonts, edit: Edit) {
+        if self.focus == Some(Action::Group(GroupStep::Name)) {
+            return self.edit_name(fonts, edit);
+        }
         let writes = self.focus == Some(Action::Search);
         let begins = matches!(edit, Edit::Insert(_)) && !self.is_empty();
         if !writes && !begins {
@@ -521,7 +627,14 @@ impl Automation {
         self.go(Some(Action::Search));
         self.search.edit(fonts, edit);
         self.shown = None;
+        self.search_in_choice();
         self.list = Scroll::default();
+    }
+
+    /// Whether letters go to the search or to a name.
+    fn writes(&self) -> bool {
+        let is_text = |action| matches!(action, Action::Search | Action::Group(GroupStep::Name));
+        self.focus.is_some_and(is_text)
     }
 
     /// Whether the Tab key would leave the view.
@@ -570,13 +683,20 @@ impl Automation {
     pub(crate) fn settle_focus(&mut self) -> bool {
         let is_there = |focus: &Action| self.stops.iter().any(|stop| stop.action == *focus);
         let turned = self.focus.and_then(Action::turned);
-        let places = [self.meant, self.focus, turned];
+        // Once a question is answered, its buttons are gone, and another one is there.
+        let next = match self.focus {
+            Some(Action::Group(GroupStep::Tell(number, _))) => Some(GroupStep::Show(number)),
+            Some(Action::Group(GroupStep::GoOn)) => Some(GroupStep::New),
+            _ => None,
+        };
+        let next = next.map(Action::Group);
+        let places = [self.meant, self.focus, turned, next];
         let found = places.into_iter().flatten().find(is_there);
         if found == self.focus {
             return false;
         }
         self.focus = found;
-        if found.is_none() || (self.did.is_some() && self.did == self.meant) {
+        if found.is_none() || found == next || (self.did.is_some() && self.did == self.meant) {
             // What the person wanted has worked, so they know that it turned.
             (self.meant, self.did) = (found, None);
         }
@@ -587,6 +707,11 @@ impl Automation {
 impl Wish {
     fn is_late(&self, now: Duration) -> bool {
         now.saturating_sub(self.went_on) >= PATIENCE
+    }
+
+    /// Its question is open.
+    pub fn is_asked_now(&self) -> bool {
+        (self.was_asked || self.waits) && self.agreed.is_none()
     }
 
     /// What is known if no answer comes any more. Nothing goes to a device before the

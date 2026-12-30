@@ -8,7 +8,7 @@ use evolos_protocol::{Limit, Side, ThingId, Use};
 use serde::{Deserialize, Serialize};
 
 /// A test in QEMU cannot wait for half an hour, so it builds with shorter ones.
-const MINUTE: u32 = match option_env!("EVOLOS_TEST_MINUTE") {
+pub const MINUTE: u32 = match option_env!("EVOLOS_TEST_MINUTE") {
     Some(seconds) => match u32::from_str_radix(seconds, 10) {
         Ok(seconds) => seconds,
         Err(_) => panic!("EVOLOS_TEST_MINUTE is no number"),

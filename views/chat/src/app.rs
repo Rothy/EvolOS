@@ -206,6 +206,8 @@ pub enum Question {
     Sites,
     /// Whether Automation may switch something.
     Automation,
+    /// Whether to switch a whole group in which something can do harm.
+    Group,
     /// Whether another manager of the unit may do something here.
     Remote,
     /// Whether one that was stopped may still come back by itself.
@@ -554,6 +556,14 @@ impl App {
         self.devices.set_shown(self.view == View::Devices);
         let of_devices = self.devices.take_effects();
         effects.extend(of_devices.into_iter().map(Effect::Devices));
+        for effect in &effects {
+            if let Effect::Devices(DevicesRequest::Switch {
+                device, function, ..
+            }) = effect
+            {
+                self.wants_alone(device, function);
+            }
+        }
         let of_automation = self.automation.take_effects();
         effects.extend(of_automation.into_iter().map(Effect::Automation));
         effects.extend(self.tasks.take_effects().into_iter().map(Effect::Tasks));
@@ -593,6 +603,7 @@ impl App {
         self.devices.tick(now);
         self.devices.set_clock(self.setup.clock);
         self.automation.tick(now);
+        self.end_old_groups();
         self.restart_in_time();
         self.follow_arrival();
         self.open_waiting_card();
@@ -617,6 +628,7 @@ impl App {
             self.rest_of_newer(),
             self.unlock.rest(self.now),
             self.rest_of_restart(),
+            self.rest_of_groups(),
             self.rest_of_screens(),
             self.rest_of_arrival(),
             of_devices,
@@ -974,14 +986,16 @@ impl App {
                 let request = DevicesRequest::StartAutomationOver;
                 self.effects.push(Effect::Devices(request));
             }
+            ThingChange::Switch(number, _) => self.wants_thing_alone(number),
+            ThingChange::SwitchGroup(group, on) => self.switch_group(group, on),
             ThingChange::Search
-            | ThingChange::Switch(..)
             | ThingChange::Choose(..)
             | ThingChange::Change(_)
             | ThingChange::Prove(_)
             | ThingChange::End(_)
             | ThingChange::Quiet(..)
             | ThingChange::AskToForget(_)
+            | ThingChange::Group(_)
             | ThingChange::Net(_) => {}
         }
     }

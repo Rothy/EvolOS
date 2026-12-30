@@ -3,6 +3,7 @@ use crate::{
     app::{Effect, View, tests::*},
     automation::{
         alert_tests::{at_rest, warms},
+        group_tests,
         tests::{asked, pass, texts},
     },
     drivers::tests as drivers,
@@ -172,7 +173,8 @@ fn after(question: Option<Question>) -> Option<Question> {
         Some(Question::Share) => Question::SignIn,
         Some(Question::SignIn) => Question::Sites,
         Some(Question::Sites) => Question::Automation,
-        Some(Question::Automation) => Question::Remote,
+        Some(Question::Automation) => Question::Group,
+        Some(Question::Group) => Question::Remote,
         Some(Question::Remote) => Question::Stopped,
         Some(Question::Stopped) => Question::Device,
         Some(Question::Device) => return None,
@@ -198,6 +200,13 @@ fn wants(app: &mut App, number: u32, wish: RemoteWish) {
         seconds: Some(60),
     })));
     app.tick(app.now);
+}
+
+/// Its two things can do harm, so switching it needs a yes.
+fn at_a_group() -> App {
+    let mut app = group_tests::with(&["heater", "pump"]);
+    operates(&mut app, "us", None);
+    app
 }
 
 /// Everything before the question, and what opens it.
@@ -239,6 +248,9 @@ fn way_to(question: Question) -> (App, Change) {
                 app.tick(app.now);
             })
         }
+        Question::Group => (at_a_group(), |app| {
+            app.change_thing(ThingChange::SwitchGroup(group_tests::GARDEN, true));
+        }),
         Question::Remote => (operated(), |app| {
             wants(app, 7, RemoteWish::Order(PcOrder::Restart));
         }),
@@ -450,6 +462,29 @@ fn a_click_that_opens_a_card_never_answers_it_in_the_same_round() {
     assert_eq!(press_far(&mut app, before, keys::ENTER), Some(Missed::Key));
     assert_eq!(app.question, Some(Question::NewChat));
     assert_eq!(app.take_effects(), []);
+}
+
+/// The yes counts for the things that the person saw, also if they are far away.
+#[test]
+fn a_yes_for_a_group_needs_the_card_as_it_is_now() {
+    let mut app = at_a_group();
+    let switch = |on| ThingChange::SwitchGroup(group_tests::GARDEN, on);
+    app.change_thing(switch(true));
+    let place = place_of(&mut app, Action::Agree);
+    let before = seen(&mut app);
+    // Somebody here wants something else meanwhile. The button is at the same place.
+    app.act(Action::Cancel);
+    group_tests::told_group(&mut app, &["heater", "siren"]);
+    app.change_thing(switch(true));
+    app.take_effects();
+    assert_eq!(app.question, Some(Question::Group));
+    assert_eq!(click_at(&mut app, before, place), Some(Missed::Click));
+    assert_eq!(app.question, Some(Question::Group));
+    assert_eq!(app.take_effects(), []);
+
+    assert_eq!(click_far(&mut app, Action::Agree), None);
+    assert_eq!(app.question, None);
+    assert_eq!(group_tests::wishes(&mut app).len(), 1, "one at a time");
 }
 
 #[test]

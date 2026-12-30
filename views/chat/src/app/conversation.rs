@@ -418,6 +418,7 @@ impl App {
         self.before_tasks = View::Chat;
         self.before_music = View::Chat;
         self.answer_automation(false);
+        self.end_all_groups();
         // Their results no longer have a place in the conversation.
         self.ordered.iter_mut().for_each(Ordered::leave_message);
         self.answers_order = None;

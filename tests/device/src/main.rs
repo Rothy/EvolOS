@@ -16,6 +16,7 @@
 //! bare                     takes everything off the board, so that it is a new
 //!                          ESP32-C3 at the cable. Returns the file for it
 //! apply PIN MILLIVOLTS     holds a pin at this voltage
+//! window open|closed       moves the magnet at the contact
 //! temperature THOUSANDTHS  a thermometer on the bus measures this
 //! firmware                 the version that runs
 //! permits                  which devices may use what here
@@ -26,7 +27,8 @@
 //! ```
 //!
 //! It has a garden light, a light sensor and a screen. With the argument `thermometer`, it
-//! has only that, so it measures and can switch nothing.
+//! has only that, so it measures and can switch nothing. With `window`, it has a contact at
+//! a window too.
 
 use std::{
     collections::BTreeMap,
@@ -37,17 +39,18 @@ use std::{
 
 use evolos_cable::{key, rights};
 use evolos_device::{
-    Access, Function, Kind, NetworkProblem, Owner, Publisher, Reply, Request, Rule, TIMES, When,
+    Access, Function, Kind, NetworkProblem, Owner, Publisher, Pull, Reply, Request, Rule, TIMES,
+    When,
 };
 use evolos_fake_device::{
     BareBoard, FakeDevice, LIGHT_SENSOR, Place, SCREEN, THERMOMETER, firmware_file, signed,
 };
 
 const LIGHT: u8 = 8;
+const WINDOW: u8 = 4;
 /// What a new board gets.
 const CHIP: &str = "ESP32-C3";
 const VERSION: &str = "0.9.0";
-const ONLY_THERMOMETER: &str = "thermometer";
 
 /// The only Wi-Fi around the device.
 struct Wifi {
@@ -88,16 +91,32 @@ fn main() {
         pin: 6,
         kind: Kind::Bus { clock: 7 },
     };
-    let mut device = if env::args().nth(1).as_deref() == Some(ONLY_THERMOMETER) {
-        let device = FakeDevice::new(&[bus]);
+    let window = Function {
+        name: "window".try_into().expect("a short name"),
+        pin: WINDOW,
+        // The usual contact is closed while its magnet is near, and leads to the ground.
+        kind: Kind::Input {
+            active_low: true,
+            pull: Pull::Up,
+        },
+    };
+    let has = |part: &str| env::args().skip(1).any(|word| word == part);
+    let is_thermometer = has("thermometer");
+    let mut functions = vec![bus];
+    if !is_thermometer {
+        functions.insert(0, light);
+    }
+    if has("window") {
+        functions.push(window);
+    }
+    let mut device = FakeDevice::new(&functions);
+    device.board.force(WINDOW, false);
+    if is_thermometer {
         device.board.plug(THERMOMETER);
-        device
     } else {
-        let device = FakeDevice::new(&[light, bus]);
         device.board.plug(LIGHT_SENSOR);
         device.board.plug(SCREEN);
-        device
-    };
+    }
     let mut wifi: Option<Wifi> = None;
     let mut joined = device.node.network().0;
     let mut places: BTreeMap<String, Place> = BTreeMap::new();
@@ -165,6 +184,10 @@ fn main() {
                 let pin = pin.parse().expect("a pin");
                 let millivolts = millivolts.parse().expect("millivolts");
                 device.board.apply(pin, millivolts);
+                "done".into()
+            }
+            ["window", place] => {
+                device.board.force(WINDOW, place == "open");
                 "done".into()
             }
             ["temperature", degrees] => {

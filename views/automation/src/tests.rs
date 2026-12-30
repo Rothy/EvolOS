@@ -1,5 +1,6 @@
 mod alerts;
 pub(crate) mod cards;
+pub(crate) mod groups;
 
 use std::{collections::BTreeSet, time::Duration};
 

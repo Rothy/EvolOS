@@ -121,6 +121,10 @@ class FakeDevice(FakeServer):
         """A thermometer on the bus measures this from now on."""
         assert self._do(f"temperature {round(degrees * 1000)}") == "done"
 
+    def move_window(self, is_open: bool) -> None:
+        """There is a contact at it, if the device was made with one."""
+        assert self._do(f"window {'open' if is_open else 'closed'}") == "done"
+
     def apply(self, pin: int, millivolts: int) -> None:
         assert self._do(f"apply {pin} {millivolts}") == "done"
 

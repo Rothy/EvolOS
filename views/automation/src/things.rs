@@ -62,6 +62,8 @@ pub(crate) struct Kept {
     pub kind: ThingKind,
     pub desired: Option<bool>,
     pub reported: Option<bool>,
+    /// Since when this view knows the reported state. It can be older.
+    pub since: Duration,
     pub measured: Option<Duration>,
     pub changed_elsewhere: Option<Duration>,
     pub is_reached: bool,
@@ -78,6 +80,7 @@ impl Kept {
             kind: ThingKind::Contact,
             desired: None,
             reported: None,
+            since: Duration::ZERO,
             measured: None,
             changed_elsewhere: None,
             is_reached: false,
@@ -87,7 +90,10 @@ impl Kept {
         }
     }
 
-    fn learn(&mut self, thing: &Thing) {
+    fn learn(&mut self, thing: &Thing, now: Duration) {
+        if thing.reported != self.reported {
+            self.since = now;
+        }
         if thing.reported.is_some() {
             self.answer = None;
             // A new measurement says more than an old problem.
@@ -140,7 +146,7 @@ impl Kept {
     }
 
     /// Without the number, two things could be at the same place.
-    fn compare(&self, number: u32, other: &Kept, other_number: u32) -> Ordering {
+    pub fn compare(&self, number: u32, other: &Kept, other_number: u32) -> Ordering {
         self.compare_rooms(other)
             .then_with(|| in_order(self.name(), other.name()))
             .then_with(|| in_order(self.from(), other.from()))
@@ -197,6 +203,31 @@ impl Things {
         all.find(|(_, one)| **one == number).map(|(id, _)| id)
     }
 
+    /// All things of a device.
+    pub fn of(&self, owner: [u8; 16]) -> impl Iterator<Item = (u32, &Kept)> {
+        let name = String::new();
+        let all = self.numbers.range(ThingId { owner, name }..);
+        let own = all.take_while(move |(id, _)| id.owner == owner);
+        own.filter_map(|(_, &number)| Some((number, self.all.get(&number)?)))
+    }
+
+    pub fn ids_of(&self, owner: [u8; 16]) -> impl Iterator<Item = &ThingId> {
+        let name = String::new();
+        let all = self.numbers.range(ThingId { owner, name }..);
+        let ids = all.map(|(id, _)| id);
+        ids.take_while(move |id| id.owner == owner)
+    }
+
+    pub fn find(&self, id: &ThingId) -> Option<(u32, &Kept)> {
+        let number = self.number_of(id)?;
+        Some((number, self.all.get(&number)?))
+    }
+
+    pub fn with_ids(&self) -> impl Iterator<Item = (&ThingId, u32, &Kept)> {
+        let all = self.numbers.iter();
+        all.filter_map(|(id, &number)| Some((id, number, self.all.get(&number)?)))
+    }
+
     pub fn sorted(&self) -> impl Iterator<Item = (u32, &Kept)> {
         let order = self.order.iter();
         order.filter_map(|&number| Some((number, self.all.get(&number)?)))
@@ -212,7 +243,7 @@ impl Things {
     }
 
     /// Returns whether anything but the state changed.
-    pub fn learn(&mut self, thing: Thing) -> bool {
+    pub fn learn(&mut self, thing: Thing, now: Duration) -> bool {
         let known = self.number_of(&thing.id);
         if known.is_none() && thing.id.name.len() > MAX_NAME {
             return false;
@@ -224,7 +255,7 @@ impl Things {
             && old.texts == texts
             && old.kind == thing.kind
         {
-            old.learn(&thing);
+            old.learn(&thing, now);
             return false;
         }
         let is_full = known.is_none() && self.len() >= MAX_THINGS;
@@ -238,7 +269,7 @@ impl Things {
             Some(old) => Kept { texts, ..old },
             None => Kept::new(texts),
         };
-        kept.learn(&thing);
+        kept.learn(&thing, now);
         let number = known.unwrap_or_else(|| {
             self.last_number = self.last_number.wrapping_add(1);
             self.numbers.insert(thing.id, self.last_number);

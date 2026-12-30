@@ -1,7 +1,7 @@
 //! What Automation shows: one list of things, wherever they come from, see
 //! docs/adr/0056-automation-beside-devices.md
 
-use alloc::string::String;
+use alloc::{string::String, vec::Vec};
 use core::time::Duration;
 use serde::{Deserialize, Serialize};
 
@@ -30,6 +30,17 @@ pub enum AutomationRequest {
     Prove(ThingId),
     /// Whether a person wants to hear of this sensor by itself.
     Quiet { sensor: ThingId, is_quiet: bool },
+    /// A person made a group, or changed the one with this number. The parts of a
+    /// [`crate::Group`], see [`crate::in_parts`]. The answer to the last one is as for
+    /// `Choose`.
+    SaveGroup {
+        id: u32,
+        number: Option<u32>,
+        data: Vec<u8>,
+        last: bool,
+    },
+    /// Its members stay. The answer is as for `Choose`.
+    RemoveGroup { id: u32, number: u32 },
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -66,6 +77,14 @@ pub enum AutomationEvent {
     /// saves nothing new. Sent when that changes, and it is not so at the beginning. The
     /// way out is [`crate::DevicesRequest::StartAutomationOver`].
     Unreadable(bool),
+    /// Sent for each group at the beginning, and after every change. Before the
+    /// `Chosen` of the request that made it. The parts of a [`crate::KnownGroup`], see
+    /// [`crate::in_parts`].
+    Group {
+        data: Vec<u8>,
+        last: bool,
+    },
+    GroupGone(u32),
 }
 
 /// Whether the things of device management can be used.

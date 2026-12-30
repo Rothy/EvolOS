@@ -5,8 +5,11 @@
 
 extern crate alloc;
 
+mod answers;
 mod automation;
 mod chores;
+mod contact;
+mod groups;
 mod kept;
 mod memory;
 mod note;
@@ -16,6 +19,7 @@ mod purpose;
 mod tests;
 mod watch;
 mod watching;
+mod windows;
 mod wishes;
 
 pub use automation::Automation;

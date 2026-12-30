@@ -24,6 +24,14 @@ pub enum Note {
     Watches(usize),
     /// What somebody said about a sensor could not be saved.
     NotSaved,
+    /// Somebody made, changed or removed a group, and that is saved, or the saved ones
+    /// were read. How many there are.
+    Groups(usize),
+    /// What somebody said about a group could not be saved.
+    GroupNotSaved,
+    /// In how many groups something is open, silent or gone, and a person wants to
+    /// hear of it.
+    GroupsNeed(usize),
     /// How many sensors need a person now.
     Needs(usize),
     /// What was wanted before is damaged, or another version wrote it.
@@ -54,6 +62,9 @@ impl fmt::Display for Note {
             Note::Sensors(count) => write!(f, "sensors: {count}"),
             Note::Watches(count) => write!(f, "watches sensors: {count}"),
             Note::NotSaved => f.write_str("what a sensor is for was not saved"),
+            Note::Groups(count) => write!(f, "groups: {count}"),
+            Note::GroupNotSaved => f.write_str("a group was not saved"),
+            Note::GroupsNeed(count) => write!(f, "groups that need a person: {count}"),
             Note::Needs(count) => write!(f, "sensors that need a person: {count}"),
             Note::CannotRemember => f.write_str("cannot read what was wanted"),
             Note::Ignored => f.write_str("ignored a thing"),

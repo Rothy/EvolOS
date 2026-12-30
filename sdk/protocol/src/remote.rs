@@ -94,8 +94,8 @@ pub struct PcState {
     pub failed: Vec<String>,
     /// Since its start.
     pub seconds: u32,
-    /// False: it has only Wi-Fi, and after a restart somebody there has to open
-    /// its keys first.
+    /// False: it has only Wi-Fi, and after a restart from far away somebody there has
+    /// to connect it again. The network is open, or nothing can keep its password.
     pub comes_back: bool,
 }
 

@@ -41,6 +41,8 @@ pub(crate) struct Remote {
     told: Option<PcState>,
     update: UpdateState,
     wifi: WifiState,
+    /// The storage can keep the password of a Wi-Fi for a restart from far away.
+    pub keeps_wifi: bool,
 }
 
 struct Restart {
@@ -72,6 +74,12 @@ impl App {
     pub fn wifi_lost(&mut self) {
         self.remote.wifi = WifiState::default();
         self.setup.wifi_lost();
+    }
+
+    /// A new storage says by itself what it can keep.
+    pub fn settings_connected(&mut self) {
+        self.remote.keeps_wifi = false;
+        self.setup.settings_connected();
     }
 
     pub fn updates_connected(&mut self) {
@@ -176,7 +184,8 @@ impl App {
     pub(crate) fn restart_in_time(&mut self) {
         let now = self.now;
         if self.remote.restart.take_if(|one| one.at <= now).is_some() {
-            self.effects.push(Effect::Manager(ToManager::Restart));
+            self.effects
+                .push(Effect::Manager(ToManager::RestartFromAfar));
         }
     }
 
@@ -224,20 +233,26 @@ impl App {
         }
     }
 
-    /// Whether it is in the network again after a restart, with nobody here. The
-    /// passwords of Wi-Fi are with the keys, and these are closed then.
+    /// Whether it is in the network again after a restart from far away, with nobody
+    /// here. The keys are closed then, so the password of the Wi-Fi in use has to go
+    /// through them to the storage first. Each start asks again before it joins an open
+    /// network.
     fn comes_back(&self) -> bool {
         let lines = self.setup.network.iter();
         let mut in_use = lines.filter(|line| line.address.is_some());
         let has_cable = in_use.any(|line| line.card.is_some_and(|card| !card.wireless));
-        let needs_password = matches!(
-            self.remote.wifi,
-            WifiState::Joined {
-                safety: Safety::Wpa2 | Safety::Wpa3,
-                ..
+        let has_keys = || {
+            let mut failed = self.cells.iter().filter(|it| it.state == CellState::Failed);
+            failed.all(|cell| cell.name != "keys")
+        };
+        let finds_wifi = match self.remote.wifi {
+            WifiState::Joined { safety, .. } => {
+                let has_password = matches!(safety, Safety::Wpa2 | Safety::Wpa3);
+                has_password && self.remote.keeps_wifi && has_keys()
             }
-        );
-        has_cable || !needs_password
+            _ => true,
+        };
+        has_cable || finds_wifi
     }
 
     pub(crate) fn draw_remote_question(&mut self, scene: &mut Scene) {

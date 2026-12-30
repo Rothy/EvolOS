@@ -306,12 +306,12 @@ fn draw_orders(
         let text = name.put(
             |name| {
                 format!(
-                    "{name} uses a Wi-Fi with a password. After a restart, you cannot reach it \
-                     until somebody there opens the keys or enters the password."
+                    "{name} uses Wi-Fi. After a restart, you cannot reach it until somebody \
+                     there connects it again."
                 )
             },
-            "This computer uses a Wi-Fi with a password. After a restart, you cannot reach it \
-             until somebody there opens the keys or enters the password.",
+            "This computer uses Wi-Fi. After a restart, you cannot reach it until somebody there \
+             connects it again.",
         );
         flow.add(|at| scene.alert(at, Tone::Warning, "", &text));
     }

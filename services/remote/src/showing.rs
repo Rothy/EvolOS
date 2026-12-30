@@ -4,9 +4,11 @@
 use alloc::{collections::VecDeque, vec::Vec};
 use core::time::Duration;
 use evolos_protocol::{
-    RemoteEnd, RemoteSecret, SessionEvent, SessionRequest, ShowEvent, ShowRequest,
+    Hand, RemoteEnd, RemoteSecret, SessionEvent, SessionRequest, ShowEvent, ShowRequest, What,
 };
 use evolos_remote_sdk::{Grid, Random, Sender, Session, Step, ToLooker, ToShown};
+
+use crate::hands::Hands;
 
 /// What [`Showing::next`] did.
 #[derive(Debug, PartialEq, Eq)]
@@ -26,6 +28,8 @@ pub struct Showing {
     /// `None` until the copy is there.
     sender: Option<Sender>,
     session: Option<Session<ToLooker, ToShown>>,
+    /// `None` if the other side only sees this screen. Then nothing that it does counts.
+    hands: Option<Hands>,
     events: VecDeque<SessionEvent>,
     is_over: bool,
     pictures: u32,
@@ -39,6 +43,7 @@ impl Showing {
             secret: None,
             sender: None,
             session: None,
+            hands: None,
             events: VecDeque::new(),
             is_over: false,
             pictures: 0,
@@ -52,6 +57,9 @@ impl Showing {
             // Only the first one counts.
             (SessionRequest::Start(_), Some(_)) => {}
             (SessionRequest::Start(start), None) => {
+                if self.secret.is_none() && start.what == What::Operate {
+                    self.hands = Some(Hands::default());
+                }
                 self.secret.get_or_insert(start.secret);
                 self.begin(now);
             }
@@ -73,6 +81,16 @@ impl Showing {
             (ShowEvent::TooLarge, None) => self.finish(SessionEvent::TooLarge),
             (ShowEvent::Drawn { area, scene }, Some(sender)) => sender.drawn(area, scene, now),
             (ShowEvent::Pointer { x, y }, Some(sender)) => sender.pointer(x, y),
+            (ShowEvent::Took { count, missed }, _) => {
+                if let Some(hands) = &mut self.hands {
+                    hands.took(count, missed);
+                }
+            }
+            (ShowEvent::HandHere(is_here), _) => {
+                if let Some(hands) = &mut self.hands {
+                    hands.hand_there(is_here);
+                }
+            }
             _ => {}
         }
     }
@@ -102,8 +120,24 @@ impl Showing {
         };
         session.arrived(bytes);
         while let Some(message) = session.hear(now) {
-            // It cannot confirm what it never got.
-            if sender.hear(&message, now).is_err() {
+            let mut makes_sense = sender.hear(&message, now).is_ok();
+            if let (
+                ToShown::Hand {
+                    count,
+                    picture,
+                    hand,
+                },
+                Some(hands),
+            ) = (message, &mut self.hands)
+            {
+                makes_sense = sender.has_sent(picture);
+                if let Hand::Pointer { x, y, .. } = hand {
+                    sender.point(x, y, now);
+                }
+                hands.arrived(count, picture, hand);
+            }
+            // Nobody can have seen or confirmed what never left.
+            if !makes_sense {
                 session.end(RemoteEnd::Fault, now);
             }
         }
@@ -128,6 +162,12 @@ impl Showing {
         }
         if !session.is_open() {
             return Next::Nothing;
+        }
+        // These do not wait until there is room for the picture.
+        let said = self.hands.iter_mut().flat_map(Hands::says);
+        said.for_each(|message| session.say(&message, now));
+        if let Some(bytes) = session.next_bytes() {
+            return self.leaves(bytes, now);
         }
         let message = match sender.next(now, copy) {
             Step::Say(message) => message,
@@ -184,9 +224,16 @@ impl Showing {
     pub fn next_request(
         &mut self,
         _now: Duration,
-        _copy: impl FnMut(usize, &mut [u32]),
+        copy: impl FnMut(usize, &mut [u32]),
     ) -> Option<ShowRequest> {
-        None
+        let hands = self.hands.as_mut()?;
+        let sender = self.sender.as_mut()?;
+        if !self.session.as_ref().is_some_and(Session::is_open) {
+            hands.end();
+            return None;
+        }
+        sender.watch(copy);
+        hands.next(sender)
     }
 
     /// How long [`Showing::next`] may wait after [`Next::Nothing`] if nothing happens.

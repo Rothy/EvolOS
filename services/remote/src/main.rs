@@ -123,8 +123,8 @@ impl Cell {
             self.display.handle(),
             self.line.handle(),
         ];
-        // What it says before a session waits in the channel, and must not wake this up.
-        let count = if self.showing.can_hear() { 3 } else { 2 };
+        // What waits in the channel must not wake this up.
+        let count = if self.can_read_line() { 3 } else { 2 };
         match wait(&handles[..count], limit) {
             Ok(_) | Err(Error::TimedOut) => self.devices.flush(),
             Err(error) => Err(error),
@@ -152,7 +152,19 @@ impl Cell {
         }
     }
 
+    /// Not before a session. And while the display does not read, what the person far away
+    /// does waits in the network and does not pile up here.
+    fn can_read_line(&self) -> bool {
+        self.showing.can_hear() && !self.display.is_behind()
+    }
+
     fn look_at_line(&mut self) {
+        if self.can_read_line() {
+            self.read_line();
+        }
+    }
+
+    fn read_line(&mut self) {
         for _ in 0..ROUND {
             if !self.showing.can_hear() {
                 break;
@@ -182,7 +194,7 @@ impl Cell {
 
     /// The last thing that the other computer said can still be in the channel.
     fn lose_line(&mut self) {
-        self.look_at_line();
+        self.read_line();
         self.showing.line_is_gone(now());
     }
 

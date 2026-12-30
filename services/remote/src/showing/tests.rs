@@ -16,10 +16,14 @@ fn at(ms: u64) -> Duration {
 }
 
 fn start(secret: u8, seed: u8) -> SessionRequest {
+    start_to(What::See, secret, seed)
+}
+
+fn start_to(what: What, secret: u8, seed: u8) -> SessionRequest {
     SessionRequest::Start(SessionStart {
         secret: RemoteSecret([secret; 32]),
         seed: Seed([seed; 32]),
-        what: What::See,
+        what,
     })
 }
 
@@ -43,6 +47,9 @@ fn ended(end: RemoteEnd) -> Option<SessionEvent> {
     Some(SessionEvent::Ended(end))
 }
 
+mod operated;
+mod together;
+
 struct World {
     showing: Showing,
     looking: Looking,
@@ -59,9 +66,13 @@ struct World {
 
 impl World {
     fn new() -> World {
+        World::with(What::See)
+    }
+
+    fn with(what: What) -> World {
         let mut showing = Showing::new(random);
         assert_eq!(showing.next(at(0), |_, _| ()), Next::Nothing);
-        showing.request(start(7, 1), at(0));
+        showing.request(start_to(what, 7, 1), at(0));
         assert_eq!(showing.next_event(false, at(0)), None, "there is no copy");
         assert!(!showing.can_hear());
         showing.show(screen(), at(0));
@@ -70,7 +81,7 @@ impl World {
         let (width, height) = (WIDTH as u32, HEIGHT as u32);
         looking.take(ToView::Size { width, height }, at(0));
         looking.take(ToView::Visible(true), at(0));
-        looking.request(start(7, 2), at(0));
+        looking.request(start_to(what, 7, 2), at(0));
         World {
             showing,
             looking,

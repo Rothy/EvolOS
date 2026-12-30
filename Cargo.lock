@@ -2138,6 +2138,7 @@ version = "0.1.0"
 dependencies = [
  "evolos-afar",
  "evolos-cell",
+ "evolos-display",
  "evolos-protocol",
  "evolos-random",
  "evolos-remote-sdk",

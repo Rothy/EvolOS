@@ -1,0 +1,540 @@
+//! Two people at two computers: the real view of the one far away, this cell, and the real
+//! display with a simple window. Nothing happens that nobody meant.
+
+use super::*;
+use evolos_cell::api::Error;
+use evolos_display::{
+    canvas::Points,
+    stage::{Done, Stage, Viewer},
+};
+use evolos_protocol::{Hand, Hands, InputEvent, Key, Missed, Screen, WindowEvent, keys};
+use std::{cell::RefCell, collections::HashMap, rc::Rc};
+
+const BEGIN: Duration = Duration::from_secs(10);
+
+type Place = (u32, u32);
+
+#[derive(Clone)]
+struct Paper(Rc<RefCell<Vec<u32>>>);
+
+impl Paper {
+    fn new() -> Paper {
+        Paper(Rc::new(RefCell::new(vec![0; WIDTH * HEIGHT])))
+    }
+}
+
+impl Points for Paper {
+    fn read(&self, start: usize, line: &mut [u32]) {
+        line.copy_from_slice(&self.0.borrow()[start..][..line.len()]);
+    }
+
+    fn write(&mut self, start: usize, line: &[u32]) {
+        self.0.borrow_mut()[start..][..line.len()].copy_from_slice(line);
+    }
+}
+
+#[derive(Default)]
+struct Channel {
+    events: VecDeque<ShowEvent>,
+    requests: VecDeque<ShowRequest>,
+    copy: Option<Paper>,
+}
+
+struct Remote(Rc<RefCell<Channel>>);
+
+impl Viewer for Remote {
+    type Copy = Paper;
+
+    fn make_copy(&self, _: usize) -> Option<Paper> {
+        Some(Paper::new())
+    }
+
+    fn give(&mut self, copy: &Paper, screen: Screen) -> Result<(), Error> {
+        self.0.borrow_mut().copy = Some(copy.clone());
+        let (width, height) = (screen.width, screen.height);
+        self.send(&ShowEvent::Screen { width, height })
+    }
+
+    fn send(&mut self, event: &ShowEvent) -> Result<(), Error> {
+        self.0.borrow_mut().events.push_back(*event);
+        Ok(())
+    }
+
+    fn flush(&mut self) -> Result<(), Error> {
+        Ok(())
+    }
+
+    fn is_behind(&self) -> bool {
+        self.0.borrow().events.len() > 8
+    }
+
+    fn receive(&mut self) -> Result<Option<ShowRequest>, Error> {
+        Ok(self.0.borrow_mut().requests.pop_front())
+    }
+}
+
+/// The program that is operated. The whole window is one button, and each scene has its own
+/// color. What the button does is the same in some of them.
+#[derive(Default)]
+struct Window {
+    comes: VecDeque<WindowEvent>,
+    scene: u64,
+    asks: HashMap<u64, bool>,
+    /// Whether somebody far away holds the button, where it began, and on what. `None`: that
+    /// press was refused.
+    button: Option<(bool, Place, Option<u64>)>,
+    /// Where a click far away began, and what it did.
+    did: Vec<(Place, u64)>,
+    here: Vec<Place>,
+    letters: Vec<u8>,
+}
+
+fn action(scene: u64) -> u64 {
+    scene % 3
+}
+
+impl Window {
+    /// Returns the answer to one from far away.
+    fn step(&mut self) -> Option<(u32, Option<Missed>)> {
+        match self.comes.pop_front()? {
+            WindowEvent::Pointer { x, y, pressed } => {
+                match (self.button, pressed) {
+                    (None, true) => {
+                        self.here.push((x, y));
+                        self.button = Some((false, (x, y), None));
+                    }
+                    (Some((is_far, ..)), _) if is_far => panic!("it ends the click of another"),
+                    (Some(_), false) => self.button = None,
+                    _ => {}
+                }
+                None
+            }
+            WindowEvent::Far {
+                count, scene, hand, ..
+            } => Some((count, self.far(scene, hand))),
+            _ => None,
+        }
+    }
+
+    fn far(&mut self, scene: u64, hand: Hand) -> Option<Missed> {
+        match hand {
+            Hand::Pointer { x, y, pressed } => match (self.button, pressed) {
+                (None, true) => {
+                    let counts = scene != 0 && action(scene) == action(self.scene);
+                    let on = counts.then(|| action(scene));
+                    self.button = Some((true, (x, y), on));
+                    return (!counts).then_some(Missed::Click);
+                }
+                (Some((is_far, began, on)), false) => {
+                    assert!(is_far, "it ends the click of somebody here");
+                    self.button = None;
+                    // Only what is still there at the end.
+                    let did = on.filter(|on| *on == action(self.scene));
+                    self.did.extend(did.map(|did| (began, did)));
+                }
+                _ => {}
+            },
+            Hand::Key(key) => self.letters.push(key.usage),
+            Hand::Wheel(_) => {}
+            Hand::LetGo => self.button = None,
+        }
+        None
+    }
+}
+
+/// A picture in front of the person far away: its scene, and since when.
+type Front = (u64, Duration);
+
+struct Both {
+    dice: u64,
+    now: Duration,
+    looking: Looking,
+    showing: Showing,
+    channel: Rc<RefCell<Channel>>,
+    stage: Stage<Paper, Remote>,
+    surface: Paper,
+    window: Window,
+    /// On its way, with the time when it arrives.
+    to_shown: VecDeque<(Duration, Vec<u8>)>,
+    to_looker: VecDeque<(Duration, Vec<u8>)>,
+    delay: u64,
+    /// The view far away: its memory, and what the person has in front.
+    memory: Vec<u32>,
+    is_drawn: bool,
+    fronts: Vec<Front>,
+    is_visible: bool,
+    is_down: bool,
+    /// Each press has a place of its own, and what the person means with it.
+    presses: Vec<(Place, Option<u64>)>,
+    typed: Vec<u8>,
+    is_down_here: bool,
+    real_presses: usize,
+    said: Vec<Hands>,
+}
+
+impl Both {
+    fn new(seed: u64) -> Both {
+        let surface = Paper::new();
+        let screen = Screen {
+            width: WIDTH as u32,
+            height: HEIGHT as u32,
+            stride: WIDTH as u32,
+            blue_first: true,
+        };
+        let mut stage = Stage::new(screen, Paper::new(), surface.clone());
+        let channel = Rc::<RefCell<Channel>>::default();
+        assert!(stage.begin(Remote(channel.clone()), What::Operate));
+        let mut showing = Showing::new(random);
+        showing.request(start_to(What::Operate, 7, 1), BEGIN);
+        let mut looking = Looking::new(random);
+        let (width, height) = (WIDTH as u32, HEIGHT as u32);
+        looking.take(ToView::Size { width, height }, BEGIN);
+        looking.take(ToView::Visible(true), BEGIN);
+        looking.request(start_to(What::Operate, 7, 2), BEGIN);
+        Both {
+            dice: 0x9E37_79B9_7F4A_7C15_u64.wrapping_mul(seed),
+            now: BEGIN,
+            looking,
+            showing,
+            channel,
+            stage,
+            surface,
+            window: Window::default(),
+            to_shown: VecDeque::new(),
+            to_looker: VecDeque::new(),
+            delay: 5,
+            memory: vec![0; WIDTH * HEIGHT],
+            is_drawn: false,
+            fronts: Vec::new(),
+            is_visible: true,
+            is_down: false,
+            presses: Vec::new(),
+            typed: Vec::new(),
+            is_down_here: false,
+            real_presses: 0,
+            said: Vec::new(),
+        }
+    }
+
+    fn below(&mut self, end: u64) -> u64 {
+        self.dice ^= self.dice << 13;
+        self.dice ^= self.dice >> 7;
+        self.dice ^= self.dice << 17;
+        (self.dice >> 20) % end
+    }
+
+    /// Less than this many milliseconds.
+    fn wait(&mut self, most: u64) {
+        let time = self.below(most);
+        self.now += at(time);
+    }
+
+    /// Another scene is on the screen that is shown.
+    fn change(&mut self) {
+        self.window.scene += 1;
+        let number = self.window.scene;
+        let asks = self.below(3) == 0;
+        self.window.asks.insert(number, asks);
+        self.surface.0.borrow_mut().fill(number as u32);
+        self.stage.next_scene(Scene { number, asks });
+        self.stage.show(whole());
+    }
+
+    /// What the person far away means at this moment, by what they really had in front.
+    fn meant(&self) -> Option<u64> {
+        let is_old_enough = |(scene, since): &&Front| {
+            let time = if self.window.asks[scene] { 500 } else { 100 };
+            self.now >= *since + at(time)
+        };
+        let meant = self.fronts.iter().rfind(is_old_enough);
+        meant.map(|(scene, _)| action(*scene))
+    }
+
+    fn point(&mut self, (x, y): Place, pressed: bool) {
+        let (x, y) = (x as i32, y as i32);
+        self.looking
+            .take(ToView::Pointer { x, y, pressed }, self.now);
+    }
+
+    fn cover(&mut self, is_covered: bool) {
+        if is_covered {
+            // In the order of the chat.
+            self.looking.take(ToView::Leave, self.now);
+            self.looking.take(ToView::Visible(false), self.now);
+            self.fronts.clear();
+            // What is held now is let go, and that is no click.
+            if self.is_down
+                && let Some((_, meant)) = self.presses.last_mut()
+            {
+                *meant = None;
+            }
+        } else {
+            self.looking.take(ToView::Visible(true), self.now);
+        }
+        self.is_visible = !is_covered;
+    }
+
+    fn real(&mut self, event: InputEvent) {
+        for done in self.stage.event(1, event, self.now) {
+            self.tell_far();
+            match done {
+                Done::Window(event) => self.window.comes.push_back(event),
+                Done::Stopped => panic!("nobody clicks on the sign"),
+            }
+        }
+    }
+
+    fn tell_far(&mut self) {
+        while let Some(event) = self.stage.next_far(self.now) {
+            self.window.comes.push_back(event);
+        }
+    }
+
+    fn answer(&mut self) {
+        if let Some((count, missed)) = self.window.step() {
+            self.stage.took(count, missed);
+            self.tell_far();
+        }
+    }
+
+    /// The three cells do what there is to do.
+    fn round(&mut self) {
+        self.looking.draw(&mut self.memory, self.now);
+        while let Some(bytes) = self.looking.next_bytes(self.now) {
+            self.to_shown.push_back((self.now + at(self.delay), bytes));
+        }
+        while let Some(message) = self.looking.viewer.next_message() {
+            match message {
+                FromView::Drawn { .. } => self.is_drawn = true,
+                FromView::Hands(hands) => self.said.push(hands),
+                _ => {}
+            }
+        }
+        let has_come = |(time, _): &mut (Duration, Vec<u8>)| *time <= self.now;
+        while let Some((_, bytes)) = self.to_shown.pop_front_if(has_come) {
+            self.showing.arrived(&bytes, self.now);
+        }
+        while let Some((_, bytes)) = self.to_looker.pop_front_if(has_come) {
+            self.looking.arrived(&bytes, self.now);
+        }
+        let channel = self.channel.clone();
+        loop {
+            let event = channel.borrow_mut().events.pop_front();
+            let Some(event) = event else { break };
+            self.showing.show(event, self.now);
+        }
+        let copy = channel.borrow().copy.clone().unwrap();
+        let read = |start: usize, line: &mut [u32]| copy.read(start, line);
+        while let Some(request) = self.showing.next_request(self.now, read) {
+            channel.borrow_mut().requests.push_back(request);
+        }
+        loop {
+            match self.showing.next(self.now, read) {
+                Next::Bytes(bytes) => {
+                    self.to_looker.push_back((self.now + at(self.delay), bytes));
+                }
+                Next::Again => {}
+                Next::Nothing => break,
+            }
+        }
+        self.stage.serve_viewer(self.now);
+        self.tell_far();
+        self.stage.show_pointer();
+    }
+
+    /// The program far away has the picture on its screen now.
+    fn shown(&mut self) {
+        if !core::mem::take(&mut self.is_drawn) {
+            return;
+        }
+        self.looking.take(ToView::Shown, self.now);
+        let scene = u64::from(self.memory[0]);
+        // The pointer never comes to the edges.
+        let edges = self.memory[..WIDTH].iter();
+        let mut edges = edges.chain(&self.memory[WIDTH * (HEIGHT - 1)..]);
+        assert!(edges.all(|point| u64::from(*point) == scene));
+        let is_new = self.fronts.last().is_none_or(|last| last.0 != scene);
+        if self.is_visible && is_new && scene != 0 {
+            self.fronts.push((scene, self.now));
+        }
+    }
+
+    /// One thing that somebody does, or time that passes.
+    fn step(&mut self) {
+        // In the middle, away from the sign, and never the same place twice.
+        let number = self.presses.len() as u32;
+        let own = (20 + number % 200, 20 + number / 200);
+        let other = (20 + self.below(200) as u32, 100 + self.below(40) as u32);
+        match self.below(40) {
+            0..6 => {
+                self.is_down = !self.is_down;
+                if self.is_down && self.is_visible {
+                    let meant = self.meant();
+                    self.presses.push((own, meant));
+                }
+                let place = if self.is_down { own } else { other };
+                self.point(place, self.is_down);
+            }
+            6..10 => self.point(other, self.is_down),
+            10..13 if self.is_visible => {
+                let usage = keys::A + self.below(26) as u8;
+                self.typed.push(usage);
+                let key = Key {
+                    usage,
+                    ..Key::default()
+                };
+                self.looking
+                    .take(ToView::Key { key, letter: None }, self.now);
+            }
+            13 => self.looking.take(ToView::Wheel(1), self.now),
+            14 if self.below(6) == 0 => self.cover(self.is_visible),
+            15 | 16 => self.change(),
+            17 if self.below(12) == 0 => {
+                self.is_down_here = !self.is_down_here;
+                self.real_presses += usize::from(self.is_down_here);
+                self.real(InputEvent::Button {
+                    button: 0,
+                    pressed: self.is_down_here,
+                });
+            }
+            18 => {
+                let mut step = || self.below(7) as i16 - 3;
+                let (x, y) = (step(), step());
+                self.real(InputEvent::Move { x, y });
+            }
+            19 if self.below(8) == 0 => {
+                self.delay = [1, 5, 40, 300, 900][self.below(5) as usize];
+            }
+            20..26 => self.wait(250),
+            26 if self.below(20) == 0 => self.now += at(1200),
+            _ => self.wait(20),
+        }
+        self.round();
+        if self.below(3) > 0 {
+            self.shown();
+        }
+        if self.below(3) > 0 {
+            self.answer();
+        }
+    }
+
+    /// Everybody waits until nothing happens any more.
+    fn calm_down(&mut self) {
+        self.cover(false);
+        if self.is_down {
+            self.is_down = false;
+            self.point((20, 20), false);
+        }
+        if self.is_down_here {
+            self.is_down_here = false;
+            let pressed = false;
+            self.real(InputEvent::Button { button: 0, pressed });
+        }
+        for _ in 0..2000 {
+            self.now += at(10);
+            self.round();
+            self.shown();
+            self.answer();
+        }
+    }
+}
+
+#[test]
+fn whatever_two_people_do_nothing_happens_that_nobody_meant() {
+    let (mut clicks, mut refused, mut letters) = (0, 0, 0);
+    for seed in 1..=60 {
+        let mut both = Both::new(seed);
+        both.change();
+        for _ in 0..1500 {
+            both.step();
+        }
+        both.calm_down();
+        assert_eq!(
+            both.showing.next_event(false, both.now),
+            Some(SessionEvent::Works)
+        );
+        let end = both.showing.next_event(false, both.now);
+        assert_eq!(end, None, "{seed}: the session goes on");
+
+        let mut presses = both.presses.iter();
+        for (place, did) in &both.window.did {
+            let press = presses.find(|(own, _)| own == place);
+            let (_, meant) = press.expect("in their order, and none of them twice");
+            assert_eq!(*meant, Some(*did), "{seed}: {place:?}");
+        }
+        clicks += both.window.did.len();
+        refused += both
+            .said
+            .iter()
+            .filter(|it| **it == Hands::MissedClick)
+            .count();
+        let mut typed = both.typed.iter();
+        let mut heard = both.window.letters.iter();
+        assert!(heard.all(|one| typed.any(|it| it == one)), "{seed}");
+        letters += both.window.letters.len();
+        assert_eq!(both.window.here.len(), both.real_presses, "{seed}");
+        assert_eq!(both.window.button, None, "{seed}: nothing stays down");
+        let last = both.said.last();
+        let is_calm = !matches!(last, Some(Hands::Slow | Hands::HandThere));
+        assert!(is_calm, "{seed}: {last:?}");
+        let there = both.memory[0];
+        assert_eq!(u64::from(there), both.window.scene);
+
+        // And now it works, at the first click.
+        both.point((210, 150), true);
+        both.point((210, 150), false);
+        for _ in 0..200 {
+            both.now += at(10);
+            both.round();
+            both.answer();
+        }
+        let did = action(both.window.scene);
+        assert_eq!(both.window.did.last(), Some(&((210, 150), did)), "{seed}");
+        assert_eq!(both.said.last().unwrap_or(&Hands::Fine), &Hands::Fine);
+    }
+    assert!(
+        clicks > 500 && refused > 100 && letters > 2000,
+        "{clicks} {refused} {letters}"
+    );
+}
+
+/// The line breaks at each moment of a click, and of what the person does around it.
+#[test]
+fn a_line_that_breaks_presses_nothing() {
+    for moment in 0..60 {
+        let mut both = Both::new(3);
+        both.change();
+        both.calm_down();
+        both.delay = 20;
+        for step in 0..60 {
+            if step == moment {
+                both.showing.line_is_gone(both.now);
+                both.looking.line_is_gone(both.now);
+                both.to_shown.clear();
+                both.to_looker.clear();
+            }
+            match step {
+                5 => both.point((50, 50), true),
+                15 => both.point((60, 50), true),
+                25 => both.point((60, 50), false),
+                _ => {}
+            }
+            both.now += at(5);
+            both.round();
+            both.answer();
+        }
+        // The cell ends, and its channel with it.
+        let ended = both.showing.next_event(false, both.now);
+        assert_eq!(ended, Some(SessionEvent::Works));
+        let channel = Rc::default();
+        assert!(both.stage.begin(Remote(channel), What::See));
+        both.tell_far();
+        while !both.window.comes.is_empty() {
+            both.answer();
+        }
+        assert_eq!(both.window.button, None, "{moment}");
+        // Released after 125 ms, and 20 ms on its way.
+        let is_done = !both.window.did.is_empty();
+        assert!(is_done == (moment >= 30), "{moment}: only a whole click");
+    }
+}

@@ -1,0 +1,18 @@
+[package]
+name = "evolos-session-cells"
+version = "0.1.0"
+edition = "2024"
+license = "GPL-3.0-or-later"
+publish = false
+description = "Runs the main programs of the cells that show a screen on another computer, on a small kernel in memory"
+
+[dev-dependencies]
+evolos-afar = { path = "../../views/afar" }
+evolos-cell = { path = "../../sdk/cell" }
+evolos-display = { path = "../../services/display" }
+evolos-manager = { path = "../../services/manager" }
+evolos-protocol = { path = "../../sdk/protocol" }
+evolos-remote = { path = "../../services/remote" }
+getrandom = "0.4.4"
+postcard = { version = "1.1", default-features = false, features = ["alloc"] }
+serde = { version = "1.0", default-features = false, features = ["alloc", "derive"] }

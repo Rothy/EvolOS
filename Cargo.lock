@@ -2168,6 +2168,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "evolos-session-cells"
+version = "0.1.0"
+dependencies = [
+ "evolos-afar",
+ "evolos-cell",
+ "evolos-display",
+ "evolos-manager",
+ "evolos-protocol",
+ "evolos-remote",
+ "getrandom 0.4.4",
+ "postcard",
+ "serde",
+]
+
+[[package]]
 name = "evolos-setup"
 version = "0.2.0"
 dependencies = [

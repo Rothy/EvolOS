@@ -69,7 +69,7 @@ def make_helper(guest: Guest, person: Person, network: FakeNetwork) -> None:
 
 def measure(guest: Guest, person: Person, device) -> None:
     log = guest.expect("waits for a person", BOOT_TIMEOUT)
-    person.wait("the chat", lambda now: not now.shows_setup())
+    person.wait_for_chat()
     chat = person.look()
     person.ask("upcycle")
     person.wait("the old device", lambda now: now != chat)

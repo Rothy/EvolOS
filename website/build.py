@@ -1,6 +1,7 @@
 """Builds the website from this repository and the wiki, and checks every link inside it."""
 
 import argparse
+import datetime
 import functools
 import html
 import http.server
@@ -19,8 +20,10 @@ from markdown_it import MarkdownIt
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent
-sys.path.insert(0, str(ROOT / "tools"))
+sys.path[:0] = [str(HERE), str(ROOT / "tools")]
 
+from pictures import versions  # noqa: E402
+from shrink import Used, shrink  # noqa: E402
 from upcycling import EVIDENCE, STATES, WAYS  # noqa: E402
 
 TARGET = ROOT / "target" / "website"
@@ -31,7 +34,8 @@ MENU = ("computers", "embedded", "upcycling", "features", "security", "docs")
 # These open a list of the pages below them.
 LISTS = ("features",)
 FONTS = ("AtkinsonHyperlegibleNext-Regular.ttf", "AtkinsonHyperlegibleNext-Bold.ttf", "AtkinsonHyperlegibleMono-Regular.ttf")
-STYLES = ("vendor/bootstrap/bootstrap.min.css", "website/style.css")
+SUMMARY = "A free operating system with its own Rust microkernel. An open AI model runs on your PC, without a cloud. Starts from a USB stick, also on older PCs."
+TOPICS = "sdk/handbook/topics"
 SAFETY = "Never open a device with mains voltage inside."
 
 
@@ -40,13 +44,36 @@ def slug(text: str) -> str:
     return re.sub(r"[^\w\- ]", "", text.strip().lower()).replace(" ", "-")
 
 
-def size(file: Path) -> str:
+def size(file: Path) -> tuple[int, int]:
     """Width and height of a PNG, so that nothing jumps while it loads."""
     head = file.read_bytes()[:24]
     if head[:8] != b"\x89PNG\r\n\x1a\n":
-        return ""
-    width, height = struct.unpack(">II", head[16:24])
-    return f' width="{width}" height="{height}"'
+        sys.exit(f"{file.name} is not a PNG")
+    return struct.unpack(">II", head[16:24])
+
+
+def git(folder: Path, *command: str) -> str:
+    return subprocess.run(["git", "-C", str(folder), "-c", "core.quotePath=off", *command], capture_output=True, encoding="utf-8").stdout
+
+
+@functools.cache
+def history(folder: Path) -> dict[str, str]:
+    """The day of the last change of each file. Empty if git does not know it, as in a copy with only the last commit."""
+    if git(folder, "rev-parse", "--is-shallow-repository").strip() != "false":
+        return {}
+    days: dict[str, str] = {}
+    day = ""
+    for line in git(folder, "log", "--format=@%cs", "--name-only").splitlines():
+        if line.startswith("@"):
+            day = line[1:]
+        elif line:
+            days[line] = max(day, days.get(line, ""))
+    return days
+
+
+def changed(folder: Path, *places: str) -> str:
+    """The day of the last change of files or folders, such as 2026-12-30, or nothing if it is not known."""
+    return max((day for file, day in history(folder).items() if any(file == place or file.startswith(f"{place}/") for place in places)), default="")
 
 
 def part(text: str, heading: str) -> str:
@@ -67,7 +94,7 @@ class Site:
         ]
         self.by_source = {page["source"]: page for page in self.pages if "source" in page and "part" not in page}
         self.by_wiki = {page["wiki"]: page for page in self.pages if "wiki" in page}
-        self.addresses: list[str] = []
+        self.addresses: list[tuple[str, str]] = []
         self.markdown = MarkdownIt("commonmark", {"html": True}).enable("table")
         for kind in ("html_block", "html_inline"):
             self.markdown.add_render_rule(kind, lambda _self, tokens, index, *_: safe(tokens[index].content))
@@ -118,7 +145,8 @@ class Site:
             parts = parts[:-1] if piece == ".." else [*parts, piece]
         return self.in_repository("/".join(parts), anchor)
 
-    def picture(self, source: str, base: PurePosixPath | None) -> tuple[str, str]:
+    def picture(self, source: str, base: PurePosixPath | None) -> tuple[str, Path]:
+        """Copies a picture to the website. Returns its address and the file it came from."""
         if source.startswith("wiki:"):
             source, base = f"images/{source.removeprefix('wiki:')}", None
         if urlsplit(source).scheme:
@@ -127,12 +155,28 @@ class Site:
         place = f"/images/{file.name}"
         (self.out / "images").mkdir(parents=True, exist_ok=True)
         shutil.copyfile(file, self.out / place[1:])
-        return place, size(file)
+        return place, file
+
+    def image(self, source: str, base: PurePosixPath | None, text: str, first: bool) -> str:
+        """The element for a picture. The browser takes the smallest version that is sharp enough."""
+        place, file = self.picture(source, base)
+        width, height = size(file)
+        choice = []
+        for wide, version in versions(file).items():
+            name = f"{file.stem}-{wide}.webp"
+            shutil.copyfile(version, self.out / "images" / name)
+            choice.append(f"/images/{name} {wide}w")
+        # The text is 1056 pixels wide, or as wide as the screen without its margins.
+        smaller = f' srcset="{", ".join(choice)}" sizes="min({width}px, 1056px, 100vw - 24px)"' if choice else ""
+        when = ' fetchpriority="high"' if first else ' loading="lazy"'
+        return f'<img src="{place}"{smaller} alt="{html.escape(text)}" width="{width}" height="{height}"{when}>'
 
     # Text
 
-    def body(self, text: str, base: PurePosixPath | None) -> str:
-        """HTML of a text. It has one title, headings with anchors, and links that lead to the website."""
+    def body(self, text: str, base: PurePosixPath | None, top: bool = True) -> str:
+        """HTML of a text. It has one title, headings with anchors, and links that lead to the website.
+
+        `top` says that the text is at the top of the page, so its first picture loads at once."""
         if base is None:
             text = re.sub(r"\[\[([^\]]+)\]\]", lambda found: f"[{found[1]}]({WIKI}/{found[1].replace(' ', '-')})", text)
         tokens = self.markdown.parse(text)
@@ -151,12 +195,8 @@ class Site:
                 if child.type == "link_open":
                     child.attrSet("href", self.link(str(child.attrGet("href")), base))
                 elif child.type == "image":
-                    place, measures = self.picture(str(child.attrGet("src")), base)
                     pictures += 1
-                    lazy = ' loading="lazy"' if pictures > 1 else ""
-                    child.type, child.content = "html_picture", (
-                        f'<img src="{place}" alt="{html.escape(child.content)}"{measures}{lazy}>'
-                    )
+                    child.type, child.content = "html_picture", self.image(str(child.attrGet("src")), base, child.content, top and pictures == 1)
         self.markdown.renderer.rules["html_picture"] = lambda tokens, index, *_: tokens[index].content
         result = self.markdown.renderer.render(tokens, self.markdown.options, {})
         return result.replace("<table>", '<div class="table-responsive"><table class="table">').replace("</table>", "</table></div>")
@@ -169,27 +209,71 @@ class Site:
         )
         return f'<ul class="devices">{rows}</ul>'
 
+    def model_list(self) -> str:
+        models = json.loads((ROOT / "services/library/models.json").read_text(encoding="utf-8"))["models"]
+        rows = "".join(
+            f"<tr><td>{html.escape(model['name'])}</td><td>{model['memory_mib'] / 1024:.1f} GB</td><td>{html.escape(model['about'])}</td></tr>"
+            for model in models
+        )
+        return f'<div class="table-responsive"><table class="table"><thead><tr><th>Model</th><th>Memory of the PC</th><th>What to expect</th></tr></thead><tbody>{rows}</tbody></table></div>'
+
+    def topics(self, names: list[str], level: str) -> str:
+        """Topics of the handbook, without their search words."""
+        texts = [(ROOT / TOPICS / f"{name}.md").read_text(encoding="utf-8") for name in names]
+        joined = "\n\n".join(re.sub(r"^>.*\n?", "", text, flags=re.M).replace("# ", f"{level} ", 1) for text in texts)
+        return self.body(joined, PurePosixPath(TOPICS), top=False)
+
     # Pages
 
-    def write(self, address: str, title: str, description: str, content: str, trail: list[tuple[str, str]], kind: str, picture: str = "chat.png") -> None:
+    def article(self, content: str, day: str = "") -> str:
+        if day:
+            date = datetime.date.fromisoformat(day)
+            content += f'<p class="changed">Last changed on <time datetime="{day}">{date.day} {date:%B} {date.year}</time></p>'
+        return f'<article class="container">{content}</article>'
+
+    def day_of(self, page: dict) -> str:
+        """When the texts of a page changed for the last time."""
+        days = [changed(ROOT, *(f"{TOPICS}/{name}.md" for name in page["answers"]))] if "answers" in page else []
+        if "wiki" in page:
+            days.append(changed(self.wiki, f"{page['wiki']}.md"))
+        elif page.get("handbook"):
+            days.append(changed(ROOT, TOPICS))
+        elif "part" in page:
+            lines = f"-L/^## {re.escape(page['part'])}/,/^## /:{page['source']}"
+            days.append(git(ROOT, "log", "-1", "-s", "--format=%cs", lines).strip() if history(ROOT) else "")
+        elif "source" in page:
+            days.append(changed(ROOT, page["source"]))
+        # Without the day of one text, the day of the page is not known.
+        return max(days) if days and all(days) else ""
+
+    def write(self, address: str, title: str, description: str, content: str, trail: list[tuple[str, str]], kind: str, picture: str = "chat.png", day: str = "") -> None:
         where = f"{SITE}/{address}/" if address and address != "404" else f"{SITE}/"
         crumbs = ""
-        about: dict[str, object] = {
-            "@context": "https://schema.org", "@type": "SoftwareApplication", "name": "EvolOS", "url": where,
-            "applicationCategory": "OperatingSystem", "description": description, "isAccessibleForFree": True,
-            "license": "https://www.gnu.org/licenses/gpl-3.0.html", "sameAs": [CODE],
+        maker = {
+            "@type": "Organization", "@id": f"{SITE}/#organization", "name": "EvolOS", "url": f"{SITE}/",
+            "logo": f"{SITE}/icon.svg", "email": "hello@evolos.org", "sameAs": [CODE],
         }
+        about: list[dict[str, object]] = [maker]
+        dated = {"dateModified": day} if day else {}
+        by = {"publisher": {"@id": maker["@id"]}}
+        if not address:
+            about.append({
+                "@type": "SoftwareApplication", "name": "EvolOS", "url": where, "applicationCategory": "OperatingSystem",
+                "description": description, "isAccessibleForFree": True, "license": "https://www.gnu.org/licenses/gpl-3.0.html",
+                "sameAs": [CODE], **by, **dated,
+            })
         if trail:
             links = "".join(f'<li class="breadcrumb-item"><a href="{place}">{html.escape(name)}</a></li>' for name, place in trail[:-1])
             last = f'<li class="breadcrumb-item active" aria-current="page">{html.escape(trail[-1][0])}</li>'
             crumbs = f'<nav class="container" aria-label="Breadcrumb"><ol class="breadcrumb">{links}{last}</ol></nav>'
-            about = {
-                "@context": "https://schema.org", "@type": "BreadcrumbList",
+            about.append({"@type": "WebPage", "name": title, "url": where, "description": description, "inLanguage": "en", **by, **dated})
+            about.append({
+                "@type": "BreadcrumbList",
                 "itemListElement": [
                     {"@type": "ListItem", "position": place, "name": name, "item": SITE + link}
                     for place, (name, link) in enumerate(trail, 1)
                 ],
-            }
+            })
         names = {page["address"]: page["name"] for page in self.pages}
         here = f"/{address}/"
 
@@ -208,7 +292,7 @@ class Site:
         values = {
             "title": html.escape(title), "description": html.escape(description), "where": where,
             "first": hidden if address == "404" else f'{hidden}<link rel="canonical" href="{where}">',
-            "about": json.dumps(about, ensure_ascii=False).replace("<", "\\u003c"), "menu": menu, "crumbs": crumbs, "content": content,
+            "about": json.dumps({"@context": "https://schema.org", "@graph": about}, ensure_ascii=False).replace("<", "\\u003c"), "menu": menu, "crumbs": crumbs, "content": content,
             "foot": foot, "imprint": imprint, "kind": kind, "code": CODE, "picture": f"{SITE}/images/{picture}",
         }
         text = re.sub(r"\{\{(\w+)\}\}", lambda found: values[found[1]], (HERE / "page.html").read_text(encoding="utf-8"))
@@ -216,34 +300,33 @@ class Site:
         file.parent.mkdir(parents=True, exist_ok=True)
         file.write_text(text, encoding="utf-8", newline="\n")
         if address != "404":
-            self.addresses.append(where)
+            self.addresses.append((where, day))
 
     def home(self) -> None:
         """The home page is a talk: each heading is a question, the text below it the answer."""
         intro, *talk = re.split(r"^## ", (HERE / "home.md").read_text(encoding="utf-8"), flags=re.M)
-        picture, measures = self.picture("docs/images/chat.png", PurePosixPath("."))
+        chat = self.image("docs/images/chat.png", PurePosixPath("."), "A chat in EvolOS. The panel on the right shows the cells and how they are connected", True)
         content = (
             f'<header class="hero"><div class="container">{self.body(intro, PurePosixPath("."))}'
             '<p class="actions"><a class="btn btn-primary" href="/docs/usb-stick/">Start it from a USB stick</a>'
             f'<a class="btn btn-outline-light" href="{CODE}">Code at GitHub</a></p>'
-            f'<figure><img src="{picture}" alt="A chat in EvolOS. The panel on the right shows the cells and how they are connected"{measures}>'
+            f'<figure>{chat}'
             "<figcaption>Real screenshot, taken in QEMU. Every part of EvolOS runs in a cell of its own, also the AI.</figcaption></figure></div></header>"
             '<div class="container talk">'
         )
         for turn in talk:
             question, _, answer = turn.partition("\n")
-            reply = self.body(answer, PurePosixPath(".")).replace("<p>{{devices}}</p>", self.device_list())
+            reply = self.body(answer, PurePosixPath("."), top=False).replace("<p>{{devices}}</p>", self.device_list())
             content += f'<section><h2 id="{slug(question)}"><span>{html.escape(question)}</span></h2><div class="answer">{reply}</div></section>'
         content += '<p class="origin">The code of EvolOS drew these pictures with example data. The page of the board is a screenshot from QEMU with a real board.</p></div>'
-        self.write("", "EvolOS: the AI-centric operating system for the PC you have", "A free operating system with its own Rust microkernel. An open AI model runs on your PC, without a cloud. Starts from a USB stick, also on older PCs.", content, [], "home")
+        self.write("", "EvolOS: the AI-centric operating system for the PC you have", SUMMARY, content, [], "home", day=changed(ROOT, "website/home.md"))
 
     def text_of(self, page: dict) -> str:
         if "wiki" in page:
             return self.body((self.wiki / f"{page['wiki']}.md").read_text(encoding="utf-8"), None)
         if page.get("handbook"):
-            topics = [file.read_text(encoding="utf-8") for file in sorted((ROOT / "sdk/handbook/topics").glob("*.md"))]
-            joined = "\n\n".join(re.sub(r"^>.*\n?", "", topic, flags=re.M).replace("# ", "## ", 1) for topic in topics)
-            return self.body("# Questions and answers\n\nThe AI in EvolOS answers from these texts. “This PC” is the one that runs EvolOS.\n\n" + joined, PurePosixPath("sdk/handbook/topics"))
+            names = sorted(file.stem for file in (ROOT / TOPICS).glob("*.md"))
+            return "<h1>Questions and answers</h1><p>The AI in EvolOS answers from these texts. “This PC” is the one that runs EvolOS.</p>" + self.topics(names, "##")
         if page.get("index"):
             items = "".join(
                 f'<li><a href="/{other["address"]}/">{other["name"]}</a><p>{html.escape(other["description"])}</p></li>'
@@ -261,10 +344,18 @@ class Site:
         self.home()
         names = {page["address"]: page["name"] for page in self.pages}
         for page in self.pages:
-            content = self.text_of(page)
+            content = self.text_of(page).replace("<p>{{models}}</p>", self.model_list())
             if page.get("devices"):
                 content = content.replace("</h1>", '</h1><p><a href="#devices">See the devices</a></p>', 1)
                 content += f'<h2 id="devices">Devices</h2><p><strong>{SAFETY}</strong> Each page says what a person has really tried.</p>{self.device_list()}<p><a href="{CODE}/tree/main/upcycling#add-a-device">Add a device</a></p>'
+            if "lead" in page:
+                content = content.replace("</h1>", f'</h1><p class="lead">{html.escape(page["lead"])}</p>', 1)
+            if "answers" in page:
+                content += (
+                    '<h2 id="questions">Questions and answers</h2><p>The AI in EvolOS answers from these texts too. “This PC” is the one that runs EvolOS. '
+                    f'<a href="/answers/">All questions and answers</a></p>{self.topics(page["answers"], "###")}'
+                )
+            day = self.day_of(page)
             trail = [("EvolOS", "/")]
             above, _, _ = page["address"].rpartition("/")
             if above:
@@ -273,7 +364,7 @@ class Site:
             picture = page.get("picture", "chat.png")
             if picture != "chat.png":
                 self.picture(f"wiki:{picture}", None)
-            self.write(page["address"], page["title"], page["description"], f'<article class="container">{content}</article>', trail, "reading", picture)
+            self.write(page["address"], page["title"], page["description"], self.article(content, day), trail, "reading", picture, day)
         for folder, device in self.devices:
             self.device(folder, device)
         if (HERE / "imprint.md").exists():
@@ -307,23 +398,41 @@ class Site:
             f"<tbody>{rows}</tbody></table></div><p>Proven means that a person saw it or the manufacturer says so.</p><h2 id=\"more\">More</h2><ul>{more}</ul>"
             f'<p>Do you have this device? <a href="{CODE}/issues/new?template=hardware.yml">Tell us what you tried</a>.</p>'
         )
+        day = changed(ROOT, address)
         self.write(
             address, f"{name}: a second life with EvolOS",
             f"{name}: what is inside, what is possible with EvolOS and what somebody has tried. State today: {STATES[device['state']].lower()}.",
-            f'<article class="container">{text}</article>', [("EvolOS", "/"), ("Upcycling", "/upcycling/"), (name, f"/{address}/")], "reading", "device-usb.png",
+            self.article(text, day), [("EvolOS", "/"), ("Upcycling", "/upcycling/"), (name, f"/{address}/")], "reading", "device-usb.png", day,
         )
 
     def files(self) -> None:
         for font in FONTS:
             (self.out / "fonts").mkdir(exist_ok=True)
             shutil.copyfile(ROOT / "elements/assets" / font, self.out / "fonts" / font)
-        for style in STYLES:
-            shutil.copyfile(ROOT / style, self.out / Path(style).name)
+        used = Used(file.read_text(encoding="utf-8") for file in self.out.rglob("*.html"))
+        bootstrap = shrink((ROOT / "vendor/bootstrap/bootstrap.min.css").read_text(encoding="utf-8"), used)
+        (self.out / "style.css").write_text(bootstrap + "\n" + (HERE / "style.css").read_text(encoding="utf-8"), encoding="utf-8", newline="\n")
         shutil.copyfile(HERE / "icon.svg", self.out / "icon.svg")
         rule = f"Allow: /\n\nSitemap: {SITE}/sitemap.xml" if self.live else "Disallow: /"
         (self.out / "robots.txt").write_text(f"User-agent: *\n{rule}\n", encoding="utf-8", newline="\n")
-        places = "".join(f"<url><loc>{address}</loc></url>" for address in self.addresses)
+        places = "".join(f"<url><loc>{address}</loc>{f'<lastmod>{day}</lastmod>' if day else ''}</url>" for address, day in self.addresses)
         (self.out / "sitemap.xml").write_text(f'<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">{places}</urlset>\n', encoding="utf-8", newline="\n")
+        (self.out / "llms.txt").write_text(self.overview(), encoding="utf-8", newline="\n")
+
+    def overview(self) -> str:
+        """A list of all pages for AI models, see llmstxt.org."""
+        def entries(pages: list[dict]) -> str:
+            return "\n".join(f"- [{page['name']}]({SITE}/{page['address']}/): {page['description']}" for page in pages)
+
+        docs = [page for page in self.pages if page["address"].startswith("docs/")]
+        devices = "\n".join(
+            f"- [{device['name']}]({SITE}/{self.device_address(folder)}/): {STATES[device['state']]}. Next: {device['next']}" for folder, device in self.devices
+        )
+        return (
+            f"# EvolOS\n\n> {SUMMARY}\n\nEvolOS is an early prototype. [What works today]({SITE}/status/) says for each part where it was tested.\n\n"
+            f"## Pages\n\n{entries([page for page in self.pages if page not in docs])}\n\n## Documentation\n\n{entries(docs)}\n- [Code]({CODE}): everything is free under the GPL.\n\n"
+            f"## Old devices\n\n{devices}\n"
+        )
 
 
 def state(device: dict) -> str:
@@ -379,7 +488,7 @@ class Server(http.server.ThreadingHTTPServer):
 
 def fetch_wiki() -> Path:
     folder = TARGET / "wiki"
-    command = ["git", "-C", str(folder), "pull", "--quiet", "--ff-only"] if folder.exists() else ["git", "clone", "--quiet", "--depth", "1", f"{CODE}.wiki.git", str(folder)]
+    command = ["git", "-C", str(folder), "pull", "--quiet", "--ff-only"] if folder.exists() else ["git", "clone", "--quiet", f"{CODE}.wiki.git", str(folder)]
     subprocess.run(command, check=True)
     return folder
 

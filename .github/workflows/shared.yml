@@ -122,7 +122,7 @@ jobs:
           - [ ] No source is code of Linux or a document that nobody may use. A file of the person has its title and its author.
           - [ ] It writes nothing to the device that stays there, above all no firmware.
           - [ ] It contains no names or data of real people.
-          - [ ] EvolOS has no driver for this device yet.
+          - [ ] EvolOS has no driver for this device yet, neither by its number nor by its class. If it has one, merge this and move what is useful into that driver in the same push.
           - [ ] The [tests that it affects](https://github.com/$GITHUB_REPOSITORY/blob/main/docs/testing.md#which-tests-to-run) pass on your PC. Nothing tests this pull request by itself.
 
           [The rules for drivers](https://github.com/$GITHUB_REPOSITORY/blob/main/drivers/README.md) say more. Merge it without squashing, so @$LOGIN stays the author.

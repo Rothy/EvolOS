@@ -18,7 +18,7 @@ img { max-width: 100%; height: auto; }
 :focus-visible { outline: 3px solid var(--pink); outline-offset: 3px; }
 
 .skip { position: absolute; z-index: 2; background: var(--pink); color: var(--on-pink); padding: .5rem 1rem; }
-.bar { background: var(--ground); border-bottom: 1px solid var(--line); }
+.bar { background: var(--ground); color: var(--text); border-bottom: 1px solid var(--line); }
 .bar nav { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .25rem 2rem; padding-block: .6rem; }
 .bar a, footer a { color: var(--text); text-decoration: none; }
 .bar a:hover, footer a:hover { text-decoration: underline; text-underline-offset: .3em; }
@@ -77,6 +77,8 @@ article > p, article > ul, article > ol, article > dl, article > blockquote { ma
 article > p:has(> img) { max-width: none; margin-top: 2.5rem; }
 article img { border-radius: 14px; }
 article hr { margin-block: 2.5rem; color: var(--ink-muted); }
+article .lead { font-size: 1.3rem; font-weight: 400; }
+article .changed { color: var(--ink-muted); font-size: 1rem; margin-top: 3rem; }
 article small { color: var(--ink-muted); font-size: 1rem; }
 article .table { --bs-table-bg: transparent; --bs-table-color: var(--ink); --bs-table-border-color: var(--ink-line); font-size: 1rem; }
 article .devices li { border-color: var(--ink-line); }

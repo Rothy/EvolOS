@@ -25,6 +25,12 @@ The document behind both is the High Definition Audio Specification of Intel, re
 
 It sets the power state, the inputs, the volumes and the pins of the codec to play. All of it is gone with the power. It never makes anything louder than 0 dB in the codec, and it never touches the pins for voltages of microphones, the firmware of a codec or the numbers that a maker wrote into it.
 
+## Tried on a real device
+
+| Device | What a person saw |
+| --- | --- |
+| `8086:a2f0`, Intel 200 series | [Another program](https://github.com/Rothy/EvolOS/pull/88) works there, says the person who built it in the workshop of EvolOS and shared it. It plays a test tone in the same format, `0x0011`. This driver itself was not tried there yet, so it stays `untested` |
+
 ## Different from both on purpose
 
 - **One command at a time.** Slower at the start, and an answer always belongs to its question.

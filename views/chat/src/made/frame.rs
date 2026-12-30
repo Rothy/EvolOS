@@ -28,10 +28,24 @@ const ROOMY: i32 = 1000;
 /// Below this one, its own buttons are only icons.
 const NARROW: i32 = 640;
 
-const SCRIPTS_STOPPED: &str = "JavaScript did too much on this page and was stopped.";
-const TOO_MUCH: &str = "This is too much for one form, so nothing was sent.";
-const NEEDS_COOKIES: &str = "This page wants to keep cookies. A login needs them.";
-const SCRIPTS_LOST: &str = "This page stopped, so JavaScript is off now.";
+// A page chooses its own title and could call itself a bank. So each of these
+// lines begins with the site.
+
+fn scripts_stopped(site: &str) -> String {
+    format!("{site} did too much with JavaScript and was stopped.")
+}
+
+fn too_much(site: &str) -> String {
+    format!("{site} has a form with too much in it, so nothing was sent.")
+}
+
+fn needs_cookies(site: &str) -> String {
+    format!("{site} wants to keep cookies. A login needs them.")
+}
+
+fn scripts_lost(site: &str) -> String {
+    format!("{site} stopped, so JavaScript is off now.")
+}
 
 /// What the header says, and the buttons at its right.
 struct Head {
@@ -218,14 +232,15 @@ impl App {
                 Some(full),
             ];
             let has_stopped = open.is_some_and(|open| !open.content.problem.is_empty());
+            let site = page.site();
             let (line, color) = if page.has_lost_scripts {
-                (SCRIPTS_LOST.into(), AMBER)
+                (scripts_lost(site), AMBER)
             } else if runs_scripts && has_stopped {
-                (SCRIPTS_STOPPED.into(), AMBER)
+                (scripts_stopped(site), AMBER)
             } else if page.has_too_much {
-                (TOO_MUCH.into(), AMBER)
+                (too_much(site), AMBER)
             } else if page.misses_cookies && page.state == PageState::There {
-                (NEEDS_COOKIES.into(), AMBER)
+                (needs_cookies(site), AMBER)
             } else if page.state == PageState::Opening {
                 (format!("Opening {}", page.shown()), MUTED)
             } else {

@@ -23,6 +23,8 @@ use evolos_setup::{Action as Change, Section};
 use evolos_workshop_view::Action as WorkshopChange;
 use std::{net::Ipv4Addr, path::PathBuf, time::Duration};
 
+#[path = "preview/screens.rs"]
+mod screens;
 #[path = "preview/upcycling.rs"]
 mod upcycling;
 
@@ -1024,6 +1026,7 @@ fn main() {
     cloud_models(&mut all);
     chat(&mut all);
     other_managers(&mut all);
+    screens::show(&all.folder);
 }
 
 /// Another manager of the unit wants something here.

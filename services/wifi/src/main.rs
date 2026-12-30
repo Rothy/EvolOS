@@ -55,6 +55,10 @@ impl Cell {
                 evolos_random::use_seed(seed);
                 continue;
             }
+            if message == FromManager::KeepWifi {
+                self.wifi.handle(Input::BeforeRestart, now());
+                continue;
+            }
             let (
                 FromManager::Connect {
                     service,

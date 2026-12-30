@@ -193,6 +193,8 @@ struct Room {
     is_complete: bool,
     /// The passwords that go into the file with the keys.
     kept: Vec<String>,
+    /// What the next start gets.
+    for_restart: Vec<Option<WifiLogin>>,
 }
 
 impl Room {
@@ -209,6 +211,7 @@ impl Room {
             networks: Vec::new(),
             is_complete: true,
             kept: Vec::new(),
+            for_restart: Vec::new(),
         };
         room.tell(Input::Radio(RadioEvent::Card { address: OWN }));
         room
@@ -236,6 +239,9 @@ impl Room {
                     Output::Keys(WifiKeysRequest::Keep { name, password }) => {
                         assert_eq!(name, "Home");
                         self.kept.push(password);
+                    }
+                    Output::Keys(WifiKeysRequest::ForRestart(login)) => {
+                        self.for_restart.push(login);
                     }
                     Output::Person(WifiEvent::State { state, .. }) => self.states.push(state),
                     Output::Person(WifiEvent::Networks { networks, last }) => {
@@ -492,6 +498,44 @@ fn a_typed_password_goes_into_the_file() {
     assert_eq!(room.kept, [PASSWORD; 2], "the file has it");
     room.tell(Input::Keys(WifiKeysEvent::Clear));
     assert!(!room.networks[0].known);
+}
+
+#[test]
+fn a_restart_from_far_away_keeps_the_network_in_use() {
+    let asked = |room: &mut Room| {
+        room.tell(Input::BeforeRestart);
+        let mut all = core::mem::take(&mut room.for_restart);
+        assert_eq!(all.len(), 1, "it always answers, and once");
+        all.pop().unwrap()
+    };
+    let home = Some(WifiLogin {
+        name: "Home".into(),
+        password: PASSWORD.into(),
+    });
+    let mut room = Room::new(Some(Login::Password));
+    assert_eq!(asked(&mut room), None);
+    room.join_with("wrong horse");
+    assert_eq!(asked(&mut room), None, "it opened nothing");
+    room.join_with(PASSWORD);
+    assert_eq!(asked(&mut room), home, "also without a file");
+    assert!(room.is_joined(Safety::Wpa2), "and nothing ends");
+
+    let mut room = Room::new(Some(Login::Sae));
+    room.file(PASSWORD);
+    room.tell(Input::Keys(WifiKeysEvent::Clear));
+    assert_eq!(asked(&mut room), home, "the file is closed again");
+    // It is lost for a moment, just when somebody restarts the PC.
+    room.farewell(true);
+    assert_eq!(asked(&mut room), home);
+    room.tell(Input::RadioLost);
+    assert_eq!(asked(&mut room), home);
+
+    room.tell(Input::Person(WifiRequest::Leave));
+    assert_eq!(asked(&mut room), None, "the person left");
+    let mut room = Room::new(None);
+    room.join(WifiKey::Nothing);
+    assert!(room.is_joined(Safety::Open));
+    assert_eq!(asked(&mut room), None);
 }
 
 #[test]

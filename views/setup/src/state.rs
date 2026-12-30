@@ -387,7 +387,7 @@ impl Setup {
                 self.other_keys.copied(is_done);
                 return self.check_keys_question();
             }
-            SettingsEvent::AllSent => return,
+            SettingsEvent::AllSent | SettingsEvent::KeepsWifi(_) => return,
         };
         match self.settings.read(&name, &value) {
             Some(Setting::Keyboard(layout)) => self.layout = layout,

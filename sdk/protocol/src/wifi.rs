@@ -1,5 +1,6 @@
 //! What a person sees and wants of Wi-Fi.
 
+use crate::MAX_NETWORK_NAME;
 use alloc::{string::String, vec::Vec};
 use core::fmt;
 use serde::{Deserialize, Serialize};
@@ -146,18 +147,48 @@ impl fmt::Debug for WifiKeysEvent {
 pub enum WifiKeysRequest {
     /// A person typed this password, and it opened the network.
     Keep { name: String, password: String },
+    /// The answer to [`crate::FromManager::KeepWifi`]: what the next start needs.
+    /// `None` if no network with a password is in use.
+    ForRestart(Option<WifiLogin>),
 }
 
+/// Says nothing about the password, wherever this is printed.
 impl fmt::Debug for WifiKeysRequest {
     fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
-        f.write_str("Keep")
+        f.write_str(match self {
+            WifiKeysRequest::Keep { .. } => "Keep",
+            WifiKeysRequest::ForRestart(_) => "ForRestart",
+        })
+    }
+}
+
+/// Opens one network. It lets a PC come back after a restart that was ordered from far
+/// away: docs/adr/0073-operate-another-evolos.md
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WifiLogin {
+    pub name: String,
+    pub password: String,
+}
+
+impl WifiLogin {
+    /// Whether both have a length that a network can have.
+    pub fn is_possible(&self) -> bool {
+        (1..=MAX_NETWORK_NAME).contains(&self.name.len())
+            && (1..=MAX_WIFI_PASSWORD).contains(&self.password.len())
+    }
+}
+
+/// Says nothing about the network and its password, wherever this is printed.
+impl fmt::Debug for WifiLogin {
+    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
+        f.write_str("WifiLogin")
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{MAX_NETWORK_NAME, link};
+    use crate::link;
     use evolos_cell::api::MAX_MESSAGE;
 
     #[test]
@@ -177,6 +208,15 @@ mod tests {
             password: "secret".into(),
         };
         assert_eq!(std::format!("{keep:?}"), "Keep");
+        let login = WifiLogin {
+            name: "Home".into(),
+            password: "secret".into(),
+        };
+        assert_eq!(std::format!("{login:?}"), "WifiLogin");
+        let restart = WifiKeysRequest::ForRestart(Some(login.clone()));
+        assert_eq!(std::format!("{restart:?}"), "ForRestart");
+        let save = crate::KeyFileRequest::ForRestart(Some(login));
+        assert_eq!(std::format!("{save:?}"), "ForRestart");
     }
 
     #[test]

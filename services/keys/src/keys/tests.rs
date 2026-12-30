@@ -141,6 +141,73 @@ fn wifi_gets_its_passwords_and_loses_them_with_the_file() {
     assert_eq!(wifi(world.0.handle(missing())), [WifiKeysEvent::Clear]);
 }
 
+/// Nobody is there to open the file.
+#[test]
+fn after_a_restart_from_far_away_wifi_has_its_network_without_the_file() {
+    let login = |password: &str| WifiLogin {
+        name: "Home".into(),
+        password: password.into(),
+    };
+    let network = |password: &str| WifiKeysEvent::Network {
+        name: "Home".into(),
+        password: password.into(),
+    };
+    let wifi = |outputs: Vec<Output>| -> Vec<WifiKeysEvent> {
+        let events = outputs.into_iter().filter_map(|output| match output {
+            Output::Wifi(event) => Some(event),
+            Output::Chat(event) => {
+                assert!(!alloc::format!("{event:?}").contains("Home"));
+                None
+            }
+            _ => None,
+        });
+        events.collect()
+    };
+    let mut world = World::new();
+    assert_eq!(world.file(FILES[0]), Some(KeysState::Locked));
+    let first = Input::File(KeyFileEvent::AfterRestart(login("first")));
+    let expected = [WifiKeysEvent::Clear, network("first")];
+    assert_eq!(wifi(world.0.handle(first)), expected);
+    assert_eq!(world.0.state, KeysState::Locked, "nothing else is open");
+    let again = wifi(world.0.handle(Input::WifiConnected));
+    assert_eq!(again, expected, "wifi may crash");
+
+    // This file knows it with another password, and says so once it is open.
+    world.0.networks.push(Network {
+        name: "Home".into(),
+        password: Zeroizing::new("second".into()),
+    });
+    let opened = wifi(world.0.handle(Input::WifiConnected));
+    assert_eq!(opened, [WifiKeysEvent::Clear, network("second")]);
+    let gone = wifi(world.0.handle(Input::File(KeyFileEvent::Missing)));
+    assert_eq!(gone, expected, "as before it was opened");
+}
+
+#[test]
+fn what_the_next_start_needs_goes_through_unseen() {
+    let login = WifiLogin {
+        name: "Home".into(),
+        password: "secret".into(),
+    };
+    let empty = WifiLogin {
+        password: String::new(),
+        ..login.clone()
+    };
+    for mut world in [World::new(), World::opened()] {
+        for (given, passed) in [
+            (Some(&login), Some(&login)),
+            (Some(&empty), None),
+            (None, None),
+        ] {
+            let request = WifiKeysRequest::ForRestart(given.cloned());
+            let outputs = world.0.handle(Input::Wifi(request));
+            let request = KeyFileRequest::ForRestart(passed.cloned());
+            assert_eq!(outputs, [Output::Storage(request)]);
+            assert!(!alloc::format!("{outputs:?}").contains("secret"));
+        }
+    }
+}
+
 #[test]
 fn only_another_file_closes_the_keys() {
     let mut world = World::opened();

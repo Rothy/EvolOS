@@ -1,5 +1,7 @@
 //! Joins a made-up access point, which answers like a real one.
 
+mod whole;
+
 use super::*;
 use crate::crypto::key_of_password;
 use crate::frames::{

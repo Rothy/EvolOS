@@ -11,7 +11,8 @@ use evolos_protocol::{
 use zeroize::Zeroizing;
 
 use crate::{
-    entries::{Key, Network, Project, add, networks, usable},
+    entries::{Joins, Key, Network, Project, add, networks, usable},
+    handing::Handing,
     kdbx::{Derived, Entry, Locked, Memory, Refusal, write::Random},
     list::{self, MAX_LIST},
     saving::Saving,
@@ -75,7 +76,11 @@ pub struct Keys<M> {
     parts: Vec<u8>,
     keys: Vec<Key>,
     projects: Vec<Project>,
+    /// Those in the file that this PC joins.
     pub(crate) networks: Vec<Network>,
+    /// Those in the file that only devices join.
+    pub(crate) for_devices: Vec<Network>,
+    pub(crate) handing: Handing,
     /// Lets this start back into its Wi-Fi without the file, after a restart from far
     /// away. The file counts more as soon as it is open.
     after_restart: Option<Network>,
@@ -100,6 +105,8 @@ impl<M: Memory> Keys<M> {
             keys: Vec::new(),
             projects: Vec::new(),
             networks: Vec::new(),
+            for_devices: Vec::new(),
+            handing: Handing::default(),
             after_restart: None,
             job: None,
             posts: 0,
@@ -110,7 +117,10 @@ impl<M: Memory> Keys<M> {
     /// Opening the file takes some seconds.
     pub fn handle(&mut self, input: Input) -> Vec<Output> {
         match input {
-            Input::ChatConnected => self.tell_chat(),
+            Input::ChatConnected => {
+                self.tell_networks();
+                self.tell_chat();
+            }
             Input::Chat(KeysRequest::Open(passphrase)) => self.open(&Zeroizing::new(passphrase)),
             Input::Chat(KeysRequest::Look) => {
                 for project in &mut self.projects {
@@ -121,7 +131,9 @@ impl<M: Memory> Keys<M> {
             Input::Chat(KeysRequest::Create(passphrase)) => {
                 self.create(&Zeroizing::new(passphrase));
             }
-            Input::Chat(KeysRequest::LetDevices { id, .. }) => self.let_devices(id),
+            Input::Chat(KeysRequest::LetDevices { id, name, password }) => {
+                self.let_devices(id, name, password.map(Zeroizing::new));
+            }
             Input::StorageConnected => {
                 self.parts.clear();
                 self.saving.storage_lost();
@@ -147,7 +159,11 @@ impl<M: Memory> Keys<M> {
             }
             Input::WifiConnected => self.tell_wifi(),
             Input::Wifi(WifiKeysRequest::Keep { name, password }) => {
-                self.keep(name, Zeroizing::new(password));
+                self.keep(Network {
+                    joins: Joins::Pc,
+                    name,
+                    password: Zeroizing::new(password),
+                });
             }
             // It does not wait for a passphrase, because nobody is there.
             Input::Wifi(WifiKeysRequest::ForRestart(login)) => {
@@ -155,8 +171,9 @@ impl<M: Memory> Keys<M> {
                 let request = KeyFileRequest::ForRestart(login);
                 self.outputs.push(Output::Storage(request));
             }
-            Input::DevicesConnected => {}
-            Input::Devices(request) => self.hand(&request),
+            Input::DevicesConnected => self.handing.forget_given(),
+            Input::Devices(DeviceWifiRequest::Give { number, name }) => self.give(number, &name),
+            Input::Devices(DeviceWifiRequest::Works { number }) => self.works(number),
         }
         self.look();
         core::mem::take(&mut self.outputs)
@@ -198,7 +215,12 @@ impl<M: Memory> Keys<M> {
             KeyFileEvent::Saved(false) => self.not_saved(),
             KeyFileEvent::AfterRestart(WifiLogin { name, password }) => {
                 let password = Zeroizing::new(password);
-                self.after_restart = Some(Network { name, password });
+                let joins = Joins::Pc;
+                self.after_restart = Some(Network {
+                    joins,
+                    name,
+                    password,
+                });
                 self.tell_wifi();
             }
         }
@@ -214,6 +236,7 @@ impl<M: Memory> Keys<M> {
         self.saving.locked();
         self.keys.clear();
         self.projects.clear();
+        self.for_devices.clear();
         if !core::mem::take(&mut self.networks).is_empty() {
             self.tell_wifi();
         }
@@ -226,7 +249,8 @@ impl<M: Memory> Keys<M> {
         if self.state == KeysState::Locked {
             match self.entries(passphrase) {
                 Ok(entries) => {
-                    self.networks = networks(&entries);
+                    self.networks = networks(&entries, Joins::Pc);
+                    self.for_devices = networks(&entries, Joins::Devices);
                     if !self.networks.is_empty() {
                         self.tell_wifi();
                     }
@@ -257,6 +281,7 @@ impl<M: Memory> Keys<M> {
     }
 
     pub(crate) fn tell_chat(&mut self) {
+        self.tell_new_networks();
         let keeping = Output::Chat(KeysEvent::Keeping(self.saving.told()));
         let models = Output::Chat(KeysEvent::Models(self.models()));
         let list = Output::Chat(KeysEvent::List(self.list()));
@@ -264,6 +289,7 @@ impl<M: Memory> Keys<M> {
         self.outputs.extend([keeping, models, list, state]);
     }
 
+    /// Hears nothing of networks that only devices join.
     pub(crate) fn tell_wifi(&mut self) {
         self.outputs.push(Output::Wifi(WifiKeysEvent::Clear));
         let is_in_file = |name: &str| self.networks.iter().any(|one| one.name == name);

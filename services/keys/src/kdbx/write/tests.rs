@@ -1,6 +1,6 @@
 use super::*;
 use crate::{
-    entries::{self, Network},
+    entries::{self, Joins, Network},
     kdbx::tests::{FILES, Lender, PASSPHRASE, random},
 };
 use alloc::{format, string::String, vec};
@@ -21,13 +21,29 @@ fn document(file: &[u8], derived: &Derived) -> String {
     String::from_utf8(joined(&pieces, None).to_vec()).unwrap()
 }
 
-fn has(file: &[u8], derived: &Derived, name: &str, password: &str) -> bool {
-    let entries = Locked::read(file).unwrap().open(derived).ok().unwrap();
-    let network = Network {
+fn network(joins: Joins, name: &str, password: &str) -> Network {
+    Network {
+        joins,
         name: name.into(),
         password: Zeroizing::new(password.into()),
-    };
-    entries::has(&entries, &network)
+    }
+}
+
+/// For the PC.
+fn with_network(
+    file: &[u8],
+    derived: &Derived,
+    (name, password): (&str, &str),
+    random: Random,
+    date: Option<u64>,
+) -> Result<Vec<u8>, KeepProblem> {
+    let network = network(Joins::Pc, name, password);
+    super::with_network(file, derived, &network, random, date)
+}
+
+fn has(file: &[u8], derived: &Derived, name: &str, password: &str) -> bool {
+    let entries = Locked::read(file).unwrap().open(derived).ok().unwrap();
+    entries::has(&entries, &network(Joins::Pc, name, password))
 }
 
 #[test]
@@ -61,8 +77,47 @@ fn another_password_replaces_the_old_one_and_keeps_it_in_the_history() {
         let place = |text| all.find(text).unwrap();
         assert!(place("third") < place("first") && place("first") < place("second"));
         let entries = Locked::read(&file).unwrap().open(&derived).ok().unwrap();
-        assert_eq!(entries::networks(&entries).len(), 1);
+        assert_eq!(entries::networks(&entries, Joins::Pc).len(), 1);
     }
+}
+
+#[test]
+fn an_entry_for_devices_and_one_for_the_pc_do_not_touch_each_other() {
+    let file = include_bytes!("../../../../../tests/keys/with-wifi.kdbx");
+    let derived = derived(file);
+    let found = |file: &[u8]| {
+        let entries = Locked::read(file).unwrap().open(&derived).ok().unwrap();
+        [Joins::Pc, Joins::Devices].map(|joins| {
+            let networks = entries::networks(&entries, joins).into_iter();
+            let networks = networks.map(|it| [it.name.as_str(), it.password.as_str()].join(": "));
+            networks.collect::<Vec<_>>()
+        })
+    };
+    let pc = "Home: password of the PC";
+    let garage = "Garage: password of the garage";
+    let before = found(file);
+    assert_eq!(before[0], [pc]);
+    assert_eq!(before[1], ["Home: password for devices", garage]);
+
+    let save = |file: &[u8], joins, password| {
+        let network = network(joins, "Home", password);
+        super::with_network(file, &derived, &network, random, DATE).unwrap()
+    };
+    let new = save(file, Joins::Devices, "another one");
+    assert_eq!(found(&new)[0], [pc]);
+    assert_eq!(found(&new)[1], ["Home: another one", garage]);
+    let text = document(&new, &derived);
+    let place = |text: &str, wanted| text.find(wanted).unwrap();
+    let history = &text[place(&text, "another one")..];
+    let history = &history[place(history, "<History>")..place(history, "</History>")];
+    assert!(
+        history.contains("password for devices"),
+        "the old one stays"
+    );
+
+    let new = save(&new, Joins::Pc, "a newer one");
+    assert_eq!(found(&new)[0], ["Home: a newer one"]);
+    assert_eq!(found(&new)[1], ["Home: another one", garage]);
 }
 
 #[test]
@@ -146,6 +201,7 @@ fn an_unusual_file_is_left_alone() {
         plain.extend(text.unwrap().replace(from, to).as_bytes());
         sealed(&locked, &derived, &plain, random, |book| {
             let network = edit::Network {
+                joins: Joins::Pc,
                 name: "Home",
                 password: "secret",
                 id: [1; 16],

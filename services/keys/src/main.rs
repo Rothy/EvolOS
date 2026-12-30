@@ -1,7 +1,8 @@
 //! Holds the keys for models on the internet and the passwords of Wi-Fi
 //! networks. It only gets random numbers and the date, to write a new file: the
 //! fetcher reaches the providers for it, `wifi` joins the networks and the
-//! storage writes. Nobody else ever gets a key.
+//! storage writes. `devices` gets the password of a Wi-Fi that a person let devices
+//! have. Nobody else ever gets a key.
 #![no_std]
 #![no_main]
 
@@ -244,7 +245,15 @@ impl Cell {
                 Output::Fetcher(request) => self.fetcher.as_mut().map(|it| it.send(&request)),
                 Output::Wifi(event) => self.wifi.as_mut().map(|it| it.send(&event)),
                 Output::Storage(request) => self.storage.as_mut().map(|it| it.send(&request)),
-                Output::Devices(event) => self.devices.as_mut().map(|it| it.send(&event)),
+                Output::Devices(event) => {
+                    match event {
+                        DeviceWifiEvent::Given { .. } => log!("device management gets a Wi-Fi"),
+                        DeviceWifiEvent::NotGiven { .. } => {
+                            log!("device management gets no Wi-Fi");
+                        }
+                    }
+                    self.devices.as_mut().map(|it| it.send(&event))
+                }
             };
             if is_heard.is_some_and(|result| result.is_err()) {
                 log!("a message was lost");

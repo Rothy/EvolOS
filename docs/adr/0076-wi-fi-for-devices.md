@@ -41,6 +41,8 @@ As soon as a device with EvolOS Embedded is plugged in, the cell `devices` has a
 3. `devices` sends the password to the device over the cable and forgets it at once.
 4. When the device is in the network, `devices` tells `keys` that the password works. Only then does `keys` save one that was typed for devices.
 
+If the device is pulled out while a person types a password, the card disappears. After that, letters count nowhere until the person clicks or pauses for three seconds. Otherwise the rest of the password would end up in the conversation, and Enter would give it to a model.
+
 `devices` has at most one password at a time, for one device. It overwrites it as soon as it was sent. The same happens if the person stops, the cable is pulled, the time is over or anything else ends the pairing. The request with the password is sent once. If the answer gets lost, `devices` asks the device for its network instead of sending the password again.
 
 ### The cell `devices` sees the password for a moment
@@ -91,7 +93,9 @@ Firmware before 0.9.1 can say that it joined a network although it did not, and 
 
 On a PC, with the code of the real firmware on a board in memory: the talk, each way to a password, each end of a pairing, and the cell `devices` as a whole with a USB driver and a cell `keys` played by the test. These tests search the log, the saved list and all messages to the chat for the password.
 
-Not tested: a real device, a real USB port, and EvolOS in QEMU with all parts together.
+[All parts together](../../tests/arriving) run on a PC as well: the chat and the cells `devices`, `keys`, `wifi` and `automate`, with the channels from the list of the manager. Played there are the drivers, the stick, the access point and the person. These tests plug in a device and follow it until EvolOS asks what it is for. They pull it out at every moment on the way, and plug it in again. They also follow each password and each name of a network through every message between the cells.
+
+Not tested: a real device, a real USB port and a real Wi-Fi card. The [scenes for QEMU](../../tests/qemu/arriving.py) are written, but nobody has run them yet.
 
 ## Not built
 

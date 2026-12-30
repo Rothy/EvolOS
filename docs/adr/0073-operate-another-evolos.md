@@ -87,7 +87,7 @@ The password of a Wi-Fi is in the [file of keys](0066-wi-fi.md), which nobody op
 
 - The tests of [`services/devices`](../../services/devices/src/operating_tests.rs) and of the [chat](../../views/chat/src/remote/whole_tests.rs) let two and three computers operate each other in memory, with the real calls, rules, files and views, and with the keys that a person presses. This includes a chat that hangs, an active manager that is off, one that was removed, lost messages, and "never" while a page is open.
 - `tests/qemu/boot_test.py "restarts another computer"` does this with three virtual PCs. It passed on 2026-12-30. Updating another computer is not in it.
-- [One test](../../services/wifi/src/wifi/tests/whole.rs) goes from the order at the manager of the cells to being in the Wi-Fi again, with the real code of `wifi`, `keys` and `storage`, a made-up access point and a stick in memory. It includes a new version that goes back, a stick that takes nothing, and a second start. QEMU has no Wi-Fi card that EvolOS knows, so the messages between the running cells were only compiled, not run.
+- [One test](../../services/wifi/src/wifi/tests/whole.rs) goes from the order at the manager of the cells to being in the Wi-Fi again, with the real code of `wifi`, `keys` and `storage`, a made-up access point and a stick in memory. It includes a new version that goes back, a stick that takes nothing, and a second start. QEMU has no Wi-Fi card that EvolOS knows, so the scenes there only show that a restart from far away, updates and the file of keys still work. The way of a password through the running cells was compiled, but never run.
 - Two real PCs have not been tested, and neither has a real Wi-Fi card.
 
 ## Alternatives

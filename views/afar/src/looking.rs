@@ -114,7 +114,7 @@ impl Looking {
         let is_led = self.pointer.is_some() && is_over || operating.is_held();
         self.viewer
             .lead(is_open && is_led && !operating.is_hand_there());
-        if is_open && let Some(news) = operating.news(now) {
+        while is_open && let Some(news) = operating.news(now) {
             self.viewer.say(FromView::Hands(news));
         }
     }

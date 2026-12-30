@@ -185,7 +185,133 @@ fn a_slow_connection_collects_no_clicks() {
     assert_eq!(test.news(at(2100)), None, "it has said so");
     test.took(1).unwrap();
     assert_eq!(hands(&mut test, at(9000)), typed);
-    assert_eq!(test.news(at(9000)), Some(Hands::Fine));
+    // Nothing came of the space, and the person has to hear it.
+    assert_eq!(test.news(at(9000)), Some(Hands::MissedKey));
+}
+
+/// Nothing has an answer for more than a second.
+fn slow() -> Operating {
+    let mut test = operating();
+    test.wheel(1, at(1000));
+    leaving(&mut test, at(1000));
+    test
+}
+
+/// It would press the button that has the focus there, long after the person wanted it.
+#[test]
+fn a_space_waits_only_after_what_really_writes() {
+    let after = |keys: &[Key]| {
+        let mut test = slow();
+        for key in keys {
+            test.key(*key, at(2000));
+        }
+        test.key(key(keys::SPACE), at(2000));
+        test.took(1).unwrap();
+        let space = Hand::Key(key(keys::SPACE));
+        hands(&mut test, at(2000)).contains(&space)
+    };
+    const F5: u8 = 0x3E;
+    let letter = key(keys::A);
+    for usage in [
+        keys::PAGE_UP,
+        keys::PAGE_DOWN,
+        keys::HOME,
+        keys::END,
+        keys::DELETE,
+        keys::BACKSPACE,
+        F5,
+    ] {
+        assert!(!after(&[key(usage)]), "{usage} writes nothing");
+        assert!(after(&[letter, key(usage)]), "{usage} leaves no field");
+    }
+    let shortcut = Key {
+        control: true,
+        ..letter
+    };
+    assert!(!after(&[letter, shortcut]), "it can open something");
+    let at_sign = Key {
+        alt_graph: true,
+        ..letter
+    };
+    for usage in [keys::DIGIT_0, 0x2D, 0x38, 0x59, 0x64] {
+        assert!(after(&[key(usage)]), "{usage} writes");
+    }
+    assert!(after(&[letter]) && after(&[at_sign]));
+    assert!(!after(&[]) && !after(&[letter, key(keys::ENTER)]));
+}
+
+/// Without the Tab, a password would end up in the field for the name.
+#[test]
+fn a_tab_between_two_words_waits_with_them() {
+    let mut test = slow();
+    let words = [keys::A, keys::TAB, keys::A + 1, keys::A + 2];
+    for usage in words {
+        test.key(key(usage), at(2000));
+    }
+    test.took(1).unwrap();
+    let expected = words.map(|usage| Hand::Key(key(usage)));
+    assert_eq!(hands(&mut test, at(9000)), expected);
+    // Impatient ones never arrive later, and neither does what would press something.
+    let mut test = slow();
+    for usage in [keys::TAB, keys::A, keys::TAB, keys::TAB, keys::SPACE] {
+        test.key(key(usage), at(2000));
+    }
+    test.took(1).unwrap();
+    let expected = [keys::A, keys::TAB].map(|usage| Hand::Key(key(usage)));
+    assert_eq!(hands(&mut test, at(9000)), expected);
+}
+
+/// Otherwise the person waits for a computer that waits for them.
+#[test]
+fn what_was_too_slow_to_leave_is_said_when_the_connection_works_again() {
+    type Act = fn(&mut Operating);
+    let click: Act = |test| {
+        point(test, (5, 5), true, at(2000));
+        point(test, (5, 5), false, at(2000));
+    };
+    let enter: Act = |test| test.key(key(keys::ENTER), at(2000));
+    for (act, expected) in [(click, Hands::MissedClick), (enter, Hands::MissedKey)] {
+        let mut test = slow();
+        test.key(key(keys::A), at(2000));
+        act(&mut test);
+        test.key(key(keys::A), at(2000));
+        assert_eq!(test.news(at(2000)), Some(Hands::Slow));
+        test.took(1).unwrap();
+        assert_eq!(test.news(at(2100)), Some(expected));
+        // The letters around it arrive, but they do not answer this.
+        assert_eq!(hands(&mut test, at(2100)).len(), 2);
+        test.took(3).unwrap();
+        assert_eq!(test.news(at(2200)), None);
+        test.key(key(keys::ENTER), at(2300));
+        leaving(&mut test, at(2300));
+        test.took(4).unwrap();
+        assert_eq!(test.news(at(2300)), Some(Hands::Fine));
+    }
+}
+
+/// It waited here, and nobody has looked at how it goes until then.
+#[test]
+fn what_waited_too_long_here_was_slow_and_is_missed() {
+    type Act = fn(&mut Operating);
+    let press: Act = |test| point(test, (5, 5), true, at(1000));
+    let enter: Act = |test| test.key(key(keys::ENTER), at(1000));
+    for (act, expected) in [(press, Hands::MissedClick), (enter, Hands::MissedKey)] {
+        let mut test = operating();
+        act(&mut test);
+        assert_eq!(leaving(&mut test, at(2000)), []);
+        assert_eq!(test.news(at(2000)), Some(Hands::Slow));
+        assert_eq!(test.news(at(2000)), Some(expected));
+        assert_eq!(test.news(at(2000)), None);
+    }
+    // One letter too many.
+    let mut test = slow();
+    for _ in 0..=MOST_WAITING {
+        test.key(key(keys::A), at(2000));
+    }
+    test.took(1).unwrap();
+    leaving(&mut test, at(2000));
+    assert_eq!(test.news(at(2000)), Some(Hands::Slow));
+    assert_eq!(test.news(at(2000)), Some(Hands::MissedKey));
 }
 
 #[test]

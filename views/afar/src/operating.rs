@@ -45,6 +45,8 @@ struct Waiting {
     hand: Hand,
     picture: u32,
     since: Duration,
+    /// How many the person had made by then.
+    made: u32,
 }
 
 /// Has left, and has no answer yet.
@@ -52,6 +54,16 @@ struct Sent {
     count: u32,
     kind: Kind,
     since: Duration,
+    made: u32,
+}
+
+/// The last click or key that did nothing.
+#[derive(Clone, Copy)]
+struct Lost {
+    missed: Missed,
+    /// How many the person had made when they heard of it. Only what they do after that
+    /// shows that it works again.
+    told: Option<u32>,
 }
 
 /// A picture that came in front of the person.
@@ -81,15 +93,16 @@ pub struct Operating {
     left: Option<(Place, Duration)>,
     count: u32,
     sent: VecDeque<Sent>,
-    /// The last key wrote, so a space after it writes as well.
+    made: u32,
+    /// The person writes something, so a space after it writes as well.
     writes: bool,
     /// For the next answer.
     missed: Option<Missed>,
     is_hand_there: bool,
-    /// The last click or key that did nothing, until another one worked.
-    last_missed: Option<Missed>,
-    /// It has to be said once more.
-    is_missed_again: bool,
+    /// Until another click or key worked.
+    lost: Option<Lost>,
+    /// It was lost because the connection is slow, which has to be said first.
+    was_slow: bool,
     told: Hands,
 }
 
@@ -126,11 +139,13 @@ impl Operating {
 
     fn push(&mut self, kind: Kind, hand: Hand, now: Duration) {
         let picture = self.seen(now);
+        self.made = self.made.wrapping_add(1);
         self.row.push_back(Waiting {
             kind,
             hand,
             picture,
             since: now,
+            made: self.made,
         });
     }
 
@@ -143,17 +158,24 @@ impl Operating {
     }
 
     pub fn key(&mut self, key: Key, now: Duration) {
-        let is_space = key.usage == keys::SPACE && self.writes;
-        self.writes = !key.is_aimed() || is_space;
+        // Without the Tab, what comes next would be written into the field before it. It
+        // presses nothing, and the other side still looks whether it means the same.
+        let is_between = matches!(key.usage, keys::SPACE | keys::TAB) && self.writes;
+        let can_wait = !key.is_aimed() || is_between;
+        self.writes = match key.usage {
+            keys::SPACE => is_between,
+            _ if key.is_aimed() || is_shortcut(key) => false,
+            _ => self.writes || writes(key),
+        };
         if !self.is_slow(now) {
             self.push_place(now);
         }
-        if self.writes {
-            let letters = self.row.iter().filter(|it| it.kind == Kind::Letter);
-            if letters.count() < MOST_WAITING {
-                self.push(Kind::Letter, Hand::Key(key), now);
-            }
-        } else if !self.is_slow(now) {
+        let letters = self.row.iter().filter(|it| it.kind == Kind::Letter);
+        if can_wait && letters.count() < MOST_WAITING {
+            self.push(Kind::Letter, Hand::Key(key), now);
+        } else if can_wait || self.is_slow(now) {
+            self.miss_slow(Missed::Key);
+        } else {
             self.push(Kind::Aimed, Hand::Key(key), now);
         }
     }
@@ -185,11 +207,14 @@ impl Operating {
         match (self.button, pressed) {
             (Button::Up, true) => {
                 self.writes = false;
+                let is_slow = self.is_slow(now);
                 let place = place.filter(|_| is_on_picture);
-                let Some((x, y)) = place.filter(|_| !self.is_slow(now)) else {
+                let Some((x, y)) = place.filter(|_| !is_slow) else {
                     self.button = Button::Spent { is_known: false };
-                    if place.is_none() && is_on_picture {
-                        self.miss(Missed::Click);
+                    match is_on_picture {
+                        true if is_slow => self.miss_slow(Missed::Click),
+                        true => self.miss(Missed::Click),
+                        false => {}
                     }
                     return;
                 };
@@ -283,6 +308,7 @@ impl Operating {
     fn drop_late(&mut self, now: Duration) {
         let waits = self.waits(now);
         let mut is_dropped = false;
+        let mut lost = None;
         self.row.retain(|it| {
             let is_late = waits || now >= it.since + SLOW;
             let is_of_press = is_dropped && matches!(it.kind, Kind::Place | Kind::End);
@@ -290,15 +316,23 @@ impl Operating {
                 Kind::Letter => true,
                 Kind::Press => {
                     is_dropped = is_late;
+                    lost = is_late.then_some(Missed::Click).or(lost);
                     !is_late
                 }
                 Kind::End => {
                     is_dropped = false;
                     !is_of_press
                 }
+                Kind::Aimed if is_late => {
+                    lost = Some(Missed::Key);
+                    false
+                }
                 Kind::Aimed | Kind::Wheel | Kind::Place => !is_late && !is_of_press,
             }
         });
+        if let Some(lost) = lost {
+            self.miss_slow(lost);
+        }
         // Its end has not come yet.
         if is_dropped {
             self.button = Button::Spent { is_known: false };
@@ -316,7 +350,7 @@ impl Operating {
             (!self.row.is_empty()).then_some(0)
         };
         if let Some(next) = next.and_then(|at| self.row.remove(at)) {
-            return Some(self.leaves(next.kind, next.picture, next.hand, now));
+            return Some(self.leaves(next, now));
         }
         let pressed = self.button == Button::Down;
         let is_due = pressed && self.held_rest(now) == Some(Duration::ZERO);
@@ -327,22 +361,28 @@ impl Operating {
         };
         let (x, y) = place?;
         self.place = None;
-        let picture = self.seen(now);
-        let hand = Hand::Pointer { x, y, pressed };
-        Some(self.leaves(Kind::Place, picture, hand, now))
+        let next = Waiting {
+            kind: Kind::Place,
+            hand: Hand::Pointer { x, y, pressed },
+            picture: self.seen(now),
+            since: now,
+            made: self.made,
+        };
+        Some(self.leaves(next, now))
     }
 
-    fn leaves(&mut self, kind: Kind, picture: u32, hand: Hand, now: Duration) -> Leaving {
+    fn leaves(&mut self, next: Waiting, now: Duration) -> Leaving {
         self.count += 1;
         self.sent.push_back(Sent {
             count: self.count,
-            kind,
+            kind: next.kind,
             since: now,
+            made: next.made,
         });
-        if let Hand::Pointer { x, y, .. } = hand {
+        if let Hand::Pointer { x, y, .. } = next.hand {
             self.left = Some(((x, y), now));
         }
-        (self.count, picture, hand)
+        (self.count, next.picture, next.hand)
     }
 
     fn held_rest(&self, now: Duration) -> Option<Duration> {
@@ -359,45 +399,59 @@ impl Operating {
         if count > self.count {
             return Err(Error::Broken);
         }
+        let told = self.lost.and_then(|lost| lost.told);
+        let is_after = |made: u32| told.is_some_and(|told| made > told);
         let mut has_worked = false;
         while let Some(sent) = self.sent.pop_front_if(|sent| sent.count <= count) {
-            has_worked |= matches!(sent.kind, Kind::Letter | Kind::Aimed | Kind::Press);
+            let is_click_or_key = matches!(sent.kind, Kind::Letter | Kind::Aimed | Kind::Press);
+            has_worked |= is_click_or_key && is_after(sent.made);
         }
         match self.missed.take() {
             // The person reads that somebody is there.
             Some(Missed::HandThere) => {}
             Some(missed) => self.miss(missed),
-            None if has_worked => self.last_missed = None,
+            None if has_worked => self.lost = None,
             None => {}
         }
         Ok(())
     }
 
     fn miss(&mut self, missed: Missed) {
-        self.last_missed = Some(missed);
-        self.is_missed_again = true;
+        self.lost = Some(Lost { missed, told: None });
+    }
+
+    /// It never leaves, because the connection is slow.
+    fn miss_slow(&mut self, missed: Missed) {
+        self.miss(missed);
+        self.was_slow = true;
     }
 
     pub fn hand_there(&mut self, is_there: bool) {
         self.is_hand_there = is_there;
         // What they do there counts now, and not an old click.
         if is_there {
-            self.last_missed = None;
+            self.lost = None;
         }
     }
 
-    /// How it goes, if the person has to hear something new.
+    /// How it goes, if the person has to hear something new. There can be more to say.
     pub fn news(&mut self, now: Duration) -> Option<Hands> {
-        let state = match self.last_missed {
+        let was_slow = self.was_slow && self.told != Hands::Slow;
+        let state = match self.lost.map(|lost| lost.missed) {
             _ if self.is_hand_there => Hands::HandThere,
-            _ if self.is_slow(now) => Hands::Slow,
+            _ if self.is_slow(now) || was_slow => Hands::Slow,
             Some(Missed::Click) => Hands::MissedClick,
             Some(Missed::Key) => Hands::MissedKey,
             Some(Missed::HandThere) | None => Hands::Fine,
         };
-        let is_missed = matches!(state, Hands::MissedClick | Hands::MissedKey);
-        let is_again = is_missed && self.is_missed_again;
-        self.is_missed_again &= !is_missed;
+        self.was_slow = false;
+        let mut is_again = false;
+        if matches!(state, Hands::MissedClick | Hands::MissedKey)
+            && let Some(lost) = &mut self.lost
+        {
+            is_again = lost.told.is_none();
+            lost.told.get_or_insert(self.made);
+        }
         let is_new = self.told != state || is_again;
         self.told = state;
         is_new.then_some(state)
@@ -409,6 +463,17 @@ impl Operating {
         let slow = slow.filter(|slow| *slow > now).map(|slow| slow - now);
         [slow, self.held_rest(now)].into_iter().flatten().min()
     }
+}
+
+/// Whether it puts a letter into a text, on every keyboard that EvolOS knows.
+fn writes(key: Key) -> bool {
+    // The letters and digits, the signs beside them, and the keypad.
+    matches!(key.usage, keys::A..=keys::DIGIT_0 | 0x2D..=0x38 | 0x54..=0x64)
+}
+
+fn is_shortcut(key: Key) -> bool {
+    // Together, they are the right Alt key, which writes.
+    key.control != key.alt && !key.alt_graph
 }
 
 #[cfg(test)]

@@ -76,6 +76,11 @@ impl App {
         self.setup.wifi(event);
     }
 
+    /// Whether this PC is in a Wi-Fi, and in which one.
+    pub(crate) fn wifi_of_pc(&self) -> &WifiState {
+        &self.remote.wifi
+    }
+
     pub fn wifi_lost(&mut self) {
         self.remote.wifi = WifiState::default();
         self.setup.wifi_lost();

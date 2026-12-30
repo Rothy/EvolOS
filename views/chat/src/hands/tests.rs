@@ -174,7 +174,8 @@ fn after(question: Option<Question>) -> Option<Question> {
         Some(Question::Sites) => Question::Automation,
         Some(Question::Automation) => Question::Remote,
         Some(Question::Remote) => Question::Stopped,
-        Some(Question::Stopped) => return None,
+        Some(Question::Stopped) => Question::Device,
+        Some(Question::Device) => return None,
     })
 }
 
@@ -226,6 +227,15 @@ fn way_to(question: Question) -> (App, Change) {
                 app.take_effects();
                 let thing = crate::automation::tests::question(5, "heater", true);
                 app.device(DevicesEvent::Question(Some(thing)));
+                app.tick(app.now);
+            })
+        }
+        Question::Device => {
+            let mut app = operated();
+            crate::arriving::tests::tell_keys(&mut app, &["Home"], KeysState::Open);
+            (app, |app| {
+                let met = crate::arriving::tests::thermometer(1);
+                app.device(DevicesEvent::Met(Box::new(met)));
                 app.tick(app.now);
             })
         }

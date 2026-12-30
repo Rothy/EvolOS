@@ -33,6 +33,9 @@ impl App {
             self.open_card(Question::Remote);
         } else if self.waits_for_automation() {
             self.open_card(Question::Automation);
+        } else if self.waits_for_arrival() {
+            self.open_card(Question::Device);
+            self.focus = Some(self.focus_of_arrival());
         }
     }
 
@@ -44,6 +47,15 @@ impl App {
         self.pressed = None;
         self.sharing.scroll = Scroll::default();
         self.automation.let_go();
+    }
+
+    /// The card for a new device goes on by itself. What a person did before cannot have
+    /// been meant for the new text either.
+    pub(crate) fn card_says_something_else(&mut self, focus: Action) {
+        if self.question == Some(Question::Device) {
+            self.open_card(Question::Device);
+            self.focus = Some(focus);
+        }
     }
 
     pub(crate) fn close_card(&mut self, question: Question) {
@@ -83,7 +95,7 @@ impl App {
         };
         let opens_by_itself = matches!(
             self.question,
-            Some(Question::Automation | Question::Remote | Question::Stopped)
+            Some(Question::Automation | Question::Remote | Question::Stopped | Question::Device)
         );
         // For somebody at another computer, that one counts the time.
         opens_by_itself && !is_known && !self.is_from_afar()

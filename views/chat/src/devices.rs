@@ -39,6 +39,7 @@ impl App {
         self.devices.lost();
         self.helpers_lost();
         self.forget_devices_of_questions();
+        self.forget_arrivals();
         self.forget_remote();
         self.forget_shown();
         self.screens_lost();
@@ -48,7 +49,7 @@ impl App {
     }
 
     pub fn device(&mut self, event: DevicesEvent) {
-        if self.note_helper(&event) {
+        if self.note_helper(&event) || self.note_arrival(&event) {
             return;
         }
         self.note_device(&event);
@@ -96,7 +97,7 @@ impl App {
         let DevicesEvent::Plugged(plugged) = event else {
             return;
         };
-        if self.asks_for_helper() {
+        if self.asks_for_helper() || self.arriving.knows(plugged.port) {
             // The page itself says what the board is good for.
             return;
         }
@@ -275,15 +276,19 @@ impl App {
         known.is_some_and(|one| one.said.harm == Harm::Harmless)
     }
 
+    /// The view has the upper half of the numbers.
+    pub(crate) fn next_order(&mut self) -> u32 {
+        self.orders = (self.orders + 1) & (u32::MAX >> 1);
+        self.orders
+    }
+
     /// With `agreed`, a person has seen exactly this on a card.
     pub(crate) fn order(&mut self, function: DeviceFunction, on: Option<bool>, agreed: bool) {
         let message = self.answers_order.take();
         let Some(device) = function.device else {
             return;
         };
-        // The view has the upper half of the numbers.
-        self.orders = (self.orders + 1) & (u32::MAX >> 1);
-        let id = self.orders;
+        let id = self.next_order();
         let name = function.name.as_str().to_string();
         let request = match on {
             Some(on) => DevicesRequest::Switch {

@@ -38,6 +38,7 @@ mod kernel;
 #[allow(dead_code)]
 #[path = "../../../sdk/protocol/src/link.rs"]
 mod link;
+mod moving;
 mod session;
 mod wifi;
 

@@ -198,6 +198,32 @@ fn a_move_ends_when_somebody_else_manages_the_devices() {
     }
 }
 
+/// The rule goes along to the other managers, and the password never does.
+#[test]
+fn the_copy_for_another_manager_has_no_password() {
+    let mut home = Home::with_rule(2);
+    home.join(1, "Kitchen");
+    home.work(30);
+    home.press(0);
+    let mut seen = Vec::new();
+    for _ in 0..40 {
+        home.work(1);
+        for pc in &home.pcs {
+            seen.extend(pc.center.devices.save());
+        }
+    }
+    assert_eq!(home.end_of(0), Some(MoveEnd::Done));
+    for pc in &home.pcs {
+        for event in &pc.events {
+            seen.extend(postcard::to_allocvec(event).unwrap());
+        }
+        seen.extend(pc.unit_file.iter().chain(&pc.stick.written));
+        seen.extend(format!("{:?} {:?} {:?}", pc.events, pc.log, pc.notes).bytes());
+    }
+    let has = |text: &str| seen.windows(text.len()).any(|part| part == text.as_bytes());
+    assert!(has("New") && !has(SECRET));
+}
+
 /// [`Home::go_on`] looks at each second that they do not overlap.
 #[test]
 fn new_firmware_and_a_move_take_turns() {

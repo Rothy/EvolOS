@@ -34,6 +34,8 @@ enum Button {
     Down(Duration),
     /// It does nothing until it was up once.
     Spent,
+    /// The same, but nobody far away has heard of it yet.
+    Lost,
 }
 
 enum Waiting {
@@ -113,18 +115,26 @@ impl Far {
                 self.button = Button::Up;
                 missed = is_down.then_some(Missed::Click);
             }
-            Hand::LetGo if is_down => self.button = Button::Spent,
-            Hand::LetGo => {}
+            Hand::LetGo if was == Button::Up => {}
+            Hand::LetGo => self.button = Button::Spent,
         }
         if is_here {
             return self.drop((count, Some(Missed::HandThere)));
         }
         self.came = Some(now);
         let does_nothing = match hand {
-            Hand::Pointer { pressed: true, .. } => was == Button::Spent,
+            Hand::Pointer { pressed: true, .. } => matches!(was, Button::Spent | Button::Lost),
             Hand::LetGo => !is_down,
             _ => false,
         };
+        if was == Button::Lost
+            && let Hand::Pointer { pressed, .. } = hand
+        {
+            if pressed {
+                self.button = Button::Spent;
+            }
+            return self.drop((count, Some(Missed::Click)));
+        }
         if does_nothing {
             return self.drop((count, None));
         }
@@ -134,7 +144,7 @@ impl Far {
                 self.row.push_back(Waiting::LetGo);
             }
             if let Button::Down(_) = self.button {
-                self.button = Button::Spent;
+                self.button = Button::Lost;
             }
             return self.drop((count, missed));
         }
@@ -169,7 +179,7 @@ impl Far {
     /// Lets the button go if nobody has said for too long that it is down.
     pub fn tick(&mut self, now: Duration) {
         if self.rest(now) == Some(Duration::ZERO) {
-            self.button = Button::Spent;
+            self.button = Button::Lost;
             self.row.push_back(Waiting::LetGo);
         }
     }
@@ -275,7 +285,9 @@ impl Far {
             self.row.push_back(Waiting::LetGo);
         }
         if let Button::Down(_) = self.button {
-            self.button = Button::Spent;
+            let is_click = |answer: &Answer| answer.1 == Some(Missed::Click);
+            let is_told = reason.is_some() || [all, self.answer].iter().flatten().any(is_click);
+            self.button = if is_told { Button::Spent } else { Button::Lost };
         }
         if let Some(answer) = all {
             self.drop(answer);

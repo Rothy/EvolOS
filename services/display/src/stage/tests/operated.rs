@@ -472,6 +472,37 @@ fn a_button_that_nobody_talks_about_any_more_is_let_go() {
     assert_eq!(last, Some(&(desk.sent, None)));
 }
 
+/// The connection was gone for a moment. Whoever holds the button there believes in a click.
+#[test]
+fn whoever_held_a_button_that_was_let_go_hears_it_once() {
+    let click = Some(Missed::Click);
+    let (held, up) = (pointer(50, 50, true), pointer(50, 50, false));
+    for (hands, expected) in [
+        (vec![up], vec![(2, click)]),
+        (vec![held, held, up], vec![(2, click), (3, None), (4, None)]),
+    ] {
+        let mut desk = Desk::new();
+        desk.far(held);
+        desk.wait(at(2000));
+        assert_eq!(desk.hands().last(), Some(&Hand::LetGo));
+        assert_eq!(desk.remote.took, [(1, None)]);
+        hands.into_iter().for_each(|hand| desk.far(hand));
+        assert_eq!(desk.remote.took[1..], expected);
+        // The next click counts.
+        desk.far(held);
+        desk.far(up);
+        assert_eq!(desk.window.clicks.len(), 1);
+        assert_eq!(desk.remote.took.last(), Some(&(desk.sent, None)));
+    }
+    // The window was lost and not the connection.
+    let mut desk = Desk::new();
+    desk.far(held);
+    desk.stage.window_is_gone();
+    desk.window = Window::default();
+    desk.far(up);
+    assert_eq!(desk.remote.took, [(1, None), (2, click)]);
+}
+
 /// The display itself can be late. The places wait in the channel meanwhile.
 #[test]
 fn a_late_display_does_not_let_go() {

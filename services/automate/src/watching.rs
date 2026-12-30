@@ -16,11 +16,11 @@ use evolos_protocol::{
 use crate::{
     answers::{Answers, Said},
     chores::Finding,
-    groups::{Groups, Numbered},
+    groups::{Groups, Numbered, Presence},
     kept::{of_owner, short},
     memory::Purposes,
     proof::Trial,
-    purpose::Purpose,
+    purpose::{MINUTE, Purpose},
     watch::Watch,
 };
 
@@ -30,6 +30,10 @@ pub const MOST_PURPOSES: usize = 200;
 const LOOK: Duration = Duration::from_secs(10);
 /// A value that nobody watches is an old one after this time.
 const OLD: Duration = Duration::from_secs(30 * 60);
+/// If a device still sends sensors after this time and never named one, that one is
+/// gone. In a large home, one round takes up to five minutes, and a line can break in
+/// the middle of it.
+const READ: Duration = Duration::from_secs(15 * MINUTE as u64);
 /// It measures only how warm its own chip is.
 const OWN_WARMTH: &str = "MPU6050";
 /// Made to measure the air around it.
@@ -62,6 +66,8 @@ pub struct Watching {
     need: usize,
     /// Devices with sensors that a person accepted, as named on this channel.
     owners: BTreeSet<[u8; 16]>,
+    /// When each of them sent something first and last on this channel.
+    read: BTreeMap<[u8; 16], (Duration, Duration)>,
     is_complete: bool,
     /// Device management itself cannot be reached.
     is_lost: bool,
@@ -153,6 +159,7 @@ impl Watching {
             self.not_saved(asked);
         }
         self.owners.clear();
+        self.read.clear();
         self.is_complete = false;
         self.is_lost = true;
         self.groups.lose_all(now);
@@ -178,6 +185,10 @@ impl Watching {
     /// A device has sensors, or none any more.
     pub fn bus(&mut self, owner: [u8; 16], is_accepted: bool, now: Duration) {
         self.groups.members_changed();
+        self.groups.reach_changed = true;
+        if !is_accepted {
+            self.read.remove(&owner);
+        }
         if is_accepted {
             if self.owners.len() < MAX_SENSORS {
                 self.owners.insert(owner);
@@ -216,6 +227,15 @@ impl Watching {
             ..told
         };
         self.groups.sensor(&id, true);
+        if told.is_reached {
+            self.read.entry(id.owner).or_insert((now, now)).1 = now;
+        } else {
+            // While it is away, it names nothing.
+            self.read.remove(&id.owner);
+        }
+        let was_reached = self.all.get(&id).and_then(|one| one.told.as_ref());
+        let was_reached = was_reached.map(|told| told.is_reached);
+        self.groups.reach_changed |= was_reached != Some(told.is_reached);
         let one = self.all.entry(id.clone()).or_insert_with(One::new);
         one.is_back(now);
         let mut told = told;
@@ -255,6 +275,7 @@ impl Watching {
     /// Its device was removed. A purpose never goes silently with it.
     pub fn gone(&mut self, id: &ThingId) {
         self.groups.sensor(id, false);
+        self.groups.reach_changed = true;
         match self.all.get_mut(id) {
             Some(one) if one.watch.is_some() => {
                 (one.is_gone, one.trial) = (true, None);
@@ -319,7 +340,7 @@ impl Watching {
                     purposes.insert(sensor.clone(), purpose.clone());
                 }
                 Said::Sensor(sensor, None) => _ = purposes.remove(sensor),
-                Said::Group(..) => {}
+                Said::Group { .. } => {}
             }
         }
         purposes
@@ -329,10 +350,11 @@ impl Watching {
     pub fn all_groups(&self) -> Numbered {
         let mut groups = self.groups.known();
         for said in self.answers.all() {
-            match said {
-                Said::Group(number, Some(group)) => _ = groups.insert(*number, group.clone()),
-                Said::Group(number, None) => _ = groups.remove(number),
-                Said::Sensor(..) => {}
+            if let Said::Group { number, group, .. } = said {
+                match group {
+                    Some(group) => _ = groups.insert(*number, group.clone()),
+                    None => _ = groups.remove(number),
+                }
             }
         }
         groups
@@ -350,33 +372,49 @@ impl Watching {
 
     /// Whether the oldest answer is about a group.
     pub fn is_about_group(&self) -> bool {
-        matches!(self.answers.all().next(), Some(Said::Group(..)))
+        matches!(self.answers.first(), Some(Said::Group { .. }))
     }
 
     /// Device management has saved the oldest state that was sent, or it could not.
-    /// Returns how many answers that decided.
+    /// Returns how many answers changed something here, or could not.
     pub fn kept(&mut self, is_saved: bool, now: Duration) -> usize {
-        let answers = self.answers.decided();
-        let count = answers.len();
-        for (id, said) in answers {
-            if !is_saved {
-                self.not_saved(id);
-                continue;
+        let mut count = 0;
+        for (asked, said) in self.answers.decided() {
+            count += usize::from(said.is_some());
+            match said.filter(|_| is_saved) {
+                Some(Said::Sensor(sensor, purpose)) => self.set(sensor, purpose, now),
+                Some(Said::Group { number, group, .. }) => self.groups.set(number, group),
+                None => {}
             }
-            match said {
-                Said::Sensor(sensor, purpose) => self.set(sensor, purpose, now),
-                Said::Group(number, group) => self.groups.set(number, group),
-            }
-            self.for_chat.push_back(AutomationEvent::Chosen { id });
+            self.for_chat.extend(asked.map(|id| match is_saved {
+                true => AutomationEvent::Chosen { id },
+                false => AutomationEvent::NotChosen { id },
+            }));
         }
         count
+    }
+
+    /// Another EvolOS runs Automation now.
+    pub fn end_role(&mut self) {
+        let unsent = self.answers.end_role();
+        unsent.iter().for_each(|asked| self.not_saved(*asked));
+    }
+
+    /// Another state counts now, and this was the last number of a group in it. What
+    /// still waits may not fit to it any more.
+    pub fn check_waiting(&mut self, last_group: u32) {
+        let (groups, purposes) = (self.groups.known(), self.known());
+        let sensors = purposes.into_keys().collect();
+        let refused = self.answers.check(groups, sensors, last_group);
+        refused.iter().for_each(|asked| self.not_saved(*asked));
     }
 
     /// The stick may still get it. But then the next state takes it back, because
     /// the person heard that it does not count. Returns whether there is one.
     pub fn give_up(&mut self, now: Duration) -> bool {
         let late = self.answers.late(now);
-        late.iter().for_each(|asked| self.not_saved(*asked));
+        let asked = late.iter().flatten();
+        asked.for_each(|asked| self.not_saved(*asked));
         !late.is_empty()
     }
 
@@ -507,18 +545,28 @@ impl Watching {
             let all = self.all_groups();
             self.groups.check(number, group, all, is_there)
         };
-        let Some((number, group)) = good else {
+        let Some((given, group)) = good else {
             self.not_saved(asked);
             return false;
         };
-        self.answers.add(asked, Said::Group(number, Some(group)));
+        let said = Said::Group {
+            number: given,
+            group: Some(group),
+            is_new: number.is_none(),
+        };
+        self.answers.add(asked, said);
         true
     }
 
     pub fn remove_group(&mut self, asked: u32, number: u32) -> bool {
         let is_possible = !self.answers.is_full() && self.all_groups().contains_key(&number);
         if is_possible {
-            self.answers.add(asked, Said::Group(number, None));
+            let said = Said::Group {
+                number,
+                group: None,
+                is_new: false,
+            };
+            self.answers.add(asked, said);
         } else {
             self.not_saved(asked);
         }
@@ -533,13 +581,29 @@ impl Watching {
             let is_unread = |member: &Member| match member {
                 Member::Thing(id) => {
                     let is_sensor = id.name.contains(':') && !self.all.contains_key(id);
-                    is_sensor && self.owners.contains(&id.owner)
+                    let read = self.read.get(&id.owner);
+                    let is_read = read.is_some_and(|(first, last)| *last >= *first + READ);
+                    is_sensor && self.owners.contains(&id.owner) && !is_read
                 }
                 Member::Device(_) => false,
             };
-            self.groups.check_members(|member| {
-                let is_there = is_there(&self.all, &self.owners, member);
-                things(member) || is_there || is_unread(member)
+            let is_waiting = |member: &Member| {
+                self.answers.all().any(|said| match said {
+                    Said::Group { group, .. } => {
+                        let mut groups = group.iter();
+                        groups.any(|group| group.members.contains(member))
+                    }
+                    Said::Sensor(..) => false,
+                })
+            };
+            self.groups.check_members(is_waiting, |member| {
+                if things(member) || is_there(&self.all, &self.owners, member) {
+                    Presence::There
+                } else if is_unread(member) {
+                    Presence::Unclear
+                } else {
+                    Presence::Gone
+                }
             });
         }
     }
@@ -582,6 +646,7 @@ impl Watching {
     /// What was asked for is still saved, but nobody waits for the answer.
     pub fn chat_lost(&mut self) {
         self.for_chat.clear();
+        self.answers.forget_chat();
         self.groups.chat_lost();
     }
 

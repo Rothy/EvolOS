@@ -170,6 +170,8 @@ Step 1 on 2026-12-28, step 2 on 2026-12-29, and [groups](#groups) on 2026-12-30.
 - **A contact that trembles:** open or closed for less than two seconds is neither. *At once* tells at the first moment, and the alert ends once the contact was closed for two seconds. The 15 minutes, and the 30 for a contact that is not reached, are noticed up to ten seconds late.
 - **A whole device is what it has now.** If a person accepts a description without the contact, the group does not miss it. A contact that was selected alone is missed.
 - **What nobody knows changes nothing.** While a contact is not reached, an alert stays, and the time does not go on.
+- **A yes only once it is known what was saved.** If this EvolOS takes the devices over, it hears the last state right after. Until then, a person who saves a group gets a no and can select **Save** again.
+- **After a restart, a sensor is missed only with a proof.** Until its device was read, nobody says that all is well. If the device sends its other sensors for 15 minutes without this one, it is gone.
 - **One group has one alert at a time.** The order is: something is open, something does not exist any more, no device is reached, a contact is not reached. [Tasks](0059-monitoring-and-tasks.md) look at each cause.
 - **An older EvolOS cannot read groups.** The state has form 3 as soon as there was a group. An EvolOS from before then offers to start Automation over, and leaves the state as it is until a person agrees.
 - **Not built:** automations that use a group, and groups that the AI proposes.

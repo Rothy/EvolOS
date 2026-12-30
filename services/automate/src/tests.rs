@@ -12,6 +12,24 @@ use evolos_protocol::{
 };
 use std::{collections::BTreeMap, format, string::String, vec, vec::Vec};
 
+std::thread_local! {
+    /// Each new home looks after every message and every few seconds, as the cell does
+    /// if there is much to do. Otherwise, it looks only when it has to.
+    // Clippy overlooks the `const` where the source of `std` is installed.
+    #[allow(clippy::missing_const_for_thread_local)]
+    static IS_BUSY: core::cell::Cell<bool> = const { core::cell::Cell::new(false) };
+}
+
+/// The same has to come of it, however often Automation looks.
+fn quiet_and_busy(story: fn()) {
+    for is_busy in [false, true] {
+        IS_BUSY.set(is_busy);
+        std::println!("busy: {is_busy}");
+        story();
+    }
+    IS_BUSY.set(false);
+}
+
 /// Automation between a chat and device management that both listen at once.
 struct Home {
     automation: Automation,
@@ -33,6 +51,9 @@ struct Home {
     unsaved: usize,
     /// The parts of the next one.
     keeping: Vec<u8>,
+    is_busy: bool,
+    /// What a busy one said while a test did not ask.
+    looked: Vec<Note>,
 }
 
 fn id(name: &str) -> ThingId {
@@ -72,6 +93,8 @@ impl Home {
             kept: Vec::new(),
             unsaved: 0,
             keeping: Vec::new(),
+            is_busy: IS_BUSY.get(),
+            looked: Vec::new(),
         };
         home.connect_chat();
         home
@@ -167,7 +190,15 @@ impl Home {
         self.time += Duration::from_secs(1);
         let note = self.automation.devices(event, self.time);
         self.go_on();
+        if self.is_busy {
+            self.look();
+        }
         note
+    }
+
+    fn look(&mut self) {
+        self.looked.extend(self.automation.look(self.time));
+        self.go_on();
     }
 
     fn measure(&mut self, name: &str, on: Option<bool>) -> Option<Note> {

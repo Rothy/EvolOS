@@ -45,9 +45,10 @@ fn main() {
         cell.serve_devices();
         cell.serve_chat();
         cell.serve_tasks();
+        // First, because it can have something for the others, and then all sleep.
+        write(cell.automation.look(now()));
         cell.ask_devices();
         cell.tell_chat();
-        write(cell.automation.look(now()));
         cell.tell_tasks();
         cell.sleep();
     }

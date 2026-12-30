@@ -16,6 +16,8 @@ const BOUNCE: Duration = Duration::from_secs(2);
 #[derive(Clone, Copy, Debug)]
 struct Run {
     since: Duration,
+    /// It may have changed twice before that, while nobody measured it.
+    sure: Duration,
     /// `None` while it lasts.
     until: Option<Duration>,
 }
@@ -45,7 +47,9 @@ pub struct Contact {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Lasting {
     pub since: Duration,
-    /// Only as far as it was measured.
+    /// Since when it is so without a doubt.
+    pub sure: Duration,
+    /// How long after that, and only as far as it was measured.
     pub time: Duration,
     /// It is over then, unless it only trembles.
     pub ends: Option<Duration>,
@@ -96,11 +100,10 @@ impl Contact {
             self.on = Some(on);
         } else if was_long_unseen
             && let Some(run) = &mut self.runs[usize::from(on)]
-            && last.unwrap_or(at).saturating_sub(run.since) < WHILE
+            && last.unwrap_or(at).saturating_sub(run.sure) < WHILE
         {
-            // It may have changed twice in between. What lasted for long before that is
-            // no news.
-            *run = Run::since(at);
+            // What lasted for long before that is no news.
+            run.sure = at;
         }
         self.seen = at;
         self.unseen = measured.map(|_| Unseen::since(at));
@@ -148,7 +151,8 @@ impl Contact {
         let end = run.until.or(seen).unwrap_or(now);
         Some(Lasting {
             since: run.since,
-            time: end.saturating_sub(run.since),
+            sure: run.sure,
+            time: end.saturating_sub(run.sure),
             ends,
         })
     }
@@ -162,7 +166,11 @@ impl Contact {
 
 impl Run {
     fn since(since: Duration) -> Self {
-        Run { since, until: None }
+        Run {
+            since,
+            sure: since,
+            until: None,
+        }
     }
 }
 

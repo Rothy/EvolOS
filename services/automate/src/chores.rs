@@ -87,7 +87,7 @@ impl Causes {
         if finding.is_gone {
             let task = group_task(key.clone(), &finding.name, GONE_MEMBER, Duration::ZERO);
             self.wanted.insert(key, task);
-        } else if !finding.is_complete {
+        } else if !finding.knows_members {
             self.unclear.insert(key);
         }
         if let Some(since) = health.away {
@@ -470,7 +470,7 @@ mod tests {
             number: 7,
             name: "Downstairs".into(),
             is_gone,
-            is_complete: true,
+            knows_members: true,
             health,
         };
         vec![finding]
@@ -502,7 +502,7 @@ mod tests {
         // Right after a start, nobody has looked yet.
         let mut home = home.start_again();
         home.groups = group(false, Health::default());
-        home.groups[0].is_complete = false;
+        home.groups[0].knows_members = false;
         assert_eq!(home.look(&[]), both);
         home.groups = group(false, Health::default());
         assert_eq!(home.look(&[]), [SILENT_CONTACT.0]);

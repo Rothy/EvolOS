@@ -83,6 +83,7 @@ impl Windows {
 
     /// Nobody measured anything until now, and that was no fault of a contact.
     pub fn begin(&mut self, now: Duration) {
+        self.away = None;
         for contact in self.all.values_mut() {
             *contact = Contact::new(now);
         }
@@ -121,10 +122,6 @@ impl Windows {
             is_seen: true,
             ..Health::default()
         };
-        let enough = match group.tells {
-            Some(Tells::AtOnce) => Duration::ZERO,
-            _ => WHILE,
-        };
         // While nothing is reached, no contact gets more silent.
         let clock = self.away.unwrap_or(now);
         for (id, contact) in self.of(group) {
@@ -136,12 +133,15 @@ impl Windows {
             let Some(open) = open else {
                 continue;
             };
-            let place = if open.time >= enough {
-                &mut health.alert
+            let (place, since) = if group.tells == Some(Tells::AtOnce) {
+                // It stays the same alert until somebody measures that it is closed.
+                (&mut health.alert, open.since)
+            } else if open.time >= WHILE {
+                (&mut health.alert, open.sure)
             } else {
-                &mut health.beyond
+                (&mut health.beyond, open.sure)
             };
-            first(place, Some(open.since));
+            first(place, Some(since));
         }
         health
     }

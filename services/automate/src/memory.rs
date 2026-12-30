@@ -84,8 +84,8 @@ impl Saved {
 /// Purposes and groups are something that a person said, so the notes make room for
 /// them. Those of the groups are counted as they are written.
 const fn room_for_notes(purposes: usize, group_bytes: usize) -> usize {
-    let room = MOST_BYTES - FRAME_BYTES - purposes * PURPOSE_BYTES - group_bytes;
-    let room = room / NOTE_BYTES;
+    let said = FRAME_BYTES + purposes * PURPOSE_BYTES + group_bytes;
+    let room = MOST_BYTES.saturating_sub(said) / NOTE_BYTES;
     if room < MOST_NOTES { room } else { MOST_NOTES }
 }
 
@@ -106,6 +106,8 @@ pub struct Memory {
     is_unsure: bool,
     /// It was not saved, so it has to go again, even if it is the same.
     is_lost: bool,
+    /// Something was sent since the role or the channel began.
+    has_sent: bool,
     /// There may be something else to save than that.
     is_stale: bool,
     is_foreign: bool,
@@ -130,9 +132,17 @@ impl Memory {
 
     /// Automation runs on another EvolOS now, which has all of it.
     pub fn forget(&mut self) {
-        self.waiting.clear();
-        self.kept = Saved::default();
-        self.arriving.clear();
+        *self = Memory {
+            // Half of a state would be taken for a part of the next one.
+            leaving: core::mem::take(&mut self.leaving),
+            is_stale: true,
+            ..Memory::default()
+        };
+    }
+
+    /// More parts of a state have to come.
+    pub fn is_arriving(&self) -> bool {
+        !self.arriving.is_empty()
     }
 
     /// Everything, once the last part is here.
@@ -162,8 +172,12 @@ impl Memory {
             let theirs = state.purposes.get(id);
             is_late || theirs.is_some_and(|theirs| self.kept.purposes.get(id) == Some(theirs))
         };
-        all.purposes
-            .extend(own.purposes.into_iter().filter(|(id, _)| is_newer(id)));
+        for (id, purpose) in own.purposes {
+            let has_room = all.purposes.len() < MOST_PURPOSES || all.purposes.contains_key(&id);
+            if has_room && is_newer(&id) {
+                all.purposes.insert(id, purpose);
+            }
+        }
         // The same, but not more than there is room for.
         for (number, group) in own.groups {
             let theirs = state.groups.get(&number);
@@ -179,6 +193,8 @@ impl Memory {
         }
         all.last_group = state.last_group.max(own.last_group);
         self.kept = state;
+        // What was sent before this came can have replaced it, so all of it goes again.
+        self.is_lost |= core::mem::take(&mut self.has_sent);
         self.is_unsure = false;
         self.is_stale = true;
         all
@@ -230,6 +246,7 @@ impl Memory {
             })
             .collect();
         self.kept = new;
+        self.has_sent = true;
         true
     }
 

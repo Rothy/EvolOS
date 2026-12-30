@@ -314,3 +314,42 @@ fn every_choice_gets_one_answer_in_any_order() {
         assert_eq!(answered, asked);
     }
 }
+
+#[test]
+fn a_yes_for_a_sensor_after_the_role_ended_changes_nothing_here() {
+    let mut home = Home::with_sensor(None);
+    home.choose(1, Some(Use::Freezer));
+    home.tell(ControlEvent::Active(false));
+    assert_eq!(home.save(true), None);
+    assert_eq!((home.answers(), home.what_for()), (vec![(1, true)], None));
+}
+
+#[test]
+fn a_new_chat_gets_no_yes_for_a_sensor_of_the_old_one() {
+    let mut home = Home::with_sensor(None);
+    home.choose(0, Some(Use::Freezer));
+    home.connect_chat();
+    home.heard.clear();
+    home.save(true);
+    assert!(home.answers().is_empty());
+    assert_eq!(home.what_for(), Some(Use::Freezer), "but it is saved");
+}
+
+/// The same as for groups: nobody knows yet what is saved.
+#[test]
+fn what_sensors_are_for_is_not_replaced_before_it_is_known() {
+    let state = freezer_is_watched();
+    let mut home = Home::with_sensor(Some(&state));
+    home.tell(ControlEvent::Active(false));
+    home.sense(COLD);
+    home.kept.clear();
+    home.tell(ControlEvent::Active(true));
+    assert_eq!(home.choose(5, Some(Use::Room)), Some(Note::NotSaved));
+    assert!(home.kept.is_empty());
+    home.remember(&state);
+    assert_eq!(home.what_for(), Some(Use::Freezer));
+    for kept in &home.kept {
+        let next = Home::with_sensor(Some(kept));
+        assert_eq!(next.what_for(), Some(Use::Freezer));
+    }
+}

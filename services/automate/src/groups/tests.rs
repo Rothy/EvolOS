@@ -82,6 +82,8 @@ impl Home {
     }
 
     fn watched(&mut self, now: Duration) -> Watched {
+        // Not only every ten seconds, so that a test can look at one moment.
+        self.groups.look_at = None;
         self.groups.look(now);
         self.listen(now);
         self.chat[&1].watched
@@ -277,7 +279,7 @@ fn nobody_hears_of_a_group_without_an_answer() {
             ..group(windows(2), Tells::Never)
         };
         let mut home = Home::new(1, quiet);
-        home.groups.check_members(|_| false);
+        home.groups.check_members(|_| false, |_| Presence::Gone);
         home.measure(0, OPEN, at(0));
         assert_eq!(home.watched(at(100)), Watched::Well);
         assert_eq!(home.groups.deadline(), None, "nothing to wake up for");
@@ -505,25 +507,29 @@ fn a_member_that_is_gone_is_noticed_and_can_come_back() {
         Member::Thing(window(1)),
     ];
     let mut home = Home::new(2, group(members, Tells::AfterAWhile));
-    home.groups.check_members(|_| true);
+    home.groups.check_members(|_| false, |_| Presence::There);
     assert_eq!(home.watched(at(0)), Watched::Well);
-    let without = |member: &Member| *member != Member::Thing(window(1));
-    home.groups.check_members(without);
+    let without = |member: &Member| match *member == Member::Thing(window(1)) {
+        true => Presence::Gone,
+        false => Presence::There,
+    };
+    home.groups.check_members(|_| false, without);
     assert_eq!(home.watched(at(0)), Watched::Gone);
     assert!(home.groups.findings(at(0))[0].is_gone);
-    home.groups.check_members(|_| true);
+    home.groups.check_members(|_| false, |_| Presence::There);
     assert_eq!(home.watched(at(0)), Watched::Well);
 
     // Its device is still there, so only the one who heard of it knows.
     home.groups.sensor(&sensor, false);
     assert!(home.groups.is_unchecked());
-    home.groups.check_members(|_| true);
+    home.groups.check_members(|_| false, |_| Presence::There);
     assert_eq!(home.watched(at(0)), Watched::Gone);
     home.groups.sensor(&sensor, true);
-    home.groups.check_members(|_| true);
+    home.groups.check_members(|_| false, |_| Presence::There);
     assert_eq!(home.watched(at(0)), Watched::Well);
     // One that no group has takes no memory.
     home.groups.sensor(&id(0, "6C:pressure"), false);
+    home.groups.check_members(|_| false, |_| Presence::There);
     assert!(home.groups.ended.is_empty());
 }
 
@@ -535,7 +541,46 @@ fn how_many_groups_need_a_person_is_said_once() {
     assert_eq!(home.groups.look(at(15)), Some(1));
     assert_eq!(home.groups.look(at(16)), None);
     home.groups.set(1, None);
-    assert!(home.groups.is_due(at(17)), "the log does not know it yet");
+    assert!(
+        home.groups.deadline().is_some(),
+        "the log does not know it yet"
+    );
     assert_eq!(home.groups.look(at(17)), Some(0));
     assert_eq!(home.groups.deadline(), None);
+}
+
+/// Whoever looks at an alert must not take it for a new one.
+#[test]
+fn an_alert_keeps_its_beginning_until_the_window_is_closed() {
+    let mut home = Home::new(1, group(windows(1), Tells::AtOnce));
+    home.measure(0, OPEN, at(1));
+    let since = at(1);
+    assert_eq!(home.watched(at(5)), Watched::Alert { since });
+    home.measure(0, None, at(6));
+    assert_eq!(home.watched(at(40)), Watched::Alert { since });
+    home.measure(0, OPEN, at(46));
+    assert_eq!(home.watched(at(46)), Watched::Alert { since });
+    home.measure(0, CLOSED, at(47));
+    home.measure(0, OPEN, at(48));
+    let since = at(48);
+    assert_eq!(home.watched(at(48)), Watched::Alert { since });
+}
+
+#[test]
+fn two_windows_that_close_one_after_the_other_end_the_alert_at_once() {
+    let mut home = Home::new(2, group(windows(2), Tells::AtOnce));
+    for owner in 0..2 {
+        home.measure(owner, OPEN, second(10));
+    }
+    home.groups.look(second(10));
+    home.measure(0, CLOSED, second(100));
+    home.measure(1, CLOSED, second(101));
+    home.groups.look(second(101));
+    for _ in 0..2 {
+        let next = home.groups.deadline().unwrap();
+        home.groups.look(next);
+        home.listen(next);
+    }
+    assert_eq!(home.groups.deadline(), Some(second(113)));
+    assert_eq!(home.chat[&1].watched, Watched::Well);
 }

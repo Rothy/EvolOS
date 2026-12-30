@@ -48,10 +48,15 @@ pub struct Groups {
     is_complete: bool,
     /// Members that do not exist any more, of the groups that are told.
     missing: BTreeSet<Member>,
-    /// Members that were sensors. Their device is still there and has others.
+    /// The same, if nobody can tell yet.
+    unclear: BTreeSet<Member>,
+    /// Sensors that ended while their device is still there. Only those that a group has
+    /// stay here.
     ended: BTreeSet<ThingId>,
     /// There may be others now.
     is_unchecked: bool,
+    /// Something is reached that was not, or the other way round.
+    pub reach_changed: bool,
     arriving: Arriving,
     /// The rest of a group for the chat. Nothing else about groups comes in between.
     leaving: VecDeque<AutomationEvent>,
@@ -59,8 +64,8 @@ pub struct Groups {
     /// Not there any more, but the chat still knows them.
     gone: BTreeSet<u32>,
     look_at: Option<Duration>,
-    /// When a contact does not tremble any more.
-    settles_at: Option<Duration>,
+    /// When contacts that just changed do not tremble any more.
+    settle_at: BTreeMap<ThingId, Duration>,
     /// How many groups the log knows.
     counted: usize,
     /// How many needed a person at the last look.
@@ -73,9 +78,17 @@ pub struct GroupFinding {
     pub number: u32,
     pub name: String,
     pub is_gone: bool,
-    /// All things were named, so it is known what exists.
-    pub is_complete: bool,
+    /// It is known of each member whether it still exists.
+    pub knows_members: bool,
     pub health: Health,
+}
+
+/// Whether a member still exists.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Presence {
+    There,
+    Unclear,
+    Gone,
 }
 
 /// Only for these, somebody wants to hear anything.
@@ -237,10 +250,10 @@ impl Groups {
         now: Duration,
     ) {
         self.windows.learn(id, on, measured, now);
-        if self.touch(id)
-            && let Some(at) = self.windows.settles(id, now)
-        {
-            self.settles_at = self.settles_at.into_iter().chain([at]).min();
+        self.settle_at.remove(id);
+        if self.touch(id) {
+            let settles = self.windows.settles(id, now);
+            self.settle_at.extend(settles.map(|at| (id.clone(), at)));
         }
     }
 
@@ -256,7 +269,7 @@ impl Groups {
         self.is_unchecked = true;
         if is_there {
             self.ended.remove(id);
-        } else if self.has_member(&Member::Thing(id.clone())) {
+        } else {
             self.ended.insert(id.clone());
         }
     }
@@ -290,20 +303,32 @@ impl Groups {
         self.is_unchecked && self.is_complete
     }
 
-    pub fn check_members(&mut self, is_there: impl Fn(&Member) -> bool) {
+    /// `is_waiting` says whether a group that is not saved yet has this one.
+    pub fn check_members(
+        &mut self,
+        is_waiting: impl Fn(&Member) -> bool,
+        look_for: impl Fn(&Member) -> Presence,
+    ) {
         self.is_unchecked = false;
         let ended = core::mem::take(&mut self.ended);
-        let is_member = |id: &ThingId| self.has_member(&Member::Thing(id.clone()));
-        self.ended = ended.into_iter().filter(is_member).collect();
-        let is_missing = |member: &&Member| match member {
-            Member::Thing(id) if self.ended.contains(id) => true,
-            member => !is_there(member),
+        let is_member = |id: &ThingId| {
+            let member = Member::Thing(id.clone());
+            self.has_member(&member) || is_waiting(&member)
         };
+        self.ended = ended.into_iter().filter(is_member).collect();
         let told = self.all.values().filter(|one| is_told(&one.group));
-        let members = told.flat_map(|one| &one.group.members);
-        let missing: BTreeSet<Member> = members.filter(is_missing).cloned().collect();
-        if missing != self.missing {
-            self.missing = missing;
+        let (mut missing, mut unclear) = (BTreeSet::new(), BTreeSet::new());
+        for member in told.flat_map(|one| &one.group.members) {
+            let has_ended = matches!(member, Member::Thing(id) if self.ended.contains(id));
+            match look_for(member) {
+                Presence::Gone => _ = missing.insert(member.clone()),
+                _ if has_ended => _ = missing.insert(member.clone()),
+                Presence::Unclear => _ = unclear.insert(member.clone()),
+                Presence::There => {}
+            }
+        }
+        if (&missing, &unclear) != (&self.missing, &self.unclear) {
+            (self.missing, self.unclear) = (missing, unclear);
             self.touch_all();
         }
     }
@@ -337,8 +362,14 @@ impl Groups {
         group.members.iter().any(|one| self.missing.contains(one))
     }
 
+    fn knows_members(&self, group: &Group) -> bool {
+        let mut members = group.members.iter();
+        self.is_complete && !members.any(|one| self.unclear.contains(one))
+    }
+
     fn health(&self, group: &Group, now: Duration) -> Health {
         let mut health = self.windows.health(group, now);
+        health.is_new |= !self.knows_members(group);
         // Before that, nobody knows which contacts there are.
         health.is_seen &= self.is_complete;
         health
@@ -357,7 +388,7 @@ impl Groups {
             number: *number,
             name: group.name.clone(),
             is_gone: self.is_gone(group),
-            is_complete: self.is_complete,
+            knows_members: self.knows_members(group),
             health: self.health(group, now),
         });
         findings.collect()
@@ -375,23 +406,23 @@ impl Groups {
         (core::mem::replace(&mut self.counted, count) != count).then_some(count)
     }
 
-    /// Whether [`Groups::look`] has something to do.
-    pub fn is_due(&self, now: Duration) -> bool {
-        self.deadline().is_some_and(|at| now >= at)
-    }
-
+    /// When [`Groups::look`] has something to do.
     pub fn deadline(&self) -> Option<Duration> {
         let is_any_told = self.all.values().any(|one| is_told(&one.group));
         // The log has to hear that nobody needs a person any more.
         let has_to_look = is_any_told || self.need > 0;
         let look_at = has_to_look.then(|| self.look_at.unwrap_or_default());
-        look_at.into_iter().chain(self.settles_at).min()
+        let settle_at = self.settle_at.values().min().copied();
+        look_at.into_iter().chain(settle_at).min()
     }
 
     /// Time alone can have changed something. Returns how many groups need a person, if
     /// these are others than the last time.
     pub fn look(&mut self, now: Duration) -> Option<usize> {
-        self.settles_at.take_if(|at| now >= *at);
+        if self.deadline().is_none_or(|at| now < at) {
+            return None;
+        }
+        self.settle_at.retain(|_, at| *at > now);
         self.look_at = Some(now + LOOK);
         self.touch_all();
         let needs = |one: &&One| {

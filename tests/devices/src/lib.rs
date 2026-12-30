@@ -31,6 +31,8 @@ pub use real_protocol::*;
 #[allow(dead_code, unused_attributes)]
 #[path = "../../../services/devices/src/main.rs"]
 mod cell;
+// Cells that need memory are in `tests/arriving`.
+#[allow(dead_code)]
 mod kernel;
 /// The real one, on the channels of the small kernel.
 #[allow(dead_code)]

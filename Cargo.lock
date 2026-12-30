@@ -1577,6 +1577,28 @@ name = "evolos-api"
 version = "0.2.0"
 
 [[package]]
+name = "evolos-arriving-cells"
+version = "0.1.0"
+dependencies = [
+ "argon2",
+ "evolos-automate",
+ "evolos-cell",
+ "evolos-chat",
+ "evolos-device",
+ "evolos-devices",
+ "evolos-elements",
+ "evolos-fake-device",
+ "evolos-keys",
+ "evolos-manager",
+ "evolos-protocol",
+ "evolos-setup",
+ "evolos-wifi",
+ "getrandom 0.4.4",
+ "postcard",
+ "serde",
+]
+
+[[package]]
 name = "evolos-automate"
 version = "0.1.0"
 dependencies = [

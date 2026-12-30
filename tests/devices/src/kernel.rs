@@ -20,6 +20,8 @@ type Message = (Vec<u8>, Option<Handle>);
 pub struct Kernel {
     pub now: Duration,
     pub log: Vec<String>,
+    /// Every message that went into a channel, with the end of its sender.
+    pub sent: Vec<(u32, Vec<u8>)>,
     count: u32,
     /// What waits for the owner of this end of a channel.
     queues: BTreeMap<u32, VecDeque<Message>>,
@@ -87,7 +89,6 @@ impl Handle {
         })
     }
 
-    #[allow(dead_code)]
     pub fn memory(bytes: u64) -> Result<Handle, api::Error> {
         let layout = Layout::from_size_align(bytes as usize, 4096).expect("a size");
         assert_ne!(layout.size(), 0);
@@ -97,7 +98,6 @@ impl Handle {
         Ok(Handle(Object::Memory(start.expose_provenance())))
     }
 
-    #[allow(dead_code)]
     pub fn map(&self, _: bool) -> Result<*mut u8, api::Error> {
         match self.0 {
             Object::Memory(start) => Ok(std::ptr::with_exposed_provenance_mut(start)),
@@ -105,7 +105,8 @@ impl Handle {
         }
     }
 
-    fn end(&self) -> u32 {
+    /// Its number. The one of the other end differs only in the last bit.
+    pub fn end(&self) -> u32 {
         match self.0 {
             Object::Channel(end) => end,
             Object::Memory(_) => unreachable!("this is a channel"),
@@ -133,6 +134,7 @@ impl Handle {
             }
             let handle = moved.take().map(|(handle, _)| handle);
             queue.push_back((message.into(), handle));
+            kernel.sent.push((self.end(), message.into()));
             Ok(())
         })
     }

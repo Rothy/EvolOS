@@ -214,8 +214,9 @@ It could also give false notes to keep, one record every ten seconds and six mor
 - The scene `tests/qemu/boot_test.py "runs Automation on another computer"` does the same with two computers in QEMU, and passed on 2026-12-29.
 - [`intruder`](../../tests/intruder/src/main.rs) is a cell that takes the place of Automation in EvolOS, lies, floods its channels, logs all it receives and crashes. In QEMU, none of its wishes was carried out, nobody saw a card, and it got no key.
 - In QEMU, a person switches the light of a fake device from the list, after a no and a yes, and again after Automation was ended.
+- In QEMU, on 2026-12-30, a person makes a group of the light and the window of a fake device, and says when EvolOS should tell them. The window stays open, the alert comes, and it goes once the window is closed. One yes switches the group. After Automation was ended, the group is still watched. A minute has three seconds there. The scene is `tests/qemu/boot_test.py "watches the window"`.
 - On 2026-12-28, EvolOS in QEMU switched an output of a real board from the list, after a yes on the card. An agent watched this with the tool for the cable.
-- **Not tested:** a real PC, two real PCs with Automation on the other one, a slow network between them, and a real device with an output that somebody called harmless.
+- **Not tested:** a real PC, two real PCs with Automation on the other one, a slow network between them, a real device with an output that somebody called harmless, and a real window contact.
 
 ## Alternatives
 

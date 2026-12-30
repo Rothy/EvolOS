@@ -16,6 +16,15 @@ The maintainer decided on 2026-12-28 that automations are shown as a net, simila
 - The connections say what happens, where there is room.
 - Whatever cannot be reached is red at once.
 
+On 2026-12-30, the maintainer saw drafts of a usual page with a side bar, cards and tables, and rejected them: good for yesterday, when there was no AI. After trying a draft to click, they decided:
+
+- **The net is the surface of Automation,** not one page among others.
+- **Each column has filters that work together:** by type of start on the left, by place in the middle, by kind of effect on the right. With 25 light switches, not everything can be in one picture.
+- **Whoever selects something on the left or on the right** sees it stand out and can read what it does, for example in the kitchen.
+- **The first net is called "All",** not "Home", because that would be a limit. There can be several nets, later also at different places.
+- **Devices come into a net from device management:** a person puts them in, or everything that comes into a group there comes into the chosen net by itself.
+- **Automations are made, changed and removed in the net.**
+
 The rest says how it stays easy to read.
 
 ## Decision
@@ -53,12 +62,27 @@ One action and at most one addition. Everything else appears when a person selec
 
 ### Not too much at once
 
-1. **A thing shows one step to each side.** Selecting a neighbor puts that one into the middle. So a person walks through the net instead of searching in it.
-2. **The whole net begins with groups and rooms,** not with every sensor. Zooming in opens them.
-3. **Words appear when they are readable.** From far away there are only lines, close up the text.
-4. **What is selected stays bright, the rest steps back.**
-5. **Everything keeps its place.** Nothing floats or rearranges itself, so people remember where something is.
+1. **Three filters work together.** "Times", "Kitchen" and "Light" show exactly the times that switch a light in the kitchen.
+2. **More than twelve in a column become types with a number,** such as "Contacts 25". Selecting a type is the same as its filter. What is still too long is bundled by room.
+3. **Words appear when they are needed.** At rest there are only lines. Along the selected path, the words stand on the lines and the whole sentence below.
+4. **What is selected stays bright, the rest steps back.** Something wrong is red up to its type and its room, so nobody has to open everything to find it.
+5. **Everything keeps its place** as long as the filters stay the same. Nothing floats or rearranges itself.
 6. **In a small window and for a screen reader,** the same content is a list in three parts.
+
+### Several nets
+
+A net has a name, and it says which devices belong to it.
+
+| What comes in | Meaning |
+|---|---|
+| Everything | Each device of device management, also later. The first net begins like this |
+| What has a tag | Each device with one of the chosen tags, such as "Room: Kitchen", also if it gets the tag later |
+| Only what I choose | Nothing by itself |
+
+- **A person can put in or leave out each device,** whatever the choice above says. What they said stays, also if the tags change.
+- **A device can be in several nets.** An automation belongs to one net and uses only what is in it. If its device leaves the net, the automation stays, does nothing and says why.
+- **A net gives no right.** It sorts, like a tag. What may be switched is still decided by device management.
+- That the first net takes in everything is our choice, not the maintainer's: whoever connects a device should find it without another step.
 
 ### States
 
@@ -74,7 +98,12 @@ One action and at most one addition. Everything else appears when a person selec
 
 ### Where it is changed
 
-The net shows, and the [chat](0056-automation-beside-devices.md#the-ai-knows-what-is-there) changes. Below the net is the [line to the AI](0039-a-line-in-every-view.md), and it knows what is selected: "ten minutes later" is enough. The proposal appears in the net before a person agrees, so that everybody sees what will change.
+In the net, in one of two ways that lead to the same place:
+
+- **Say it.** Below the net is the [line to the AI](0039-a-line-in-every-view.md), and it [knows what is there](0056-automation-beside-devices.md#the-ai-knows-what-is-there) and what is selected: "ten minutes later" is enough.
+- **Tap it.** The sentence is the editor. Each part that can be different, such as the time or the lamp, opens its few choices right there. There is no form and no language for rules.
+
+**A proposal is dashed in the net and does nothing until a person saves it.** The model writes proposals. Fixed code checks them and carries them out, without a model.
 
 ## What is built
 

@@ -76,6 +76,19 @@ How it works inside:
 
 **We call it a group, not a unit,** because a [unit](0051-units.md) is already the name for several EvolOS that work together, and a person sees that word in the list of devices.
 
+### Automations in EvolOS itself
+
+A rule on a device is the goal, because it works without EvolOS. Not everything fits there: a time of day needs a clock, and "all lights off" needs several devices. Since 2026-12-30, `automate` can carry out an automation itself.
+
+- **It switches only what a person called harmless.** Everything else asks a person each time, and nobody answers at three in the morning. Such an output cannot be chosen, and the view says why.
+- **It works only while EvolOS runs,** and says so where a person saves it.
+- **What a contact starts can take a minute.** Device management reads a contact every ten seconds with up to six devices, and less often with more. A short press can be missed. So a light switch belongs on the device, see [ADR 0050](0050-devices-talk-directly.md).
+- **It does not fight with people.** Whatever somebody switches in between stays until the next start.
+- **It catches up on nothing.** If EvolOS was off at 22:00, nothing happens when it starts at 23:00. Only an output that was on for a limited time goes off.
+- **A time of day is the one of the place.** What summer time leaves out happens right after the jump, and what comes twice happens once.
+
+Once device management can [keep a rule on a device](#who-does-what), an automation that fits moves there. The sentence stays the same.
+
 ### Desired and reported, for everything
 
 Every thing that can be switched has [both states](0046-desired-and-reported.md). If the other system knows only one, EvolOS keeps the desired one itself and compares.

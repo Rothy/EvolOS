@@ -278,6 +278,8 @@ pub struct NetDevice {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::{AutomationEvent, AutomationRequest, ControlEvent, MAX_TAG, MAX_TAGS, link};
+    use evolos_cell::api::MAX_MESSAGE;
 
     fn tag(text: &str) -> Tag {
         Tag::read(text).unwrap()
@@ -319,6 +321,48 @@ mod tests {
 
         net.joins = Joins::Nothing;
         assert!(net.has(&[3; 16], &[]) && !net.has(&[1; 16], &kitchen));
+    }
+
+    /// None of them goes in parts.
+    #[test]
+    fn the_longest_device_and_plan_fit_into_a_message() {
+        let part = || "x".repeat(MAX_TAG);
+        let tag = Tag {
+            group: Some(part()),
+            value: part(),
+        };
+        let device = NetDevice {
+            owner: [0xFF; 16],
+            name: "x".repeat(evolos_device::MAX_NAME),
+            tags: alloc::vec![tag; MAX_TAGS],
+        };
+        let event = ControlEvent::Device(device.clone());
+        assert!(link::encode(&event).len() <= MAX_MESSAGE);
+        let event = AutomationEvent::NetDevice(device);
+        assert!(link::encode(&event).len() <= MAX_MESSAGE);
+        let id = || ThingId {
+            owner: [0xFF; 16],
+            name: "x".repeat(evolos_device::MAX_NAME),
+        };
+        let plan = Plan {
+            net: u32::MAX,
+            start: PlanStart::Value {
+                sensor: id(),
+                side: Side::Below,
+                at: i32::MIN,
+            },
+            between: Some((1439, 1438)),
+            target: Target::Output(id()),
+            does: PlanDoes::OnFor(LONGEST),
+            runs: true,
+        };
+        assert_eq!(plan.check(), Ok(()));
+        let request = AutomationRequest::SavePlan {
+            id: u32::MAX,
+            number: Some(u32::MAX),
+            plan,
+        };
+        assert!(link::encode(&request).len() <= MAX_MESSAGE);
     }
 
     #[test]

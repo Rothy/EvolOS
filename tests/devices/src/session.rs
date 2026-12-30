@@ -296,10 +296,14 @@ fn next(link: &mut Small) -> Option<SessionRequest> {
 }
 
 fn see(to: PublicKey) -> DevicesRequest {
+    open(to, What::See)
+}
+
+fn open(to: PublicKey, what: What) -> DevicesRequest {
     DevicesRequest::OpenRemote {
         id: 4,
         to,
-        what: What::See,
+        what,
         layout: "us".into(),
         instead: false,
     }
@@ -309,15 +313,30 @@ fn always() -> DevicesRequest {
     DevicesRequest::AllowRemote(RemoteChoice::new(Choice::Always, Choice::Never))
 }
 
-/// The other one sees this screen, until `finish` says how it ends.
+/// Also with mouse and keyboard.
+fn always_all() -> DevicesRequest {
+    DevicesRequest::AllowRemote(RemoteChoice::new(Choice::Always, Choice::Always))
+}
+
+/// The other one sees this screen, or operates this computer, until `finish` says how it
+/// ends.
 fn show(finish: fn(&mut Both, Small) -> RemoteEnd) {
+    for what in [What::See, What::Operate] {
+        show_for(what, finish);
+    }
+}
+
+fn show_for(what: What, finish: fn(&mut Both, Small) -> RemoteEnd) {
     let mut both = Both::new();
-    both.ask(always());
+    both.ask(always_all());
     both.orders.clear();
-    both.peer_asks(see(both.here));
-    assert_eq!(both.orders, [ToManager::OpenRemote(What::See)]);
+    both.peer_asks(open(both.here, what));
+    assert_eq!(both.orders, [ToManager::OpenRemote(what)]);
     let mut small = both.small(RemoteSide::Shown);
-    assert!(matches!(next(&mut small), Some(SessionRequest::Start(_))));
+    let Some(SessionRequest::Start(start)) = next(&mut small) else {
+        panic!("it starts");
+    };
+    assert_eq!(start.what, what);
     assert!(both.net.passed[0].is_empty(), "only once it works");
     small.send(&SessionEvent::Works).unwrap();
     both.settle();
@@ -339,6 +358,7 @@ fn show(finish: fn(&mut Both, Small) -> RemoteEnd) {
         panic!("one visit");
     };
     assert_eq!((visit.seconds, &visit.end), (Some(3), &Some(end)));
+    assert_eq!(visit.what, what);
     assert!(visit.began.unwrap() > 1_800_000_100, "with the date");
     both.pass(5);
     let until = both.machine.until;
@@ -387,11 +407,60 @@ fn a_stop_in_the_chat_reaches_the_small_cell() {
     });
 }
 
+/// The X in the bar, with the mouse of the other computer.
+#[test]
+fn whoever_operates_closes_it_without_a_stop() {
+    show_for(What::Operate, |both, mut small| {
+        both.ask(DevicesRequest::CloseFromAfar);
+        let end = RemoteEnd::Closed;
+        assert_eq!(next(&mut small), Some(SessionRequest::End(end.clone())));
+        small.send(&SessionEvent::Ended(end.clone())).unwrap();
+        both.settle();
+        assert!(small.receive().is_err(), "nobody needs it any more");
+        end
+    });
+}
+
+#[test]
+fn less_than_at_the_start_ends_it() {
+    show_for(What::Operate, |both, mut small| {
+        // Seeing is still allowed, but this is more.
+        both.ask(always());
+        let end = RemoteEnd::Choice;
+        assert_eq!(next(&mut small), Some(SessionRequest::End(end.clone())));
+        small.send(&SessionEvent::Ended(end.clone())).unwrap();
+        end
+    });
+}
+
+/// The manager of the cells hears of it only if this computer allows it.
+#[test]
+fn whoever_may_only_see_never_gets_mouse_and_keyboard() {
+    let mut both = Both::new();
+    both.ask(always());
+    both.orders.clear();
+    both.peer_asks(open(both.here, What::Operate));
+    both.pass(3);
+    assert_eq!(both.orders, []);
+    let refused = RemoteAway::Refused(RemoteRefusal::Never);
+    let refused = DevicesEvent::Away {
+        id: 4,
+        state: refused,
+    };
+    assert!(both.peer.chat.contains(&refused), "{:?}", both.peer.chat);
+}
+
 /// It has the channel of Automation, and says there what others may say on theirs.
 #[test]
 fn an_intruder_can_neither_begin_nor_end_a_session() {
+    for what in [What::See, What::Operate] {
+        intrude(what);
+    }
+}
+
+fn intrude(what: What) {
     let mut both = Both::new();
-    both.ask(always());
+    both.ask(always_all());
     both.orders.clear();
     let attack = |both: &mut Both| {
         let control: Link<ControlRequest, ControlEvent> = both.machine.connect(Service::Control);
@@ -406,14 +475,14 @@ fn an_intruder_can_neither_begin_nor_end_a_session() {
     };
     attack(&mut both);
     assert!(both.orders.is_empty() && both.ends().is_empty());
-    both.peer_asks(see(both.here));
+    both.peer_asks(open(both.here, what));
     let mut small = both.small(RemoteSide::Shown);
     assert!(matches!(next(&mut small), Some(SessionRequest::Start(_))));
     small.send(&SessionEvent::Works).unwrap();
     both.settle();
     attack(&mut both);
     assert_eq!(both.ends(), [None], "it goes on");
-    assert_eq!(both.orders, [ToManager::OpenRemote(What::See)]);
+    assert_eq!(both.orders, [ToManager::OpenRemote(what)]);
     assert_eq!(next(&mut small), None);
 }
 

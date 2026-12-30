@@ -69,7 +69,11 @@ impl App {
 
     pub(crate) fn draw(&mut self) -> Vec<Item> {
         if self.unlock.is_open() {
-            return self.draw_unlock();
+            let mut items = self.draw_unlock();
+            let mut fonts = core::mem::take(&mut self.fonts);
+            items.extend(self.draw_notice(&mut fonts));
+            self.fonts = fonts;
+            return items;
         }
         for open in &mut self.open {
             open.content.begin_drawing();
@@ -116,12 +120,24 @@ impl App {
             drawn.items.extend(card.items);
             (drawn.hits, drawn.stops) = (card.hits, card.stops);
         }
+        drawn.items.extend(self.draw_notice(&mut fonts));
         self.fonts = fonts;
         (self.hits, self.stops) = (drawn.hits, drawn.stops);
         self.drawn_question = self.question;
         let is_there = |focus| self.stops.iter().any(|stop| stop.action == focus);
         self.focus = self.focus.filter(|&focus| is_there(focus));
         drawn.items
+    }
+
+    /// On top of everything, also of the question for the passphrase: this computer
+    /// restarts in a moment, whatever is open.
+    fn draw_notice(&self, fonts: &mut Fonts) -> Vec<Item> {
+        if !self.is_restarting() {
+            return Vec::new();
+        }
+        let mut scene = self.scene(fonts, Rect::new(0, 0, self.size.0, self.size.1));
+        self.draw_restart(&mut scene);
+        scene.finish().items
     }
 
     /// The open view, if it is one of EvolOS itself.

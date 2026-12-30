@@ -827,3 +827,79 @@ fn more_cards_than_lines_do_no_harm() {
     assert_eq!(numbers, [0, 1, 2, 3]);
     assert!(network.faults.len() <= MAX_LINES);
 }
+
+/// Another EvolOS with an address of IPv6 only, beside one of the routers.
+fn neighbour(world: &World) -> Network {
+    let mut other = Network::single([2, 0, 0, 0, 0, 0xC], 5);
+    other.set_cable(true, world.now);
+    other
+}
+
+/// Lets time pass for both. The other one is beside this router.
+fn together(world: &mut World, other: &mut Network, router: usize, seconds: u64) {
+    for _ in 0..seconds * 20 {
+        world.step();
+        other.poll(world.now);
+        for frame in other.frames() {
+            world.arrive(router, &frame);
+        }
+        for (card, frame) in core::mem::take(&mut world.sent) {
+            if world.leads_to[usize::from(card)] == router {
+                other.hear(frame);
+            }
+        }
+    }
+}
+
+/// An address that is only valid inside a network says nothing about which one.
+#[test]
+fn whoever_called_is_called_back_on_the_same_line() {
+    for router in [0, 1] {
+        let mut world = World::two_networks().online();
+        world.network.listen(true);
+        let mut other = neighbour(&world);
+        other.listen(true);
+        let at = |card| SocketAddr::new(link_local(card).into(), UNIT_PORT);
+        other.open_unit(1, at(CARDS[router]), world.now);
+        together(&mut world, &mut other, router, 1);
+        let place = at([2, 0, 0, 0, 0, 0xC]);
+        let events = world.network.take_unit_events(usize::MAX);
+        let Some(UnitConnectionEvent::CameFrom { id, at }) = events.first() else {
+            panic!("{events:?}");
+        };
+        assert_eq!(*at, place.ip());
+        let is_open = UnitConnectionEvent::Connection(ConnectionEvent::Opened { id: *id });
+        assert_eq!(events[1..], [is_open]);
+
+        world.network.open_unit(2, place, world.now);
+        // Too short for a try on the other line before.
+        together(&mut world, &mut other, router, 1);
+        let events = world.network.take_unit_events(usize::MAX);
+        let is_open = UnitConnectionEvent::Connection(ConnectionEvent::Opened { id: 2 });
+        assert_eq!(events, [is_open]);
+    }
+}
+
+#[test]
+fn a_new_line_listens_like_the_others_until_nobody_wants_it() {
+    for ends in [false, true] {
+        let mut world = World::two_networks().online();
+        world.network.listen(true);
+        if ends {
+            world.network.disconnect(Side::Units);
+        }
+        // The card gets another driver.
+        world.network.remove(id(1));
+        world.cable(1, true);
+        world.seconds(1);
+        let mut other = neighbour(&world);
+        for (number, router) in [(1, 0), (2, 1)] {
+            let at = SocketAddr::new(link_local(CARDS[router]).into(), UNIT_PORT);
+            other.open_unit(number, at, world.now);
+            together(&mut world, &mut other, router, 1);
+            let expected = if ends { closed(number) } else { opened(number) };
+            let events = other.take_events(Side::Units, usize::MAX);
+            assert_eq!(events, expected, "line {router}, ends: {ends}");
+        }
+    }
+}

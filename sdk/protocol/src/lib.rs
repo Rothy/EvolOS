@@ -27,6 +27,7 @@ mod model_files;
 mod models;
 mod purpose;
 mod radio;
+mod remote;
 mod seed;
 mod serial;
 mod settings;
@@ -105,6 +106,10 @@ pub use models::{
 };
 pub use purpose::{Limit, Proof, Sensor, Side, Use, Watched};
 pub use radio::{MAX_NETWORK_NAME, RadioEvent, RadioKey, RadioKeyKind, RadioRequest, Station};
+pub use remote::{
+    Choice, MAX_CELL_NAME, MAX_VERSION, MOST_FAILED, PcOrder, PcSays, PcState, RemoteAnswer,
+    RemoteChoice, RemoteQuestion, RemoteRefusal, RemoteWish, What, version_text,
+};
 pub use seed::Seed;
 pub use serial::{MAX_SERIAL, MAX_WRITES, SerialEvent, SerialRequest};
 pub use settings::{MAX_SETTING_NAME, MAX_SETTING_VALUE, Saving, SettingsEvent, SettingsRequest};
@@ -472,6 +477,7 @@ pub struct NetworkCard {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum ToManager {
     ShutDown,
+    /// Also from the cell `devices`, for a manager of the unit, if the chat hangs.
     Restart,
     /// Ends a cell. The manager starts it again.
     EndCell(u8),
@@ -1130,7 +1136,17 @@ mod tests {
             last,
         };
         assert!(link::encode(&saved).len() <= MAX_MESSAGE);
-        let save = DeviceListRequest::SaveAutomation { data, last };
+        let save = DeviceListRequest::SaveAutomation {
+            data: data.clone(),
+            last,
+        };
+        assert!(link::encode(&save).len() <= MAX_MESSAGE);
+        let saved = DeviceListEvent::Unit {
+            data: data.clone(),
+            last,
+        };
+        assert!(link::encode(&saved).len() <= MAX_MESSAGE);
+        let save = DeviceListRequest::SaveUnit { data, last };
         assert!(link::encode(&save).len() <= MAX_MESSAGE);
         let save = TaskFileRequest::Save {
             data: vec![0xFF; MAX_TEXT],

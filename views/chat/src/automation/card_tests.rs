@@ -11,7 +11,11 @@ use evolos_automation_view::Action as ThingChange;
 use evolos_protocol::{
     AutomationRequest, FromManager, ROUND, Thing, ToManager, ViewKind, WindowEvent, keys,
 };
-use std::{format, time::Instant, vec};
+use std::{
+    format,
+    time::{Duration, Instant},
+    vec,
+};
 
 const NO: (u32, bool) = (5, false);
 const YES: (u32, bool) = (5, true);

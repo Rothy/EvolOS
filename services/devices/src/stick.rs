@@ -1,12 +1,13 @@
-//! Keeps two files on the stick the same as what is here: the list, and who runs
-//! Automation. The storage writes them and does not read them.
+//! Keeps three files on the stick the same as what is here: the list, who runs
+//! Automation, and what this computer keeps about its unit for itself. The storage
+//! writes them and does not read them.
 
 use alloc::vec::Vec;
-use evolos_protocol::{DeviceListRequest, MAX_TEXT, NotKept, Saving};
-use evolos_saved::{AUTOMATE, DEVICES, Layout};
+use evolos_protocol::{DeviceListRequest, MAX_TEXT, NotKept, RemoteChoice, Saving};
+use evolos_saved::{AUTOMATE, DEVICES, Layout, UNIT};
 use evolos_unit::{Follower, Part, Unreadable};
 
-use crate::{devices::Devices, saved::SavedList};
+use crate::{devices::Devices, saved::SavedList, unit_file::UnitFile};
 
 pub struct OnStick {
     list: Kept,
@@ -16,6 +17,7 @@ pub struct OnStick {
     automation: Kept,
     /// The same as `is_loaded`, for what Automation has to remember.
     is_automation_loaded: bool,
+    unit: OfUnit,
     /// `Seat::changes` when it was compared last. `None` if it has to be.
     compared: Option<u32>,
     /// Somebody wants to know when the stick has this one of `Seat::changes`.
@@ -35,6 +37,7 @@ impl Default for OnStick {
             may_differ: false,
             automation: Kept::new(AUTOMATE),
             is_automation_loaded: false,
+            unit: OfUnit::default(),
             compared: None,
             waits_for: None,
             asked: None,
@@ -50,6 +53,7 @@ impl OnStick {
         self.list.forget();
         self.automation.forget();
         (self.asked, self.confirmed) = (None, None);
+        self.unit.file.forget();
     }
 
     /// Takes a part of the list from the stick. Returns whether these are new
@@ -156,8 +160,8 @@ impl OnStick {
     }
 
     /// The next message to the storage, so that a long list never has to wait
-    /// in a channel. A list is sent to its end before the next one begins, and
-    /// Automation comes after it.
+    /// in a channel. A list is sent to its end before the next one begins. After
+    /// it comes Automation, and then what is kept about the unit.
     pub fn next_request(&mut self, devices: &Devices) -> Option<DeviceListRequest> {
         if self.list.can_change() && core::mem::take(&mut self.may_differ) {
             self.list.change(devices.save());
@@ -176,7 +180,11 @@ impl OnStick {
         if let Some((data, last)) = self.automation.next_part() {
             return Some(DeviceListRequest::SaveAutomation { data, last });
         }
-        self.next_question(changes)
+        if let Some(question) = self.next_question(changes) {
+            return Some(question);
+        }
+        let (data, last) = self.unit.next_part()?;
+        Some(DeviceListRequest::SaveUnit { data, last })
     }
 
     /// Asks whether the stick has the newest one, if somebody waits for it. The storage
@@ -189,6 +197,158 @@ impl OnStick {
         }
         self.asked = changes;
         changes.map(DeviceListRequest::ConfirmAutomation)
+    }
+}
+
+/// The third file: what this computer keeps about its unit for itself.
+struct OfUnit {
+    file: Kept,
+    /// The unit of this EvolOS. `None` until the list was read.
+    id: Option<Option<[u8; 16]>>,
+    /// Somebody has left or joined a unit since the start, so nothing counts that
+    /// was in the file then.
+    has_moved: bool,
+    /// The same as `OnStick::is_loaded`.
+    is_loaded: bool,
+    has_said: bool,
+    /// The stick takes nothing, as far as the storage knows.
+    is_failing: bool,
+    /// What was in the file at the start, whichever unit it belongs to.
+    found: Option<UnitFile>,
+    /// What a person has chosen since then.
+    chosen: Option<RemoteChoice>,
+    may_differ: bool,
+}
+
+impl Default for OfUnit {
+    fn default() -> Self {
+        OfUnit {
+            file: Kept::new(UNIT),
+            id: None,
+            has_moved: false,
+            is_loaded: false,
+            has_said: false,
+            is_failing: false,
+            found: None,
+            chosen: None,
+            may_differ: false,
+        }
+    }
+}
+
+impl OfUnit {
+    /// What was found for this unit.
+    fn known(&self, unit: [u8; 16]) -> Option<&UnitFile> {
+        self.found.as_ref().filter(|found| found.unit == unit)
+    }
+
+    /// What has to be in the file, nothing if there is nothing to keep. `None` if it
+    /// stays as it is.
+    fn wanted(&self) -> Option<Vec<u8>> {
+        let Some(unit) = self.id? else {
+            return self.has_moved.then(Vec::new);
+        };
+        let known = self.known(unit);
+        let Some(choice) = self.chosen else {
+            return known.is_none().then(Vec::new);
+        };
+        let mut file = known.cloned().unwrap_or_else(|| UnitFile::new(unit));
+        file.choose(choice);
+        Some(file.write())
+    }
+
+    fn receive(&mut self, data: &[u8], last: bool) -> Result<bool, Unreadable> {
+        let Some(all) = self.file.add(data, last)? else {
+            return Ok(false);
+        };
+        let found = UnitFile::read(&all)?;
+        self.file.content = Some(all);
+        (self.is_failing, self.may_differ) = (false, true);
+        // If only the storage has started again, what is here is newer.
+        let is_new = !core::mem::replace(&mut self.is_loaded, true);
+        if is_new && !self.has_moved {
+            self.found = found;
+        }
+        Ok(is_new)
+    }
+
+    fn next_part(&mut self) -> Option<(Vec<u8>, bool)> {
+        if self.file.can_change()
+            && core::mem::take(&mut self.may_differ)
+            && let Some(wanted) = self.wanted()
+        {
+            self.file.change(wanted);
+        }
+        self.file.next_part()
+    }
+}
+
+impl OnStick {
+    /// The unit to which this EvolOS belongs, or that there is none. Only after the
+    /// list was read, and again after each change. The same one again does nothing.
+    ///
+    /// The first call says to which unit the file has to belong. If it belongs to
+    /// another one, nothing in it counts. Without a unit it stays as it is: a newer
+    /// EvolOS can have written it for a computer that is only operated. Each later
+    /// call with another unit means that somebody left or joined, and then
+    /// everything in the file is gone. So whoever joins again is asked again.
+    pub fn set_unit(&mut self, id: Option<[u8; 16]>) {
+        let before = self.unit.id.replace(id);
+        if before == Some(id) {
+            return;
+        }
+        if before.is_some() {
+            self.unit.has_moved = true;
+            (self.unit.found, self.unit.chosen) = (None, None);
+        }
+        self.unit.may_differ = true;
+    }
+
+    /// Takes a part of what the stick has. Returns whether all of it is here for the
+    /// first time. False: more of it follows, or only the storage has started
+    /// again. After an error, the file stays as it is, and the choice is never.
+    pub fn receive_unit(&mut self, data: &[u8], last: bool) -> Result<bool, Unreadable> {
+        let is_new = self.unit.receive(data, last);
+        self.unit.has_said |= last || is_new.is_err();
+        is_new
+    }
+
+    /// What became of the last [`DeviceListRequest::SaveUnit`]. `Fails` comes also
+    /// without one, if there is no such file.
+    pub fn unit_saved(&mut self, saving: Saving) {
+        self.unit.is_failing = saving == Saving::Fails;
+        self.unit.has_said |= self.unit.is_failing;
+    }
+
+    /// Whether the stick has said what it has, also if that is nothing or cannot be
+    /// read. Before that, [`OnStick::choice`] can be `None` although a person has
+    /// chosen, so nobody may be asked yet.
+    pub fn knows_choice(&self) -> bool {
+        self.unit.has_said
+    }
+
+    /// Whether a new choice survives a restart. False until the stick has said what
+    /// it has, if that cannot be read, and while the stick takes nothing.
+    pub fn can_save_unit(&self) -> bool {
+        self.unit.file.content.is_some() && !self.unit.is_failing
+    }
+
+    /// What a person chose for this unit. `None` means never, and that nobody was
+    /// asked yet.
+    pub fn choice(&self) -> Option<RemoteChoice> {
+        let unit = self.unit.id.flatten()?;
+        let found = || self.unit.known(unit).and_then(UnitFile::choice);
+        self.unit.chosen.or_else(found)
+    }
+
+    /// A person chose it for this unit. [`OnStick::next_request`] saves it. Counts
+    /// until the next start also if it cannot be saved, and wins over what the stick
+    /// says later. Without a unit, nothing happens.
+    pub fn choose(&mut self, choice: RemoteChoice) {
+        if let Some(Some(_)) = self.unit.id {
+            self.unit.chosen = Some(choice);
+            self.unit.may_differ = true;
+        }
     }
 }
 
@@ -258,7 +418,9 @@ impl Kept {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use core::slice::from_ref;
     use evolos_device::PublicKey;
+    use evolos_protocol::Choice;
 
     const KITCHEN: PublicKey = PublicKey([2; 32]);
     const ATTIC: PublicKey = PublicKey([3; 32]);
@@ -292,7 +454,9 @@ mod tests {
                 DeviceListRequest::SaveAutomation { data, last } => {
                     (data, last, &mut other, &mut others)
                 }
-                DeviceListRequest::Firmware { .. } | DeviceListRequest::ConfirmAutomation(_) => {
+                DeviceListRequest::Firmware { .. }
+                | DeviceListRequest::ConfirmAutomation(_)
+                | DeviceListRequest::SaveUnit { .. } => {
                     panic!("nobody wants it")
                 }
             };
@@ -330,6 +494,366 @@ mod tests {
     }
 
     const NOTHING: [Vec<u8>; 0] = [];
+
+    /// What device management relies on, however the file is written.
+    #[test]
+    fn a_choice_counts_only_for_the_unit_where_it_was_made() {
+        let always = RemoteChoice::new(Choice::Always, Choice::Always);
+        let mut stick = OnStick::default();
+        stick.choose(always);
+        assert_eq!(stick.choice(), None, "nobody knows the unit yet");
+        stick.set_unit(None);
+        stick.choose(always);
+        assert_eq!(stick.choice(), None, "there is nothing to choose");
+        for next in [Some([8; 16]), None] {
+            stick.set_unit(Some([7; 16]));
+            assert_eq!(stick.choice(), None);
+            stick.choose(always);
+            stick.set_unit(Some([7; 16]));
+            assert_eq!(stick.choice(), Some(always));
+            stick.set_unit(next);
+            assert_eq!(stick.choice(), None, "left for {next:?}");
+        }
+    }
+
+    #[test]
+    fn nobody_is_asked_before_the_stick_has_said_what_it_has() {
+        let mut stick = OnStick::default();
+        stick.set_unit(Some([7; 16]));
+        assert!(!stick.knows_choice());
+        // Nothing is in a new file.
+        assert_eq!(stick.receive_unit(&[], true), Ok(true));
+        assert!(stick.knows_choice());
+        // Only the storage has started again.
+        assert_eq!(stick.receive_unit(&[], true), Ok(false));
+        // There is no such file.
+        let mut stick = OnStick::default();
+        stick.unit_saved(Saving::Fails);
+        assert!(stick.knows_choice() && !stick.can_save_unit());
+    }
+
+    const HOME: Option<[u8; 16]> = Some([7; 16]);
+    const OFFICE: Option<[u8; 16]> = Some([8; 16]);
+    /// Of a newer EvolOS.
+    const VISITS: &[u8] = &[2, 3, 9, 9, 9];
+
+    /// What `UNIT.DAT` has for this unit, with these sections.
+    fn unit_file(unit: Option<[u8; 16]>, sections: &[&[u8]]) -> Vec<u8> {
+        let count = [sections.len() as u8];
+        [&[1], &unit.unwrap()[..], &count, &sections.concat()].concat()
+    }
+
+    fn both(choice: Choice) -> RemoteChoice {
+        RemoteChoice::new(choice, choice)
+    }
+
+    fn section(choice: Choice) -> [u8; 5] {
+        [1, 3, choice as u8, choice as u8, 1]
+    }
+
+    /// The storage has just told what this file has.
+    fn with_file(content: &[u8]) -> OnStick {
+        let mut stick = OnStick::default();
+        assert_eq!(stick.receive_unit(content, true), Ok(true));
+        stick
+    }
+
+    /// Everything that goes into the file of the unit now, and nothing else.
+    fn saved_unit(stick: &mut OnStick) -> Vec<Vec<u8>> {
+        let (mut all, mut whole) = (Vec::new(), Vec::new());
+        while let Some(request) = stick.next_request(&Devices::default()) {
+            let DeviceListRequest::SaveUnit { data, last } = request else {
+                panic!("{request:?}");
+            };
+            assert!(data.len() <= MAX_TEXT);
+            whole.extend(data);
+            if last {
+                all.push(core::mem::take(&mut whole));
+            }
+        }
+        assert!(whole.is_empty(), "sent to the end");
+        all
+    }
+
+    #[test]
+    fn a_choice_is_there_again_after_a_restart() {
+        let mut stick = with_file(&[]);
+        assert!(stick.can_save_unit());
+        stick.set_unit(HOME);
+        assert_eq!((stick.choice(), saved_unit(&mut stick)), (None, vec![]));
+        for kind in [Choice::Always, Choice::Never] {
+            let choice = both(kind);
+            stick.choose(choice);
+            let before = unit_file(HOME, &[&section(kind)]);
+            assert_eq!(saved_unit(&mut stick), from_ref(&before));
+            // The same once more is no change for the stick.
+            stick.choose(choice);
+            assert_eq!(saved_unit(&mut stick), NOTHING);
+
+            // The unit is known before the file or after it, which comes in parts.
+            for unit_is_first in [true, false] {
+                let mut again = OnStick::default();
+                if unit_is_first {
+                    again.set_unit(HOME);
+                }
+                assert_eq!(again.receive_unit(&before[..9], false), Ok(false));
+                assert!(!again.knows_choice() && !again.can_save_unit());
+                assert_eq!(again.receive_unit(&before[9..], true), Ok(true));
+                assert!(again.knows_choice() && again.can_save_unit());
+                again.set_unit(HOME);
+                assert_eq!(again.choice(), Some(choice));
+                assert_eq!(saved_unit(&mut again), NOTHING);
+            }
+        }
+    }
+
+    #[test]
+    fn what_a_newer_evolos_keeps_there_stays() {
+        let odd = &[200, 0][..];
+        let mut stick = with_file(&unit_file(HOME, &[VISITS, odd]));
+        stick.set_unit(HOME);
+        assert_eq!(stick.choice(), None, "it has no choice");
+        assert_eq!(saved_unit(&mut stick), NOTHING);
+        for _ in 0..5 {
+            for kind in [Choice::Always, Choice::Ask] {
+                stick.choose(both(kind));
+                let expected = unit_file(HOME, &[VISITS, odd, &section(kind)]);
+                assert_eq!(saved_unit(&mut stick), from_ref(&expected));
+                stick = with_file(&expected);
+                stick.set_unit(HOME);
+            }
+        }
+    }
+
+    #[test]
+    fn the_file_of_another_unit_does_not_count() {
+        let old = unit_file(OFFICE, &[&section(Choice::Always), VISITS]);
+        for unit_is_first in [true, false] {
+            let mut stick = OnStick::default();
+            if unit_is_first {
+                stick.set_unit(HOME);
+            }
+            stick.receive_unit(&old, true).unwrap();
+            stick.set_unit(HOME);
+            assert_eq!(stick.choice(), None);
+            // Whoever joins the old one again must not find it.
+            assert_eq!(saved_unit(&mut stick), [vec![]]);
+            stick.choose(both(Choice::Always));
+            let new = unit_file(HOME, &[&section(Choice::Always)]);
+            assert_eq!(saved_unit(&mut stick), [new]);
+        }
+    }
+
+    #[test]
+    fn without_a_unit_the_file_stays_until_somebody_joins() {
+        let old = unit_file(HOME, &[VISITS, &section(Choice::Always)]);
+        let mut stick = with_file(&old);
+        assert_eq!(saved_unit(&mut stick), NOTHING, "nobody knows the unit yet");
+        stick.set_unit(None);
+        assert_eq!((stick.choice(), saved_unit(&mut stick)), (None, vec![]));
+        stick.set_unit(HOME);
+        assert_eq!(stick.choice(), None, "whoever joins is asked again");
+        assert_eq!(saved_unit(&mut stick), [vec![]]);
+    }
+
+    #[test]
+    fn whoever_leaves_takes_everything_from_the_file() {
+        for (next, is_read_first) in [(None, true), (OFFICE, true), (None, false), (OFFICE, false)]
+        {
+            let old = unit_file(HOME, &[&section(Choice::Always), VISITS]);
+            let mut stick = OnStick::default();
+            if is_read_first {
+                stick.receive_unit(&old, true).unwrap();
+            }
+            stick.set_unit(HOME);
+            stick.set_unit(next);
+            if !is_read_first {
+                assert_eq!(stick.receive_unit(&old, true), Ok(true));
+            }
+            assert_eq!(stick.choice(), None);
+            assert_eq!(saved_unit(&mut stick), [vec![]]);
+            stick.set_unit(HOME);
+            assert_eq!((stick.choice(), saved_unit(&mut stick)), (None, vec![]));
+        }
+    }
+
+    #[test]
+    fn whoever_comes_back_before_the_file_was_read_is_asked_again() {
+        let old = unit_file(HOME, &[&section(Choice::Always)]);
+        let mut stick = OnStick::default();
+        for unit in [HOME, None, HOME] {
+            stick.set_unit(unit);
+        }
+        assert_eq!(stick.receive_unit(&old, true), Ok(true));
+        assert_eq!(stick.choice(), None);
+        assert_eq!(saved_unit(&mut stick), [vec![]]);
+    }
+
+    #[test]
+    fn a_choice_that_came_before_the_file_wins() {
+        let old = unit_file(HOME, &[&section(Choice::Always), VISITS]);
+        let new = unit_file(HOME, &[&section(Choice::Never), VISITS]);
+        let mut stick = OnStick::default();
+        stick.set_unit(HOME);
+        // The stick comes late.
+        stick.unit_saved(Saving::Fails);
+        stick.choose(both(Choice::Never));
+        assert_eq!(saved_unit(&mut stick), NOTHING, "nothing was read yet");
+        assert!(stick.knows_choice() && !stick.can_save_unit());
+        assert_eq!(stick.receive_unit(&old, true), Ok(true));
+        assert!(stick.can_save_unit());
+        assert_eq!(stick.choice(), Some(both(Choice::Never)));
+        assert_eq!(saved_unit(&mut stick), [new]);
+    }
+
+    #[test]
+    fn a_new_storage_gets_the_newer_choice() {
+        let old = unit_file(HOME, &[&section(Choice::Always), VISITS]);
+        let new = unit_file(HOME, &[&section(Choice::Never), VISITS]);
+        let mut stick = with_file(&old);
+        stick.set_unit(HOME);
+        stick.storage_connected();
+        assert!(stick.knows_choice() && !stick.can_save_unit());
+        assert_eq!(stick.receive_unit(&old, true), Ok(false));
+        assert_eq!(saved_unit(&mut stick), NOTHING);
+
+        stick.choose(both(Choice::Never));
+        assert_eq!(saved_unit(&mut stick), from_ref(&new));
+        // The storage ended before that was on the stick, and half of an answer
+        // does not count.
+        stick.storage_connected();
+        assert_eq!(stick.receive_unit(&old[..5], false), Ok(false));
+        stick.storage_connected();
+        assert_eq!(stick.receive_unit(&old, true), Ok(false));
+        assert_eq!(stick.choice(), Some(both(Choice::Never)));
+        assert_eq!(saved_unit(&mut stick), from_ref(&new));
+        stick.storage_connected();
+        assert_eq!(stick.receive_unit(&new, true), Ok(false));
+        assert_eq!(saved_unit(&mut stick), NOTHING);
+        // It ends before it hears that somebody has left.
+        stick.storage_connected();
+        stick.set_unit(None);
+        assert_eq!(stick.receive_unit(&new, true), Ok(false));
+        assert_eq!(saved_unit(&mut stick), [vec![]]);
+    }
+
+    #[test]
+    fn an_unreadable_file_of_the_unit_is_never_written_over() {
+        let good = unit_file(HOME, &[&section(Choice::Always)]);
+        let half = &good[..good.len() - 1];
+        let newer = [&[2], &good[1..]].concat();
+        for foreign in [half, &newer, &[0; UNIT.most + 1]] {
+            let mut stick = OnStick::default();
+            stick.set_unit(HOME);
+            assert_eq!(stick.receive_unit(&foreign[..1], false), Ok(false));
+            assert_eq!(stick.receive_unit(&foreign[1..], true), Err(Unreadable));
+            assert!(stick.knows_choice() && !stick.can_save_unit());
+            assert_eq!(stick.choice(), None);
+            // It counts until the next start.
+            stick.choose(both(Choice::Never));
+            stick.unit_saved(Saving::Done);
+            assert!(!stick.can_save_unit());
+            assert_eq!(stick.choice(), Some(both(Choice::Never)));
+            assert_eq!(saved_unit(&mut stick), NOTHING);
+            stick.set_unit(None);
+            assert_eq!(saved_unit(&mut stick), NOTHING);
+        }
+        // It could be read before, and now it cannot.
+        let mut stick = with_file(&good);
+        stick.set_unit(HOME);
+        stick.storage_connected();
+        assert_eq!(stick.receive_unit(&newer, true), Err(Unreadable));
+        assert_eq!(
+            (stick.choice(), stick.can_save_unit()),
+            (Some(both(Choice::Always)), false)
+        );
+        stick.choose(both(Choice::Never));
+        assert_eq!(saved_unit(&mut stick), NOTHING);
+        // Another stick, or somebody has repaired it.
+        stick.storage_connected();
+        assert_eq!(stick.receive_unit(&good, true), Ok(false));
+        let new = unit_file(HOME, &[&section(Choice::Never)]);
+        assert_eq!(saved_unit(&mut stick), [new]);
+    }
+
+    #[test]
+    fn the_stick_can_fail_for_a_while() {
+        let mut stick = with_file(&[]);
+        stick.set_unit(HOME);
+        stick.choose(both(Choice::Always));
+        assert_eq!(saved_unit(&mut stick).len(), 1);
+        for (saving, can_save) in [(Saving::Fails, false), (Saving::Done, true)] {
+            stick.unit_saved(saving);
+            assert_eq!(stick.can_save_unit(), can_save);
+            // The storage has it and tries for as long as it takes.
+            assert_eq!(saved_unit(&mut stick), NOTHING);
+        }
+    }
+
+    #[test]
+    fn the_file_of_the_unit_goes_last_and_changes_no_other_one() {
+        let (mut stick, mut devices) = pc();
+        let before = devices.save();
+        stick.receive_automation(&[], true, &mut devices).unwrap();
+        // A newer EvolOS keeps a lot there.
+        let long = [&[2, 0x88, 0x27][..], &[9; 5000]].concat();
+        let old = unit_file(HOME, &[&section(Choice::Never), &long]);
+        for (index, part) in old.chunks(MAX_TEXT).enumerate() {
+            let last = (index + 1) * MAX_TEXT >= old.len();
+            assert_eq!(stick.receive_unit(part, last), Ok(last));
+        }
+        stick.set_unit(HOME);
+        stick.choose(both(Choice::Always));
+        devices.seat_mut().keep(b"on".into());
+        assert!(matches!(
+            stick.next_request(&devices),
+            Some(DeviceListRequest::SaveAutomation { last: true, .. })
+        ));
+        let first = stick.next_request(&devices);
+        let Some(DeviceListRequest::SaveUnit {
+            data: mut whole,
+            last: false,
+        }) = first
+        else {
+            panic!("it is long");
+        };
+        // Meanwhile, all three change.
+        devices.seat_mut().remove(KITCHEN);
+        devices.seat_mut().keep(b"off".into());
+        stick.changed();
+        stick.choose(both(Choice::Never));
+        let mut kinds = Vec::new();
+        let mut rest = Vec::new();
+        while let Some(request) = stick.next_request(&devices) {
+            match request {
+                DeviceListRequest::Save { last: true, .. } => kinds.push("list"),
+                DeviceListRequest::SaveAutomation { last: true, .. } => kinds.push("automation"),
+                DeviceListRequest::SaveUnit { data, last } => {
+                    let to = if kinds.len() < 3 {
+                        &mut whole
+                    } else {
+                        &mut rest
+                    };
+                    to.extend(data);
+                    if last {
+                        kinds.push("unit");
+                    }
+                }
+                _ => panic!("{request:?}"),
+            }
+        }
+        assert_eq!(kinds, ["list", "automation", "unit", "unit"]);
+        let expected = |kind| unit_file(HOME, &[&section(kind), &long]);
+        assert!(whole == expected(Choice::Always) && rest == expected(Choice::Never));
+
+        // The list says nothing about it, so an older EvolOS reads it as ever.
+        let (mut stick, devices) = pc();
+        stick.receive_unit(&[], true).unwrap();
+        stick.set_unit(HOME);
+        stick.choose(both(Choice::Always));
+        assert_eq!(saved_unit(&mut stick).len(), 1);
+        assert_eq!(devices.save(), before);
+    }
 
     #[test]
     fn a_change_is_saved_and_comes_back() {

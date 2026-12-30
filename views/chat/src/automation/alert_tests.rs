@@ -1,5 +1,7 @@
 //! An alert finds a person wherever they are in EvolOS.
 
+use core::time::Duration;
+
 use super::{tests::*, *};
 use crate::app::{View, tests::*};
 use evolos_protocol::{

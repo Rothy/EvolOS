@@ -11,14 +11,16 @@ use evolos_elements::{
     paint::Rect,
 };
 use evolos_protocol::{
-    Changing, DeviceDetails, DeviceInfo, DeviceKind, DevicesEvent, DevicesRequest, FunctionInfo,
-    Harm, IntroductionInfo, Joining, Key, MAX_TAG, MAX_TAGS, PartInfo, Plugged, Said, Tag,
-    UnitInfo, Updates, add_tag, keys, read_tags, tags_text,
+    Changing, Choice, DeviceDetails, DeviceInfo, DeviceKind, DevicesEvent, DevicesRequest,
+    FunctionInfo, Harm, IntroductionInfo, Joining, Key, MAX_TAG, MAX_TAGS, PartInfo, PcOrder,
+    Plugged, Said, Tag, UnitInfo, Updates, What, add_tag, keys, read_tags, tags_text,
 };
 use evolos_setup::keyboard;
 
 use crate::{
+    access::Access,
     board::{Shown, part_names},
+    computer::Computer,
     explain, firmware,
     folders::{Label, Word, Words},
     setup::{Choose, Draft},
@@ -121,8 +123,14 @@ pub enum Action {
     /// Asks whether to remove another EvolOS from the unit.
     AskRemoveManager(PublicKey),
     LeaveUnit,
-    /// Opens what the active manager can do with this one.
+    /// Opens the page of another EvolOS of the unit.
     AskManager(PublicKey),
+    /// The computer whose page is open should do this.
+    Order(PcOrder),
+    /// Opens the question what the other computers of the unit may do here.
+    AskAccess,
+    /// Selects an answer to it. Nothing counts before it is saved.
+    Allowed(What, Choice),
     /// Asks whether this EvolOS should become the active manager.
     AskTakeOver,
     /// The manager in the open dialog becomes the active one.
@@ -193,8 +201,10 @@ pub(crate) enum Question {
     /// How far joining is, on either side.
     Meeting,
     RemoveManager(PublicKey),
-    /// A passive one, on the active manager.
+    /// Another one: how it is, and what a person can do with it.
     Manager(PublicKey),
+    /// What the others may do here.
+    Access,
     /// Whether this passive manager becomes the active one.
     TakeOver,
     /// How far that is.
@@ -247,6 +257,9 @@ pub struct Devices {
     pub(crate) units: Vec<([u8; 16], String)>,
     pub(crate) finds_units: bool,
     pub(crate) joining: Option<Joining>,
+    pub(crate) access: Access,
+    /// Other computers of the unit whose page was open.
+    pub(crate) computers: Vec<Computer>,
     pub(crate) changing: Changing,
     /// Says that another manager took over. Empty if there is nothing to say.
     pub(crate) overruled: String,
@@ -275,6 +288,8 @@ pub struct Devices {
     is_shown: bool,
     /// The device that the service was told to watch.
     watched: Option<PublicKey>,
+    /// The same for another computer.
+    watched_computer: Option<PublicKey>,
     pub(crate) question: Option<Question>,
     pub(crate) now: Duration,
     /// Wishes of this view that have no answer yet.
@@ -306,6 +321,8 @@ impl Default for Devices {
             units: Vec::new(),
             finds_units: false,
             joining: None,
+            access: Access::default(),
+            computers: Vec::new(),
             changing: Changing::Waiting,
             overruled: String::new(),
             plugged: Vec::new(),
@@ -325,6 +342,7 @@ impl Default for Devices {
             say_after: None,
             is_shown: false,
             watched: None,
+            watched_computer: None,
             question: None,
             now: Duration::ZERO,
             waiting: Vec::new(),
@@ -351,6 +369,7 @@ impl Devices {
 
     pub fn tick(&mut self, now: Duration) {
         self.now = now;
+        self.ask_waiting();
     }
 
     /// The service is gone. A new one sends its list again.
@@ -367,6 +386,8 @@ impl Devices {
         self.draft.saving = None;
         self.edits_tags = false;
         self.close_dialog();
+        self.access = Access::default();
+        self.computers.clear();
     }
 
     pub fn is_empty(&self) -> bool {
@@ -399,7 +420,7 @@ impl Devices {
         match event {
             DevicesEvent::Folders(groups) => {
                 // A new service begins with this, and watches nothing yet.
-                self.watched = None;
+                (self.watched, self.watched_computer) = (None, None);
                 self.show_folders(&groups);
             }
             DevicesEvent::Unit(unit) => self.show_unit(unit),
@@ -497,10 +518,21 @@ impl Devices {
                 device,
                 problem,
             } => return self.not_introduced(id, device, &problem),
-            // The chat asks it.
-            DevicesEvent::Question(_) => {}
+            // The chat asks it, and does what a manager wants here.
+            DevicesEvent::Question(_)
+            | DevicesEvent::RemoteQuestion(_)
+            | DevicesEvent::AskState
+            | DevicesEvent::Update(_)
+            | DevicesEvent::Restart { .. } => {}
             // The analysis shows it.
             DevicesEvent::Probed { .. } | DevicesEvent::Installing { .. } => {}
+            DevicesEvent::Remote {
+                choice,
+                was_asked,
+                can_save,
+            } => self.show_access(choice, was_asked, can_save),
+            DevicesEvent::Pc { key, says } => self.show_computer(key, says),
+            DevicesEvent::Ordered { to, order, result } => self.show_ordered(to, order, result),
             DevicesEvent::Failed { id, problem } => {
                 self.say_after.take_if(|(one, _)| *one == id);
                 return self.answered(id, Some(explain(&problem)));
@@ -676,6 +708,10 @@ impl Devices {
         if core::mem::replace(&mut self.watched, watched) != watched {
             self.effects.push(DevicesRequest::Watch(watched));
         }
+        let computer = self.open_computer().filter(|_| self.is_shown);
+        if core::mem::replace(&mut self.watched_computer, computer) != computer {
+            self.effects.push(DevicesRequest::WatchPc(computer));
+        }
         core::mem::take(&mut self.effects)
     }
 
@@ -742,6 +778,9 @@ impl Devices {
                 return;
             }
             Action::Agree if self.question == Some(Question::MoreTags) => return self.add_tags(),
+            Action::Cancel if self.question == Some(Question::Access) => {
+                return self.close_access();
+            }
             Action::Cancel => {
                 if self.question.is_some() {
                     self.close_dialog();
@@ -762,7 +801,10 @@ impl Devices {
             Action::SameDigits => return self.same_digits(),
             Action::AskRemoveManager(key) => return self.ask(Question::RemoveManager(key)),
             Action::LeaveUnit => return self.leave_unit(),
-            Action::AskManager(key) => return self.ask(Question::Manager(key)),
+            Action::AskManager(key) => return self.ask_manager(key),
+            Action::Order(order) => return self.order_computer(order),
+            Action::AskAccess => return self.ask_access(),
+            Action::Allowed(what, choice) => return self.select_access(what, choice),
             Action::AskTakeOver => return self.ask_take_over(),
             Action::ChangeActive => return self.change_active(),
             Action::AskRunThere(key) => return self.ask_run_there(key),
@@ -820,6 +862,9 @@ impl Devices {
             | Action::AskRemoveManager(_)
             | Action::LeaveUnit
             | Action::AskManager(_)
+            | Action::Order(_)
+            | Action::AskAccess
+            | Action::Allowed(..)
             | Action::AskTakeOver
             | Action::ChangeActive
             | Action::AskRunThere(_)

@@ -39,6 +39,7 @@ impl App {
         self.devices.lost();
         self.helpers_lost();
         self.forget_devices_of_questions();
+        self.forget_remote();
         for order in core::mem::take(&mut self.ordered) {
             self.report(&order, explain(&DeviceProblem::Unconfirmed), true);
         }
@@ -51,6 +52,16 @@ impl App {
         self.note_device(&event);
         let (id, result) = match &event {
             DevicesEvent::Question(question) => return self.ask_for_automation(question.clone()),
+            DevicesEvent::RemoteQuestion(question) => {
+                return self.ask_for_manager(question.clone());
+            }
+            DevicesEvent::AskState => return self.tell_state_again(),
+            DevicesEvent::Update(request) => return self.update_for_manager(*request),
+            DevicesEvent::Restart {
+                number,
+                from,
+                seconds,
+            } => return self.restart_for_manager(*number, from.clone(), *seconds),
             DevicesEvent::State { id, on } => (*id, Ok(*on)),
             DevicesEvent::Failed { id, problem } => (*id, Err(explain(problem))),
             _ => {

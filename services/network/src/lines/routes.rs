@@ -168,6 +168,7 @@ impl Network {
         }
         if side == Side::Units {
             self.announced = None;
+            self.is_listening = false;
         }
         for one in &mut self.all {
             one.line.disconnect(side);
@@ -183,6 +184,15 @@ impl Network {
             one.line.announce(unit.clone(), now);
         }
         self.announced = unit;
+    }
+
+    /// Lets others connect also without an announcement, on all lines, until
+    /// nobody wants it any more.
+    pub fn listen(&mut self, is_wanted: bool) {
+        for one in &mut self.all {
+            one.line.listen(is_wanted);
+        }
+        self.is_listening = is_wanted;
     }
 
     /// Looks for units on all lines. One [`UnitConnectionEvent::Searched`] tells
@@ -275,6 +285,12 @@ impl Network {
                     self.found_servers.push(server);
                     event
                 })
+            }
+            // Its `Opened` follows and decides. Whoever calls back has to take the
+            // same line.
+            Event::CameFrom { at, .. } => {
+                self.remember(SocketAddr::new(at, UNIT_PORT), line);
+                Some(event)
             }
             Event::Searched | Event::Connection(ConnectionEvent::Searched) => {
                 let is_it = |search: &(Side, LineId)| *search == (side, line);

@@ -547,6 +547,7 @@ impl Storage {
             DeviceListRequest::ConfirmAutomation(number) => {
                 self.device_files.confirm_automation(number);
             }
+            DeviceListRequest::SaveUnit { data, last } => self.device_files.save_unit(data, last),
         }
     }
 
@@ -1313,7 +1314,7 @@ mod tests {
     }
 
     #[test]
-    fn the_cell_devices_has_two_files() {
+    fn the_cell_devices_has_three_files() {
         let mut shelf = Shelf([(1, device_files::tests::new_stick())].into());
         for (state, before) in [(&b"on"[..], &b""[..]), (b"off", b"on")] {
             let mut storage = Storage::default();
@@ -1331,6 +1332,10 @@ mod tests {
                     data: before.into(),
                     last: true,
                 },
+                DeviceListEvent::Unit {
+                    data: before.into(),
+                    last: true,
+                },
             ];
             assert_eq!(heard.collect::<Vec<_>>(), expected);
             let notes = storage.take_notes();
@@ -1339,16 +1344,21 @@ mod tests {
                     .iter()
                     .any(|note| note == "read the state of automation")
             );
-            storage.device_list_request(DeviceListRequest::SaveAutomation {
-                data: state.into(),
-                last: true,
-            });
+            let (data, last) = (Vec::from(state), true);
+            let request = DeviceListRequest::SaveUnit {
+                data: data.clone(),
+                last,
+            };
+            storage.device_list_request(request);
+            storage.device_list_request(DeviceListRequest::SaveAutomation { data, last });
             storage.device_list_request(DeviceListRequest::ConfirmAutomation(7));
             work_on(&mut storage, &mut shelf);
             let done = DeviceListEvent::SavingAutomation(Saving::Done);
             assert_eq!(storage.next_device_list_event(), Some(done));
             let confirmed = DeviceListEvent::AutomationConfirmed(7);
             assert_eq!(storage.next_device_list_event(), Some(confirmed));
+            let done = DeviceListEvent::SavingUnit(Saving::Done);
+            assert_eq!(storage.next_device_list_event(), Some(done));
             let notes = storage.take_notes();
             assert!(
                 notes

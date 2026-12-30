@@ -12,7 +12,7 @@ Two things shape it:
 - **There can be hundreds of devices.** Finding one is the main task, not controlling a home. Rules, rooms and scenes are not part of it.
 - **Every EvolOS can be managed, small or large.** A microcontroller and a computer are in the same list, with the same page, rights and rules. The type is only something to filter by.
 
-The list, the rights and the rules for each wish exist in [`services/devices`](../../services/devices/src/lib.rs), the view in [`views/devices`](../../views/devices/src/lib.rs). EvolOS reaches a device with EvolOS Embedded over the network, and the boot test does so with a fake one. EvolOS pairs a device [over USB](0030-pairing.md#how-evolos-does-it). A computer with EvolOS cannot be paired yet and accepts no connections.
+The list, the rights and the rules for each wish exist in [`services/devices`](../../services/devices/src/lib.rs), the view in [`views/devices`](../../views/devices/src/lib.rs). EvolOS reaches a device with EvolOS Embedded over the network, and the boot test does so with a fake one. EvolOS pairs a device [over USB](0030-pairing.md#how-evolos-does-it). A computer with EvolOS cannot be paired. It joins a [unit](0051-units.md) instead.
 
 ## Decision
 
@@ -23,13 +23,13 @@ No part of the management asks whether something is a microcontroller or a compu
 | Offer | EvolOS Embedded | EvolOS | State |
 |---|---|---|---|
 | Functions to read and switch | Yes | Later, if it has any | In the service and the view |
-| Screen | Only with a display | Yes | The picture of a small display is on the page. The stream is decided here, not built |
+| Screen | Only with a display | Yes | The picture of a small display is on the page. The screen of a computer is decided in [ADR 0073](0073-operate-another-evolos.md), not built |
 | Programs and setup | Description, [updates](0028-updates-for-devices.md) | Views and abilities in a cell | Decided here, not built |
 | Secrets | A few, one by one | Yes | Decided here, not built |
 
-**A stream whenever possible.** The page of a device with a screen opens with its stream. A device without one sends its states live instead. The stream is for people. A model uses the [actions](0013-one-list-of-actions.md) of the device and never the stream, because there it could answer the questions that are meant for a person.
+**The screen is for people.** A device with a small display shows its picture on its page. The page of a computer opens with its state, and one click leads to its screen, because looking can disturb somebody there. A model uses the [actions](0013-one-list-of-actions.md) of a device. It never sees the screen and never clicks in it, because there it could answer the questions that are meant for a person.
 
-While somebody watches, the screen of the other device says so and offers to stop. This is the [idea from the plan](../plan.md#later-proposals-not-approved).
+While somebody watches, the screen of the other computer says so and offers to stop, see [ADR 0073](0073-operate-another-evolos.md).
 
 **Programming from far away** changes data and signed programs, never the kernel. On EvolOS, a view or an ability runs in a cell with only the rights that its task needs. Code that nobody reviewed never gets the rights of the kernel.
 
@@ -116,14 +116,14 @@ Three rights exist today. They were made for microcontrollers and are too coarse
 | Right | Allows | Today |
 |---|---|---|
 | See the state | Values, version, network | Observe |
-| See the screen | The stream, without input | None |
+| See the screen | The picture, without input | None |
 | Operate | Switching, mouse and keyboard | Control |
 | Program | Setup, programs, updates | Develop |
 | Receive secrets | Only the ones a person chose for this device | None |
 
-**Operating a computer is almost everything**, because whoever clicks there can also agree to questions. The switch in the view says so.
+**Operating a computer is everything,** also agreeing to its questions. [Each computer decides](0073-operate-another-evolos.md) who may do it.
 
-The new form changes `Rights` in `sdk/device` and the owners that devices have saved. A new firmware has to read the old form, and may write the new one only after its trial, or the old firmware could not read it after going back. Whoever has an old right gets only the new right beside it in the table.
+The new form changes `Rights` in `sdk/device` and the owners that devices have saved. A new firmware has to read the old form, and may write the new one only after its trial, or the old firmware could not read it after going back. Whoever has an old right gets only the new right beside it in the table. A computer of a unit keeps the choice for itself and does not need the new form.
 
 Until then, these three apply:
 
@@ -258,8 +258,8 @@ Each is a pull request of its own.
 1. Messages, list, rights, tags, folders and the view, tested on the PC with a connection in memory.
 2. Actions, saving and the topic in the [handbook](../../sdk/handbook/README.md), still without a real connection and hidden from users.
 3. Noise, the channel to the network and the fake device in QEMU. It uses [`sdk/secure`](../../sdk/secure/src/lib.rs), as the device does. A person tries it with a real ESP32-C3. Only then does EvolOS offer it.
-4. Pairing two computers with a code on the screen, and a network service that accepts connections. This extends [ADR 0030](0030-pairing.md). The five rights come before it.
-5. The stream.
+4. Pairing two computers with a code on the screen, and a network service that accepts connections. This extends [ADR 0030](0030-pairing.md). The five rights come before it. Inside a [unit](0051-units.md), this exists already.
+5. State and orders, the screen, mouse and keyboard of a computer: [ADR 0073](0073-operate-another-evolos.md).
 6. Handing out secrets.
 7. Programming from far away.
 
@@ -291,7 +291,7 @@ Pairing over USB is built too, see [ADR 0030](0030-pairing.md#how-evolos-does-it
 
 ## Open
 
-- **The private key of EvolOS lies on the stick without encryption.** Accepted for the prototype on 2026-12-26. It has to end with [issue 5](https://github.com/Rothy/EvolOS/issues/5). Until then, Setup and the handbook have to say so, and a lost stick means pairing every device again.
+- **The private key of EvolOS lies on the stick without encryption.** Accepted for the prototype on 2026-12-26. It has to end with [issue 5](https://github.com/Rothy/EvolOS/issues/5). Until then, Setup and the handbook have to say so, and a lost stick means pairing every device again and removing this manager from its unit.
 - How a device is found again when no known address works, see [ADR 0030](0030-pairing.md).
-- How the stream is encoded, and how it gets through a company network. The plan names a server in between.
+- How the screen of a computer gets through a company network.
 - Rules that the device runs by itself. They belong to a later decision.

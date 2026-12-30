@@ -34,7 +34,7 @@ use evolos_manager::{
     health::Health,
     manifest::{
         CELLS, CONNECTIONS, Driver, Grant, INSTALLER, INTERPRETER, Match, PROGRAM_MEMORY, TRIAL,
-        driver_for, neighbours, program,
+        driver_for, may_restart, neighbours, program,
     },
     pci::{self, Configuration, lending::Lendable},
     policy::Policy,
@@ -554,6 +554,7 @@ impl Manager {
                 ToManager::ModelFailed(_) => grants.contains(&Grant::ModelFile),
                 ToManager::Update(_) => grants.contains(&Grant::Updates),
                 ToManager::Alive(_) => CELLS[index].essential,
+                ToManager::Restart => may_restart(grants),
                 _ => grants.contains(&Grant::Control),
             };
             if !is_allowed {

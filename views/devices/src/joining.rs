@@ -86,6 +86,9 @@ impl Devices {
         }
         // Whoever presses a key at this moment must not agree by accident.
         self.focus = Some(Action::Cancel);
+        if joining == Joining::Joined {
+            self.has_joined();
+        }
     }
 
     /// The units in the network, to choose one.

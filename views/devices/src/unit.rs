@@ -76,7 +76,12 @@ impl Devices {
 
     /// The service says what became of the wish.
     pub(crate) fn show_unit(&mut self, unit: Option<UnitInfo>) {
+        let was_passive = self.is_passive();
         self.unit = unit;
+        self.forget_computers();
+        if self.unit.is_none() {
+            self.forget_access();
+        }
         if self.question == Some(Question::Unit) && self.draft.saving.take().is_some() {
             if self.unit.is_some() {
                 self.close_dialog();
@@ -85,24 +90,29 @@ impl Devices {
                     "This PC offers no secure random numbers, so it cannot start a unit.".into();
             }
         }
-        if self.is_about_old_manager() {
+        if self.is_about_old_manager(was_passive) {
             self.close_dialog();
             if self.unit.is_some() {
                 self.ask_unit();
             }
         }
+        self.ask_waiting();
     }
 
-    /// Whether the open dialog is about a manager that is active now or not in the
-    /// unit any more, or this EvolOS cannot change it any more.
-    fn is_about_old_manager(&self) -> bool {
-        let Some(Question::Manager(key) | Question::RunThere(key) | Question::RemoveManager(key)) =
-            self.question
-        else {
-            return false;
-        };
-        let one = self.manager(|one| one.key == key && !one.is_active);
-        self.is_passive() || one.is_none()
+    /// Whether the open dialog is about a manager that is not in the unit any more, or
+    /// this EvolOS cannot do with it what the dialog says any more.
+    fn is_about_old_manager(&self, was_passive: bool) -> bool {
+        let is_passive = self.is_passive();
+        match self.question {
+            Some(Question::Manager(key)) => {
+                is_passive != was_passive || self.manager(|one| one.key == key).is_none()
+            }
+            Some(Question::RunThere(key) | Question::RemoveManager(key)) => {
+                let one = self.manager(|one| one.key == key && !one.is_active);
+                is_passive || one.is_none()
+            }
+            _ => false,
+        }
     }
 
     pub(crate) fn unit_button(&self) -> Button<'_, Action> {
@@ -158,8 +168,7 @@ impl Devices {
             .managers
             .iter()
             .map(|one| {
-                let can_go = !is_passive && !one.is_active;
-                let action = can_go.then_some(Action::AskManager(one.key));
+                let action = (!one.is_me).then_some(Action::AskManager(one.key));
                 (
                     manager_name(one),
                     self.manager_state(one, is_passive),
@@ -198,6 +207,7 @@ impl Devices {
         let apart = self.runs_apart().map(manager_name);
         facts.extend(apart.as_deref().map(|name| ("Automation runs on", name)));
         flow.add(|at| scene.facts(at, &facts));
+        flow.add(|at| self.draw_access(scene, at));
         flow.height()
     }
 
@@ -210,28 +220,31 @@ impl Devices {
             };
             return text.into();
         }
-        let (contact, ago) = match one.contact {
+        let (contact, last) = match one.contact {
             Contact::Connected => (true, String::new()),
-            Contact::Lost(time) => (false, since(Some(time), self.now).to_lowercase()),
+            Contact::Lost(time) => {
+                let ago = since(Some(time), self.now).to_lowercase();
+                (false, format!("Last contact: {ago}"))
+            }
             Contact::Refused => {
                 return "It does not know this EvolOS any more. Leave the unit, and join again."
                     .into();
             }
-            Contact::None => (false, since(None, self.now).to_lowercase()),
+            Contact::None => (false, "Not reached yet".into()),
         };
-        // Passive managers do not talk to each other.
+        // Only the page of a passive manager asks another passive one how it is.
         if is_passive && !one.is_active {
             return "Passive manager".into();
         }
         match (one.is_active, contact) {
             (true, true) => "Active manager. Connected".into(),
-            (true, false) => format!("Active manager. Last contact: {ago}"),
+            (true, false) => format!("Active manager. {last}"),
             (false, _) if one.cannot_save => {
                 "Passive manager. Its stick does not take the list".into()
             }
             (false, true) if one.has_all => "Passive manager. Has the whole list".into(),
             (false, true) => "Passive manager. Gets the list now".into(),
-            (false, false) => format!("Passive manager. Last contact: {ago}"),
+            (false, false) => format!("Passive manager. {last}"),
         }
     }
 

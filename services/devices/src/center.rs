@@ -1,7 +1,7 @@
 //! Puts the list, the lines to devices and those to other managers together:
 //! one side is the chat, the other one the network.
 
-use alloc::{collections::VecDeque, vec::Vec};
+use alloc::{collections::VecDeque, string::String, vec::Vec};
 use core::time::Duration;
 use evolos_device::PublicKey;
 use evolos_protocol::{
@@ -10,13 +10,14 @@ use evolos_protocol::{
     UnitConnectionRequest,
 };
 use evolos_secure::{Identity, Random};
-use evolos_unit::{Act, Managers, News, Order, Part, PartName, Unit, Unreadable};
+use evolos_unit::{Act, Answer, Call, Managers, News, Order, Part, PartName, Unit, Unreadable};
 
 use crate::{
     automation::{Automation, Results},
     devices::{Devices, Input, NotAdded, Output},
     lines::{Lines, Step},
     pairing::Paired,
+    remote::{self, Here, Rules, There},
     stick::OnStick,
 };
 
@@ -27,6 +28,10 @@ pub enum Effect {
     Units(UnitConnectionRequest),
     /// For the log.
     Note(&'static str),
+    /// For the log as well.
+    Log(String),
+    /// Restarts this computer, because its chat does not do it.
+    Restart,
 }
 
 pub struct Center {
@@ -35,10 +40,14 @@ pub struct Center {
     lines: Lines,
     managers: Managers<Devices>,
     automation: Automation,
+    /// What managers want at this computer.
+    here: Here,
+    /// What a person here wants from other computers.
+    there: There,
     /// What a change of its place led to, until the next [`Center::go_on`].
     waiting: Vec<Effect>,
     /// Other managers may need a newer list.
-    may_share: bool,
+    pub(crate) may_share: bool,
     /// As it was when somebody looked last.
     unit: Option<Unit>,
     random: Random,
@@ -47,6 +56,9 @@ pub struct Center {
     /// Carries the messages between two EvolOS in place of the library.
     #[cfg(test)]
     pub(crate) fake: Option<crate::apart_tests::FakeLine>,
+    /// Hears the direct calls in place of the library.
+    #[cfg(test)]
+    pub(crate) fake_calls: Option<crate::remote_tests::FakeCalls>,
 }
 
 impl Center {
@@ -57,6 +69,8 @@ impl Center {
             lines: Lines::new(random),
             managers: Managers::new(random),
             automation: Automation::new(),
+            here: Here::default(),
+            there: There::default(),
             waiting: Vec::new(),
             may_share: true,
             unit: None,
@@ -65,6 +79,8 @@ impl Center {
             has_network: false,
             #[cfg(test)]
             fake: None,
+            #[cfg(test)]
+            fake_calls: None,
         }
     }
 
@@ -82,6 +98,7 @@ impl Center {
             let key = self.devices.private_key();
             self.me = key.map(Identity::from_private);
             self.automation.list_read();
+            self.on_stick.set_unit(self.devices.unit().map(id));
             self.look();
         }
         Ok(is_new)
@@ -130,6 +147,22 @@ impl Center {
         let has = self.on_stick.has();
         self.managers.is_saving =
             seat.follower().is_some() && has.is_ok_and(|has| has < Some(seat.changes()));
+    }
+
+    /// Takes a part of what this computer keeps about its unit for itself. After an
+    /// error, it stays on the stick as it is.
+    pub fn unit_loaded(&mut self, data: &[u8], last: bool) -> Result<bool, Unreadable> {
+        self.on_stick.receive_unit(data, last)
+    }
+
+    /// What became of the last state of it for the stick.
+    pub fn unit_saved(&mut self, saving: Saving) {
+        self.on_stick.unit_saved(saving);
+    }
+
+    /// The version of this EvolOS.
+    pub fn set_version(&mut self, version: String) {
+        self.here.set_version(version);
     }
 
     /// Looks where Automation runs now.
@@ -196,6 +229,7 @@ impl Center {
             match output {
                 Output::Chat(event) => {
                     self.automation.heard(&event);
+                    self.told_unit(&event);
                     effects.push(Effect::Chat(event));
                 }
                 Output::Control { number, result } => self.automation.answered(number, result),
@@ -263,11 +297,27 @@ impl Center {
     pub fn chat_connected(&mut self, now: Duration) -> Vec<Effect> {
         let acts = self.managers.chat_connected();
         self.act(acts, now);
+        self.there.watch(None, now);
+        self.here.chat_connected(now);
+        self.show_all(now)
+    }
+
+    pub fn chat_lost(&mut self, now: Duration) {
+        self.there.watch(None, now);
+        self.here.chat_lost(now);
+    }
+
+    /// Everything that the chat has to know. The choice for the managers follows with
+    /// the next [`Center::go_on`].
+    pub fn show_all(&mut self, now: Duration) -> Vec<Effect> {
+        self.here.tell_choice();
         let mut effects = self.follow(Vec::from([Step::Device(Input::ChatConnected)]), now);
         // It needs the device in its list to show what this is about.
         let question = self.automation.question();
         let question = question.map(|question| DevicesEvent::Question(Some(question)));
         effects.extend(question.map(Effect::Chat));
+        let open = self.here.show(now);
+        effects.extend(self.carry_out(open, now));
         effects
     }
 
@@ -359,23 +409,48 @@ impl Center {
         if new == self.unit.as_ref() {
             return;
         }
+        self.on_stick.set_unit(new.map(id));
         self.unit = new.cloned();
         self.changed();
     }
 
-    fn act(&mut self, acts: Vec<Act<Vec<Output>>>, now: Duration) -> Vec<Effect> {
+    pub(crate) fn act(&mut self, acts: Vec<Act<Vec<Output>>>, now: Duration) -> Vec<Effect> {
         let mut effects = Vec::new();
         for act in acts {
             match act {
                 Act::Network(request) => effects.push(Effect::Units(request)),
-                Act::News(news) => effects.push(Effect::Chat(event(news))),
+                Act::News(news) => {
+                    let event = event(news);
+                    self.told_unit(&event);
+                    effects.push(Effect::Chat(event));
+                }
                 Act::Changed(outputs) => {
                     self.changed();
                     effects.extend(self.told(outputs));
                 }
                 Act::Message { part, from, data } => match part {
                     PartName::Automation => effects.extend(self.message(from, &data, now)),
+                    // The library uses it by itself.
+                    PartName::Computers => {}
                 },
+                Act::Asked { id, from, call } => {
+                    self.look_at_unit();
+                    let rules = Rules::new(
+                        &self.on_stick,
+                        &self.devices,
+                        self.managers.waits_for_stick(),
+                    );
+                    let steps = self.here.asked(id, from, call, &rules, now);
+                    effects.extend(self.carry_out(steps, now));
+                }
+                Act::Gone { id } => {
+                    let steps = self.here.gone(id);
+                    effects.extend(self.carry_out(steps, now));
+                }
+                Act::Answered { id, answer, .. } => {
+                    let steps = self.there.answered(id, answer);
+                    effects.extend(self.carry_out(steps, now));
+                }
             }
         }
         effects
@@ -392,6 +467,34 @@ impl Center {
                 self.look();
                 self.automation.start_over(&mut self.devices);
                 Vec::new()
+            }
+            DevicesRequest::AllowRemote(choice) => {
+                self.look_at_unit();
+                self.on_stick.choose(choice);
+                self.here.tell_choice();
+                self.go_on_remote(now)
+            }
+            DevicesRequest::MyState(state) => {
+                self.here.set_state(state);
+                self.go_on_remote(now)
+            }
+            DevicesRequest::WatchPc(key) => {
+                self.there.watch(key, now);
+                self.go_on_remote(now)
+            }
+            DevicesRequest::OrderPc { to, order } => {
+                let call = remote::Step::Call(to, Call::Order(order));
+                self.carry_out([call], now)
+            }
+            DevicesRequest::AnswerRemote { number, answer } => {
+                self.look_at_unit();
+                let rules = Rules::new(
+                    &self.on_stick,
+                    &self.devices,
+                    self.managers.waits_for_stick(),
+                );
+                let steps = self.here.answered(number, answer, &rules, now);
+                self.carry_out(steps, now)
             }
             request => self.asked(request, now),
         };
@@ -414,7 +517,9 @@ impl Center {
             DevicesRequest::StartUnit(name) => {
                 let mut id = [0; 16];
                 let id = (self.random)(&mut id).then_some(id);
-                Vec::from([Effect::Chat(self.devices.start_unit(&name, id))])
+                let event = self.devices.start_unit(&name, id);
+                self.told_unit(&event);
+                Vec::from([Effect::Chat(event)])
             }
             request => self.follow(Vec::from([Step::Device(Input::Chat(request))]), now),
         }
@@ -472,7 +577,78 @@ impl Center {
         effects.extend(self.act(acts, now));
         effects.extend(self.settle(now));
         effects.extend(self.go_on_apart(now));
+        effects.extend(self.go_on_remote(now));
         effects
+    }
+
+    /// The chat has to hear then what a person chose for this unit.
+    fn told_unit(&mut self, event: &DevicesEvent) {
+        if let DevicesEvent::Unit(Some(_)) = event {
+            self.here.tell_choice();
+        }
+    }
+
+    fn go_on_remote(&mut self, now: Duration) -> Vec<Effect> {
+        let rules = Rules::new(
+            &self.on_stick,
+            &self.devices,
+            self.managers.waits_for_stick(),
+        );
+        let mut steps = self.here.go_on(&rules, now);
+        steps.extend(self.there.go_on(now));
+        let choice = self.here.choice_news(&self.on_stick, &self.devices);
+        steps.extend(choice.map(remote::Step::Chat));
+        self.carry_out(steps, now)
+    }
+
+    fn carry_out(
+        &mut self,
+        steps: impl IntoIterator<Item = remote::Step>,
+        now: Duration,
+    ) -> Vec<Effect> {
+        let mut effects = Vec::new();
+        for step in steps {
+            match step {
+                remote::Step::Answer(id, answer) => {
+                    let acts = self.answer(id, &answer, now);
+                    effects.extend(self.act(acts, now));
+                }
+                remote::Step::Call(to, call) => {
+                    let (id, acts) = self.call(to, &call, now).unzip();
+                    // The end can be here already.
+                    let steps = self.there.called(to, &call, id);
+                    effects.extend(self.carry_out(steps, now));
+                    effects.extend(self.act(acts.unwrap_or_default(), now));
+                }
+                remote::Step::Chat(event) => effects.push(Effect::Chat(event)),
+                remote::Step::Log(line) => effects.push(Effect::Log(line)),
+                remote::Step::Restart => effects.push(Effect::Restart),
+            }
+        }
+        effects
+    }
+
+    fn answer(&mut self, id: u32, answer: &Answer, now: Duration) -> Vec<Act<Vec<Output>>> {
+        #[cfg(test)]
+        if let Some(fake) = &mut self.fake_calls {
+            fake.answers.push((id, answer.clone()));
+            return Vec::new();
+        }
+        self.managers.answer(id, answer, now)
+    }
+
+    /// `None` if this is no other computer of the unit, or nobody knows where it is.
+    fn call(&mut self, to: PublicKey, call: &Call, now: Duration) -> Option<Called> {
+        let me = self.me.as_ref()?;
+        let is_member = self.devices.unit()?.members.knows(to);
+        if !is_member || to.0 == *me.public() {
+            return None;
+        }
+        #[cfg(test)]
+        if let Some(fake) = &mut self.fake_calls {
+            return fake.call(to, call).map(|id| (id, Vec::new()));
+        }
+        self.managers.call(to, call, me, now).ok()
     }
 
     pub fn deadline(&self, now: Duration) -> Option<Duration> {
@@ -482,8 +658,9 @@ impl Center {
             .flatten();
         let managers = self.managers.deadline(&self.devices, now);
         let automation = self.automation.deadline(self.managers.may_be_replaced());
+        let remote = [self.here.deadline(), self.there.deadline()];
         let all = [self.devices.deadline(), lines, managers, automation];
-        all.into_iter().flatten().min()
+        all.into_iter().chain(remote).flatten().min()
     }
 
     /// Devices obey only the active manager.
@@ -544,6 +721,13 @@ impl Center {
             Output::Disconnect(device) => self.lines.forget(device),
         }
     }
+}
+
+/// The number of a call, and what has to happen for it.
+type Called = (u32, Vec<Act<Vec<Output>>>);
+
+fn id(unit: &Unit) -> [u8; 16] {
+    unit.members.id
 }
 
 /// What a person asked for, if it is about the unit.

@@ -64,6 +64,15 @@ pub const TASKS: Layout = Layout {
     most: 448 << 10,
 };
 
+/// What this computer keeps about its unit for itself, such as what the managers
+/// may do here. Not in the list of devices, because that one is the same on all
+/// managers, and an older EvolOS has to be able to read it again.
+pub const UNIT: Layout = Layout {
+    name: "UNIT.DAT",
+    half: 256 << 10,
+    most: 128 << 10,
+};
+
 /// The devices in the PC as text that anybody can read. Behind it are spaces.
 pub const REPORT: &str = "HARDWARE.TXT";
 pub const REPORT_BYTES: usize = 32 << 10;
@@ -218,6 +227,14 @@ mod tests {
         }
         assert_eq!(record(MOST + 1).write(MOST), None);
         assert_eq!(record(MAX_VIEW).write(MAX_VIEW).unwrap().len(), VIEW);
+    }
+
+    #[test]
+    fn the_longest_content_of_each_file_fits_into_its_half() {
+        for layout in [SETTINGS, DEVICES, AUTOMATE, UNIT] {
+            let longest = record(layout.most).write(layout.most).unwrap();
+            assert!(longest.len() <= layout.half, "{}", layout.name);
+        }
     }
 
     #[test]

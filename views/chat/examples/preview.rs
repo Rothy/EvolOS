@@ -13,11 +13,11 @@ use evolos_protocol::{
     FunctionInfo, Harm, InnerDisk, InstallEvent, KeepProblem, Keeping, Key, KeyFileFault,
     KeysEvent, KeysState, LibraryEvent, LibraryProblem, Limit, ListProblem, ModelEvent, ModelList,
     ModelOffer, ModelState, ModelsEvent, NetworkCard, NetworkStage, NetworkState, Offers, Paper,
-    PciRange, Question, RemoteModel, Safety, Said, Saving, Sensor, Server, SettingsEvent,
-    SharingEvent, SharingProblem, Side, SignIn, Speed, Step, Tag, Thing, ThingId, ThingKind,
-    TimeEvent, TimeSource, UpdateProblem, UpdateState, UsbDevice, UsbEndpoint, UsbKind, Use,
-    Watched, WifiEvent, WifiNetwork, WifiProblem, WifiState, WindowEvent, WorkshopEvent,
-    WorkshopState, keys,
+    PcOrder, PciRange, Question, RemoteModel, RemoteQuestion, RemoteWish, Safety, Said, Saving,
+    Sensor, Server, SettingsEvent, SharingEvent, SharingProblem, Side, SignIn, Speed, Step, Tag,
+    Thing, ThingId, ThingKind, TimeEvent, TimeSource, UpdateProblem, UpdateState, UsbDevice,
+    UsbEndpoint, UsbKind, Use, Watched, WifiEvent, WifiNetwork, WifiProblem, WifiState,
+    WindowEvent, WorkshopEvent, WorkshopState, keys,
 };
 use evolos_setup::{Action as Change, Section};
 use evolos_workshop_view::Action as WorkshopChange;
@@ -1023,6 +1023,39 @@ fn main() {
     upcycling::show(&mut all);
     cloud_models(&mut all);
     chat(&mut all);
+    other_managers(&mut all);
+}
+
+/// Another manager of the unit wants something here.
+fn other_managers(all: &mut Pictures) {
+    let long = "The computer in the living room";
+    for (number, from, order, name) in [
+        (1, "Study", PcOrder::Restart, "restart"),
+        (2, long, PcOrder::Install, "install"),
+        (3, "", PcOrder::Restart, "first"),
+    ] {
+        let question = RemoteQuestion {
+            number,
+            from: from.into(),
+            wish: RemoteWish::Order(order),
+            seconds: Some(60),
+        };
+        let question = DevicesEvent::RemoteQuestion(Some(question));
+        all.app.device(question);
+        all.app.tick(Duration::ZERO);
+        for size in [USUAL, SMALL, (400, 480), TINY] {
+            all.save(&format!("remote-card-{name}-{}", size.0), size);
+        }
+        all.app.act(Action::Cancel);
+    }
+    all.app.device(DevicesEvent::Restart {
+        number: 4,
+        from: long.into(),
+        seconds: 5,
+    });
+    for size in [USUAL, SMALL, (400, 480), TINY] {
+        all.save(&format!("remote-restarts-{}", size.0), size);
+    }
 }
 
 /// The way to a driver for a card reader.

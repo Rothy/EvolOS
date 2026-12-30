@@ -42,6 +42,12 @@ impl App {
                 };
                 (name, shown.to_string())
             }
+            // What a stranger says about itself is only for the person.
+            View::Devices if self.devices.shows_computer() => {
+                return "The page of another computer is open. Only the person can see what it \
+                        says.\n"
+                    .into();
+            }
             view => {
                 let name = match view {
                     View::Setup => "The setup of EvolOS",

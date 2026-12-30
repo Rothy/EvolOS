@@ -3,7 +3,7 @@
 use crate::sockets::Sockets;
 use alloc::{collections::VecDeque, vec, vec::Vec};
 use core::{
-    net::{SocketAddr, SocketAddrV4},
+    net::{IpAddr, SocketAddr, SocketAddrV4},
     time::Duration,
 };
 use evolos_device::PORT as DEVICE_PORT;
@@ -82,6 +82,8 @@ pub struct Connections {
     /// Counts the connections that others opened.
     first_accepted: u32,
     accepted: u32,
+    /// Who connected since [`Connections::take_callers`].
+    callers: Vec<(u32, IpAddr)>,
     events: VecDeque<ConnectionEvent>,
 }
 
@@ -95,6 +97,7 @@ impl Connections {
             listeners: Vec::new(),
             first_accepted: FIRST_ACCEPTED,
             accepted: 0,
+            callers: Vec::new(),
             events: VecDeque::new(),
         }
     }
@@ -190,9 +193,16 @@ impl Connections {
                 is_open: true,
                 waiting: VecDeque::new(),
             });
+            self.callers.push((id, to.ip()));
             self.events.push_back(ConnectionEvent::Opened { id });
         }
         self.fill(sockets);
+    }
+
+    /// The numbers of the connections that others opened since the last call, and
+    /// where they come from. Ask after each [`Connections::poll`].
+    pub fn take_callers(&mut self) -> Vec<(u32, IpAddr)> {
+        core::mem::take(&mut self.callers)
     }
 
     pub fn refuse(&mut self, id: u32) {

@@ -82,6 +82,16 @@ fn questions_about_this_computer_find_their_topic() {
             "change-the-manager",
         ),
         ("The active manager is broken", "change-the-manager"),
+        (
+            "How do I restart another computer of my unit?",
+            "other-computers",
+        ),
+        (
+            "Can I update the other computer from here?",
+            "other-computers",
+        ),
+        ("Is there remote access?", "other-computers"),
+        ("Kann ich einen anderen PC neu starten?", "other-computers"),
         ("How do I change a pin of my device?", "device-page"),
         ("Wie kann ich mein Gerät umbenennen?", "device-page"),
         (
@@ -155,10 +165,13 @@ fn questions_about_the_world_find_nothing() {
         "Who reads Shakespeare today?",
         "How do I keep my windows clean?",
         "This PC is so loud",
+        "This computer is so loud",
         "How do I share a pizza among five people?",
         "Should I buy shares?",
         "What is the unit of electric power?",
         "Convert this to metric units",
+        "Who built the first computer?",
+        "My remote control needs a new battery",
     ] {
         let names = names(question);
         assert!(names.is_empty(), "{question} finds {names:?}");

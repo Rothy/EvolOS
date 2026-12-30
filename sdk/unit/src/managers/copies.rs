@@ -48,6 +48,9 @@ impl<P: Part> Managers<P> {
             }
             Heard::Broken => None,
         };
+        if talk.is_some() {
+            self.is_there(id, other, part);
+        }
         let is_active = id >= FIRST_ACCEPTED;
         let is_fine = match talk {
             // Only a sign, so it says nothing about the list.

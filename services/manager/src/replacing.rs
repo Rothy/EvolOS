@@ -186,7 +186,8 @@ impl Manager {
         }
         swap(&mut self.info.computer.version, &mut other.version);
         for (index, manifest) in CELLS.iter().enumerate() {
-            if manifest.grants.contains(&Grant::Overview) {
+            let knows_computer = |grant| matches!(grant, &Grant::Overview | &Grant::Remote);
+            if manifest.grants.iter().any(knows_computer) {
                 let computer = self.info.computer.clone();
                 let _ = self.tell(index, FromManager::Computer(computer));
             }

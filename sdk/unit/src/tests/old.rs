@@ -265,6 +265,8 @@ impl Old {
                 self.lines.retain(|line| line.id != id);
             }
             UnitConnectionEvent::Connection(event) => panic!("{event:?}"),
+            // Its network does not say it.
+            UnitConnectionEvent::CameFrom { .. } => {}
         }
         core::mem::take(&mut self.acts)
     }
@@ -301,6 +303,8 @@ impl Old {
                 self.meet(line, meeting, &message[1..]);
                 true
             }
+            // It knows only these two.
+            State::Called if message[0] != 2 => false,
             State::Called => {
                 let first = <&[u8; FIRST]>::try_from(&message[1..]).unwrap();
                 let unit = self.unit.as_ref().unwrap();
@@ -439,7 +443,7 @@ impl Old {
 impl Home {
     /// The one with this number is an old one, the others have read their stick.
     /// The first one starts the unit, and the others join it.
-    fn with_old(count: usize, old: usize) -> Home {
+    pub fn with_old(count: usize, old: usize) -> Home {
         let mut home = Home::new(count);
         for (at, pc) in home.pcs.iter_mut().enumerate() {
             match at == old {
@@ -470,7 +474,7 @@ impl Home {
     }
 
     /// All have the list of this one, and nobody heard what it does not know.
-    fn assert_same(&self, active: usize, text: &str) {
+    pub fn assert_same(&self, active: usize, text: &str) {
         for pc in 0..self.pcs.len() {
             assert_eq!(self.unit(pc), self.unit(active), "{pc}");
             assert_eq!(self.pcs[pc].note.text, text, "{pc}");

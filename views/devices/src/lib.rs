@@ -8,10 +8,16 @@
 
 extern crate alloc;
 
+mod access;
+#[cfg(test)]
+mod access_tests;
 mod apart;
 #[cfg(test)]
 mod apart_tests;
 mod board;
+mod computer;
+#[cfg(test)]
+mod computer_tests;
 mod firmware;
 #[cfg(test)]
 mod firmware_tests;

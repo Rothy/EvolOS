@@ -133,6 +133,7 @@ impl Manager {
                 self.tell(index, FromManager::Random(seed))
             }
             Grant::Updates => self.introduce_updates(index),
+            Grant::Remote => self.tell(index, FromManager::Computer(self.info.computer.clone())),
             Grant::Hardware | Grant::Control | Grant::Loan => Ok(()),
         }
     }

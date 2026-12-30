@@ -246,6 +246,7 @@ impl Devices {
             Some(Question::Network) => self.save_network(),
             Some(Question::Unit) => self.save_unit(),
             Some(Question::Allow) => self.allow_joining(),
+            Some(Question::Access) => return self.save_access(),
             Some(Question::Function(place)) => self.save_function(place),
             Some(Question::Pair(port)) => self.save_pair(port),
             _ => return,

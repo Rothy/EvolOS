@@ -178,6 +178,9 @@ impl<P: Part> Managers<P> {
         part: &P,
     ) {
         let from = open.secured.other;
+        if name == PartName::Computers {
+            return self.hear_about_computers(id, from, &data, part);
+        }
         if open.parts.copy.is_some() && is_with_active(part.seat(), id, from) {
             let part = name;
             self.acts.push(Act::Message { part, from, data });

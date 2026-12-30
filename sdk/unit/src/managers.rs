@@ -5,27 +5,33 @@
 //! cell carries the bytes, and all of them are encrypted.
 
 mod copies;
+mod direct;
 mod joining;
 mod leading;
+mod listening;
 mod parts;
+mod places;
 
 use alloc::{boxed::Box, string::String, vec::Vec};
 use core::{net::SocketAddr, time::Duration};
 use evolos_device::PublicKey;
 use evolos_protocol::{
     Announcement, Changing, ConnectionEvent, Contact, FIRST_ACCEPTED, JoinProblem, Joining,
-    MAX_LOST, UnitConnectionEvent, UnitConnectionRequest, UnitInfo, unit_name,
+    MAX_LOST, RemoteRefusal, UnitConnectionEvent, UnitConnectionRequest, UnitInfo, unit_name,
 };
-use evolos_secure::{Call, FIRST, Identity, Meeting, Met, Random, SECOND, Step, accept};
+use evolos_secure::{Call, FIRST, Identity, Meeting, Met, Random, SECOND, Step};
 
 use crate::{
+    direct::{Answer, Call as Question, Place},
     follower::PartName,
     seat::Part,
     talk::{Arrived, Arriving, Heard, Leaving, Secured, Talk, frame, take_frame},
     unit::Version,
 };
+use direct::{DIRECT, Direct};
 use leading::{Callee, Handover, Promotion};
 use parts::{Parts, What};
+use places::Reach;
 
 /// Until the other side has answered.
 const GREETING: Duration = Duration::from_secs(8);
@@ -97,6 +103,29 @@ pub enum Act<T> {
         from: PublicKey,
         data: Vec<u8>,
     },
+    /// A manager of the unit calls this EvolOS and has proved who it is. It waits for
+    /// [`Managers::answer`] with the same number. A question that only a newer EvolOS
+    /// understands does not come here: it gets [`RemoteRefusal::TooOld`] at once.
+    Asked {
+        id: u32,
+        from: PublicKey,
+        call: Question,
+    },
+    /// Whoever asked is gone or not in the unit any more, and the last answer was not
+    /// given yet. From now on, nothing may happen because of this question.
+    Gone {
+        id: u32,
+    },
+    /// To a [`Managers::call`]. After `Ok` with [`Answer::Asks`], one more follows. `Err`
+    /// is what this side found out: [`RemoteRefusal::Unreachable`],
+    /// [`RemoteRefusal::TooOld`] or [`RemoteRefusal::NotNow`]. An answer that only a
+    /// newer EvolOS understands is `Unreachable` too, because an order may have been
+    /// carried out. Whether the answer fits the question is not checked here.
+    Answered {
+        id: u32,
+        from: PublicKey,
+        answer: Result<Answer, RemoteRefusal>,
+    },
 }
 
 struct Line {
@@ -105,6 +134,8 @@ struct Line {
     /// When the other side said something last.
     heard: Duration,
     received: Vec<u8>,
+    /// Where the other side is, until it has proved who it is.
+    place: Option<SocketAddr>,
     state: State,
 }
 
@@ -127,6 +158,8 @@ enum State {
     },
     Calling(Box<Call>, Callee),
     Open(Box<Open>),
+    /// One question and its answer, in either direction.
+    Direct(Box<Direct>),
     /// Over. Only its line has to go.
     Done,
 }
@@ -138,6 +171,8 @@ struct Open {
     arriving: Option<(What, Arriving)>,
     leaving: Option<Leaving>,
     parts: Parts,
+    /// What the passive manager on the other side knows of all places.
+    places: Vec<Place>,
     pulse: Duration,
 }
 
@@ -158,7 +193,13 @@ pub struct Managers<P: Part> {
     random: Random,
     has_network: bool,
     announced: Option<Announcement>,
+    /// The network accepts connections.
+    listens: bool,
     lines: Vec<Line>,
+    /// Where connections come from that are not open yet.
+    origins: Vec<(u32, SocketAddr)>,
+    /// Where the other managers are.
+    reach: Vec<Reach>,
     next: u32,
     permission: Option<Permission>,
     /// The name for the one that is being compared.
@@ -194,7 +235,10 @@ impl<P: Part> Managers<P> {
             random,
             has_network: false,
             announced: None,
+            listens: false,
             lines: Vec::new(),
+            origins: Vec::new(),
+            reach: Vec::new(),
             next: 0,
             permission: None,
             newcomer: String::new(),
@@ -225,6 +269,8 @@ impl<P: Part> Managers<P> {
     pub fn network_lost(&mut self, part: &mut P, now: Duration) -> Vec<Act<P::Told>> {
         self.has_network = false;
         self.announced = None;
+        self.listens = false;
+        self.origins.clear();
         for at in (0..self.lines.len()).rev() {
             self.lost(at, part, now);
         }
@@ -232,6 +278,7 @@ impl<P: Part> Managers<P> {
         self.due = now;
         self.looks_done = 0;
         self.settle_parts(part);
+        self.settle_calls(part, now);
         self.acts()
     }
 
@@ -299,10 +346,13 @@ impl<P: Part> Managers<P> {
                     part.seat_mut().run_on(key);
                 }
             }
+            // It runs nowhere.
+            Order::Run(PartName::Computers, _) => {}
             // The active one cannot leave.
             Order::Leave => {}
         }
         self.settle_parts(part);
+        self.settle_calls(part, now);
         self.acts()
     }
 
@@ -314,18 +364,27 @@ impl<P: Part> Managers<P> {
     }
 
     fn open(&mut self, to: SocketAddr, callee: Option<Callee>, now: Duration) {
-        self.next = (self.next + 1) % FIRST_ACCEPTED;
-        let id = self.next;
-        self.add(id, State::Opening(callee), now);
+        self.open_with(to, State::Opening(callee), now);
+    }
+
+    fn open_with(&mut self, to: SocketAddr, state: State, now: Duration) {
+        let id = self.number();
+        self.add(id, Some(to), state, now);
         self.network(UnitConnectionRequest::Open { id, to });
     }
 
-    fn add(&mut self, id: u32, state: State, now: Duration) {
+    fn number(&mut self) -> u32 {
+        self.next = (self.next + 1) % FIRST_ACCEPTED;
+        self.next
+    }
+
+    fn add(&mut self, id: u32, place: Option<SocketAddr>, state: State, now: Duration) {
         self.lines.push(Line {
             id,
             since: now,
             heard: now,
             received: Vec::new(),
+            place,
             state,
         });
     }
@@ -333,7 +392,7 @@ impl<P: Part> Managers<P> {
     /// The active manager ends the lines, so that the last word arrives.
     fn say_goodbye(&mut self, now: Duration) {
         let mut messages = Vec::new();
-        for line in &mut self.lines {
+        for line in self.lines.iter_mut().filter(|line| !line.is_direct()) {
             if let State::Open(open) = &mut line.state {
                 messages.push((line.id, open.secured.write(&Talk::Leave)));
             }
@@ -389,9 +448,11 @@ impl<P: Part> Managers<P> {
                     self.lost(at, part, now);
                 }
             }
+            UnitConnectionEvent::CameFrom { id, at } => self.came_from(id, at),
             UnitConnectionEvent::Connection(_) => {}
         }
         self.settle_parts(part);
+        self.settle_calls(part, now);
         self.acts()
     }
 
@@ -410,6 +471,7 @@ impl<P: Part> Managers<P> {
                 name: unit.name.clone(),
             }));
         }
+        self.may_be_active(&unit, at, part);
         self.found.push((unit, at));
     }
 
@@ -425,13 +487,13 @@ impl<P: Part> Managers<P> {
         pause.min(LAST_PAUSE)
     }
 
-    fn opened(&mut self, id: u32, part: &P, me: &Identity, now: Duration) {
+    /// Whoever belongs to a unit can be called. What the caller may want follows from
+    /// its first message.
+    fn opened(&mut self, id: u32, part: &mut P, me: &Identity, now: Duration) {
         if id >= FIRST_ACCEPTED {
-            if self.lines.len() < MOST_LINES
-                && !part.seat().is_passive()
-                && part.seat().unit().is_some()
-            {
-                self.add(id, State::Called, now);
+            let place = self.origin(id);
+            if self.lines.len() < MOST_LINES && part.seat().unit().is_some() {
+                self.add(id, place, State::Called, now);
             } else {
                 self.network(UnitConnectionRequest::Close { id });
             }
@@ -440,8 +502,10 @@ impl<P: Part> Managers<P> {
         let Some(line) = self.lines.iter_mut().find(|line| line.id == id) else {
             return;
         };
-        let State::Opening(callee) = line.state else {
-            return;
+        let callee = match line.state {
+            State::Opening(callee) => callee,
+            State::Direct(_) => return self.direct_opened(id, part, me, now),
+            _ => return,
         };
         let started = match callee {
             None => Meeting::call(me, self.random).map(|(meeting, first)| {
@@ -488,6 +552,7 @@ impl<P: Part> Managers<P> {
                 self.answered(id, *call, callee.key, &message, part, now)
             }
             State::Open(open) => self.talk(id, open, &message, part, now),
+            State::Direct(direct) => self.direct(id, direct, &message, part, now),
             // It talks although it is not its turn.
             State::Opening(_) | State::Done => false,
         };
@@ -514,6 +579,10 @@ impl<P: Part> Managers<P> {
     ) -> bool {
         match message.split_first() {
             Some((&TO_MEET, first)) => {
+                // Only the active manager lets somebody in.
+                if part.seat_mut().own_unit().is_none() {
+                    return false;
+                }
                 // Counts as the one try, whatever comes of it.
                 let Some(permission) = self.permission.take() else {
                     return false;
@@ -526,23 +595,20 @@ impl<P: Part> Managers<P> {
                 self.meet(id, meeting, first, now)
             }
             Some((&TO_VISIT, first)) => {
-                let Ok(first) = <&[u8; FIRST]>::try_from(first) else {
+                let unit = part.seat_mut().own_unit().map(|unit| &*unit);
+                let Some(secured) = self.accept(id, first, unit, me) else {
                     return false;
                 };
-                let Some(unit) = part.seat_mut().own_unit() else {
-                    return false;
-                };
-                let is_other =
-                    |key: &[u8; 32]| key != me.public() && unit.members.knows(PublicKey(*key));
-                let Ok((connection, other, answer)) = accept(me, first, self.random, is_other)
-                else {
-                    return false;
-                };
-                let other = PublicKey(other);
-                self.send(id, [frame(&answer)]);
-                let secured = Secured::new(connection, other);
+                let other = secured.other;
                 self.set(id, State::Open(Open::new(secured, false, now).into()));
                 self.connected(id, other, part);
+                true
+            }
+            Some((&DIRECT, first)) => {
+                let Some(secured) = self.accept(id, first, part.seat().unit(), me) else {
+                    return false;
+                };
+                self.direct_called(id, secured, now);
                 true
             }
             _ => false,
@@ -586,6 +652,7 @@ impl<P: Part> Managers<P> {
     fn ended(&mut self, at: usize, why: JoinProblem, part: &mut P, now: Duration) {
         let line = self.lines.remove(at);
         let is_called = line.id >= FIRST_ACCEPTED;
+        let (id, since) = (line.id, line.since);
         let fail = |this: &mut Self, problem| {
             this.wanted = None;
             this.failed(problem);
@@ -610,6 +677,7 @@ impl<P: Part> Managers<P> {
             State::Calling(_, one) if one.is_expected && why == JoinProblem::Stopped => {
                 part.seat_mut().seen(one.key).contact = Contact::Refused;
             }
+            State::Direct(direct) => self.direct_ended((id, since), direct, why, now),
             _ => {}
         }
     }
@@ -643,6 +711,7 @@ impl<P: Part> Managers<P> {
             self.announce(part);
             self.share(part);
             self.share_parts(part);
+            self.share_places(part);
             self.pulse(part, now);
             if self.looks(part) && now >= self.due {
                 self.found.clear();
@@ -650,6 +719,7 @@ impl<P: Part> Managers<P> {
             }
         }
         self.settle_parts(part);
+        self.settle_calls(part, now);
         let unit = part.seat().show(|key| part.known(key));
         if self.told.as_ref() != Some(&unit) {
             let is_first = self.told.replace(unit.clone()).is_none();
@@ -657,25 +727,6 @@ impl<P: Part> Managers<P> {
                 .extend((!is_first).then_some(Act::News(News::Unit(unit))));
         }
         self.acts()
-    }
-
-    /// Only the active manager can be found and called.
-    fn announce(&mut self, part: &mut P) {
-        let unit = part.seat_mut().own_unit().map(|unit| Announcement {
-            id: unit.members.id,
-            name: unit.members.name.clone(),
-            number: unit.role.version.number,
-        });
-        if self.announced == unit {
-            return;
-        }
-        if unit.is_none() {
-            // The network ends their lines.
-            self.permission = None;
-            self.lines.retain(|line| line.id < FIRST_ACCEPTED);
-        }
-        self.announced = unit.clone();
-        self.network(UnitConnectionRequest::Announce(unit));
     }
 
     /// When [`Managers::go_on`] has something to do at the latest.
@@ -709,9 +760,10 @@ impl Line {
 
     /// When this side stops waiting.
     fn ends(&self) -> Duration {
-        match self.state {
+        match &self.state {
             State::Comparing { .. } => self.since + COMPARING,
             State::Open(_) => self.heard + SILENCE,
+            State::Direct(direct) => direct.ends(self.since),
             _ => self.since + GREETING,
         }
     }
@@ -725,6 +777,7 @@ impl Open {
             arriving: None,
             leaving: None,
             parts: Parts::default(),
+            places: Vec::new(),
             pulse: now + PULSE,
         }
     }

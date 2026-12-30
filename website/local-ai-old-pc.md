@@ -6,7 +6,7 @@
 
 ## What does the PC need?
 
-A 64-bit processor from Intel or AMD, UEFI and at least 4 GB of memory. The PCs we have tried so far have 8 GB. EvolOS starts from a USB stick and leaves your disks alone until you install it. [What your PC needs](../docs/usb-stick.md#what-you-need)
+A 64-bit processor from Intel or AMD, UEFI and 4 GB of memory for the model that comes with EvolOS. With 2 GB, the smallest model still fits. We measured this in QEMU. The real PCs we have tried so far have 8 GB. EvolOS starts from a USB stick and leaves your disks alone until you install it. [What your PC needs](../docs/usb-stick.md#what-you-need)
 
 ## Which AI model fits?
 

@@ -57,6 +57,13 @@ pub const AUTOMATE: Layout = Layout {
     most: 64 << 10,
 };
 
+/// What remains until it is done, and what was done.
+pub const TASKS: Layout = Layout {
+    name: "TASKS.DAT",
+    half: 512 << 10,
+    most: 448 << 10,
+};
+
 /// What this computer keeps about its unit for itself, such as what the managers
 /// may do here. Not in the list of devices, because that one is the same on all
 /// managers, and an older EvolOS has to be able to read it again.

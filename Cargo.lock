@@ -1666,6 +1666,7 @@ dependencies = [
  "evolos-protocol",
  "evolos-saved",
  "evolos-setup",
+ "evolos-tasks-view",
  "evolos-view-parts",
  "evolos-views",
  "evolos-workshop-view",
@@ -2121,6 +2122,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "evolos-reporter"
+version = "0.1.0"
+dependencies = [
+ "evolos-cell",
+ "evolos-protocol",
+]
+
+[[package]]
 name = "evolos-saved"
 version = "0.2.0"
 
@@ -2204,6 +2213,27 @@ version = "0.1.0"
 dependencies = [
  "evolos-cell",
  "evolos-protocol",
+]
+
+[[package]]
+name = "evolos-tasks"
+version = "0.1.0"
+dependencies = [
+ "evolos-cell",
+ "evolos-protocol",
+ "evolos-saved",
+ "postcard",
+ "serde",
+]
+
+[[package]]
+name = "evolos-tasks-view"
+version = "0.1.0"
+dependencies = [
+ "evolos-elements",
+ "evolos-protocol",
+ "evolos-setup",
+ "evolos-zones",
 ]
 
 [[package]]

@@ -20,6 +20,9 @@ ROOM_TO_GROW = 16 << 20
 # Only tests set them. A build for people never sees them.
 TEST_KEY = "EVOLOS_TEST_UPDATE_KEY"
 TEST_ROOT = "EVOLOS_TEST_ROOT"
+# How many seconds the minutes of automations have.
+TEST_MINUTE = "EVOLOS_TEST_MINUTE"
+ONLY_TESTS = (TEST_KEY, TEST_ROOT, TEST_MINUTE)
 
 
 def has_key(keys: str) -> bool:
@@ -32,7 +35,7 @@ def gets_updates(environment: dict[str, str]) -> bool:
 
 def build_environment(for_test: dict[str, str] | None = None) -> dict[str, str]:
     """Without what only tests may set, unless this is a test."""
-    clean = {name: value for name, value in os.environ.items() if name not in (TEST_KEY, TEST_ROOT)}
+    clean = {name: value for name, value in os.environ.items() if name not in ONLY_TESTS}
     return clean | (for_test or {})
 
 

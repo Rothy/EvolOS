@@ -6,6 +6,15 @@ use evolos_protocol::{ControlProblem, ThingKind};
 
 use crate::things::{Answer, Kept};
 
+pub(crate) const UNREADABLE: &str = "This version cannot read what Automation has saved";
+pub(crate) const UPDATE: &str = "It is probably from a newer EvolOS. An update brings it back. \
+                                 Until then, nothing new is saved.";
+pub(crate) const UPDATE_OR_RUN_THERE: &str = "It is probably from a newer EvolOS. An update brings it back. Until then, nothing new is \
+     saved. To start over, let Automation run on the active manager.";
+pub(crate) const FORGET: &str = "Forget what was saved?";
+pub(crate) const FORGOTTEN: &str = "Then EvolOS does not know any more what your sensors are for, and what you switched last. \
+     Your devices and their own rules stay as they are.";
+
 /// Letters of a text that others wrote.
 const MOST: usize = 120;
 
@@ -73,7 +82,7 @@ pub(crate) fn explain_lost(problem: ControlProblem, names: &str) -> String {
 }
 
 /// How long ago this was, if it is worth a word.
-fn long_ago(then: Duration, now: Duration) -> Option<String> {
+pub(crate) fn long_ago(then: Duration, now: Duration) -> Option<String> {
     let seconds = now.saturating_sub(then).as_secs();
     (seconds >= 60).then(|| span(seconds))
 }

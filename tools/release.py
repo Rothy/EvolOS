@@ -11,7 +11,7 @@ import tempfile
 from pathlib import Path
 
 from build import DIST, build_system
-from versions import KEYS, LIST_FILE, ROOT, TEST_KEY, TEST_ROOT, current, has_key
+from versions import KEYS, LIST_FILE, ONLY_TESTS, ROOT, current, has_key
 
 # In sdk/release.
 PURPOSE = "evolos-update"
@@ -53,8 +53,8 @@ def output(*command: str) -> str:
 
 
 def check_beginning(environment: dict[str, str], keys: str, changes: str) -> None:
-    if TEST_KEY in environment or TEST_ROOT in environment:
-        sys.exit(f"{TEST_KEY} and {TEST_ROOT} are only for tests. Remove them first.")
+    if found := [name for name in ONLY_TESTS if name in environment]:
+        sys.exit(f"Only for tests, please remove first: {', '.join(found)}")
     if not has_key(keys):
         sys.exit("Nobody may sign yet. Put your public key into services/manager/update-keys.pub first.")
     if changes:

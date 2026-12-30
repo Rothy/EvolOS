@@ -18,6 +18,7 @@ mod made;
 mod remote;
 mod share;
 mod shelf;
+mod tasks;
 pub mod turn;
 mod unlock;
 mod upcycling;

@@ -22,6 +22,7 @@ members = [
     "tests/flood",
     "tests/intruder",
     "tests/probe",
+    "tests/reporter",
     "tests/stuck",
     "vendor/nightrun/*",
     "views/*",

@@ -11,13 +11,17 @@ use evolos_elements::{
     scene::hit_at,
 };
 use evolos_protocol::{
-    AutomationEvent, AutomationRequest, ControlProblem, DevicesState, Key, ThingId, ThingKind, keys,
+    AutomationEvent, AutomationRequest, ControlProblem, DevicesState, Key, ThingId, ThingKind, Use,
+    keys,
 };
 use evolos_setup::keyboard;
 
 use crate::{
+    alerts::{Over, Seen},
     apart::Runs,
+    net::{NetView, Step},
     rooms::Shown,
+    sensors::Sensors,
     things::{Answer, Kept, Things},
     words::full_name,
 };
@@ -36,12 +40,28 @@ pub enum Action {
     Close,
     Search,
     Switch(u32, bool),
+    /// The person says what a sensor is for.
+    Choose(u32, Use),
+    /// Ends the automation of a sensor.
+    End(u32),
+    /// Whether the person wants no alerts about a sensor.
+    Quiet(u32, bool),
+    /// Asks once more what a sensor is for, or leaves it.
+    Change(u32),
+    /// The person holds a sensor in the hand.
+    Prove(u32),
     /// Opens the devices. The program does it.
     ShowDevices,
     /// Opens the cells. The program does it.
     ShowCells,
     /// Automation runs on this EvolOS again. The program does it.
     RunHere,
+    /// Asks whether to forget what this version cannot read, or stops asking.
+    AskToForget(bool),
+    /// Forgets it. The program does it.
+    Forget,
+    /// The automations as a net.
+    Net(Step),
 }
 
 impl Action {
@@ -91,11 +111,19 @@ pub(crate) struct Wish {
 
 pub struct Automation {
     pub(crate) things: Things,
+    pub(crate) sensors: Sensors,
+    /// The alerts that a person has seen, while their reason lasts.
+    pub(crate) seen: Vec<Seen>,
+    /// The alerts that ended before a person saw them.
+    pub(crate) over: Vec<Over>,
     /// `None` after a change, until somebody looks at the list.
     pub(crate) shown: Option<Shown>,
     pub(crate) devices: DevicesState,
     /// The cell with the things is there.
     pub(crate) is_there: bool,
+    /// Another version wrote what is saved.
+    pub(crate) is_unreadable: bool,
+    pub(crate) is_asked_to_forget: bool,
     pub(crate) paired: Paired,
     pub(crate) runs: Runs,
     pub(crate) wishes: Vec<Wish>,
@@ -119,15 +147,21 @@ pub struct Automation {
     pub(crate) hits: Vec<(Rect, Action)>,
     pub(crate) stops: Vec<Stop<Action>>,
     pub(crate) list: Scroll,
+    pub(crate) net: NetView,
 }
 
 impl Default for Automation {
     fn default() -> Self {
         Automation {
             things: Things::default(),
+            sensors: Sensors::default(),
+            seen: Vec::new(),
+            over: Vec::new(),
             shown: None,
             devices: DevicesState::Missing,
             is_there: false,
+            is_unreadable: false,
+            is_asked_to_forget: false,
             paired: Paired::Nothing,
             runs: Runs::Here,
             wishes: Vec::new(),
@@ -145,6 +179,7 @@ impl Default for Automation {
             hits: Vec::new(),
             stops: Vec::new(),
             list: Scroll::default(),
+            net: NetView::default(),
         }
     }
 }
@@ -153,6 +188,7 @@ impl Default for Automation {
 impl Automation {
     pub fn tick(&mut self, now: Duration) {
         self.now = now;
+        self.sensors.tick(now);
         while let Some(place) = self.wishes.iter().position(|wish| wish.is_late(now)) {
             let wish = self.wishes.remove(place);
             self.fail(wish.number, wish.without_answer());
@@ -189,6 +225,10 @@ impl Automation {
         self.wishes.clear();
         self.effects.clear();
         self.things.clear();
+        self.sensors.clear();
+        self.over.clear();
+        (self.is_unreadable, self.is_asked_to_forget) = (false, false);
+        self.net.changed();
         self.shown = None;
     }
 
@@ -215,6 +255,22 @@ impl Automation {
                 }
             }
             AutomationEvent::Switched { id, on } => self.switched(id, on),
+            AutomationEvent::Sensor(sensor) => {
+                self.follow_alert(&sensor);
+                self.sensors.learn(sensor);
+                self.net.changed();
+                self.forget_seen();
+            }
+            AutomationEvent::SensorGone(id) => {
+                self.sensors.remove(&id);
+                self.net.changed();
+                self.forget_seen();
+            }
+            AutomationEvent::Chosen { id } => self.sensors.chosen(id, true),
+            AutomationEvent::NotChosen { id } => self.sensors.chosen(id, false),
+            AutomationEvent::Unreadable(is_unreadable) => {
+                (self.is_unreadable, self.is_asked_to_forget) = (is_unreadable, false);
+            }
             AutomationEvent::Failed { id, problem } => {
                 if let Some(wish) = self.end_wish(id) {
                     let problem = match problem {
@@ -274,7 +330,7 @@ impl Automation {
 
     /// Whether a person waits for an answer.
     pub fn is_waiting(&self) -> bool {
-        !self.wishes.is_empty()
+        !self.wishes.is_empty() || self.sensors.is_waiting()
     }
 
     /// Whether the person wanted exactly this just now. A wish can have only one
@@ -304,6 +360,10 @@ impl Automation {
         }
     }
 
+    pub(crate) fn is_empty(&self) -> bool {
+        self.things.is_empty() && self.sensors.is_empty()
+    }
+
     pub(crate) fn may_switch(&self, one: &Kept) -> bool {
         let is_active = self.devices == DevicesState::Active;
         is_active && one.kind == ThingKind::Output && one.is_reached && one.may_switch
@@ -321,7 +381,26 @@ impl Automation {
         match action {
             Action::Search => self.go(Some(action)),
             Action::Switch(number, on) => self.switch(number, on),
-            Action::Close => self.unanswered.clear(),
+            Action::Choose(number, what_for) => {
+                let wish = self.sensors.choose(number, Some(what_for), self.now);
+                self.effects.extend(wish);
+            }
+            Action::End(number) => {
+                let wish = self.sensors.choose(number, None, self.now);
+                self.effects.extend(wish);
+            }
+            Action::Quiet(number, is_quiet) => {
+                self.effects.extend(self.sensors.quiet(number, is_quiet));
+            }
+            Action::Change(number) => self.sensors.change(number),
+            Action::Prove(number) => self.effects.extend(self.sensors.prove(number)),
+            Action::Close => {
+                self.unanswered.clear();
+                self.net.close();
+            }
+            Action::Net(step) => self.step(step),
+            Action::AskToForget(is_asked) => self.is_asked_to_forget = is_asked,
+            Action::Forget => self.is_asked_to_forget = false,
             Action::ShowDevices | Action::ShowCells | Action::RunHere => {}
         }
     }
@@ -359,7 +438,16 @@ impl Automation {
         }
     }
 
+    pub(crate) fn clear_search(&mut self) {
+        self.search = Editor::new(MAX_SEARCH);
+        self.list = Scroll::default();
+        self.shown = None;
+    }
+
     pub fn wheel(&mut self, steps: i32) {
+        if self.is_net_shown() {
+            return self.net.wheel(steps);
+        }
         self.list.wheel(steps);
     }
 
@@ -369,6 +457,9 @@ impl Automation {
         let was_pressed = core::mem::replace(&mut self.button, button);
         if button && !was_pressed {
             self.pressed = hit;
+        }
+        if self.is_net_shown() && self.net.point(place, button, !was_pressed) {
+            self.pressed = None;
         }
         if button || !was_pressed {
             return None;
@@ -386,9 +477,13 @@ impl Automation {
     /// Something above the view gets the pointer now, also the end of a click.
     pub fn let_go(&mut self) {
         (self.button, self.pressed, self.hover) = (false, None, None);
+        self.net.let_go();
     }
 
     pub fn key(&mut self, fonts: &mut Fonts, key: Key, layout: Layout) -> Option<Action> {
+        if self.is_net_shown() {
+            return self.key_in_net(key, layout);
+        }
         let writes = self.focus == Some(Action::Search);
         match key.usage {
             keys::ESCAPE => return Some(Action::Close),
@@ -409,13 +504,16 @@ impl Automation {
     }
 
     pub fn write(&mut self, fonts: &mut Fonts, letter: char) {
+        if self.is_net_shown() {
+            return self.letter_in_net(letter);
+        }
         self.edit(fonts, Edit::Insert(letter));
     }
 
     /// Whoever just begins to write means the search.
     fn edit(&mut self, fonts: &mut Fonts, edit: Edit) {
         let writes = self.focus == Some(Action::Search);
-        let begins = matches!(edit, Edit::Insert(_)) && !self.things.is_empty();
+        let begins = matches!(edit, Edit::Insert(_)) && !self.is_empty();
         if !writes && !begins {
             return;
         }
@@ -438,18 +536,22 @@ impl Automation {
     pub fn move_focus(&mut self, forward: bool) {
         if let Some(stop) = next_stop(&self.stops, self.focus, forward) {
             self.go(Some(stop.action));
-            self.list.show(&stop);
+            if self.is_net_shown() {
+                self.net.show(&stop);
+            } else {
+                self.list.show(&stop);
+            }
         }
     }
 
     /// The person puts the focus here.
-    fn go(&mut self, focus: Option<Action>) {
+    pub(crate) fn go(&mut self, focus: Option<Action>) {
         (self.focus, self.meant, self.did) = (focus, focus, None);
     }
 
     /// If the switch has turned below the focus, the first Enter only says that the
     /// person has seen it.
-    fn enter(&mut self) -> Option<Action> {
+    pub(crate) fn enter(&mut self) -> Option<Action> {
         if self.focus == self.meant {
             return self.focus;
         }

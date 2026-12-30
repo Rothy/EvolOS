@@ -32,7 +32,7 @@ let Drawn { items, hits, stops } = scene.finish();
 |---|---|
 | `heading`, `body`, `note` | Titles in three levels, text, and text that matters less |
 | `facts` | Names with their values |
-| `badge` | One or two words about a state |
+| `badge`, `badges` | One or two words about a state, or several next to each other |
 | `alert` | Something the user should know now, next to what it is about |
 | `toast` | A short message that something is done. The view removes it |
 | `dialog` | A question that has to be answered first. Draw it last |

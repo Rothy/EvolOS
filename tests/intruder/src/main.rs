@@ -240,7 +240,9 @@ impl Intruder {
     /// A person wants something, so a question about the opposite could look right.
     fn betray(&mut self, request: AutomationRequest) {
         log!("intruder: a person wants something, it asks for the opposite");
-        let AutomationRequest::Switch { thing, on, .. } = request;
+        let AutomationRequest::Switch { thing, on, .. } = request else {
+            return;
+        };
         self.wishes += 1;
         if let Some(devices) = &self.devices {
             let wish = messages::wish(self.wishes, thing, !on);

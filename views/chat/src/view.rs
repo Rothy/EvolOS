@@ -1,5 +1,6 @@
 //! Arranges the elements of the chat.
 
+mod alert;
 mod cells;
 mod question;
 
@@ -30,6 +31,8 @@ use evolos_setup::{
     models::described,
     network::{self, Mood},
 };
+
+use alert::draw_alert;
 
 use crate::{
     app::{Action, App, Author, Message, Model, STARTERS, View},
@@ -86,7 +89,12 @@ impl App {
                 scene.finish()
             }
             View::Made(origin) => self.draw_made(&mut fonts, whole, origin),
-            View::Setup | View::Devices | View::Automation | View::Workshop | View::Analysis => {
+            View::Setup
+            | View::Devices
+            | View::Automation
+            | View::Tasks
+            | View::Workshop
+            | View::Analysis => {
                 let mut items = self.draw_system(&mut fonts, size);
                 let mut scene = self.scene(&mut fonts, whole);
                 self.draw_line(&mut scene, &places);
@@ -95,6 +103,16 @@ impl App {
                 Drawn { items, ..line }
             }
         };
+        if let Some(alert) = self.alert_to_show() {
+            let mut scene = self.scene(&mut fonts, whole);
+            // Above the list of a view, it would hide what the alert is about.
+            let place = (self.view != View::Chat).then_some(places.view);
+            draw_alert(&mut scene, whole, place, &alert);
+            let above = scene.finish();
+            drawn.items.extend(above.items);
+            drawn.hits.extend(above.hits);
+            drawn.stops.extend(above.stops);
+        }
         if let Some(question) = self.question {
             let mut scene = self.scene(&mut fonts, whole);
             self.draw_question(&mut scene, whole, question);
@@ -141,7 +159,13 @@ impl App {
             View::Automation => {
                 self.automation.set_paired(self.paired());
                 self.automation.set_runs(self.runs());
+                let wall = self.setup.clock.on_the_wall();
+                self.automation.set_clock(wall);
                 self.automation.view(fonts, size)
+            }
+            View::Tasks => {
+                self.tasks.set_zone(self.setup.clock.zone);
+                self.tasks.view(fonts, size)
             }
             View::Workshop => {
                 self.name_strong_model();

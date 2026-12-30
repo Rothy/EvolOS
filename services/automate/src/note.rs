@@ -15,8 +15,17 @@ pub enum Note {
     NotAsWanted,
     NotSwitched(ControlProblem),
     ChangedElsewhere,
-    /// From how many things something was wanted before Automation ran here.
-    Remembers(usize),
+    /// From how many things something was wanted before Automation ran here, and how
+    /// many sensors are for something.
+    Remembers(usize, usize),
+    /// How many values devices measure.
+    Sensors(usize),
+    /// Somebody said what a sensor is for, and that is saved. How many there are.
+    Watches(usize),
+    /// What somebody said about a sensor could not be saved.
+    NotSaved,
+    /// How many sensors need a person now.
+    Needs(usize),
     /// What was wanted before is damaged, or another version wrote it.
     CannotRemember,
     /// It is longer than allowed, or there are too many.
@@ -39,7 +48,13 @@ impl fmt::Display for Note {
             Note::NotAsWanted => f.write_str("measured something else than wanted"),
             Note::NotSwitched(problem) => write!(f, "not switched: {problem:?}"),
             Note::ChangedElsewhere => f.write_str("something was changed elsewhere"),
-            Note::Remembers(count) => write!(f, "knows what was wanted: {count}"),
+            Note::Remembers(things, sensors) => {
+                write!(f, "knows what was wanted: {things}, and sensors: {sensors}")
+            }
+            Note::Sensors(count) => write!(f, "sensors: {count}"),
+            Note::Watches(count) => write!(f, "watches sensors: {count}"),
+            Note::NotSaved => f.write_str("what a sensor is for was not saved"),
+            Note::Needs(count) => write!(f, "sensors that need a person: {count}"),
             Note::CannotRemember => f.write_str("cannot read what was wanted"),
             Note::Ignored => f.write_str("ignored a thing"),
         }

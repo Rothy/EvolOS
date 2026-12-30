@@ -94,7 +94,7 @@ pub const MAX_WISHES: usize = 4;
 /// The first byte of what Automation of this version keeps with
 /// [`ControlRequest::Keep`]. With another one, it is from another version, and
 /// Automation does not write over it.
-pub const STATE_FORM: u8 = 1;
+pub const STATE_FORM: u8 = 2;
 
 /// From this one up to [`STATE_FORM`], this version reads them all.
 pub const OLDEST_STATE_FORM: u8 = 1;
@@ -109,7 +109,8 @@ pub enum ControlRequest {
     Switch { id: u32, thing: ThingId, on: bool },
     /// What Automation has to remember, as a whole and in parts of at most
     /// [`crate::MAX_TEXT`] bytes. Only while it is active and after
-    /// [`ControlEvent::Complete`]. Begins with [`STATE_FORM`], or it does not count.
+    /// [`ControlEvent::Complete`]. Begins with one from [`OLDEST_STATE_FORM`] to
+    /// [`STATE_FORM`], or it does not count.
     /// Nobody but Automation reads the rest. Each one with `last` gets one
     /// [`ControlEvent::Kept`].
     ///

@@ -53,6 +53,7 @@ impl App {
                     View::Setup => "The setup of EvolOS",
                     View::Devices => "The view with my devices",
                     View::Automation => "The list with the outputs and contacts of my devices",
+                    View::Tasks => "The list with the tasks",
                     View::Analysis => "The view for old devices",
                     _ => "The workshop for drivers",
                 };

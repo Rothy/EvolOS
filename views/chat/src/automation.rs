@@ -3,6 +3,8 @@
 //! card, so no cell can wear anybody out with questions.
 
 #[cfg(test)]
+mod alert_tests;
+#[cfg(test)]
 mod apart_tests;
 #[cfg(test)]
 mod card_tests;

@@ -1,6 +1,6 @@
 # ADR 0059: EvolOS notices what has gone silent, and makes tasks of it
 
-- **Status:** Accepted by the maintainer on 2026-12-28. Not built yet
+- **Status:** Accepted by the maintainer on 2026-12-28. The tasks are [built](#what-is-built) since 2026-12-30, and sensors make them. The rest of monitoring is not built
 - **Date:** 2026-12-28
 
 ## Context
@@ -55,6 +55,44 @@ The maintainer decided on 2026-12-28:
 - It syncs with the [shared standard](0056-automation-beside-devices.md#active-and-passive-once-for-all) for active and passive.
 - We begin with what monitoring needs. People, projects and own tasks come later, on the same base.
 
+## What is built
+
+On 2026-12-30: the cell for tasks, the list for people, and the way for a part to have tasks. Automation is the first one that has any.
+
+**A sensor that is [for something](0052-automation.md#what-is-built) makes tasks,** in [`chores.rs`](../../services/automate/src/chores.rs): if its value was wrong for too long, if it sends nothing for 30 minutes, if its firmware cannot say how old a value is, or if its device was removed. If no device is reached for 30 minutes, that is one task and not one for each. A task closes only once something proves that its reason is gone, so a restart closes none. If a person turned the alerts of a sensor off, it makes no tasks.
+
+**The cell [`tasks`](../../services/tasks/src/lib.rs) has no rights,** only channels: to the storage, the clock and the chat, and one to each part that can have tasks. The messages are in [`tasks.rs`](../../sdk/protocol/src/tasks.rs).
+
+**The channel says who a part is.** The manager names the part when it connects the two (`Service::TasksOf`). No message contains it, so a part cannot speak for another one, and hears only about its own tasks. The tag Automation is set by the cell for whatever comes from there, and nobody else can use it.
+
+**A part names the cause with a key,** which only it has to understand. The same key is the same task: only its words change, and it keeps its beginning and what a person said. If the part says that the reason is gone, the task closes and stays in the history. After that, the same key begins a new one.
+
+**After a start, a part first hears what it has.** Then comes `Ready`, and it closes what went away while it was not there. So one battery does not become a new task with each restart.
+
+**Only a person says that something is done or not now,** in the list that `show tasks` or the menu opens. Who has a view of their own with the name "Tasks" gets that one with these words. The AI has no action for it. If a person said that a task is done and the reason is still there, it stays done, and the list says that EvolOS has not noticed yet that the reason is gone. A person can open it again.
+
+**Limits for each part,** so that none takes the room of another: 64 tasks whose reason is not gone, 50 finished ones, and 128 messages at once, then four in a second. A new task above that is refused, and the oldest finished one makes room. Longer texts are cut. There is room for four parts.
+
+**The tasks are in `TASKS.DAT`,** in two halves like the settings, so a power cut leaves the one before. Its first byte names the form. What this version cannot read, it never writes over, and the list says so. What a person says is saved at once, what parts say at most every ten seconds. Without a stick, the cell goes on after 30 seconds, says that nothing is saved, and adds what is on a stick that comes later.
+
+### What is left out
+
+- **Most of what is watched:** batteries, and what is silent, not reached or stuck without being a sensor for something. This is [#77](https://github.com/Rothy/EvolOS/issues/77).
+- Tasks for one EvolOS only. They do not sync with a passive one, and they do not move with Automation.
+- Tasks that people add, other people as operators, projects, reminders and alerts. A date until when is shown, and nothing happens on that day.
+- A list in Automation with only its own tasks. The list shows all of them, with their tags.
+- Texts stay in the language in which the part wrote them.
+
+### What a taken over part could do
+
+It could fill its own 64 places with wrong tasks, push its own history out, and close its own tasks. The list shows its texts without control characters, but cannot know whether they are true. It learns nothing about other parts and changes nothing of theirs.
+
+### How far it is tested
+
+- On a PC, with messages that we wrote: a part that floods, one that names a task of another one, a restart in the middle of saving, a stick that comes late or takes nothing, and saved data that is damaged, cut off or from a newer version.
+- In QEMU, on 2026-12-30, with [`reporter`](../../tests/reporter/src/main.rs), a cell that takes the place of Automation: it adds two tasks and says one of them 200 times. A person closes this one, the power goes, and after the start both tasks are there as they were. The reason of the other one is gone, so it closes by itself. After the cell `tasks` was ended, everything was there again. The scene is `tests/qemu/boot_test.py "keeps tasks after"`.
+- **Not tested:** a real PC.
+
 ## Alternatives
 
 - **Learning what is normal with a model.** It finds more, but nobody can say why it spoke up. A number is enough for the usual cases.
@@ -76,4 +114,4 @@ The maintainer decided on 2026-12-28:
 ## Open
 
 - Good numbers for each kind. We begin with careful ones and correct them.
-- How long the history is kept.
+- How long the history is kept. For now it is the last 50 of each part, however old they are.

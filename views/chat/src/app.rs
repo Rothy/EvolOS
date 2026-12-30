@@ -13,7 +13,8 @@ use evolos_analysis_view::Analysis;
 use evolos_protocol::{
     AnalysisRequest, AutomationRequest, CellInfo, CellState, DevicesRequest, End, FetchEvent,
     FetchRequest, FromManager, InstallEvent, LibraryEvent, ModelRequest, Server, SettingsEvent,
-    SharingRequest, Speed, ToManager, UsbDevice, ViewsRequest, WebRequest, WorkshopRequest,
+    SharingRequest, Speed, TasksRequest, ToManager, UsbDevice, ViewsRequest, WebRequest,
+    WorkshopRequest,
 };
 
 use evolos_automation_view::{Action as ThingChange, Automation};
@@ -26,6 +27,7 @@ use evolos_elements::{
     paint::Rect,
 };
 use evolos_setup::{Action as Change, Effect as Request, Section, Setup};
+use evolos_tasks_view::Tasks;
 use evolos_workshop_view::Workshop;
 
 use crate::{
@@ -118,10 +120,15 @@ pub enum Action {
     AnswerInstead,
     /// Opens a view of the menu.
     OpenKept(u32),
-    /// The chat, the devices and the automation are in the menu too.
+    /// The chat, the devices, the automation and the tasks are in the menu too.
     OpenChat,
     OpenDevices,
     OpenAutomation,
+    /// Leads from an alert to its card.
+    ShowAlert,
+    /// The person has seen the alert.
+    SeeAlert,
+    OpenTasks,
     /// Opens the menu with the views, for the keyboard.
     ShowViews,
     /// Opens the question whether to share the view of this message.
@@ -159,6 +166,7 @@ pub enum View {
     Setup,
     Devices,
     Automation,
+    Tasks,
     Workshop,
     /// Gives an old device a second life.
     Analysis,
@@ -193,6 +201,7 @@ pub enum Effect {
     Views(ViewsRequest),
     Devices(DevicesRequest),
     Automation(AutomationRequest),
+    Tasks(TasksRequest),
     Workshop(WorkshopRequest),
     Analysis(AnalysisRequest),
     /// Starts a driver that the person keeps, in the cell with this number.
@@ -271,6 +280,9 @@ pub struct App {
     pub(crate) asked_by_automation: Asked,
     /// What other managers of the unit want here.
     pub(crate) remote: Remote,
+    /// Where the tasks lead back to.
+    pub(crate) before_tasks: View,
+    pub(crate) tasks: Tasks,
     pub(crate) workshop: Workshop,
     pub(crate) drivers: Drivers,
     /// The one that the person opened last.
@@ -399,6 +411,8 @@ impl App {
             automation: Automation::default(),
             asked_by_automation: Asked::default(),
             remote: Remote::default(),
+            before_tasks: View::default(),
+            tasks: Tasks::default(),
             workshop: Workshop::default(),
             analysis: Analysis::default(),
             lookup: Lookup::default(),
@@ -489,6 +503,7 @@ impl App {
         effects.extend(of_devices.into_iter().map(Effect::Devices));
         let of_automation = self.automation.take_effects();
         effects.extend(of_automation.into_iter().map(Effect::Automation));
+        effects.extend(self.tasks.take_effects().into_iter().map(Effect::Tasks));
         if effects.is_empty()
             && self
                 .may_replace
@@ -533,7 +548,7 @@ impl App {
         // The lists say how long ago something was.
         let has_times = matches!(self.view, View::Devices | View::Automation);
         // A wish without an answer ends after a while, also behind another view.
-        let has_times = has_times || self.automation.is_waiting();
+        let has_times = has_times || self.automation.is_waiting() || self.automation.may_alert();
         let of_devices = has_times.then_some(Duration::from_secs(30));
         let rests = [
             self.setup.clock.rest(),
@@ -769,6 +784,13 @@ impl App {
                 _ => View::Chat,
             };
         }
+        if view == View::Tasks && self.view != View::Tasks {
+            // None of these leads back here.
+            self.before_tasks = match before {
+                View::Made(_) | View::Devices | View::Automation => before,
+                _ => View::Chat,
+            };
+        }
         if self.line.changes && core::mem::take(&mut self.sends_when_ready) {
             // Elsewhere, the text would become a question.
             self.hint = None;
@@ -796,10 +818,18 @@ impl App {
 
     /// Leads back to a view that was open before. That one still leads to where it
     /// came from.
-    fn lead_back(&mut self, view: View) {
-        let before = (self.before_devices, self.before_automation);
+    pub(crate) fn lead_back(&mut self, view: View) {
+        let before = (
+            self.before_devices,
+            self.before_automation,
+            self.before_tasks,
+        );
         self.show(view);
-        (self.before_devices, self.before_automation) = before;
+        (
+            self.before_devices,
+            self.before_automation,
+            self.before_tasks,
+        ) = before;
     }
 
     /// Does what the user chose in Setup.
@@ -857,7 +887,19 @@ impl App {
             ThingChange::ShowDevices => self.show_devices(""),
             ThingChange::ShowCells => self.act(Action::ToggleCells),
             ThingChange::RunHere => self.run_automation_here(),
-            ThingChange::Search | ThingChange::Switch(..) => {}
+            ThingChange::Forget => {
+                let request = DevicesRequest::StartAutomationOver;
+                self.effects.push(Effect::Devices(request));
+            }
+            ThingChange::Search
+            | ThingChange::Switch(..)
+            | ThingChange::Choose(..)
+            | ThingChange::Change(_)
+            | ThingChange::Prove(_)
+            | ThingChange::End(_)
+            | ThingChange::Quiet(..)
+            | ThingChange::AskToForget(_)
+            | ThingChange::Net(_) => {}
         }
     }
 

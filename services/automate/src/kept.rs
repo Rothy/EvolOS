@@ -111,7 +111,7 @@ impl Kept {
 }
 
 /// The start of a text that is longer than allowed. The rest is given back.
-fn short(text: String, bytes: usize) -> String {
+pub fn short(text: String, bytes: usize) -> String {
     if text.len() <= bytes {
         return text;
     }

@@ -10,6 +10,7 @@ mod device_files;
 pub mod fat;
 mod file;
 mod firmware;
+mod kept;
 mod keys;
 mod model_reader;
 mod models;
@@ -20,6 +21,7 @@ mod photos;
 mod report;
 mod restart;
 mod start_disk;
+mod task_file;
 mod versions;
 mod views;
 
@@ -34,7 +36,8 @@ use evolos_protocol::{
     BLOCK, BlockEvent, ChosenDisk, DeviceListEvent, DeviceListRequest, DiskContent, DiskInfo,
     InnerDisk, MAX_DEVICE_NAME, MAX_SETTING_NAME, MAX_SETTING_VALUE, ModelFileRequest,
     ModelFilesEvent, ModelFilesRequest, PhotosEvent, PhotosRequest, RunningModel, SavedFiles,
-    Saving, SettingsEvent, SettingsRequest, ToManager, ViewsEvent, ViewsRequest, is_offer_id,
+    Saving, SettingsEvent, SettingsRequest, TaskFileEvent, TaskFileRequest, ToManager, ViewsEvent,
+    ViewsRequest, is_offer_id,
 };
 use evolos_saved::{CHOICE, ModelFile, SETTINGS};
 
@@ -53,6 +56,7 @@ use other_keys::OtherKeys;
 use photos::{Photos, Place};
 use restart::Restart;
 use start_disk::StartDisk;
+use task_file::TaskFile;
 pub use versions::Job;
 use versions::Versions;
 use views::Views;
@@ -196,6 +200,7 @@ pub struct Storage {
     restart: Restart,
     /// What the user of this service heard last.
     told_keeps_wifi: bool,
+    task_file: TaskFile,
     firmware: FirmwareFiles,
     /// Set before the stick was read, so they count more.
     early: BTreeSet<String>,
@@ -318,6 +323,7 @@ impl Storage {
                 if self.open.take_if(|open| open.disk == disk).is_some() {
                     self.device_files.stick_gone();
                     self.restart.stick_gone();
+                    self.task_file.stick_gone();
                 }
                 self.start.take_if(|start| *start == disk);
                 self.start_disk.remove(disk);
@@ -419,6 +425,9 @@ impl Storage {
                 let line = self.restart.work(disk, files.start, &files.id, now);
                 self.notes.extend(line.map(String::from));
                 let disk = disks.disk(open.disk, open.blocks);
+                let line = self.task_file.work(disk, files.start, &files.id, now);
+                self.notes.extend(line.map(String::from));
+                let disk = disks.disk(open.disk, open.blocks);
                 self.firmware.work(disk, files.start, now);
             }
         }
@@ -430,6 +439,7 @@ impl Storage {
             self.versions.no_stick();
             self.device_files.no_stick();
             self.restart.no_stick();
+            self.task_file.no_stick();
             self.firmware.no_stick();
         }
         if no_more && !self.is_all_sent {
@@ -569,6 +579,19 @@ impl Storage {
         event.or_else(|| self.firmware.take_event())
     }
 
+    pub fn tasks_connected(&mut self) {
+        self.task_file.user_connected();
+    }
+
+    pub fn task_file_request(&mut self, request: TaskFileRequest) {
+        self.task_file.request(request);
+    }
+
+    /// For the cell `tasks`, one after the other.
+    pub fn next_task_file_event(&mut self) -> Option<TaskFileEvent> {
+        self.task_file.next_event()
+    }
+
     /// Its number and its blocks, `None` until its files are open.
     pub fn start_disk(&self) -> Option<(u32, u64)> {
         self.open.as_ref().map(|open| (open.disk, open.blocks))
@@ -678,6 +701,7 @@ impl Storage {
             self.versions.due(),
             self.device_files.due(),
             self.restart.due(),
+            self.task_file.due(),
             self.firmware.due(),
             self.model_reader.due(),
         ];
@@ -747,6 +771,7 @@ impl Storage {
         self.versions.stick_is_new();
         self.device_files.stick_opened();
         self.restart.stick_is_new();
+        self.task_file.stick_opened();
         self.firmware.forget();
         self.report_is_new();
     }
@@ -1260,7 +1285,7 @@ mod tests {
             storage.request(set("a", content), Duration::ZERO);
             storage.work(&mut shelf, time);
         }
-        let (mut reads, mut of_keys, mut of_devices, mut of_restart) = (0, 0, 0, 0);
+        let (mut reads, mut of_keys, mut of_devices, mut of_others) = (0, 0, 0, 0);
         loop {
             shelf.0.get_mut(&1).unwrap().fails_after = Some(reads);
             let mut storage = opened(&mut shelf, 1);
@@ -1269,9 +1294,9 @@ mod tests {
             }
             let all = [value("a", "new"), ALL_SENT];
             let known = events(&mut storage);
-            // The file with the keys comes after the settings, and then the
-            // list of devices, and last what a restart left. Only what could not be
-            // read has to wait.
+            // The file with the keys comes after the settings, then the list of
+            // devices, then what a restart left, then the tasks. Only what could not
+            // be read has to wait.
             let keys = storage.take_key_events();
             let no_devices = Some(DeviceListEvent::Saving(Saving::Fails));
             let devices = storage.next_device_list_event();
@@ -1282,14 +1307,14 @@ mod tests {
                 assert_eq!((&devices, of_devices), (&no_devices, 0), "read {reads}");
                 of_keys += 1;
             } else if devices.is_none() {
-                assert!(keys == [KeyFileEvent::Missing] && of_restart == 0);
+                assert!(keys == [KeyFileEvent::Missing] && of_others == 0);
                 of_devices += 1;
             } else {
                 assert!(keys == [KeyFileEvent::Missing] && devices == no_devices);
-                of_restart += 1;
+                of_others += 1;
             }
             assert_eq!(work_on(&mut storage, &mut shelf), PAUSE);
-            let is_first = of_keys + of_devices + of_restart == 0;
+            let is_first = of_keys + of_devices + of_others == 0;
             let expected = if is_first { &all[..] } else { &[] };
             assert_eq!(events(&mut storage), expected);
             let keys = storage.take_key_events();
@@ -1297,8 +1322,9 @@ mod tests {
             assert_eq!(devices.or(storage.next_device_list_event()), no_devices);
             reads += 1;
         }
-        assert!(reads - of_keys - of_devices - of_restart > 5);
-        assert!(of_keys > 1 && of_devices > 1 && of_restart > 1);
+        assert!(reads - of_keys - of_devices - of_others > 5);
+        // What a restart left and the tasks, with at least two for each.
+        assert!(of_keys > 1 && of_devices > 1 && of_others > 3);
 
         events(&mut storage);
         storage.request(set("a", "newer"), 3 * LATER);

@@ -25,6 +25,7 @@ mod library;
 mod link;
 mod model_files;
 mod models;
+mod purpose;
 mod radio;
 mod remote;
 mod seed;
@@ -33,6 +34,7 @@ mod settings;
 mod sharing;
 mod sound;
 mod tags;
+mod tasks;
 mod time;
 mod units;
 mod updates;
@@ -53,7 +55,9 @@ pub use analysis::{
     MAX_PHOTO, MAX_PHOTO_FILE, MAX_PHOTOS, MAX_REMARK, PHOTO_FOLDER, PhotosEvent, PhotosRequest,
     Way,
 };
-pub use automation::{AutomationEvent, AutomationRequest, DevicesState, MAX_THINGS, Thing};
+pub use automation::{
+    AutomationEvent, AutomationRequest, DevicesState, MAX_SENSORS, MAX_THINGS, Thing,
+};
 pub use blocks::{BLOCK, BlockEvent, BlockRequest, ChosenDisk, InnerDisk, MANY_BLOCKS};
 pub use camera::{
     CameraEvent, CameraMode, CameraProblem, CameraRequest, MAX_MODES, MAX_PICTURE, PictureFormat,
@@ -100,6 +104,7 @@ pub use models::{
     ConnectionEvent, ConnectionRequest, DeviceConnectionRequest, MAX_CHOSEN, MAX_MODEL_NAME,
     MODEL_PORTS, ModelsEvent, ModelsRequest, RemoteModel, SMALL_MODEL, Server, billions,
 };
+pub use purpose::{Limit, Proof, Sensor, Side, Use, Watched};
 pub use radio::{MAX_NETWORK_NAME, RadioEvent, RadioKey, RadioKeyKind, RadioRequest, Station};
 pub use remote::{
     Choice, MAX_CELL_NAME, MAX_VERSION, MOST_FAILED, PcOrder, PcSays, PcState, RemoteAnswer,
@@ -118,6 +123,12 @@ pub use sound::{
     SpeakerRequest,
 };
 pub use tags::{MAX_TAG, MAX_TAGS, TYPE, Tag, add_tag, read_tags, tags_text};
+pub use tasks::{
+    MAX_LIVE_TASKS, MAX_PAST_TASKS, MAX_TASK_KEY, MAX_TASK_PARTS, MAX_TASK_STEP, MAX_TASK_TEXT,
+    MAX_TASK_THING, MAX_TASK_TITLE, MAX_TASKS, NewTask, Task, TaskEvent, TaskFileEvent,
+    TaskFileRequest, TaskKeeping, TaskPart, TaskProblem, TaskRequest, TaskState, TaskTag,
+    TasksEvent, TasksRequest,
+};
 pub use time::{
     MADE, TIME_SERVERS, TimeEvent, TimeRequest, TimeServerEvent, TimeServerRequest, TimeSource,
 };
@@ -310,6 +321,15 @@ pub enum Service {
     /// The program sends [`MixerRequest`], the cell `sound` answers with
     /// [`MixerState`].
     Mixer,
+    /// The program sends [`TasksRequest`], the cell `tasks` answers with
+    /// [`TasksEvent`].
+    Tasks,
+    /// This part of EvolOS sends [`TaskRequest`], the cell `tasks` answers with
+    /// [`TaskEvent`]. The cell `tasks` knows only from here who has the other end.
+    TasksOf(TaskPart),
+    /// The cell `tasks` sends [`TaskFileRequest`], the storage answers with
+    /// [`TaskFileEvent`].
+    TaskFile,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -1140,6 +1160,43 @@ mod tests {
         assert!(link::encode(&saved).len() <= MAX_MESSAGE);
         let save = DeviceListRequest::SaveUnit { data, last };
         assert!(link::encode(&save).len() <= MAX_MESSAGE);
+        let save = TaskFileRequest::Save {
+            data: vec![0xFF; MAX_TEXT],
+            last: true,
+        };
+        assert!(link::encode(&save).len() <= MAX_MESSAGE);
+        let content = TaskFileEvent::Content {
+            data: vec![0xFF; MAX_TEXT],
+            last: true,
+        };
+        assert!(link::encode(&content).len() <= MAX_MESSAGE);
+        let put = TaskRequest::Put(NewTask {
+            key: "x".repeat(MAX_TASK_KEY),
+            title: "x".repeat(MAX_TASK_TITLE),
+            text: "x".repeat(MAX_TASK_TEXT),
+            step: "x".repeat(MAX_TASK_STEP),
+            thing: "x".repeat(MAX_TASK_THING),
+            tags: vec![TaskTag::Operator; TaskTag::COUNT],
+            ago: core::time::Duration::MAX,
+            until: Some(u64::MAX),
+        });
+        assert!(link::encode(&put).len() <= MAX_MESSAGE);
+        let task = TasksEvent::Task(Task {
+            id: u32::MAX,
+            part: TaskPart(u8::MAX),
+            title: "x".repeat(MAX_TASK_TITLE),
+            text: "x".repeat(MAX_TASK_TEXT),
+            step: "x".repeat(MAX_TASK_STEP),
+            thing: "x".repeat(MAX_TASK_THING),
+            tags: vec![TaskTag::Operator; TaskTag::COUNT],
+            state: TaskState::NotNow,
+            is_over: true,
+            by_person: true,
+            since: Some(u64::MAX),
+            finished: Some(u64::MAX),
+            until: Some(u64::MAX),
+        });
+        assert!(link::encode(&task).len() <= MAX_MESSAGE);
         let data = ConnectionEvent::Data {
             id: u32::MAX,
             data: vec![0xFF; MAX_TEXT],

@@ -1,3 +1,6 @@
+mod alerts;
+pub(crate) mod cards;
+
 use std::{collections::BTreeSet, time::Duration};
 
 use evolos_actions::Layout;
@@ -10,9 +13,13 @@ use evolos_protocol::{
     MAX_THINGS, Thing, ThingId, ThingKind, keys,
 };
 
-use crate::{Action, Automation, Paired, Return, Runs, things::MAX_TEXTS, words::in_order};
+use crate::{
+    Action, Automation, Paired, Return, Runs,
+    things::MAX_TEXTS,
+    words::{FORGET, UNREADABLE, in_order},
+};
 
-const SIZE: (i32, i32) = (1366, 768);
+pub(crate) const SIZE: (i32, i32) = (1366, 768);
 const NARROW: (i32, i32) = (480, 640);
 
 fn id(name: &str) -> ThingId {
@@ -51,7 +58,7 @@ fn with(things: impl IntoIterator<Item = Thing>) -> Automation {
 }
 
 /// Everything that is written on the screen.
-fn texts(view: &mut Automation, size: (i32, i32)) -> Vec<String> {
+pub(crate) fn texts(view: &mut Automation, size: (i32, i32)) -> Vec<String> {
     let items = view.view(&mut Fonts::new(), size).into_iter();
     let texts = items.filter_map(|item| match item.shape {
         Shape::Text { text, .. } => Some(text),
@@ -60,7 +67,7 @@ fn texts(view: &mut Automation, size: (i32, i32)) -> Vec<String> {
     texts.collect()
 }
 
-fn says(view: &mut Automation, text: &str) -> bool {
+pub(crate) fn says(view: &mut Automation, text: &str) -> bool {
     // A paragraph has many pieces.
     let all: String = texts(view, (1366, 3000)).join(" ");
     let words = |text: &str| text.split_whitespace().collect::<Vec<_>>().join(" ");
@@ -75,7 +82,7 @@ fn switches(view: &mut Automation) -> Vec<Action> {
         .collect()
 }
 
-fn press(view: &mut Automation, usage: u8) -> Option<Action> {
+pub(crate) fn press(view: &mut Automation, usage: u8) -> Option<Action> {
     let key = Key {
         usage,
         ..Key::default()
@@ -1322,4 +1329,31 @@ fn a_late_wish_is_forgotten_once_automation_is_back() {
     view.set_runs(elsewhere(Return::Now));
     view.set_runs(Runs::Here);
     assert!(says(&mut view, "The device refused this"));
+}
+
+#[test]
+fn what_cannot_be_read_is_only_forgotten_after_a_question() {
+    for mut view in two_views(DevicesState::Active) {
+        assert!(!says(&mut view, UNREADABLE));
+        view.event(AutomationEvent::Unreadable(true));
+        assert!(says(&mut view, UNREADABLE) && says(&mut view, "Start over"));
+        assert!(!has(&mut view, Action::Forget, SIZE), "first the question");
+        view.act(Action::AskToForget(true));
+        assert!(says(&mut view, FORGET) && has(&mut view, Action::Forget, SIZE));
+        view.act(Action::AskToForget(false));
+        assert!(says(&mut view, UNREADABLE) && !has(&mut view, Action::Forget, SIZE));
+        view.act(Action::AskToForget(true));
+        view.act(Action::Forget);
+        view.event(AutomationEvent::Unreadable(false));
+        assert!(!says(&mut view, UNREADABLE) && !says(&mut view, FORGET));
+
+        // Only the EvolOS with the devices can do it.
+        view.event(AutomationEvent::Unreadable(true));
+        view.set_runs(with_cellar(Contact::Connected));
+        assert!(says(&mut view, UNREADABLE) && !says(&mut view, "Start over"));
+        view.lost();
+        view.connected();
+        view.event(AutomationEvent::Devices(DevicesState::Active));
+        assert!(!says(&mut view, UNREADABLE), "a new cell says it again");
+    }
 }

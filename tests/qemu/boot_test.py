@@ -42,11 +42,13 @@ from no_screen import NO_SCREEN, without_screen  # noqa: E402
 from old_devices import NEW_BOARD, make_helper  # noqa: E402
 from page_login import sign_in, sign_in_again  # noqa: E402
 from page_script import allow_scripts, find_scripts  # noqa: E402
+from sensors import shorten_minutes, watch_freezer  # noqa: E402
 from introduction import introduce_devices  # noqa: E402
 from qemu import OLD_AMD, Guest, key_name, vt_d  # noqa: E402
 from remote import operate_other_computers  # noqa: E402
 from sound import SoundCard, play_melody  # noqa: E402
 from stranger import gets_no_answer  # noqa: E402
+from tasks import add_reporter, find_tasks, finish_task  # noqa: E402
 from two_lines import TwoLines, in_one_network, in_two_networks  # noqa: E402
 from units import (  # noqa: E402
     finish_first_start,
@@ -113,7 +115,7 @@ TO_THE_SECOND_DISK = ["tab", "tab", "tab", "tab", "ret"]
 TO_THE_OTHER_KEYS = ["ret", "ret"]
 WITH_AN_ID = {
     f"/EVOLOS     /SAVED      /{name}"
-    for name in ("SETTINGSDAT", "DEVICES DAT", "AUTOMATEDAT", "UNIT    DAT", "RESTART DAT")
+    for name in ("SETTINGSDAT", "DEVICES DAT", "AUTOMATEDAT", "UNIT    DAT", "TASKS   DAT", "RESTART DAT")
 }
 HARDWARE = "/EVOLOS     /SAVED      /HARDWARETXT"
 # The firmware has a driver for this source and offers its numbers.
@@ -1995,10 +1997,22 @@ SCENES = [
         lambda: FakeNetwork(device=FakeDevice()),
     ),
     (
+        "asks what a sensor is for, and tells a person before the freezer thaws",
+        watch_freezer,
+        None,
+        lambda: FakeNetwork(device=FakeDevice()),
+    ),
+    (
         "is safe from an Automation that somebody has taken over",
         with_intruder,
         None,
         lambda: FakeNetwork(device=FakeDevice()),
+    ),
+    (
+        "keeps tasks after a power cut, and what a person said about them",
+        (finish_task, find_tasks),
+        None,
+        (),
     ),
     (
         "lets a device use the light of another one, and ends that also if one is away",
@@ -2212,6 +2226,10 @@ def run(*parts: str) -> None:
                 replace_chat(folder / "stick", REPLACED_CHAT[scene])
             if scene is with_intruder:
                 replace_automation(folder / "stick")
+            if scene is watch_freezer:
+                shorten_minutes(folder / "stick")
+            if isinstance(scene, tuple) and finish_task in scene:
+                add_reporter(folder / "stick")
             for file in (NEW_FIRMWARE, NEW_BOARD):
                 (folder / "stick" / "EVOLOS" / file).unlink(missing_ok=True)
             image = folder / "stick.img"

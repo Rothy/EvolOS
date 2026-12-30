@@ -11,13 +11,13 @@ use evolos_protocol::{
     Address, AutomationEvent, CellInfo, CellState, Cloud, Computer, DRIVER_CELLS, DeviceIds,
     DeviceInfo, DeviceKind, DevicesEvent, DevicesState, DiskContent, DiskInfo, End, FromManager,
     FunctionInfo, Harm, InnerDisk, InstallEvent, KeepProblem, Keeping, Key, KeyFileFault,
-    KeysEvent, KeysState, LibraryEvent, LibraryProblem, ListProblem, ModelEvent, ModelList,
+    KeysEvent, KeysState, LibraryEvent, LibraryProblem, Limit, ListProblem, ModelEvent, ModelList,
     ModelOffer, ModelState, ModelsEvent, NetworkCard, NetworkStage, NetworkState, Offers, Paper,
     PcOrder, PciRange, Question, RemoteModel, RemoteQuestion, RemoteWish, Safety, Said, Saving,
-    Server, SettingsEvent, SharingEvent, SharingProblem, SignIn, Speed, Step, Tag, Thing, ThingId,
-    ThingKind, TimeEvent, TimeSource, UpdateProblem, UpdateState, UsbDevice, UsbEndpoint, UsbKind,
-    WifiEvent, WifiNetwork, WifiProblem, WifiState, WindowEvent, WorkshopEvent, WorkshopState,
-    keys,
+    Sensor, Server, SettingsEvent, SharingEvent, SharingProblem, Side, SignIn, Speed, Step, Tag,
+    Thing, ThingId, ThingKind, TimeEvent, TimeSource, UpdateProblem, UpdateState, UsbDevice,
+    UsbEndpoint, UsbKind, Use, Watched, WifiEvent, WifiNetwork, WifiProblem, WifiState,
+    WindowEvent, WorkshopEvent, WorkshopState, keys,
 };
 use evolos_setup::{Action as Change, Section};
 use evolos_workshop_view::Action as WorkshopChange;
@@ -1259,6 +1259,33 @@ fn automation(all: &mut Pictures, device: PublicKey) {
     all.app.act(Action::Cancel);
     all.save("automation-declined", OLD);
     all.app.change_thing(ThingChange::Close);
+    all.app.automation(AutomationEvent::Sensor(Sensor {
+        id: ThingId {
+            owner: [9; 16],
+            name: "5F:temperature".into(),
+        },
+        what: "temperature".into(),
+        unit: "°C".into(),
+        thousandths: Some(-9_000),
+        from: "Cellar board".into(),
+        room: None,
+        is_asked: true,
+        what_for: Some(Use::Freezer),
+        limit: Some(Limit {
+            side: Side::Above,
+            at: -12_000,
+            well: -14_000,
+            lasts: 1200,
+        }),
+        watched: Watched::Alert {
+            since: Duration::ZERO,
+        },
+        proof: None,
+        is_quiet: false,
+    }));
+    for size in [USUAL, SMALL] {
+        all.save(&format!("automation-alert-{}", size.0), size);
+    }
     all.app.automation_lost();
 }
 

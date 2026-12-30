@@ -14,17 +14,21 @@ use evolos_elements::{
     select::Choice,
     style::{
         AMBER, APART, BESIDE, BODY, BUTTON, DOT, EDGE, GAP, GROUND, HEADING, INSET, LINE, LIVING,
-        MARGIN, MUTED, NEAR, RADIUS, ROW, SMALL, STROKE, SWITCH, TEXT,
+        MARGIN, MUTED, NEAR, RADIUS, ROW, SMALL, STROKE, SWITCH, TEXT, TITLE,
     },
 };
 use evolos_protocol::{ControlProblem, DevicesState, ThingKind};
 
 use crate::{
     apart::{MOVED, NOT_ALLOWED, Runs},
+    net::{SHOW, Step},
     rooms::Room,
     state::{Action, Automation, Paired},
     things::Kept,
-    words::{age, answered, explain, explain_lost, fault, kind_name, origin, state_name},
+    words::{
+        FORGET, FORGOTTEN, UNREADABLE, UPDATE, UPDATE_OR_RUN_THERE, age, answered, explain,
+        explain_lost, fault, kind_name, origin, state_name,
+    },
 };
 
 pub(crate) type Scene<'a> = AnyScene<'a, Action>;
@@ -67,7 +71,9 @@ impl Automation {
         let mut scene = Scene::new(fonts, whole);
         (scene.focus, scene.hover, scene.pressed) = (self.focus, self.hover, self.pressed);
         scene.fill(whole, 0, GROUND);
-        if self.things.is_empty() {
+        if self.is_net_shown() {
+            self.draw_net(&mut scene, whole);
+        } else if self.is_empty() {
             self.draw_nothing(&mut scene, whole);
         } else {
             self.draw_list(&mut scene, whole);
@@ -88,6 +94,7 @@ impl Automation {
             let mut flow = Flow::new(at);
             flow.add(|at| self.draw_nothing_apart(scene, at));
             flow.add(|at| self.draw_unanswered(scene, at));
+            flow.add(|at| self.draw_unreadable(scene, at));
             return;
         }
         let (title, text, button) = match (self.is_there, self.devices, self.paired) {
@@ -137,6 +144,7 @@ impl Automation {
         let mut flow = Flow::new(at);
         flow.add(|at| scene.empty(at, title, text, button.as_slice()));
         flow.add(|at| self.draw_unanswered(scene, at));
+        flow.add(|at| self.draw_unreadable(scene, at));
     }
 
     fn draw_list(&mut self, scene: &mut Scene, whole: Rect) {
@@ -148,6 +156,18 @@ impl Automation {
         let mut search = take(&mut self.search);
         let mut head = Flow::new(at);
         head.add(|at| scene.heading(at, 1, "Automation"));
+        let show = Button::new(Some(Action::Net(Step::Open)), SHOW, Look::Outlined);
+        let own = scene.width_of(&show);
+        // Beside the title, but not below the button that closes the view.
+        let title = scene.fonts.width(TITLE.style(Face::Bold), "Automation") as i32 + GAP;
+        let right = (at.x + width).min(whole.width - STRIP);
+        let mut place = Rect::new(right - own, at.y, own, BUTTON);
+        if at.x + title > place.x {
+            head.near(|at| {
+                place = Rect::new(at.x, at.y, own.min(at.width), BUTTON);
+                BUTTON
+            });
+        }
         head.add(|at| {
             let field = Field {
                 placeholder: "Search by name, room or device",
@@ -162,17 +182,24 @@ impl Automation {
         let mut scroll = take(&mut self.list);
         scene.scroll(area, width, &mut scroll, |scene, at| {
             let mut flow = Flow::new(at);
-            flow.add(|at| self.draw_intro(scene, at));
-            flow.add(|at| self.draw_rooms(scene, at));
+            flow.add(|at| self.draw_alerts(scene, at));
+            flow.add(|at| self.draw_cards(scene, at));
+            if !self.things.is_empty() {
+                flow.add(|at| self.draw_intro(scene, at));
+                flow.add(|at| self.draw_rooms(scene, at));
+            }
             flow.height()
         });
         self.list = scroll;
+        // The keyboard comes to it after the list, like to the button that closes.
+        scene.shortened_button(place, &show);
     }
 
-    /// What holds for all of them.
-    fn draw_intro(&self, scene: &mut Scene, at: At) -> i32 {
+    /// What is wrong with all of them.
+    fn draw_alerts(&self, scene: &mut Scene, at: At) -> i32 {
         let mut flow = Flow::new(at);
         flow.add(|at| self.draw_unanswered(scene, at));
+        flow.add(|at| self.draw_unreadable(scene, at));
         let alert = match self.devices {
             _ if self.is_apart() => {
                 flow.add(|at| self.draw_apart(scene, at));
@@ -197,10 +224,39 @@ impl Automation {
             let text = "There is more than this list can show. Some things are missing here.";
             flow.add(|at| scene.alert(at, Tone::Warning, "", text));
         }
+        flow.height()
+    }
+
+    /// What holds for all outputs and contacts.
+    fn draw_intro(&self, scene: &mut Scene, at: At) -> i32 {
+        let mut flow = Flow::new(at);
         flow.add(|at| scene.note(at, INTRO));
         if self.devices == DevicesState::Active {
             flow.near(|at| scene.note(at, RULES));
         }
+        flow.height()
+    }
+
+    /// Usually, somebody went back to an older EvolOS, so forgetting is the last way.
+    fn draw_unreadable(&self, scene: &mut Scene, at: At) -> i32 {
+        if !self.is_unreadable {
+            return 0;
+        }
+        let ask =
+            |is_asked, label, look| Button::new(Some(Action::AskToForget(is_asked)), label, look);
+        let forget = Button::new(Some(Action::Forget), "Forget it", Look::Danger);
+        let (title, text, buttons) = if self.is_asked_to_forget {
+            let keep = ask(false, "Keep it", Look::Outlined);
+            (FORGET, FORGOTTEN, Vec::from([keep, forget]))
+        } else if matches!(self.runs, Runs::Here) {
+            let start = ask(true, "Start over", Look::Outlined);
+            (UNREADABLE, UPDATE, Vec::from([start]))
+        } else {
+            (UNREADABLE, UPDATE_OR_RUN_THERE, Vec::new())
+        };
+        let mut flow = Flow::new(at);
+        flow.add(|at| scene.alert(at, Tone::Warning, title, text));
+        flow.near(|at| scene.buttons(at, &buttons));
         flow.height()
     }
 

@@ -9,10 +9,11 @@ use evolos_protocol::{End, ModelRequest, WindowEvent};
 use std::vec::Vec;
 
 const VIEW: &str = r#"{"title":"Thing","values":{"a":1},"content":[{"text":"= {a}"},{"button":"B","do":"a += 1"}]}"#;
-const SYSTEM: [View; 5] = [
+const SYSTEM: [View; 6] = [
     View::Setup,
     View::Devices,
     View::Automation,
+    View::Tasks,
     View::Workshop,
     View::Analysis,
 ];

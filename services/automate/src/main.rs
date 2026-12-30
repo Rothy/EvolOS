@@ -11,7 +11,7 @@ use evolos_automate::{Automation, Note};
 use evolos_cell::{Handle, api::Error, log, now, wait};
 use evolos_protocol::{
     AutomationEvent, AutomationRequest, ControlEvent, ControlRequest, FromManager, Link, MANAGER,
-    ROUND, Service, ToManager, VERSION,
+    ROUND, Service, TaskEvent, TaskRequest, ToManager, VERSION,
 };
 
 evolos_cell::main!(main, heap: 8 << 20);
@@ -26,6 +26,7 @@ struct Cell {
     manager: Link<ToManager, FromManager>,
     devices: Option<Link<ControlRequest, ControlEvent>>,
     chat: Option<Link<AutomationEvent, AutomationRequest>>,
+    tasks: Option<Link<TaskRequest, TaskEvent>>,
     /// Since when somebody has read nothing of what waits for them.
     behind_since: Option<Duration>,
 }
@@ -36,15 +37,18 @@ fn main() {
         manager: Link::new(Handle::given(MANAGER)),
         devices: None,
         chat: None,
+        tasks: None,
         behind_since: None,
     };
     loop {
         cell.serve_manager();
         cell.serve_devices();
         cell.serve_chat();
+        cell.serve_tasks();
         cell.ask_devices();
         cell.tell_chat();
-        write(cell.automation.count(now()));
+        write(cell.automation.look(now()));
+        cell.tell_tasks();
         cell.sleep();
     }
 }
@@ -75,6 +79,10 @@ impl Cell {
                     self.chat = Some(Link::new(channel));
                     self.automation.chat_connected(now());
                 }
+                Service::TasksOf(_) => {
+                    self.tasks = Some(Link::new(channel));
+                    self.automation.tasks_connected();
+                }
                 _ => {}
             }
         }
@@ -96,10 +104,37 @@ impl Cell {
             self.tell_chat();
             let chat = self.chat.as_mut().filter(|chat| !chat.is_behind());
             match chat.map(Link::receive) {
-                Some(Ok(Some((request, _)))) => write(self.automation.chat(request)),
+                Some(Ok(Some((request, _)))) => write(self.automation.chat(request, now())),
                 Some(Err(_)) => self.lose_chat(),
                 _ => break,
             }
+        }
+    }
+
+    fn serve_tasks(&mut self) {
+        for _ in 0..ROUND {
+            match self.tasks.as_mut().map(Link::receive) {
+                Some(Ok(Some((event, _)))) => self.automation.tasks(event),
+                Some(Err(_)) => self.tasks = None,
+                _ => break,
+            }
+        }
+    }
+
+    fn tell_tasks(&mut self) {
+        let Some(tasks) = &mut self.tasks else {
+            return;
+        };
+        let mut result = tasks.flush();
+        while result.is_ok()
+            && !tasks.is_behind()
+            && let Some(request) = self.automation.next_for_tasks()
+        {
+            result = tasks.send(&request);
+            self.behind_since = None;
+        }
+        if result.is_err() {
+            self.tasks = None;
         }
     }
 
@@ -128,7 +163,7 @@ impl Cell {
         let mut result = chat.flush();
         while result.is_ok()
             && !chat.is_behind()
-            && let Some(event) = self.automation.next_for_chat()
+            && let Some(event) = self.automation.next_for_chat(now())
         {
             result = chat.send(&event);
             self.behind_since = None;
@@ -151,7 +186,9 @@ impl Cell {
 
     fn sleep(&mut self) {
         let is_telling = self.chat.as_ref().is_some_and(Link::is_behind);
-        let is_behind = is_telling || self.devices.as_ref().is_some_and(Link::is_behind);
+        let is_behind = is_telling
+            || self.devices.as_ref().is_some_and(Link::is_behind)
+            || self.tasks.as_ref().is_some_and(Link::is_behind);
         let since = is_behind.then(|| self.behind_since.unwrap_or_else(now));
         self.behind_since = since;
         let limit = since.map(|since| {
@@ -164,6 +201,7 @@ impl Cell {
         let mut handles = Vec::from([self.manager.handle()]);
         handles.extend(self.devices.as_ref().map(Link::handle));
         handles.extend(self.chat.as_ref().filter(|_| !is_telling).map(Link::handle));
+        handles.extend(self.tasks.as_ref().map(Link::handle));
         match wait(&handles, limit) {
             Ok(_) | Err(Error::TimedOut) => {}
             Err(error) => panic!("cannot wait: {error:?}"),

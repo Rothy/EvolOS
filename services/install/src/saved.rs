@@ -3,8 +3,8 @@
 
 use alloc::{vec, vec::Vec};
 use evolos_saved::{
-    AUTOMATE, DEVICES, FOLDER, Id, Layout, MAX_VIEW, RESTART, Record, SETTINGS, UNIT, VIEW, VIEWS,
-    VIEWS_BYTES,
+    AUTOMATE, DEVICES, FOLDER, Id, Layout, MAX_VIEW, RESTART, Record, SETTINGS, TASKS, UNIT, VIEW,
+    VIEWS, VIEWS_BYTES,
 };
 use evolos_storage::{UNFINISHED_MODEL, fat::short_name};
 
@@ -38,6 +38,7 @@ pub fn kind(path: &[Name], name: &Name, bytes: u32) -> Option<Saved> {
         of(AUTOMATE),
         of(UNIT),
         of(RESTART),
+        of(TASKS),
         (VIEWS, VIEWS_BYTES, views),
     ];
     let folder = ["EVOLOS", FOLDER].map(short_name);
@@ -161,6 +162,7 @@ mod tests {
         assert_eq!(kind(&PATH, b"UNIT    DAT", 1 << 20), None);
         assert_eq!(kind(&PATH[..1], b"UNIT    DAT", 512 << 10), None);
         assert!(kind(&PATH, b"RESTART DAT", 128 << 10).is_some());
+        assert!(kind(&PATH, b"TASKS   DAT", 1 << 20).is_some());
         assert_eq!(kind(&PATH, b"MODEL1  GGU", 1 << 20), None);
         assert_eq!(kind(&PATH[..1], b"SETTINGSDAT", 1 << 20), None);
         assert_eq!(kind(&[], b"SETTINGSDAT", 1 << 20), None);

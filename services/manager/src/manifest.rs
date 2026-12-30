@@ -3,7 +3,7 @@
 
 use crate::pci::Device;
 use evolos_cell::api::{MAX_WAIT, Priority};
-use evolos_protocol::{DRIVER_CELLS, Service, VIEW_CELLS, ViewKind};
+use evolos_protocol::{DRIVER_CELLS, Service, TaskPart, VIEW_CELLS, ViewKind};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Grant {
@@ -348,6 +348,14 @@ const SERVICES: &[Manifest] = &[
         essential: false,
     },
     Manifest {
+        name: "tasks",
+        file: "TASKS.ELF",
+        priority: Priority::Interactive,
+        memory_limit: 16 * MIB,
+        grants: &[],
+        essential: false,
+    },
+    Manifest {
         name: "workshop",
         file: "WORKSHOP.ELF",
         priority: Priority::Interactive,
@@ -665,6 +673,24 @@ const BETWEEN_SERVICES: &[Connection] = &[
         service: Service::Automation,
     },
     Connection {
+        cells: ["tasks", "storage"],
+        service: Service::TaskFile,
+    },
+    Connection {
+        cells: ["tasks", "clock"],
+        service: Service::Time,
+    },
+    Connection {
+        cells: ["chat", "tasks"],
+        service: Service::Tasks,
+    },
+    // One for each part that can have tasks. The service says which part it is, so
+    // each of them comes only once.
+    Connection {
+        cells: ["automate", "tasks"],
+        service: Service::TasksOf(TaskPart::AUTOMATION),
+    },
+    Connection {
         cells: ["chat", "workshop"],
         service: Service::Workshop,
     },
@@ -850,8 +876,8 @@ mod tests {
             chat,
             [
                 "display", "picker", "network", "fetcher", "storage", "clock", "library",
-                "sharing", "keys", "devices", "automate", "workshop", "analysis", "updates", "web",
-                "wifi", "sound", "install"
+                "sharing", "keys", "devices", "automate", "tasks", "workshop", "analysis",
+                "updates", "web", "wifi", "sound", "install"
             ]
         );
     }
@@ -870,7 +896,7 @@ mod tests {
                     "chat", "network", "clock", "library", "sharing", "keys", "workshop", "updates",
                 ],
             ),
-            ("clock", &["chat", "fetcher", "network", "web"]),
+            ("clock", &["chat", "fetcher", "network", "tasks", "web"]),
             ("web", &["chat", "network", "clock"]),
         ];
         for (name, all) in around {
@@ -999,11 +1025,35 @@ mod tests {
         let automate = CELLS.iter().find(|cell| cell.name == "automate").unwrap();
         assert!(automate.grants.is_empty() && !automate.essential);
         let around: Vec<_> = neighbours("automate").collect();
-        assert_eq!(around, ["devices", "chat"]);
+        assert_eq!(around, ["devices", "chat", "tasks"]);
         let between = |it: &&Connection| it.cells == ["automate", "devices"];
         let mut all = CONNECTIONS.iter().filter(between);
         assert_eq!(all.next().unwrap().service, Service::Control);
         assert!(all.next().is_none());
+    }
+
+    /// The cell `tasks` cannot tell two parts apart if both come with the same
+    /// service, and a part must not come with that of another one.
+    #[test]
+    fn each_part_has_its_own_way_to_its_tasks() {
+        let tasks = CELLS.iter().find(|cell| cell.name == "tasks").unwrap();
+        assert!(tasks.grants.is_empty() && !tasks.essential);
+        let around: Vec<_> = neighbours("tasks").collect();
+        assert_eq!(around, ["storage", "clock", "chat", "automate"]);
+        let parts = CONNECTIONS.iter().filter_map(|it| match it.service {
+            Service::TasksOf(part) => Some((it.cells, part)),
+            _ => None,
+        });
+        let expected = [(["automate", "tasks"], TaskPart::AUTOMATION)];
+        assert_eq!(parts.collect::<Vec<_>>(), expected);
+        for (service, cells) in [
+            (Service::Tasks, ["chat", "tasks"]),
+            (Service::TaskFile, ["tasks", "storage"]),
+        ] {
+            let mut all = CONNECTIONS.iter().filter(|it| it.service == service);
+            assert_eq!(all.next().unwrap().cells, cells);
+            assert!(all.next().is_none());
+        }
     }
 
     #[test]
@@ -1078,7 +1128,8 @@ mod tests {
         assert_eq!(
             neighbours("storage").collect::<Vec<_>>(),
             [
-                "chat", "library", "keys", "model", "devices", "analysis", "install", "nvme", "usb"
+                "chat", "library", "keys", "model", "devices", "tasks", "analysis", "install",
+                "nvme", "usb"
             ]
         );
         assert_eq!(neighbours("nvme").collect::<Vec<_>>(), ["storage"]);

@@ -86,6 +86,7 @@ fn it_reads_the_views_of_evolos_too() {
             View::Automation,
             "The list with the outputs and contacts of my devices is open.",
         ),
+        (View::Tasks, "The list with the tasks is open."),
         (View::Workshop, "The workshop for drivers is open."),
         (View::Analysis, "The view for old devices is open."),
     ] {

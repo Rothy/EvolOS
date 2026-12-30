@@ -1,0 +1,19 @@
+[package]
+name = "evolos-tasks"
+version = "0.1.0"
+edition = "2024"
+license = "GPL-3.0-or-later"
+publish = false
+description = "Keeps what remains until it is done, for every part of EvolOS"
+
+[[bin]]
+name = "tasks"
+path = "src/main.rs"
+test = false
+
+[dependencies]
+evolos-cell = { path = "../../sdk/cell" }
+evolos-protocol = { path = "../../sdk/protocol" }
+evolos-saved = { path = "../../sdk/saved" }
+postcard = { version = "1.1", default-features = false, features = ["alloc"] }
+serde = { version = "1.0", default-features = false, features = ["alloc", "derive"] }

@@ -95,14 +95,10 @@ impl World {
 
     fn shows(&self, is_operated: bool) -> bool {
         let pixels = self.pixels.borrow();
-        let expected = Sign {
-            width: WIDTH,
-            height: HEIGHT,
-            is_operated,
-        };
+        let (width, height) = (WIDTH, HEIGHT);
         (0..HEIGHT).all(|y| {
             let mut sign = [0; WIDTH as usize];
-            expected.draw(0, y, &mut sign);
+            Sign { width, height }.draw(is_operated, 0, y, &mut sign);
             let line = &pixels[(y * SCREEN.stride) as usize..];
             let mut points = sign.iter().zip(line);
             points.all(|(sign, point)| *sign == 0 || sign == point || is_of_pointer(*point))

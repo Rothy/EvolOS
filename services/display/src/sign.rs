@@ -24,23 +24,21 @@ const EYE: [&[u8; 22]; 12] = [
     b"     XXXX    XXXX     ",
     b"        XXXXXX        ",
 ];
-const HAND: [&[u8; 22]; 16] = [
-    b"       XX             ",
-    b"      X  X            ",
-    b"      X  X            ",
-    b"      X  X            ",
-    b"      X  XXX          ",
-    b"      X  X  XXX       ",
-    b"      X  X  X  XX     ",
-    b"   XX X        X X    ",
-    b"  X  XX          X    ",
-    b"  X   X          X    ",
-    b"   X             X    ",
-    b"    X            X    ",
-    b"    X           X     ",
-    b"     X          X     ",
-    b"      X        X      ",
-    b"      XXXXXXXXXX      ",
+const HAND: [&[u8; 22]; 14] = [
+    b"        XX            ",
+    b"        XX            ",
+    b"        XX            ",
+    b"        XX            ",
+    b"        XX XX         ",
+    b"        XX XX XX      ",
+    b"    XX  XX XX XX XX   ",
+    b"    XXX XXXXXXXXXXX   ",
+    b"     XXXXXXXXXXXXXX   ",
+    b"      XXXXXXXXXXXXX   ",
+    b"       XXXXXXXXXXXX   ",
+    b"       XXXXXXXXXXX    ",
+    b"        XXXXXXXXXX    ",
+    b"        XXXXXXXXX     ",
 ];
 const CROSS: [&[u8; 12]; 12] = [
     b"XX        XX",
@@ -62,8 +60,6 @@ const CROSS: [&[u8; 12]; 12] = [
 pub struct Sign {
     pub width: u32,
     pub height: u32,
-    /// Somebody may use mouse and keyboard too, so it shows a hand and not an eye.
-    pub is_operated: bool,
 }
 
 impl Sign {
@@ -91,7 +87,7 @@ impl Sign {
 
     /// Everything that it covers.
     pub fn areas(self) -> [Area; 5] {
-        let Sign { width, height, .. } = self;
+        let Sign { width, height } = self;
         let area = |x, y, width, height| Area {
             x,
             y,
@@ -107,8 +103,9 @@ impl Sign {
         ]
     }
 
-    /// Draws what of it lies in this piece of a line.
-    pub fn draw(self, x: u32, y: u32, line: &mut [u32]) {
+    /// Draws what of it lies in this piece of a line. If somebody may use mouse and keyboard
+    /// too, it shows a hand and not an eye.
+    pub fn draw(self, is_operated: bool, x: u32, y: u32, line: &mut [u32]) {
         let piece = Area {
             x,
             y,
@@ -124,8 +121,8 @@ impl Sign {
         let Area {
             x: left, y: top, ..
         } = self.tab();
-        if self.is_operated {
-            draw_shape(&HAND, [INK; 2], (left + 10, top + 6), x, y, line);
+        if is_operated {
+            draw_shape(&HAND, [INK; 2], (left + 10, top + 7), x, y, line);
         } else {
             draw_shape(&EYE, [INK; 2], (left + 10, top + 7), x, y, line);
         }
@@ -140,13 +137,12 @@ mod tests {
     const SIGN: Sign = Sign {
         width: 200,
         height: 100,
-        is_operated: false,
     };
 
-    fn drawn(sign: Sign) -> Vec<u32> {
+    fn drawn(sign: Sign, is_operated: bool) -> Vec<u32> {
         let mut points = vec![0; (sign.width * sign.height) as usize];
         for (y, line) in (0..).zip(points.chunks_mut(sign.width as usize)) {
-            sign.draw(0, y, line);
+            sign.draw(is_operated, 0, y, line);
         }
         points
     }
@@ -163,7 +159,7 @@ mod tests {
 
     #[test]
     fn it_covers_its_areas_and_nothing_else() {
-        let points = drawn(SIGN);
+        let points = drawn(SIGN, false);
         for (index, point) in (0..).zip(&points) {
             let (x, y) = (index % SIGN.width, index / SIGN.width);
             let is_covered = SIGN.areas().iter().any(|&area| is_inside(area, x, y));
@@ -175,11 +171,11 @@ mod tests {
 
     #[test]
     fn it_looks_the_same_in_pieces() {
-        let whole = drawn(SIGN);
+        let whole = drawn(SIGN, false);
         for y in 0..SIGN.height {
             for (x, width) in [(0, 3), (3, 130), (133, 17), (150, 50)] {
                 let mut line = vec![0; width];
-                SIGN.draw(x, y, &mut line);
+                SIGN.draw(false, x, y, &mut line);
                 let start = (y * SIGN.width + x) as usize;
                 assert_eq!(line, whole[start..start + width], "{x} {y}");
             }
@@ -189,26 +185,14 @@ mod tests {
     #[test]
     fn the_smallest_screen_is_no_problem() {
         for (width, height) in [(1, 1), (30, 2), (69, 5)] {
-            assert!(
-                drawn(Sign {
-                    width,
-                    height,
-                    is_operated: true
-                })
-                .iter()
-                .all(|&point| point != 0)
-            );
+            let points = drawn(Sign { width, height }, true);
+            assert!(points.iter().all(|&point| point != 0));
         }
     }
 
     #[test]
     fn it_shows_a_hand_to_whoever_is_operated() {
-        let is_operated = true;
-        let hand = Sign {
-            is_operated,
-            ..SIGN
-        };
-        let (eye, hand) = (drawn(SIGN), drawn(hand));
+        let (eye, hand) = (drawn(SIGN, false), drawn(SIGN, true));
         assert_ne!(eye, hand);
         // The way out is the same.
         let tab = SIGN.tab();

@@ -67,9 +67,13 @@ impl Cable {
                 let addresses: [IpAddr; 2] =
                     ["fe80::1".parse().unwrap(), "192.168.1.40".parse().unwrap()];
                 let addresses = Addresses::from_slice(&addresses).unwrap();
-                self.device.node.network_connected(&addresses, -50);
+                self.device
+                    .node
+                    .network_connected(self.device.node.network().0, &addresses, -50);
             } else {
-                self.device.node.network_failed(NetworkProblem::Password);
+                self.device
+                    .node
+                    .network_failed(self.device.node.network().0, NetworkProblem::Password);
             }
         }
     }

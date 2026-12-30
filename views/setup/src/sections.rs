@@ -74,7 +74,7 @@ impl Setup {
                     flow.add(|at| scene.alert(at, Tone::Warning, "", LOSES_NETWORK));
                 }
                 self.draw_network(scene, &mut flow);
-                self.draw_wifi(scene, &mut flow);
+                self.draw_wifi(scene, &mut flow, known.is_operated);
                 self.draw_address(scene, &mut flow);
             }
             Section::Hardware => self.draw_hardware(scene, &mut flow),

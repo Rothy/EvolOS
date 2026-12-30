@@ -11,7 +11,10 @@ use crate::{
 };
 use alloc::format;
 use evolos_actions::Call;
-use evolos_elements::font::Fonts;
+use evolos_elements::{
+    font::Fonts,
+    paint::{Item, Shape},
+};
 use evolos_protocol::{
     Cloud, DiskContent, Key, KeyFileFault, LibraryProblem, LibraryRequest, ListProblem, ModelList,
     ModelState, ModelsRequest, SettingsRequest, TimeSource, UsbDevice, keys,
@@ -71,6 +74,21 @@ impl Screen {
     }
 
     pub(crate) fn draw(&mut self) {
+        self.items();
+    }
+
+    /// Everything that a person can read, with one space between two words.
+    pub(crate) fn text(&mut self) -> String {
+        let items = self.items().into_iter();
+        let texts = items.filter_map(|item| match item.shape {
+            Shape::Text { text, .. } => Some(text),
+            _ => None,
+        });
+        let all = texts.collect::<Vec<_>>().join(" ");
+        all.split_whitespace().collect::<Vec<_>>().join(" ")
+    }
+
+    fn items(&mut self) -> Vec<Item> {
         let known = Known {
             cells: &[],
             model: match self.has_model {
@@ -80,7 +98,7 @@ impl Screen {
             has_keyboard: true,
             is_operated: self.is_operated,
         };
-        self.setup.view(&mut self.fonts, self.size, &known);
+        self.setup.view(&mut self.fonts, self.size, &known)
     }
 
     pub(crate) fn open(&mut self, section: Section) {

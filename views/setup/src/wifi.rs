@@ -298,7 +298,7 @@ impl Setup {
     }
 
     /// Only a PC with a Wi-Fi card shows this.
-    pub(crate) fn draw_wifi(&mut self, scene: &mut Scene, flow: &mut Flow) {
+    pub(crate) fn draw_wifi(&mut self, scene: &mut Scene, flow: &mut Flow, is_operated: bool) {
         let told = self.network.first().and_then(|it| it.problem.as_ref());
         match &self.wifi.state {
             WifiState::NoCard => return,
@@ -348,6 +348,11 @@ impl Setup {
         let leave = can_leave.map(|label| outlined(Some(Action::LeaveWifi), label));
         let buttons: Vec<Button<Action>> = [look].into_iter().chain(leave).collect();
         flow.add(|at| scene.buttons(at, &buttons));
+        if is_operated && matches!(self.wifi.state, WifiState::Joined { .. }) {
+            let text = "If you disconnect, this computer stays out of the Wi-Fi until somebody \
+                        connects it again. Without a cable, nobody can do that from elsewhere.";
+            flow.near(|at| scene.alert(at, Tone::Warning, "", text));
+        }
         self.draw_wifi_list(scene, flow);
     }
 

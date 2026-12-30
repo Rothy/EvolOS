@@ -49,4 +49,5 @@ pub use plugged::not_paired;
 pub use setup::{Choose, Sort, access};
 pub use state::{Action, Devices, Field, Known, Show};
 pub use unit::manager_name;
+pub use view::keeps_wifi;
 pub use words::explain;

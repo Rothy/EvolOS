@@ -45,6 +45,8 @@ pub enum Input {
     },
     /// It is time to ask a connected device for its state.
     Look(PublicKey),
+    /// The device with this name was removed, and nothing could tell it any more.
+    KeepsWifi(String),
     /// Time has passed.
     Nothing,
 }
@@ -64,6 +66,13 @@ pub enum Output {
     Leave {
         device: PublicKey,
         number: u16,
+    },
+    /// The same for a device that is well, but has no connection right now, because
+    /// others needed it. It gets one more visit.
+    LeaveLater {
+        device: PublicKey,
+        name: String,
+        addresses: Vec<SocketAddr>,
     },
     /// What became of a wish of Automation.
     Control {
@@ -465,6 +474,7 @@ impl Devices {
                 self.with(device, |device| device.missed(is_refused))
             }
             Input::Look(device) => self.with(device, |device| device.look(now)),
+            Input::KeepsWifi(name) => Vec::from([Output::Chat(DevicesEvent::KeepsWifi(name))]),
             Input::Nothing => {
                 let keys: Vec<PublicKey> = self.all.iter().map(|device| device.key).collect();
                 let step = |key| self.with(key, |device| device.check_time(now));
@@ -625,6 +635,11 @@ impl Devices {
                 outputs.extend(self.end_introductions_of(device));
                 outputs.push(match goodbye {
                     Some(number) => Output::Leave { device, number },
+                    None if removed.is_connected() => Output::LeaveLater {
+                        device,
+                        addresses: removed.addresses().into(),
+                        name: removed.name,
+                    },
                     None => Output::Disconnect(device),
                 });
                 outputs

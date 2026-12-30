@@ -235,6 +235,10 @@ impl Home {
         self.sockets.len()
     }
 
+    pub fn has_socket(&self, number: usize) -> bool {
+        self.sockets.values().any(|socket| socket.thing == number)
+    }
+
     pub fn switch(&mut self, number: usize, on: bool) {
         self.events.clear();
         let device = self.things[number].device.key();

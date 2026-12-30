@@ -8,7 +8,7 @@ use alloc::{
     vec::Vec,
 };
 use evolos_actions::{Call, DeviceFunction, FunctionName, about_devices, is_written_in};
-use evolos_devices_view::{Action as Change, Known, explain};
+use evolos_devices_view::{Action as Change, Known, explain, keeps_wifi};
 use evolos_protocol::{DeviceProblem, DevicesEvent, DevicesRequest, Harm, PluggedState};
 
 use crate::{
@@ -59,6 +59,10 @@ impl App {
                 return self.ask_for_manager(question.clone());
             }
             DevicesEvent::AskState => return self.tell_state_again(),
+            DevicesEvent::KeepsWifi(name) => {
+                self.hint = Some((keeps_wifi(name), true));
+                return;
+            }
             DevicesEvent::Update(request) => return self.update_for_manager(*request),
             DevicesEvent::Restart {
                 number,

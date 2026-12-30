@@ -698,6 +698,15 @@ fn wifi_of_removed(info: &DeviceInfo) -> &'static str {
     }
 }
 
+/// The person read that a device forgets it, and that did not work.
+pub fn keeps_wifi(name: &str) -> String {
+    let name = words::plain(name);
+    format!(
+        "{name} is removed, but EvolOS did not reach it. It still knows your Wi-Fi password, and \
+         whoever has it can read it."
+    )
+}
+
 /// Left edge and width of each column. Without enough width there is only one.
 fn columns(at: At, is_wide: bool) -> Vec<(i32, i32)> {
     const SHARES: [i32; 5] = [30, 26, 12, 10, 22];

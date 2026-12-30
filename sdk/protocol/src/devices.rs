@@ -637,6 +637,9 @@ pub enum DevicesEvent {
         functions: Vec<Function>,
     },
     Removed(PublicKey),
+    /// The device with this name was removed while it was connected, but nothing could
+    /// tell it to forget its Wi-Fi any more.
+    KeepsWifi(String),
     /// Something is plugged in over USB. Comes again with every change.
     Plugged(Plugged),
     /// The port with this number. It is never used again.

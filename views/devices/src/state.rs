@@ -578,6 +578,8 @@ impl Devices {
             DevicesEvent::Probed { .. } | DevicesEvent::Installing { .. } => {}
             // The card in the chat shows it.
             DevicesEvent::Met(_) => {}
+            // The chat shows a hint.
+            DevicesEvent::KeepsWifi(_) => {}
             DevicesEvent::Remote {
                 choice,
                 was_asked,

@@ -4,7 +4,7 @@
 //! Few devices stay connected. With more of them than there are lines, they
 //! are visited in turn, and whoever is needed comes first.
 
-use alloc::{boxed::Box, vec::Vec};
+use alloc::{boxed::Box, string::String, vec::Vec};
 use core::{net::SocketAddr, time::Duration};
 use evolos_device::{
     PublicKey, Refusal, Reply, Request,
@@ -31,6 +31,11 @@ const REST: Duration = Duration::from_secs(60);
 /// After a failure. It doubles with each further one.
 const FIRST_PAUSE: Duration = Duration::from_secs(1);
 const LAST_PAUSE: Duration = Duration::from_secs(16);
+/// So long, EvolOS tries to tell a removed device to forget its Wi-Fi. Many can be
+/// removed at once, and all of them need a line.
+const FAREWELL: Duration = Duration::from_secs(120);
+/// Before the next try.
+const AGAIN: Duration = Duration::from_secs(4);
 /// How often to look for a free line.
 const SOON: Duration = Duration::from_millis(250);
 
@@ -72,10 +77,21 @@ struct Visit {
     failures: u32,
 }
 
+/// The last visit to a device that is not in the list any more.
+struct Farewell {
+    device: PublicKey,
+    name: String,
+    addresses: Vec<SocketAddr>,
+    tries: usize,
+    due: Duration,
+    until: Duration,
+}
+
 pub struct Lines {
     random: Random,
     all: Vec<Line>,
     visits: Vec<Visit>,
+    farewells: Vec<Farewell>,
     next: u32,
 }
 
@@ -85,6 +101,7 @@ impl Lines {
             random,
             all: Vec::new(),
             visits: Vec::new(),
+            farewells: Vec::new(),
             next: 0,
         }
     }
@@ -96,7 +113,10 @@ impl Lines {
 
     /// The devices belong to another manager now.
     pub fn stop(&mut self, now: Duration) -> Vec<Step> {
-        self.end_all(true, now)
+        self.farewells.iter_mut().for_each(|one| one.until = now);
+        let mut steps = self.end_all(true, now);
+        self.end_farewells(now, &mut steps);
+        steps
     }
 
     fn end_all(&mut self, close: bool, now: Duration) -> Vec<Step> {
@@ -209,6 +229,11 @@ impl Lines {
         line.state = State::Open(connection);
         (line.since, line.pulse) = (now, now + PULSE);
         let address = line.address;
+        if let Some(at) = self.farewells.iter().position(|one| one.device == device) {
+            self.farewells.swap_remove(at);
+            steps.extend(self.say_goodbye(device, 1, now));
+            return true;
+        }
         steps.push(Step::Device(Input::Connected { device, address }));
         true
     }
@@ -305,6 +330,37 @@ impl Lines {
         steps
     }
 
+    /// The device left the list while it had no line. One that is on its way stays.
+    pub fn visit_once_more(
+        &mut self,
+        device: PublicKey,
+        name: String,
+        addresses: Vec<SocketAddr>,
+        now: Duration,
+    ) {
+        self.visits.retain(|visit| visit.device != device);
+        self.farewells.push(Farewell {
+            device,
+            name,
+            addresses,
+            tries: 0,
+            due: now,
+            until: now + FAREWELL,
+        });
+    }
+
+    /// Gives up on those that nobody reached in time.
+    fn end_farewells(&mut self, now: Duration, steps: &mut Vec<Step>) {
+        let late: Vec<Farewell> = self
+            .farewells
+            .extract_if(.., |one| now >= one.until)
+            .collect();
+        for one in late {
+            steps.extend(self.forget(one.device));
+            steps.push(Step::Device(Input::KeepsWifi(one.name)));
+        }
+    }
+
     /// The device left the list.
     pub fn forget(&mut self, device: PublicKey) -> Vec<Step> {
         self.visits.retain(|visit| visit.device != device);
@@ -341,8 +397,57 @@ impl Lines {
                 steps.push(Step::Device(Input::Look(line.device)));
             }
         }
-        self.plan(devices, now, &mut steps);
+        // Somebody can have paired it again.
+        self.farewells.retain(|one| !devices.knows(one.device));
+        self.end_farewells(now, &mut steps);
+        if self.plan_farewells(devices, now, &mut steps) {
+            self.plan(devices, now, &mut steps);
+        }
         steps
+    }
+
+    /// Returns whether there can be a line for others.
+    fn plan_farewells(&mut self, devices: &Devices, now: Duration, steps: &mut Vec<Step>) -> bool {
+        for at in 0..self.farewells.len() {
+            let one = &self.farewells[at];
+            let usable = usable(&one.addresses);
+            let (device, address) = (one.device, usable.get(one.tries % usable.len().max(1)));
+            let has_line = self.all.iter().any(|line| line.device == device);
+            let Some(&address) = address.filter(|_| now >= one.due && !has_line) else {
+                continue;
+            };
+            if self.all.len() >= MOST_LINES && !self.make_room(devices, true, now, steps) {
+                return false;
+            }
+            let one = &mut self.farewells[at];
+            (one.tries, one.due) = (one.tries + 1, now + AGAIN);
+            self.open(device, address, now, steps);
+        }
+        true
+    }
+
+    fn open(
+        &mut self,
+        device: PublicKey,
+        address: SocketAddr,
+        now: Duration,
+        steps: &mut Vec<Step>,
+    ) {
+        self.next = self.next.wrapping_add(1);
+        let id = self.next;
+        self.all.push(Line {
+            id,
+            device,
+            address,
+            state: State::Opening,
+            since: now,
+            received: Vec::new(),
+            asked: None,
+            pulse: now,
+            goodbye: None,
+        });
+        let open = DeviceConnectionRequest::Open { id, to: address };
+        steps.push(Step::Network(open));
     }
 
     fn plan(&mut self, devices: &Devices, now: Duration, steps: &mut Vec<Step>) {
@@ -375,21 +480,7 @@ impl Lines {
             let Some(address) = visit.and_then(|visit| place(devices, visit)) else {
                 continue;
             };
-            self.next = self.next.wrapping_add(1);
-            let id = self.next;
-            self.all.push(Line {
-                id,
-                device,
-                address,
-                state: State::Opening,
-                since: now,
-                received: Vec::new(),
-                asked: None,
-                pulse: now,
-                goodbye: None,
-            });
-            let open = DeviceConnectionRequest::Open { id, to: address };
-            steps.push(Step::Network(open));
+            self.open(device, address, now, steps);
         }
     }
 
@@ -446,19 +537,27 @@ impl Lines {
             // It can be due and still have to wait for a line.
             due.max(now + SOON)
         });
-        lines.chain(visits).min()
+        let farewells = self.farewells.iter().map(|one| {
+            let has_line = self.all.iter().any(|line| line.device == one.device);
+            let next = if has_line { one.until } else { one.due };
+            next.max(now + SOON).min(one.until)
+        });
+        lines.chain(visits).chain(farewells).min()
     }
 }
 
 /// Where to look for the device this time. Each failure leads to the next of
 /// its addresses. The network reaches those inside the own one.
 fn place(devices: &Devices, visit: &Visit) -> Option<SocketAddr> {
-    let all = devices.addresses(visit.device).iter();
+    let usable = usable(devices.addresses(visit.device));
+    let count = usable.len().max(1);
+    usable.get(visit.failures as usize % count).copied()
+}
+
+fn usable(addresses: &[SocketAddr]) -> Vec<SocketAddr> {
     let is_usable = |address: &SocketAddr| match address {
         SocketAddr::V4(_) => true,
         SocketAddr::V6(six) => six.ip().is_unicast_link_local(),
     };
-    let usable: Vec<SocketAddr> = all.copied().filter(is_usable).collect();
-    let count = usable.len().max(1);
-    usable.get(visit.failures as usize % count).copied()
+    addresses.iter().copied().filter(is_usable).collect()
 }

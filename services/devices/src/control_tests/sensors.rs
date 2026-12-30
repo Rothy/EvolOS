@@ -537,7 +537,7 @@ impl Talk {
                 Output::Chat(event) => self.control.heard(&event),
                 Output::Measured(device) => self.control.measured(device),
                 Output::Control { number, result } => self.control.answered(number, result),
-                Output::Disconnect(_) | Output::Leave { .. } => {}
+                Output::Disconnect(_) | Output::Leave { .. } | Output::LeaveLater { .. } => {}
                 Output::Send {
                     device,
                     number,

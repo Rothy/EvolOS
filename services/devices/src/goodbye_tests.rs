@@ -105,6 +105,67 @@ fn a_device_that_is_away_is_removed_all_the_same() {
     assert_ne!(link(&mut home, 0), Link::Off, "nobody told it");
 }
 
+/// Only a few devices have a line at the same time, and the dialog said that each of
+/// them forgets the Wi-Fi.
+#[test]
+fn many_devices_that_are_removed_forget_the_wifi() {
+    const MANY: usize = 30;
+    let mut home = home(MANY);
+    home.seconds(120);
+    assert!(home.infos().iter().all(|info| info.is_connected));
+    for number in 0..MANY {
+        remove(&mut home, number);
+    }
+    assert_eq!(home.center.devices.count(), 0);
+    home.seconds(100);
+    for number in 0..MANY {
+        assert_eq!(link(&mut home, number), Link::Off, "{number}");
+    }
+    assert_eq!(home.count_sockets(), 0);
+    let is_kept = |event: &DevicesEvent| matches!(event, DevicesEvent::KeepsWifi(_));
+    assert!(!home.events.iter().any(is_kept));
+}
+
+/// Its power is gone, and the list has not noticed yet.
+#[test]
+fn a_removed_device_that_nobody_reached_is_told() {
+    const MANY: usize = 12;
+    let mut home = home(MANY);
+    home.seconds(120);
+    // This one has no line at the moment.
+    let is_there = |home: &mut Home, number: usize| home.has_socket(number);
+    let number = (0..MANY).find(|&number| !is_there(&mut home, number));
+    let number = number.expect("there are more devices than lines");
+    home.things[number].is_on = false;
+    let device = remove(&mut home, number);
+    assert!(home.events.contains(&DevicesEvent::Removed(device)));
+    home.seconds(119);
+    let keeps = DevicesEvent::KeepsWifi(format!("Device {number}"));
+    assert!(!home.events.contains(&keeps));
+    home.seconds(3);
+    assert_eq!(
+        home.events.iter().filter(|event| **event == keeps).count(),
+        1
+    );
+    assert_ne!(link(&mut home, number), Link::Off);
+    home.events.clear();
+    home.seconds(60);
+    assert!(!home.events.contains(&keeps));
+}
+
+#[test]
+fn a_device_that_is_paired_again_keeps_its_wifi() {
+    const MANY: usize = 12;
+    let mut home = home(MANY);
+    home.seconds(120);
+    let number = (0..MANY).find(|&number| !home.has_socket(number)).unwrap();
+    let key = remove(&mut home, number);
+    let place = home.things[number].place();
+    home.center.devices.add(key, "Attic", &[place]).unwrap();
+    home.seconds(60);
+    assert_ne!(link(&mut home, number), Link::Off);
+}
+
 #[test]
 fn a_device_can_come_back_while_its_old_line_ends() {
     let mut home = home(1);

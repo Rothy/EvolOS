@@ -466,6 +466,16 @@ fn a_device_without_its_cable_needs_power() {
 }
 
 #[test]
+fn a_removed_device_that_keeps_the_wifi_is_told() {
+    let mut app = ready_for(&["Home"], KeysState::Open);
+    app.device(DevicesEvent::Removed(NEW));
+    app.device(DevicesEvent::KeepsWifi("Thermometer".into()));
+    let text = "Thermometer is removed, but EvolOS did not reach it. It still knows your Wi-Fi \
+                password, and whoever has it can read it.";
+    assert_eq!(app.hint, Some((text.into(), true)));
+}
+
+#[test]
 fn the_button_of_the_list_opens_the_card() {
     let mut app = ready_for(&["Home"], KeysState::Open);
     app.device(plugged());

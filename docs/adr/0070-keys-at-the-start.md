@@ -48,7 +48,7 @@ A sensor needs the password of the Wi-Fi as well. Until now, a person typed it f
 
 **What a device says never changes the Wi-Fi of the PC.** That a device joined is only its word. If a wrong word could replace the password of the PC, somebody could lock themselves out of a computer that they operate from afar. So what was typed for a device goes only into an entry for devices, even if the PC has one with the same name, and only after a device joined with it. If the PC has the same password already, devices use that entry and get none of their own.
 
-**Which password a device gets:** what was typed for devices since the start, then the entry for devices, then the one of the PC. What still waits for the file counts like the file. The names of all these networks go to the chat, so that a person can choose.
+**Which password a device gets:** what was typed for devices since the start, then the entry for devices, then the one of the PC. A typed one that [the Wi-Fi did not take](0076-wi-fi-for-devices.md#the-password-takes-the-shortest-way) counts no more. What still waits for the file counts like the file. The names of all these networks go to the chat, so that a person can choose.
 
 ## Alternatives
 

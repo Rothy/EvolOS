@@ -40,8 +40,9 @@ As soon as a device with EvolOS Embedded is plugged in, the cell `devices` has a
 2. `devices` asks the device for its key once more, and then asks `keys` for the password of this one network. `keys` gives it only if a person let devices have this network since the start of EvolOS.
 3. `devices` sends the password to the device over the cable and forgets it at once.
 4. When the device is in the network, `devices` tells `keys` that the password works. Only then does `keys` save one that was typed for devices.
+5. When the device says that the Wi-Fi did not take the password, `devices` tells `keys` as well. `keys` then forgets exactly this one if it was typed and not yet saved. Otherwise a mistyped password would hide the right one from the file until EvolOS starts again. The file never changes because of that.
 
-If the device is pulled out while a person types a password, the card disappears. After that, letters count nowhere until the person clicks or pauses for three seconds. Otherwise the rest of the password would end up in the conversation, and Enter would give it to a model.
+A card can go while a person types a password into it: the device is pulled out, it says something new, or a cell starts again. After that, letters count nowhere until the person clicks or pauses for three seconds. Otherwise the rest of the password would end up in the conversation, and Enter would give it to a model.
 
 `devices` has at most one password at a time, for one device. It overwrites it as soon as it was sent. The same happens if the person stops, the cable is pulled, the time is over or anything else ends the pairing. The request with the password is sent once. If the answer gets lost, `devices` asks the device for its network instead of sending the password again.
 
@@ -57,6 +58,14 @@ One gadget can be a serial port and a keyboard at the same time, and EvolOS cann
 
 On some PCs and docks, several sockets are one port for this rule. Another socket helps there.
 
+### A card says what is true now
+
+- **It proposes the Wi-Fi of the PC.** While the PC still joins, the name is there, but the button waits until it worked. If the PC changes to another one before a person chose, the card follows.
+- **It does not give a Wi-Fi that had only WPA3 to a device,** because devices need WPA2. The chat remembers such names after the PC left the network, until EvolOS starts again.
+- **It closes when the device is reached again,** and says that it needs power if the cable is gone right after pairing.
+- **After pairing, EvolOS talks to the device once more.** It can be in a guest Wi-Fi where this PC does not reach it. Then the card and the list offer another one.
+- **The list of devices opens the same card.** It has a dialog of its own only for a device that told nothing, for example because of old firmware.
+
 ### A known device gets only its Wi-Fi
 
 After a new router or a new password, a person plugs in the device. It joins the new Wi-Fi, and its name, its rights and its place in the list stay as they are. This way does not add addresses to the list, because a prepared board could claim to be a known device. The device tells its new address itself, over the encrypted connection.
@@ -64,6 +73,8 @@ After a new router or a new password, a person plugs in the device. It joins the
 ### A device that is removed forgets the Wi-Fi
 
 If a person removes a device and it is connected at that moment, `devices` tells it to leave its Wi-Fi. It waits up to six seconds for the answer and then ends the connection. The answer often gets lost, because the device leaves the network that carries it. A device that is not connected keeps the password, see the limits.
+
+Only six devices have a connection at the same time, and EvolOS visits the others in turn. If one of them is removed between two visits, it gets one more, and there it is told to leave. EvolOS tries that for two minutes. If it does not work, a hint names the device and says that it still knows the password.
 
 ### Old firmware
 
@@ -87,13 +98,16 @@ Firmware before 0.9.1 can say that it joined a network although it did not, and 
 - **If an access point offers WPA2 beside WPA3, devices use WPA2.** Whoever records that can try passwords at leisure.
 - **Copies in messages remain in memory.** The place where `devices` keeps the password is overwritten. The message from `keys`, the one to the USB driver and what these cells copied on the way are not.
 - **A device that was away when it was removed keeps the password.** Only the cable, or a new password for the Wi-Fi, helps then.
-- **The keyboard rule depends on the driver.** A keyboard that appears only after the password was sent comes too late to matter, and one that hides at another port is not found.
+- **Nothing proves that a removed device forgot the password.** Its answer often gets lost, and then EvolOS says nothing. The last visit to a device without a connection is only in memory. If the PC or the cell `devices` stops within these two minutes, the device keeps the password and no hint comes.
+- **The list can say "connected" for a while after a device lost its power.** Until it notices, no card asks for a new Wi-Fi.
+- **EvolOS knows only the Wi-Fi of the PC.** A network that this PC has not joined since the start is not known as one with only WPA3. The device finds out by itself, and that takes up to 200 seconds.
+- **The keyboard rule depends on the driver.** A keyboard that appears only after the password was sent comes too late to matter, and one that hides at another port is not found. A serial port on the fast lanes of USB 3 is not used at all, because nothing could tell which keyboard is at the same plug. The ports that EvolOS knows are slower.
 
 ## Tested
 
 On a PC, with the code of the real firmware on a board in memory: the talk, each way to a password, each end of a pairing, and the cell `devices` as a whole with a USB driver and a cell `keys` played by the test. These tests search the log, the saved list and all messages to the chat for the password.
 
-[All parts together](../../tests/arriving) run on a PC as well: the chat and the cells `devices`, `keys`, `wifi` and `automate`, with the channels from the list of the manager. Played there are the drivers, the stick, the access point and the person. These tests plug in a device and follow it until EvolOS asks what it is for. They pull it out at every moment on the way, and plug it in again. They also follow each password and each name of a network through every message between the cells.
+[All parts together](../../tests/arriving) run on a PC as well: the chat and the cells `devices`, `keys`, `wifi` and `automate`, with the channels from the list of the manager. Played there are the drivers, the stick, the access point and the person. These tests plug in a device and follow it until EvolOS asks what it is for. The PC is in the Wi-Fi of the played access point at that time. The tests pull the device out at every moment on the way, and plug it in again. They also follow each password and each name of a network through every message between the cells.
 
 Not tested: a real device, a real USB port and a real Wi-Fi card. The [scenes for QEMU](../../tests/qemu/arriving.py) are written, but nobody has run them yet.
 

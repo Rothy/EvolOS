@@ -165,9 +165,10 @@ impl Look {
             Hands::MissedPart if self.was_slow => {
                 "Not everything that you typed arrived. Please check the text there.".into()
             }
-            Hands::MissedPart => "Not everything arrived. Please click where to go on. \
-                                  Until then, nothing you type arrives."
-                .into(),
+            // Also if nothing is missing, but somebody there may have clicked elsewhere.
+            Hands::MissedPart => {
+                "Please click where to go on. Until then, nothing you type arrives.".into()
+            }
         })
     }
 

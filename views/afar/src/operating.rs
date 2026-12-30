@@ -9,7 +9,7 @@
 //! password would end up in clear text in another field. So nothing that writes leaves
 //! before each click and each aimed key has its answer, and after one that was lost, letters
 //! are lost as well, until another one worked. Only this side can do that: it alone knows
-//! what it dropped itself, and what the person did before they heard of it.
+//! what it dropped itself, and what the person did before they had read of it.
 
 use alloc::{collections::VecDeque, vec::Vec};
 use core::time::Duration;
@@ -21,6 +21,11 @@ pub type Place = (u32, u32);
 
 /// One that leaves: its number, the picture that the person saw, and what they did.
 pub type Leaving = (u32, u32, Hand);
+
+/// Nobody has read faster than this what they have to do again.
+const READ: Duration = Duration::from_secs(1);
+/// Whoever has written within this time still writes on without looking.
+const WRITES_ON: Duration = Duration::from_secs(2);
 
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
 enum Button {
@@ -35,8 +40,10 @@ enum Button {
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Kind {
-    /// It writes, or does no harm anywhere.
+    /// It writes, or does no harm anywhere. A space between letters is one too.
     Letter,
+    /// Counts everywhere like a letter, but the next ones can be for another place then.
+    Order,
     /// It writes or presses something, and only the window there knows which of both.
     Space,
     /// All other keys that [`Key::is_aimed`] names.
@@ -51,24 +58,34 @@ enum Kind {
 }
 
 impl Kind {
-    fn of(key: Key) -> Kind {
+    /// `is_between`: it comes after something that writes.
+    fn of(key: Key, is_between: bool) -> Kind {
         match key.usage {
+            // If it does not write, the letters before it did not either. So nothing after it
+            // has to wait, or each word would take as long as one way there and back.
+            keys::SPACE if is_between => Kind::Letter,
             keys::SPACE => Kind::Space,
             _ if key.is_aimed() => Kind::Aimed,
-            _ => Kind::Letter,
+            _ if stays(key) => Kind::Letter,
+            _ => Kind::Order,
         }
     }
 
-    fn can_write(self) -> bool {
-        matches!(self, Kind::Letter | Kind::Space)
+    fn is_letter(self) -> bool {
+        matches!(self, Kind::Letter | Kind::Order)
     }
 
     /// It does something only where the last click or key led.
     fn is_key(self) -> bool {
-        self.can_write() || self == Kind::Aimed
+        self.is_letter() || self == Kind::Space || self.leads()
     }
 
-    /// The window there can refuse it.
+    /// A key after which the next ones can be for another place.
+    fn leads(self) -> bool {
+        matches!(self, Kind::Aimed | Kind::Order)
+    }
+
+    /// Where the next ones go is not clear before its answer.
     fn is_open(self) -> bool {
         matches!(self, Kind::Space | Kind::Aimed | Kind::Press | Kind::End)
     }
@@ -92,7 +109,8 @@ struct Sent {
     kind: Kind,
     since: Duration,
     made: u32,
-    can_wait: bool,
+    /// The window there can say that this key did nothing.
+    can_be_refused: bool,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -102,7 +120,8 @@ enum Loss {
     /// A space that should press something. Only after this, another one can make up for it.
     /// After all others it could just write, into the wrong field.
     Space,
-    /// It is not clear what else was lost, or somebody there may have clicked elsewhere.
+    /// To do the last one again is not enough: more than one can be missing, or somebody
+    /// there may have clicked elsewhere.
     Part,
     /// Only letters, because too many waited. The place is still the right one, so the next
     /// ones count as soon as the person knows of the hole.
@@ -117,20 +136,21 @@ struct Lost {
     is_dropped: bool,
     /// How many the person had made by then.
     since: u32,
-    /// The same when they heard of it.
+    /// The same when it was said above the picture. See [`Operating::has_read`].
     told: Option<u32>,
 }
 
 impl Lost {
     /// Whether this one makes up for it, if something comes of it. A click says by itself
-    /// where the person wants to go. A key does so only if they knew what was lost.
+    /// where the person wants to go. A key does so only if they knew what was lost. One that
+    /// they pressed before they could read it is not here, because it was lost as well.
     fn is_made_up_by(&self, kind: Kind, made: u32) -> bool {
         let is_told = self.told.is_some_and(|told| made > told);
         match kind {
             Kind::Press if self.loss != Loss::Hole => made > self.since,
             Kind::Press | Kind::Aimed => is_told,
             Kind::Space => is_told && matches!(self.loss, Loss::Space | Loss::Hole),
-            Kind::Letter => is_told && self.loss == Loss::Hole,
+            Kind::Letter | Kind::Order => is_told && self.loss == Loss::Hole,
             Kind::End | Kind::Place | Kind::Held | Kind::Wheel => false,
         }
     }
@@ -172,12 +192,18 @@ pub struct Operating {
     made: u32,
     /// The person writes something, so a space after it writes as well.
     writes: bool,
+    /// When they pressed the last letter, wherever it went.
+    wrote: Option<Duration>,
+    /// They have clicked or pressed a key, so they have a place in mind where they write.
+    has_begun: bool,
     /// For the next answer.
     missed: Option<Missed>,
     is_hand_there: bool,
     /// Until it is made up for.
     lost: Option<Lost>,
+    /// What stands above the picture, and since when.
     told: Hands,
+    said: Duration,
 }
 
 impl Operating {
@@ -238,23 +264,33 @@ impl Operating {
     }
 
     pub fn key(&mut self, key: Key, now: Duration) {
-        let kind = Kind::of(key);
         // Without the Tab, what comes next would be written into the field before it. It
         // presses nothing, and the other side still looks whether it means the same.
-        let is_between = matches!(key.usage, keys::SPACE | keys::TAB) && self.writes;
-        let can_wait = kind == Kind::Letter || is_between;
+        let is_between = matches!(key.usage, keys::SPACE | keys::TAB)
+            && self.writes
+            && self.lost.is_none_or(|lost| self.is_made_up(&lost));
+        let kind = Kind::of(key, is_between);
+        let can_wait = kind.is_letter() || is_between;
         let writes = match key.usage {
             keys::SPACE => is_between,
             _ if key.is_aimed() || is_shortcut(key) => false,
             _ => self.writes || writes(key),
         };
+        let has_read = self.has_read(now);
+        if kind.is_letter() {
+            self.wrote = Some(now);
+        }
+        self.has_begun = true;
         // Nothing of what is lost here leads anywhere.
         self.writes = false;
         if self.is_hand_there {
             // The person reads that it waits. Meanwhile, somebody there can click elsewhere.
             return self.lose(Loss::Part, self.made, false);
         }
-        if self.is_lost_too(kind) {
+        if self.is_lost_too(kind, has_read) {
+            if kind.leads() {
+                self.lose_more(self.made);
+            }
             return;
         }
         let is_slow = self.is_slow(now);
@@ -262,23 +298,43 @@ impl Operating {
             self.push_place(now);
         }
         let waiting = self.row.iter().filter(|it| it.can_wait).count();
-        if can_wait && waiting >= MOST_WAITING {
-            self.lose(Loss::Hole, self.made, true);
-        } else if can_wait || !(is_slow || self.has_hole()) {
+        let has_room = if can_wait {
+            waiting < MOST_WAITING
+        } else {
+            !(is_slow || self.has_hole())
+        };
+        if has_room {
             self.push(kind, Hand::Key(key), now);
             if let Some(last) = self.row.back_mut() {
                 last.can_wait = can_wait;
             }
             self.writes = writes;
-        } else if kind == Kind::Space {
-            self.lose(Loss::Space, self.made, true);
-        } else {
-            self.lose(Loss::Key, self.made, true);
+            return;
+        }
+        self.made += 1;
+        match kind {
+            Kind::Letter => self.lose(Loss::Hole, self.made, true),
+            Kind::Space => self.lose(Loss::Space, self.made, true),
+            // To press it again would not help, because it makes up for nothing.
+            Kind::Order => self.lose(Loss::Part, self.made, false),
+            _ => self.lose(Loss::Key, self.made, true),
         }
     }
 
+    /// Whether the person can know by now what stands above the picture. Whoever writes on
+    /// does not look there, and their next Tab is for the field after one that they never
+    /// reached.
+    fn has_read(&self, now: Duration) -> bool {
+        let is_said = matches!(
+            self.told,
+            Hands::MissedClick | Hands::MissedKey | Hands::MissedPart
+        );
+        let writes_on = self.wrote.is_some_and(|wrote| now < wrote + WRITES_ON);
+        is_said && now >= self.said + READ && !writes_on
+    }
+
     /// Whether this key goes with what was lost before it.
-    fn is_lost_too(&mut self, kind: Kind) -> bool {
+    fn is_lost_too(&self, kind: Kind, has_read: bool) -> bool {
         let Some(lost) = self.lost.filter(|lost| !self.is_made_up(lost)) else {
             return false;
         };
@@ -286,11 +342,7 @@ impl Operating {
         match (lost.loss, kind) {
             (Loss::Hole, Kind::Aimed) => false,
             (Loss::Hole, _) => !is_told,
-            (Loss::Space, Kind::Aimed) if !is_told => {
-                self.lose(Loss::Key, self.made, lost.is_dropped);
-                true
-            }
-            (Loss::Space, Kind::Space) | (_, Kind::Aimed) => !is_told,
+            (Loss::Space, Kind::Space) | (_, Kind::Aimed) => !(is_told && has_read),
             _ => true,
         }
     }
@@ -336,6 +388,7 @@ impl Operating {
         match (self.button, pressed) {
             (Button::Up, true) => {
                 self.writes = false;
+                self.has_begun |= is_on_picture;
                 let is_slow = self.is_slow(now);
                 let place = place.filter(|_| is_on_picture);
                 let Some((x, y)) = place.filter(|_| !is_slow) else {
@@ -434,8 +487,11 @@ impl Operating {
     }
 
     /// Whether what writes has to wait, because it is not clear yet where it would go.
-    fn is_open(&self) -> bool {
-        self.is_pressed_there || self.sent.iter().any(|it| it.kind.is_open())
+    fn is_open(&self, kind: Kind) -> bool {
+        // Two spaces are for the same place, whatever comes of the first one.
+        let is_same = |it: &Sent| it.kind == Kind::Space && kind == Kind::Space;
+        let mut sent = self.sent.iter();
+        self.is_pressed_there || sent.any(|it| it.kind.is_open() && !is_same(it))
     }
 
     /// Clicks and aimed keys never leave late. A press takes everything up to its end with
@@ -448,7 +504,7 @@ impl Operating {
             let is_late = waits || now >= it.since + SLOW;
             let is_of_press = is_dropped && matches!(it.kind, Kind::Held | Kind::End);
             match it.kind {
-                Kind::Letter => true,
+                Kind::Letter | Kind::Order => true,
                 Kind::Space | Kind::Aimed if it.can_wait || !is_late => true,
                 Kind::Space => {
                     lost.push((Loss::Space, it.made));
@@ -496,7 +552,7 @@ impl Operating {
         let front = self.row.front()?.kind;
         // A click chooses something only at its end, so no key overtakes that.
         let has_to_wait = match front {
-            Kind::Letter | Kind::Space => self.waits(now) || self.is_open(),
+            Kind::Letter | Kind::Order | Kind::Space => self.waits(now) || self.is_open(front),
             Kind::Aimed => self.waits(now) || self.is_pressed_there,
             _ => false,
         };
@@ -538,7 +594,7 @@ impl Operating {
             kind: next.kind,
             since: now,
             made: next.made,
-            can_wait: next.can_wait,
+            can_be_refused: matches!(next.hand, Hand::Key(key) if key.is_aimed()),
         });
         match next.kind {
             Kind::Press => self.is_pressed_there = true,
@@ -568,39 +624,44 @@ impl Operating {
         }
         let mut last = 0;
         let mut is_made_up = false;
-        let (mut has_press, mut has_key, mut has_space, mut has_letter) =
-            (false, false, false, false);
+        let (mut presses, mut refusable, mut has_aimed, mut has_space) = (0, 0, false, false);
         while let Some(sent) = self.sent.pop_front_if(|sent| sent.count <= count) {
             let lost = self.lost.as_ref();
             is_made_up |= lost.is_some_and(|lost| lost.is_made_up_by(sent.kind, sent.made));
-            match sent.kind {
-                Kind::Press | Kind::Held | Kind::End => has_press = true,
-                Kind::Aimed => has_key = true,
-                Kind::Space if !sent.can_wait => has_space = true,
-                Kind::Space | Kind::Letter => has_letter = true,
-                // They overtake letters.
-                Kind::Place | Kind::Wheel => continue,
+            // They overtake letters.
+            if matches!(sent.kind, Kind::Place | Kind::Wheel) {
+                continue;
             }
             last = last.max(sent.made);
+            presses += u32::from(sent.kind == Kind::Press);
+            refusable += u32::from(sent.can_be_refused);
+            has_aimed |= sent.kind == Kind::Aimed;
+            has_space |= sent.kind == Kind::Space;
         }
 
-        // One answer can be for several of them. Then the worst counts.
+        // One answer can be for several of them, with the first reason. Then nobody knows
+        // which key it was, or what came of a click after it.
+        let is_clear = presses + refusable == 1;
         let loss = match self.missed.take() {
             None => None,
             Some(Missed::Click) => Some(Loss::Click),
-            Some(Missed::Key) if has_key => Some(Loss::Key),
-            Some(Missed::Key) if has_space => Some(Loss::Space),
+            Some(Missed::Key) if is_clear && has_aimed => Some(Loss::Key),
+            Some(Missed::Key) if is_clear && has_space => Some(Loss::Space),
             Some(Missed::Key) => Some(Loss::Part),
-            Some(Missed::HandThere) => {
-                let is_lost = has_press || has_key || has_space || has_letter;
-                is_lost.then_some(Loss::Part)
-            }
+            Some(Missed::HandThere) => (last > 0).then_some(Loss::Part),
         };
         match loss {
             Some(loss) => {
                 self.lose(loss, last, false);
                 // All keys before it have left before it.
                 self.drop_keys_after(0);
+                // It can still work. Then a space would write where it led.
+                let leads = self.sent.iter().rfind(|it| it.kind.leads());
+                if loss == Loss::Space
+                    && let Some(made) = leads.map(|it| it.made)
+                {
+                    self.lose_more(made);
+                }
             }
             None if is_made_up => self.lost = None,
             None => {}
@@ -618,20 +679,41 @@ impl Operating {
         };
         if let Some(before) = self.lost {
             lost.since = made.max(before.since);
-            // The person did both before they knew, so the first one is what they have to do
-            // again.
-            let is_part_of_it = before.told.is_none_or(|told| made <= told)
-                && !matches!(before.loss, Loss::Hole | Loss::Space)
-                && loss != Loss::Click
-                && !self.is_made_up(&before);
-            if is_part_of_it {
-                lost = Lost {
-                    since: lost.since,
-                    ..before
-                };
+            // The person did both before they knew.
+            let is_both = before.told.is_none_or(|told| made <= told) && !self.is_made_up(&before);
+            match (before.loss, loss) {
+                _ if !is_both => {}
+                (_, Loss::Click) | (Loss::Hole, _) | (Loss::Space, Loss::Space) => {}
+                // It is what they have to do again.
+                (Loss::Click | Loss::Part, _) => {
+                    lost = Lost {
+                        since: lost.since,
+                        ..before
+                    }
+                }
+                (Loss::Key | Loss::Space, _) => {
+                    self.lost = Some(before);
+                    return self.lose_more(made);
+                }
             }
         }
         self.lost = Some(lost);
+    }
+
+    /// Another key that leads somewhere is lost as well, so it is not enough any more to do
+    /// one of them again. `made`: its number.
+    fn lose_more(&mut self, made: u32) {
+        if let Some(lost) = &mut self.lost
+            && matches!(lost.loss, Loss::Key | Loss::Space | Loss::Hole)
+        {
+            *lost = Lost {
+                loss: Loss::Part,
+                // Right after `Hands::Slow`, it would say that only letters are missing.
+                is_dropped: false,
+                since: made.max(lost.since),
+                told: None,
+            };
+        }
     }
 
     /// The keys behind what was lost go with it, but not those behind the next click.
@@ -640,19 +722,33 @@ impl Operating {
         let is_made_up_by = |kind, made| lost.is_made_up_by(kind, made);
         let mut sent = self.sent.iter();
         let mut is_made_up = sent.any(|it| is_made_up_by(it.kind, it.made));
+        let mut leads = None;
         self.row.retain(|it| {
             is_made_up |= is_made_up_by(it.kind, it.made);
-            is_made_up || it.made <= made || !it.kind.is_key()
+            let stays = is_made_up || it.made <= made || !it.kind.is_key();
+            if !stays && it.kind.leads() {
+                leads = Some(it.made);
+            }
+            stays
         });
+        if let Some(made) = leads {
+            self.lose_more(made);
+        }
     }
 
+    /// Whoever is there can choose another field, so what the person writes needs a click
+    /// afterwards, also if nothing of it was lost.
     pub fn hand_there(&mut self, is_there: bool) {
         self.is_hand_there = is_there;
-        let first = self.row.iter().find(|it| it.kind.is_key());
-        if is_there && let Some(first) = first {
-            self.lose(Loss::Part, first.made - 1, false);
-            self.drop_keys_after(0);
+        if !is_there || !self.has_begun {
+            return;
         }
+        // What still waits here comes there after that hand.
+        let mut row = self.row.iter();
+        let first = row.find(|it| it.kind.is_key() || it.kind == Kind::Press);
+        let last = first.map_or(self.made, |first| first.made - 1);
+        self.lose(Loss::Part, last, false);
+        self.drop_keys_after(0);
     }
 
     /// How it goes, if the person has to hear something new. There can be more to say.
@@ -684,6 +780,7 @@ impl Operating {
                     _ => {
                         lost.told.get_or_insert(self.made);
                         self.told = missed;
+                        self.said = now;
                         return Some(missed);
                     }
                 }
@@ -706,6 +803,16 @@ impl Operating {
 fn writes(key: Key) -> bool {
     // The letters and digits, the signs beside them, and the keypad.
     matches!(key.usage, keys::A..=keys::DIGIT_0 | 0x2D..=0x38 | 0x54..=0x64)
+}
+
+/// Whether it only changes the text where it is. All others, such as Control + K, can open
+/// something or choose another field.
+fn stays(key: Key) -> bool {
+    let edits = matches!(
+        key.usage,
+        keys::BACKSPACE | keys::DELETE | keys::HOME | keys::END
+    );
+    (writes(key) || edits) && !key.control && !key.alt
 }
 
 fn is_shortcut(key: Key) -> bool {

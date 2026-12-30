@@ -239,6 +239,10 @@ struct Both {
     /// Before the first picture, there is nothing to click on.
     has_begun: bool,
     belief: Belief,
+    /// Since when it stands above the picture that something is missing. `None` also after
+    /// they have done something about it.
+    news: Option<Duration>,
+    wrote: Duration,
     typed: Vec<(Key, Belief)>,
     is_down_here: bool,
     real_presses: usize,
@@ -286,6 +290,8 @@ impl Both {
             chosen: Vec::new(),
             has_begun: false,
             belief: Belief::At(Field::default()),
+            news: None,
+            wrote: Duration::ZERO,
             typed: Vec::new(),
             is_down_here: false,
             real_presses: 0,
@@ -421,14 +427,32 @@ impl Both {
 
     fn reads(&mut self, hands: Hands) {
         let is_hole = hands == Hands::MissedPart && self.said.last() == Some(&Hands::Slow);
-        self.belief = match hands {
-            Hands::MissedPart if is_hole => return self.said.push(hands),
-            Hands::MissedClick | Hands::MissedKey | Hands::MissedPart => Belief::Lost,
-            // Whoever is there can click elsewhere.
-            Hands::HandThere => Belief::Somewhere,
-            Hands::Slow | Hands::Fine => self.belief.clone(),
-        };
+        let is_missing = matches!(
+            hands,
+            Hands::MissedClick | Hands::MissedKey | Hands::MissedPart
+        );
+        self.news = (is_missing && !is_hole).then_some(self.now);
         self.said.push(hands);
+    }
+
+    /// Whoever writes on does not look above the picture, also not while somebody there
+    /// clicks elsewhere.
+    fn looks_up(&mut self) {
+        let has_stopped = self.now >= self.wrote + at(2000);
+        let is_read = |since: Duration| self.now >= since + at(1000);
+        if has_stopped && self.news.is_some_and(is_read) {
+            self.belief = Belief::Lost;
+        }
+    }
+
+    /// The person reads what stands above the picture.
+    fn stop(&mut self) {
+        for _ in 0..25 {
+            self.now += at(100);
+            self.round();
+            self.shown();
+            self.answer();
+        }
     }
 
     /// The program far away has the picture on its screen now.
@@ -468,6 +492,7 @@ impl Both {
                     let meant = self.meant();
                     self.presses.push((own, meant));
                     if self.has_begun {
+                        self.news = None;
                         self.belief = Belief::At(Field {
                             click: Some(own),
                             keys: Vec::new(),
@@ -479,8 +504,9 @@ impl Both {
             }
             6..10 => self.point(other, self.is_down),
             10..13 if self.is_visible => {
-                // Whether a space makes up for something is not what this is about.
-                let has_space = self.below(26) < 12 && self.belief != Belief::Lost;
+                let has_space = self.below(26) < 12;
+                self.looks_up();
+                self.wrote = self.now;
                 for is_space in [false, has_space, false] {
                     let key = nth_letter(self.typed.len(), is_space);
                     self.typed.push((key, self.belief.clone()));
@@ -492,10 +518,14 @@ impl Both {
                 let key = nth_key(self.chosen.len());
                 let meant = self.meant();
                 self.chosen.push((key, meant));
+                self.looks_up();
                 match &mut self.belief {
                     _ if !self.has_begun => {}
                     Belief::At(field) => field.keys.push(key),
-                    belief => *belief = Belief::Somewhere,
+                    belief => {
+                        *belief = Belief::Somewhere;
+                        self.news = None;
+                    }
                 }
                 self.looking
                     .take(ToView::Key { key, letter: None }, self.now);
@@ -521,6 +551,7 @@ impl Both {
             }
             20..26 => self.wait(250),
             26 if self.below(20) == 0 => self.now += at(1200),
+            29 if self.news.is_some() => self.stop(),
             _ => self.wait(20),
         }
         self.round();

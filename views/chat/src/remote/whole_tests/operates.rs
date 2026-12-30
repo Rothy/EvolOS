@@ -23,6 +23,7 @@ const PRESS_AGAIN: &str = "Your last key did not count. Please press it again. U
                            nothing you type arrives.";
 const CLICK_AGAIN: &str = "Your last click did not count. Please click again. Until then, nothing \
                            you type arrives.";
+const CLICK_SOMEWHERE: &str = "Please click where to go on. Until then, nothing you type arrives.";
 /// The gear at the upper right corner, which opens Setup, and closes it as an X.
 const GEAR: (u32, u32) = (SIZE.0 - 30, 16);
 const CONTROL_ESCAPE: Key = Key {
@@ -179,6 +180,15 @@ impl Home {
         let app = &mut self.all[at].app;
         app.device(event);
         app.tick(app.now);
+    }
+
+    /// The freezer there gets warm.
+    fn with_alert(&mut self, at: usize) {
+        let app = &mut self.all[at].app;
+        app.automation_connected();
+        app.automation(AutomationEvent::Devices(DevicesState::Active));
+        let since = Duration::ZERO;
+        app.automation(freezer(Watched::Alert { since }));
     }
 
     /// Setup there has these networks in its list, and is open.
@@ -434,7 +444,7 @@ fn a_hand_there_in_the_middle_of_a_click_ends_it() {
     assert_eq!(home.all[1].app.view, View::Chat, "nothing is pressed");
     assert_eq!(home.all[1].app.editor.text(), "h");
     // Whoever is there may have chosen something else, so letters wait for a click.
-    home.assert_sees(0, "Not everything arrived. Please click where to go on.");
+    home.assert_sees(0, CLICK_SOMEWHERE);
     home.write(0, "x");
     assert_eq!(home.all[1].app.editor.text(), "h");
     let (x, y) = home.place_of(1, "h");
@@ -825,13 +835,7 @@ fn what_is_written_after_a_lost_tab_or_click_is_in_no_field() {
         home.write_at_once(0, "secret");
         match astray {
             Astray::DroppedTab | Astray::DroppedClick => {}
-            Astray::RefusedTab | Astray::RefusedEnter => {
-                let kitchen = &mut home.all[1].app;
-                kitchen.automation_connected();
-                kitchen.automation(AutomationEvent::Devices(DevicesState::Active));
-                let since = Duration::ZERO;
-                kitchen.automation(freezer(Watched::Alert { since }));
-            }
+            Astray::RefusedTab | Astray::RefusedEnter => home.with_alert(1),
             Astray::RefusedClick => home.ask_there(1, true),
         }
         home.arrive();
@@ -850,6 +854,8 @@ fn what_is_written_after_a_lost_tab_or_click_is_in_no_field() {
         home.assert_form(1, "anna", "");
         home.assert_sees(0, again);
 
+        // Then they stop, and read it.
+        home.pass(1);
         match astray {
             Astray::DroppedTab | Astray::RefusedTab => home.press(0, &[TAB]),
             Astray::DroppedClick | Astray::RefusedClick => home.click_there(0, network),
@@ -864,6 +870,100 @@ fn what_is_written_after_a_lost_tab_or_click_is_in_no_field() {
         home.write(0, "harbour");
         home.assert_form(1, "anna", "harbour");
     }
+}
+
+/// The answer comes in the middle of the next word, and nobody has read it at the next Tab.
+#[test]
+fn whoever_writes_on_after_a_lost_tab_or_click_does_not_end_up_one_field_too_early() {
+    for is_click in [false, true] {
+        let mut home = Home::operated(2);
+        home.with_form(1);
+        home.write(0, "anna");
+        let mut network = home.place_of(1, "Your Wi-Fi");
+        network.1 += 30;
+
+        home.be_late(0);
+        if is_click {
+            home.hold(0, network);
+            home.release(0, network);
+        } else {
+            home.press_at_once(0, TAB);
+        }
+        home.write_at_once(0, "ho");
+        if is_click {
+            home.ask_there(1, true);
+        } else {
+            home.with_alert(1);
+        }
+        home.arrive();
+        home.ask_there(1, false);
+        home.pass(1);
+        home.assert_sees(0, if is_click { CLICK_AGAIN } else { PRESS_AGAIN });
+        home.write_at_once(0, "me");
+        home.press_at_once(0, TAB);
+        home.write(0, "secret");
+        home.assert_form(1, "anna", "");
+        home.assert_sees(
+            0,
+            if is_click {
+                CLICK_AGAIN
+            } else {
+                CLICK_SOMEWHERE
+            },
+        );
+        home.click_there(0, network);
+        home.assert_sees(0, "You operate kitchen.");
+        home.write(0, "home");
+        home.assert_form(1, "anna", "home");
+    }
+}
+
+/// So many letters wait that the Tab finds no room.
+#[test]
+fn a_tab_that_finds_no_room_is_no_hole_in_a_text() {
+    let mut home = Home::operated(2);
+    home.with_form(1);
+    home.write(0, "an");
+    home.be_late(0);
+    home.press_at_once(0, (keys::RIGHT, false));
+    home.pass(2);
+    for _ in 0..32 {
+        home.write_at_once(0, "x");
+        home.press_at_once(0, (keys::BACKSPACE, false));
+    }
+    home.press_at_once(0, TAB);
+    home.write_at_once(0, "se");
+    home.arrive();
+    home.pass(1);
+    home.assert_sees(0, PRESS_AGAIN);
+    home.write(0, "cret");
+    home.assert_form(1, "an", "");
+    home.pass(1);
+    home.press(0, &[TAB]);
+    home.write(0, "harbour");
+    home.assert_form(1, "an", "harbour");
+}
+
+/// The person far away has waited, as they were asked to, and nothing of theirs is lost.
+#[test]
+fn after_somebody_there_chose_another_field_letters_wait_for_a_click() {
+    let mut home = Home::operated(2);
+    home.with_form(1);
+    home.write(0, "anna");
+    let mut network = home.place_of(1, "Your Wi-Fi");
+    network.1 += 30;
+    home.press(0, &[TAB, TAB]);
+    home.click(1, network);
+    home.pass(1);
+    home.assert_sees(0, "Somebody at kitchen is using it.");
+    home.pass(3);
+    home.assert_sees(0, CLICK_SOMEWHERE);
+    home.write(0, "secret");
+    home.assert_form(1, "anna", "");
+    home.click_there(0, network);
+    home.assert_sees(0, "You operate kitchen.");
+    home.write(0, "harbour");
+    home.assert_form(1, "anna", "harbour");
 }
 
 /// The picture there changes with each key, and each answer takes a moment.

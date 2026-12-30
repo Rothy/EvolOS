@@ -65,17 +65,19 @@ pub enum Hands {
     /// or a Tab between them.
     Slow,
     /// See [`Missed::HandThere`]. It stays until nobody there does anything for a moment.
+    /// [`Hands::MissedPart`] comes after it if the person has clicked or typed before.
     HandThere,
     /// The last one did nothing, for whatever reason. It comes again for each, and
     /// [`Hands::Fine`] as soon as another click or aimed key worked. Until then, no letter
-    /// arrives. A movement does not end it, or the person could never read it. Right after
+    /// arrives, and neither does an aimed key before the person can have read this. A
+    /// movement does not end it, or the person could never read it. Right after
     /// [`Hands::Slow`], it never left, because the connection was slow. If only the answer
     /// was late, [`Hands::Fine`] comes between.
     MissedClick,
     /// The same for an aimed key.
     MissedKey,
-    /// Not everything arrived, and nobody can say where it goes on: somebody there was at
-    /// the mouse or the keyboard, or it was a letter that did nothing. No letter arrives
+    /// Nobody can say where it goes on: somebody there was at the mouse or the keyboard, or
+    /// more than one key may have done nothing. Perhaps nothing is missing. No letter arrives
     /// until a click or an aimed key worked. Right after [`Hands::Slow`], only letters are
     /// missing, because too many waited, and the next ones arrive.
     MissedPart,

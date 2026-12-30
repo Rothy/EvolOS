@@ -118,6 +118,8 @@ fn a_click_and_a_key_go_the_whole_way_and_back() {
     world.write(keys::A);
     world.wait(100);
     assert_eq!(world.heard().last(), Some(&pointer(30, 30, false)));
+    // Before that, nobody can have read what is missing.
+    world.wait(2000);
     world.write(keys::TAB);
     world.write(keys::A);
     world.until_hand(Hand::Key(key(keys::A)));

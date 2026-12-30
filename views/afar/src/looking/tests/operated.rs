@@ -147,7 +147,7 @@ fn a_card_of_this_computer_takes_the_click_and_the_picture_with_it() {
     test.take(ToView::Visible(true));
     test.draw();
     test.say(ToLooker::Took(3));
-    test.press(keys::ENTER);
+    test.point(20, 30, true);
     let heard = test.heard();
     let is_unseen = matches!(heard[..], [ToShown::Hand { picture: 0, .. }]);
     assert!(is_unseen, "nobody has seen it for long enough: {heard:?}");
@@ -172,12 +172,14 @@ fn the_person_hears_how_it_goes() {
     test.say(ToLooker::HandThere(false));
     assert_eq!(test.news(), [Hands::MissedClick], "it is still missing");
     test.press(keys::ENTER);
+    assert_eq!(test.hands(), [], "nobody has read that yet");
+    test.now += at(1000);
+    test.press(keys::ENTER);
     assert_eq!(test.hands().len(), 1);
     test.say(ToLooker::Took(3));
     assert_eq!(test.news(), [Hands::Fine]);
     // An answer to something that never left.
     test.say(ToLooker::Took(4));
-
     assert_eq!(test.heard(), [ToShown::Bye(RemoteEnd::Fault)]);
     assert_eq!(test.event(), ended(RemoteEnd::Fault));
 }

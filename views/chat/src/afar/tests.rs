@@ -751,8 +751,7 @@ fn the_line_above_says_how_mouse_and_keyboard_get_on() {
             ),
             (
                 Hands::MissedPart,
-                "Not everything arrived. Please click where to go on. Until then, \
-                 nothing you type arrives.",
+                "Please click where to go on. Until then, nothing you type arrives.",
             ),
         ] {
             app.view_event(0, FromView::Hands(hands));

@@ -97,7 +97,7 @@ impl App {
             text_width,
             rows * BODY.1,
         );
-        let is_camera = self.view == View::Made(Origin::Camera);
+        let is_camera = matches!(self.view, View::Made(Origin::Camera | Origin::Remote(_)));
         let placeholder = if changes {
             "What should change?"
         } else if self.is_analysis_asking() {
@@ -148,6 +148,8 @@ impl App {
         }
         let text = if self.view == View::Made(Origin::Camera) {
             "The AI does not see the picture of the camera."
+        } else if self.is_afar() {
+            "The AI does not see the screen of another computer."
         } else if let View::Made(_) = self.view {
             "Ask about this view, or press Change and say what should be different."
         } else {

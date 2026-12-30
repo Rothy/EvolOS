@@ -66,6 +66,7 @@ impl App {
             (Some(FromView::Used { is_done, text }), _) => self.step_done(serial, is_done, &text),
             (Some(event), ViewKind::Page) => self.page_event(serial, event),
             (Some(event), ViewKind::Made) => self.made_event(serial, event),
+            (Some(FromView::RealSize(real)), ViewKind::Remote) => self.real_size_is(serial, real),
             (Some(_), ViewKind::Camera | ViewKind::Remote) => {}
             (None, _) => {}
         }
@@ -93,6 +94,8 @@ impl App {
         let started = wall.map_or(0, |wall| wall.saturating_sub(now.as_millis() as u64));
         let camera = self.place_of_camera();
         let last = self.open.len().wrapping_sub(1);
+        // Below a card, the other computer does not have to send its picture.
+        let hides_screen = self.question.is_some();
         let views = self.open.iter_mut().enumerate();
         let mut views: alloc::vec::Vec<(bool, &mut Hosted)> = views
             .map(|(index, open)| (index == last && shows_view, &mut open.content))
@@ -123,7 +126,8 @@ impl App {
             }
             view.set_started(started);
             view.show_elements();
-            view.set_visible(*is_shown || view.elements.are_shown());
+            let is_hidden = view.kind == ViewKind::Remote && hides_screen;
+            view.set_visible(*is_shown && !is_hidden || view.elements.are_shown());
             if view.words.ask(*is_shown && is_read, now) {
                 view.tell(ToView::Read);
             }

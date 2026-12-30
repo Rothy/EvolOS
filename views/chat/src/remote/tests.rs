@@ -229,13 +229,42 @@ fn it_does_not_mix_with_a_question_of_automation() {
 }
 
 #[test]
-fn nobody_can_watch_the_screen_yet() {
-    for what in [What::See, What::Operate] {
+fn nobody_can_operate_this_computer_yet() {
+    let mut app = connected();
+    wants(&mut app, 7, "Study", RemoteWish::Session(What::Operate));
+    pass(&mut app, 0);
+    assert_eq!((app.question, answers(&mut app)), (None, vec![NO]));
+}
+
+#[test]
+fn somebody_here_agrees_that_another_computer_sees_the_screen() {
+    const SEE: RemoteWish = RemoteWish::Session(What::See);
+    for (from, expected) in [
+        ("Study", "May Study see this screen?"),
+        ("", "May the EvolOS that started the unit see this screen?"),
+    ] {
         let mut app = connected();
-        wants(&mut app, 7, "Study", RemoteWish::Session(what));
+        wants(&mut app, 7, from, SEE);
         pass(&mut app, 0);
-        assert_eq!((app.question, answers(&mut app)), (None, vec![NO]));
+        let text = all_text(&mut app);
+        assert!(text.contains(expected), "{text}");
+        for part in [
+            "It sees everything that you see here, until you stop it.",
+            "Agree only if you expect this.",
+            "Yes, this time",
+        ] {
+            assert!(text.contains(part), "{text}");
+        }
     }
+    let mut app = with_card(SEE);
+    click(&mut app, Action::Agree);
+    assert_eq!(answers(&mut app), [SEEN, YES]);
+    let mut app = with_card(SEE);
+    press(&mut app, keys::ENTER);
+    assert_eq!(answers(&mut app), [SEEN, NO], "nobody agrees by mistake");
+    let mut app = with_card(SEE);
+    click(&mut app, Action::Cancel);
+    assert_eq!(answers(&mut app), [SEEN, NO]);
 }
 
 #[test]

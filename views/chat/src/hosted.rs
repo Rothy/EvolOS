@@ -126,6 +126,13 @@ impl Hosted {
         hosted
     }
 
+    /// The screen of the computer with this name.
+    pub fn remote(name: &str) -> Hosted {
+        let mut hosted = Hosted::new(ViewKind::Remote, "", false);
+        hosted.name(name, "");
+        hosted
+    }
+
     fn name(&mut self, title: &str, icon: &str) {
         (self.title, self.icon) = (short(title), short(icon));
     }
@@ -386,7 +393,8 @@ impl Hosted {
 
     /// Whether the view gets this key. It says so if it has no use for it.
     pub fn key(&mut self, key: Key, letter: Option<char>) -> bool {
-        if key.usage == keys::ESCAPE && self.is_silent() {
+        if key.usage == keys::ESCAPE && self.is_silent() || self.kind == ViewKind::Remote {
+            // Nobody operates another computer from here yet.
             return false;
         }
         self.tell(ToView::Key { key, letter });

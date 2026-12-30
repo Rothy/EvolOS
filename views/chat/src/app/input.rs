@@ -50,9 +50,10 @@ impl Moves {
 impl App {
     pub fn window(&mut self, event: WindowEvent) {
         match event {
+            _ if self.is_for_bar(event) => {}
             _ if self.unlocking(event) => {}
             WindowEvent::Surface { width, height } => {
-                self.size = (width as i32, height as i32);
+                self.resize((width as i32, height as i32));
                 self.card_is_hidden();
             }
             WindowEvent::Devices { keyboard, .. } => self.keyboard = Some(keyboard),
@@ -111,6 +112,13 @@ impl App {
         }
     }
 
+    /// The pointer is at a place that no view hears of.
+    pub(crate) fn leave_with_pointer(&mut self) {
+        if !self.unlock.is_open() {
+            self.point(NOWHERE, false);
+        }
+    }
+
     fn point(&mut self, place: (i32, i32), button: bool) {
         self.watch_click();
         self.pointer = place;
@@ -138,7 +146,13 @@ impl App {
         let hit = above.filter(|&action| action != Action::Nothing);
         self.hover = hit;
         if button && !self.button {
-            let is_early = |action| action == Action::Agree && self.is_card_new();
+            let changes_something = |action| {
+                matches!(
+                    action,
+                    Action::Agree | Action::AskHere | Action::AllowNothing
+                )
+            };
+            let is_early = |action| changes_something(action) && self.is_card_new();
             self.pressed = hit.filter(|&action| !self.is_spent && !is_early(action));
             if hit.is_some() {
                 self.leave_focus();
@@ -211,7 +225,7 @@ impl App {
     }
 
     fn key(&mut self, key: Key) {
-        if self.question.is_none() && self.key_of_line(key) {
+        if self.leads_back(key) || self.question.is_none() && self.key_of_line(key) {
             return;
         }
         if self.is_around_view() {

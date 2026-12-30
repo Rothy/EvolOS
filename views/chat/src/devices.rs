@@ -40,6 +40,8 @@ impl App {
         self.helpers_lost();
         self.forget_devices_of_questions();
         self.forget_remote();
+        self.forget_shown();
+        self.screens_lost();
         for order in core::mem::take(&mut self.ordered) {
             self.report(&order, explain(&DeviceProblem::Unconfirmed), true);
         }
@@ -62,10 +64,14 @@ impl App {
                 from,
                 seconds,
             } => return self.restart_for_manager(*number, from.clone(), *seconds),
+            DevicesEvent::Away { id, state } => return self.screen_news(*id, state.clone()),
             DevicesEvent::State { id, on } => (*id, Ok(*on)),
             DevicesEvent::Failed { id, problem } => (*id, Err(explain(problem))),
             _ => {
                 self.notice(&event);
+                if let DevicesEvent::Session(session) = &event {
+                    self.screen_is_shown(session.clone());
+                }
                 self.devices.event(event);
                 return;
             }

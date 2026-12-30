@@ -24,6 +24,8 @@ pub enum Origin {
     Kept(u32),
     /// The camera that the person opened.
     Camera,
+    /// The screen of another computer, with the number of the session.
+    Remote(u32),
 }
 
 impl App {
@@ -64,7 +66,7 @@ impl App {
                 let view = self.kept.get(id)?;
                 Some((&view.text, view.entry.as_deref()))
             }
-            Origin::Camera => None,
+            Origin::Camera | Origin::Remote(_) => None,
         }
     }
 
@@ -72,7 +74,7 @@ impl App {
         match origin {
             Origin::Message(message) => self.messages.get(message)?.view.as_ref()?.kept,
             Origin::Kept(id) => Some(id),
-            Origin::Camera => None,
+            Origin::Camera | Origin::Remote(_) => None,
         }
     }
 
@@ -105,12 +107,16 @@ impl App {
         };
         let (name, icon) = (open.content.title.clone(), symbol(&open.content.icon));
         self.count_opening(origin, name, icon);
+        self.push_view(open);
+        self.show(View::Made(origin));
+        self.revive();
+    }
+
+    pub(crate) fn push_view(&mut self, open: Open) {
         if self.open.len() == MOST_OPEN {
             self.open.remove(0);
         }
         self.open.push(open);
-        self.show(View::Made(origin));
-        self.revive();
     }
 
     /// What failed or stopped gets another chance when somebody comes back.

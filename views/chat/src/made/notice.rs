@@ -25,8 +25,17 @@ pub(crate) struct Notice {
 }
 
 impl Open {
+    /// What stands above the last picture.
+    pub(crate) fn card(&self) -> Option<Notice> {
+        let look = self.look.as_ref()?;
+        look.card(self.content.has_picture())
+    }
+
     pub(crate) fn notice(&self) -> Option<Notice> {
         let view = &self.content;
+        if let Some(look) = &self.look {
+            return look.notice(view.has_picture());
+        }
         if self.origin == Origin::Camera && !view.problem.is_empty() {
             return Some(Notice {
                 title: "The camera is off".into(),

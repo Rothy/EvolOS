@@ -4,6 +4,7 @@
 
 extern crate alloc;
 
+mod afar;
 pub mod app;
 mod automation;
 mod camera;
@@ -18,6 +19,7 @@ mod made;
 mod remote;
 mod share;
 mod shelf;
+mod shown;
 mod tasks;
 pub mod turn;
 mod unlock;

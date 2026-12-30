@@ -31,6 +31,7 @@ use evolos_tasks_view::Tasks;
 use evolos_workshop_view::Workshop;
 
 use crate::{
+    afar::Afar,
     automation::Asked,
     card::Seen,
     devices::Ordered,
@@ -43,6 +44,7 @@ use crate::{
     remote::Remote,
     share::Sharing,
     shelf::Shelf,
+    shown::Shown,
     unlock::Unlock,
     upcycling::{Lookup, helper::Helpers},
     web::Web,
@@ -156,6 +158,12 @@ pub enum Action {
     ToggleScripts,
     /// Lets the open page keep cookies, or forgets them.
     ToggleCookies,
+    /// Shows the screen of another computer in real size, or all of it.
+    ToggleRealSize,
+    /// Another computer has to ask here again before it sees this screen.
+    AskHere,
+    /// No other computer sees this screen any more.
+    AllowNothing,
 }
 
 /// What fills the screen.
@@ -190,6 +198,8 @@ pub enum Question {
     Automation,
     /// Whether another manager of the unit may do something here.
     Remote,
+    /// Whether one that was stopped may still come back by itself.
+    Stopped,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -280,6 +290,10 @@ pub struct App {
     pub(crate) asked_by_automation: Asked,
     /// What other managers of the unit want here.
     pub(crate) remote: Remote,
+    /// Who sees this screen from another computer.
+    pub(crate) shown_to: Shown,
+    /// Which other screen this computer shows.
+    pub(crate) afar: Afar,
     /// Where the tasks lead back to.
     pub(crate) before_tasks: View,
     pub(crate) tasks: Tasks,
@@ -411,6 +425,8 @@ impl App {
             automation: Automation::default(),
             asked_by_automation: Asked::default(),
             remote: Remote::default(),
+            shown_to: Shown::default(),
+            afar: Afar::default(),
             before_tasks: View::default(),
             tasks: Tasks::default(),
             workshop: Workshop::default(),
@@ -487,6 +503,7 @@ impl App {
     pub fn take_effects(&mut self) -> Vec<Effect> {
         self.load_for_pages();
         self.orders_for_views();
+        self.ask_for_screen();
         self.tell_state();
         #[cfg(test)]
         self.run_guests();
@@ -524,7 +541,9 @@ impl App {
             || self.automation.is_waiting()
             || self.setup.loads_models()
             || self.is_sending()
-            || self.is_restarting();
+            || self.is_restarting()
+            || self.is_afar()
+            || self.is_shown_to_others();
         // A new chat would not ask for the passphrase again.
         !is_busy && !(chat && (self.is_used() || self.unlock.is_open()))
     }
@@ -535,12 +554,14 @@ impl App {
         self.follow_keys();
         self.setup.clock.tick(now);
         self.devices.tick(now);
+        self.devices.set_clock(self.setup.clock);
         self.automation.tick(now);
         self.restart_in_time();
         self.open_waiting_card();
         self.watch_click();
         self.check_newer();
         self.tick_views();
+        self.watch_screens();
     }
 
     /// Until something changes by itself.
@@ -558,6 +579,7 @@ impl App {
             self.rest_of_newer(),
             self.unlock.rest(self.now),
             self.rest_of_restart(),
+            self.rest_of_screens(),
             of_devices,
         ];
         rests.into_iter().flatten().min()
@@ -757,18 +779,22 @@ impl App {
     }
 
     pub(crate) fn show(&mut self, view: View) {
-        // Nothing leads back to a camera, which only a person opens.
+        // Nothing leads back to a camera or another screen, which only a person opens.
         let before = match self.view {
             View::Made(Origin::Camera) => View::Chat,
+            View::Made(Origin::Remote(_)) => View::Devices,
             before => before,
         };
+        if !matches!(view, View::Made(Origin::Remote(_))) {
+            self.leave_screens();
+        }
         if view != View::Made(Origin::Camera) {
             self.close_camera();
         }
         if view == View::Setup && self.view != View::Setup {
             self.before_setup = before;
         }
-        if view == View::Devices && self.view != View::Devices {
+        if view == View::Devices && before != View::Devices {
             // Setup could lead back here, and then nothing would lead out.
             self.before_devices = match before {
                 View::Made(_) | View::Automation => before,
@@ -872,6 +898,7 @@ impl App {
     pub fn change_device(&mut self, change: DeviceChange) {
         match change {
             DeviceChange::Close => self.lead_back(self.before_devices),
+            DeviceChange::SeeScreen => self.see_screen(),
             _ => self.devices.act(change),
         }
     }

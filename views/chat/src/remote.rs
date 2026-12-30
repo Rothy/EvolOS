@@ -7,16 +7,18 @@ mod tests;
 #[cfg(test)]
 mod whole_tests;
 
-use alloc::{format, string::String};
+use alloc::{format, string::String, vec::Vec};
 use core::time::Duration;
 use evolos_elements::{
     content::Tone,
     flow::Flow,
+    font::Fonts,
+    paint::{Item, Rect},
     scene::{Button, Look},
 };
 use evolos_protocol::{
     CellState, DevicesRequest, MOST_FAILED, PcOrder, PcState, RemoteAnswer, RemoteQuestion,
-    RemoteWish, Safety, ToManager, UpdateRequest, UpdateState, WifiEvent, WifiState,
+    RemoteWish, Safety, ToManager, UpdateRequest, UpdateState, What, WifiEvent, WifiState,
 };
 use evolos_setup::Effect as Request;
 
@@ -130,8 +132,8 @@ impl App {
         let Some(question) = question else {
             return;
         };
-        if let RemoteWish::Session(_) = question.wish {
-            // Nobody could show it here.
+        if question.wish == RemoteWish::Session(What::Operate) {
+            // Nobody could do it here yet.
             return self.tell_manager(question.number, RemoteAnswer::No);
         }
         self.tell_manager(question.number, RemoteAnswer::Seen);
@@ -252,6 +254,11 @@ impl App {
                 (RemoteWish::Order(PcOrder::Install), _) => {
                     (format!("May {from} install a new version here?"), LOADS)
                 }
+                (RemoteWish::Session(_), "") => (
+                    "May the EvolOS that started the unit see this screen?".into(),
+                    SEES,
+                ),
+                (RemoteWish::Session(_), _) => (format!("May {from} see this screen?"), SEES),
                 (_, "") => (
                     "May the EvolOS that started the unit restart this computer?".into(),
                     NOT_SAVED,
@@ -259,9 +266,13 @@ impl App {
                 _ => (format!("May {from} restart this computer?"), NOT_SAVED),
             };
             let has_end = question.seconds.is_some();
+            let yes = match question.wish {
+                RemoteWish::Session(_) => "Yes, this time",
+                RemoteWish::Order(_) => "Yes",
+            };
             let buttons = [
                 Button::new(Some(Action::Cancel), "No", Look::Outlined),
-                Button::new(Some(Action::Agree), "Yes", Look::Strong),
+                Button::new(Some(Action::Agree), yes, Look::Strong),
             ];
             scene.dialog(&title, &mut scroll, |scene, at| {
                 let mut flow = Flow::new(at);
@@ -277,7 +288,18 @@ impl App {
         self.sharing.scroll = scroll;
     }
 
-    pub(crate) fn draw_restart(&self, scene: &mut Scene) {
+    /// On top of everything, also of the question for the passphrase: this computer
+    /// restarts in a moment, whatever is open.
+    pub(crate) fn draw_notice(&self, fonts: &mut Fonts) -> Vec<Item> {
+        if !self.is_restarting() {
+            return Vec::new();
+        }
+        let mut scene = self.scene(fonts, Rect::new(0, 0, self.size.0, self.size.1));
+        self.draw_restart(&mut scene);
+        scene.finish().items
+    }
+
+    fn draw_restart(&self, scene: &mut Scene) {
         let Some(Restart { from, at }) = &self.remote.restart else {
             return;
         };
@@ -299,6 +321,8 @@ impl App {
 }
 
 const LOADS: &str = "You can go on working while it loads.";
+const SEES: &str = "It sees everything that you see here, until you stop it. Agree only if you expect \
+                    this.";
 const NOT_SAVED: &str = "What is not saved gets lost.";
 
 /// What makes a difference. The time counts on by itself, and a version that loads

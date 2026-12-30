@@ -368,6 +368,13 @@ impl Home {
         );
     }
 
+    /// On the open page. The button that shows the screen comes first if the other
+    /// computer can do that. The next one looks for a new version.
+    fn select_restart(&mut self, at: usize) {
+        let has_screen = self.sees(at).contains("See the screen");
+        self.press(at, &[TAB].repeat(2 + usize::from(has_screen)));
+    }
+
     /// The unit is open here, and at the other one the page of this computer, with
     /// Restart selected.
     fn refuse(&mut self, at: usize, other: usize) {
@@ -406,9 +413,6 @@ fn cell(name: &str, state: CellState) -> FromManager {
     }
 }
 
-/// The first button looks for a new version, and the second one restarts.
-const TO_RESTART: [(u8, bool); 2] = [TAB, TAB];
-
 #[test]
 fn everybody_restarts_everybody_with_a_few_keys() {
     let mut home = Home::together(3);
@@ -423,7 +427,7 @@ fn everybody_restarts_everybody_with_a_few_keys() {
     home.assert_logged(0, line);
     home.assert_sees(0, "One part does not work: Automation.");
 
-    home.press(0, &TO_RESTART);
+    home.select_restart(0);
     home.press(0, &[ENTER]);
     home.assert_logged(0, "remote: Restart was accepted");
     home.assert_sees(0, "kitchen restarts.");
@@ -445,7 +449,7 @@ fn everybody_restarts_everybody_with_a_few_keys() {
     // The other direction. Nobody is asked again after the start.
     home.write(1, "show unit\n");
     home.open_page(1, 3);
-    home.press(1, &TO_RESTART);
+    home.select_restart(1);
     home.press(1, &[ENTER]);
     home.assert_logged(1, "remote: Restart was accepted");
     home.assert_logged(0, "remote: agreed to Restart");
@@ -456,7 +460,7 @@ fn everybody_restarts_everybody_with_a_few_keys() {
 
     // The third one does it without the first one.
     home.open_page(2, 2);
-    home.press(2, &TO_RESTART);
+    home.select_restart(2);
     home.press(2, &[ENTER]);
     home.assert_logged(2, "remote: Restart was accepted");
     home.assert_sees(1, "attic restarts this computer in");
@@ -469,7 +473,7 @@ fn everybody_restarts_everybody_with_a_few_keys() {
 
     // Now its chat hangs. The buttons were gone, so nothing is selected.
     home.assert_sees(2, "This computer does not say how it is.");
-    home.press(2, &TO_RESTART);
+    home.select_restart(2);
     home.press(2, &[ENTER]);
     home.assert_logged(2, "remote: Restart was accepted");
     home.pass(6);
@@ -480,7 +484,7 @@ fn everybody_restarts_everybody_with_a_few_keys() {
     home.assert_sees(2, "All parts work.");
 
     // And once more, until its person has chosen never.
-    home.press(2, &TO_RESTART);
+    home.select_restart(2);
     home.write(1, "show unit\n");
     home.refuse(1, 2);
 }
@@ -496,7 +500,7 @@ fn a_computer_whose_chat_hangs_restarts_too() {
     let line = "remote: another computer has version 0.6.0, failed cells: unknown";
     home.assert_logged(0, line);
     home.assert_sees(0, "Version 0.6.0. This computer does not say how it is.");
-    home.press(0, &TO_RESTART);
+    home.select_restart(0);
     home.press(0, &[ENTER]);
     home.assert_logged(0, "remote: Restart was accepted");
     home.pass(6);
@@ -521,7 +525,7 @@ fn a_page_does_not_repeat_what_a_chat_said_before_it_hung() {
     home.press(0, &[BACK, BACK, BACK, ENTER]);
     home.pass(1);
     home.assert_sees(0, silent);
-    home.press(0, &TO_RESTART);
+    home.select_restart(0);
     home.press(0, &[ENTER]);
     home.assert_logged(0, "remote: Restart was accepted");
     home.pass(6);
@@ -532,7 +536,7 @@ fn a_page_does_not_repeat_what_a_chat_said_before_it_hung() {
 fn never_means_never_also_for_a_page_that_is_open() {
     let mut home = Home::together(3);
     home.open_page(2, 2);
-    home.press(2, &TO_RESTART);
+    home.select_restart(2);
     home.refuse(1, 2);
     home.pass(11);
     assert!(

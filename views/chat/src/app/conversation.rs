@@ -406,7 +406,9 @@ impl App {
     pub(crate) fn new_chat(&mut self) {
         self.sends_when_ready = false;
         self.messages.clear();
-        self.open.clear();
+        self.leave_screens();
+        // Another screen still says goodbye.
+        self.open.retain(|open| open.look.is_some());
         self.builds = false;
         self.before_setup = View::Chat;
         self.before_devices = View::Chat;

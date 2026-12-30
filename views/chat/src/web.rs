@@ -195,7 +195,7 @@ impl App {
     pub(crate) fn open_from_start(&mut self) {
         let start = self.open.last().and_then(|open| match open.origin {
             Origin::Kept(id) => self.kept.get(id)?.address.clone(),
-            Origin::Message(_) | Origin::Camera => None,
+            Origin::Message(_) | Origin::Camera | Origin::Remote(_) => None,
         });
         match start {
             Some(start) if self.shows_page(|page| page.opened != start) => self.go_to(start),
@@ -208,6 +208,9 @@ impl App {
     pub(crate) fn open_again(&mut self) {
         if self.view == View::Made(Origin::Camera) {
             return self.start_camera();
+        }
+        if self.is_afar() {
+            return self.connect_again();
         }
         if let Some(open) = self.open.last_mut().filter(|open| open.page.is_none()) {
             if open.content.is_over() {

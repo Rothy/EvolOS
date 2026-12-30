@@ -3,6 +3,7 @@
 
 use alloc::{format, string::String, vec::Vec};
 use evolos_elements::{
+    content::Tone,
     flow::At,
     font::{Face, Fonts},
     icon::Icon,
@@ -11,10 +12,14 @@ use evolos_elements::{
     style::{AMBER, BESIDE, BODY, BUTTON, GROUND, LINE, MUTED, NEAR, SMALL, TEXT},
 };
 
-use super::{Offer, Origin, State, notice, open::Open};
+use super::{
+    Offer, Origin, State,
+    notice::{self, Notice},
+    open::Open,
+};
 use crate::{
     app::{Action, App},
-    view::{HEADER, Scene},
+    view::{HEADER, Scene, draw_above},
     web::State as PageState,
 };
 
@@ -47,8 +52,9 @@ impl App {
         let (menus, is_covered) = (self.menus(whole), self.is_covered());
         let places = self.places();
         let open = self.open.last_mut().filter(|_| !is_covered);
-        let (of_view, notice) = open.map_or((Vec::new(), None), |open| {
-            (open.content.view(places.view), open.notice())
+        let (of_view, notice, card) = open.map_or((Vec::new(), None, None), |open| {
+            let of_view = open.content.view(places.view);
+            (of_view, open.notice(), open.card())
         });
 
         let mut ground = self.scene(fonts, whole);
@@ -59,6 +65,24 @@ impl App {
         let mut scene = self.scene(fonts, whole);
         if let Some(notice) = &notice {
             notice::draw(&mut scene, places.view, notice);
+        }
+        if let Some(Notice {
+            title,
+            text,
+            button,
+        }) = &card
+        {
+            let button = button.as_ref();
+            let button =
+                button.map(|(action, label)| Button::new(Some(*action), label, Look::Strong));
+            let texts = (Tone::Warning, &title[..], &text[..]);
+            draw_above(
+                &mut scene,
+                whole,
+                Some(places.view),
+                texts,
+                button.as_slice(),
+            );
         }
         self.draw_line(&mut scene, &places);
         if self.has_header() {
@@ -93,7 +117,7 @@ impl App {
         } = self.head(origin, whole.width);
         let label = match is_narrow {
             true => "",
-            false if self.is_trying_camera() => "Back",
+            false if self.is_trying_camera() || self.is_afar() => "Back",
             false => "Back to chat",
         };
         // Not the same arrow twice.
@@ -183,6 +207,20 @@ impl App {
                 line,
                 color,
                 buttons: buttons.into_iter().flatten().collect(),
+            };
+        }
+        if let Some((view, look)) = open.and_then(|open| Some((&open.content, open.look.as_ref()?)))
+        {
+            let (line, color) = look.line(view.has_picture());
+            let real = look.real_size().map(|is_real| {
+                let label = short("Real size");
+                own(Action::ToggleRealSize, label, Icon::Search, is_real)
+            });
+            return Head {
+                title,
+                line: line.into(),
+                color,
+                buttons: real.into_iter().chain([full]).collect(),
             };
         }
         if origin == Origin::Camera {

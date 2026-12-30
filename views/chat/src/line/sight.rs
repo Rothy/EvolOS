@@ -11,6 +11,7 @@ use evolos_protocol::ViewKind;
 
 use crate::{
     app::{App, View},
+    made::Origin,
     wish,
 };
 
@@ -32,6 +33,9 @@ impl App {
         }
         let is_far = self.setup.models.writer.is_some();
         let (name, shown) = match self.view {
+            View::Made(Origin::Remote(_)) => {
+                return "The screen of another computer. Only the person sees it.\n".into();
+            }
             View::Made(_) => {
                 let Some(open) = self.open.last() else {
                     return String::new();

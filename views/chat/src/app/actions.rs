@@ -13,7 +13,7 @@ use alloc::{
 };
 use evolos_actions::{Call, Consent, Layout, is_wish_for_change, is_wish_for_view, wanted_camera};
 use evolos_elements::flow::Scroll;
-use evolos_protocol::{ModelRequest, ToManager};
+use evolos_protocol::{Choice, ModelRequest, ToManager};
 use evolos_setup::{Section, clock, models, network};
 
 impl App {
@@ -36,6 +36,7 @@ impl App {
                     Some(Question::SignIn) => self.stop_sharing(),
                     Some(Question::Automation) => self.answer_automation(false),
                     Some(Question::Remote) => self.answer_manager(false),
+                    Some(Question::Stopped) => self.close_stopped(),
                     _ => {}
                 }
                 self.web.asked = None;
@@ -121,6 +122,7 @@ impl App {
             Action::OpenView(message) => self.open_view(message),
             Action::TryAgain => self.try_again(false),
             Action::BuildAnyway => self.try_again(true),
+            Action::BackToChat if self.is_afar() => self.lead_back(View::Devices),
             Action::BackToChat => self.leave_view(),
             Action::OpenChange => self.toggle_change(),
             Action::RepairView => self.repair_view(),
@@ -137,7 +139,7 @@ impl App {
             Action::ShowPart(offer, part) => self.show_page(Page::Part(offer, part)),
             Action::BackToOffers => _ = self.leave_page(),
             Action::Share => self.share(),
-            Action::Agree if self.is_card_new() => {}
+            Action::Agree | Action::AskHere | Action::AllowNothing if self.is_card_new() => {}
             Action::Agree if self.question == Some(Question::Automation) => {
                 self.question = None;
                 self.focus = None;
@@ -153,6 +155,9 @@ impl App {
             Action::AskForFiles => self.ask_for_files(),
             Action::ToggleScripts => self.toggle_scripts(),
             Action::ToggleCookies => self.toggle_cookies(),
+            Action::ToggleRealSize => self.toggle_real_size(),
+            Action::AskHere => self.allow_less(Choice::Ask),
+            Action::AllowNothing => self.allow_less(Choice::Never),
         }
     }
 
@@ -239,6 +244,9 @@ impl App {
             // The page has the button, so nothing is installed by mistake.
             self.editor.clear();
             self.show_devices(&text);
+        } else if let Some(computer) = self.asks_for_screen(&text) {
+            self.editor.clear();
+            self.show_computer(computer);
         } else if self.asks_for_devices(&text) {
             self.editor.clear();
             self.show_devices("");
@@ -328,7 +336,7 @@ impl App {
             if is_wish_for_view(&text) {
                 self.ask_view(text, None, false);
             } else if let View::Made(of) = self.view
-                && of != Origin::Camera
+                && !matches!(of, Origin::Camera | Origin::Remote(_))
                 && is_wish_for_change(&text)
             {
                 self.ask_view(text, Some(of), false);

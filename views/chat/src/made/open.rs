@@ -7,6 +7,7 @@ use evolos_setup::keyboard;
 
 use super::{cell::names, origin::Origin};
 use crate::{
+    afar::Look,
     app::{App, View},
     hosted::Hosted,
     web::Page,
@@ -22,9 +23,21 @@ pub(crate) struct Open {
     pub content: Hosted,
     /// Set if it is a web page.
     pub page: Option<Page>,
+    /// Set if it is the screen of another computer.
+    pub look: Option<Look>,
 }
 
 impl Open {
+    pub(crate) fn afar(origin: Origin, content: Hosted, look: Look) -> Open {
+        Open {
+            origin,
+            is_in_parts: false,
+            content,
+            page: None,
+            look: Some(look),
+        }
+    }
+
     /// What went wrong when it was used, and which view it is.
     pub(super) fn problem(&self) -> Option<(String, Origin)> {
         let problem = &self.content.problem;
@@ -57,6 +70,7 @@ impl App {
                 is_in_parts: false,
                 content,
                 page: Some(page),
+                look: None,
             });
         }
         if origin == Origin::Camera {
@@ -65,6 +79,7 @@ impl App {
                 is_in_parts: false,
                 content: self.camera_view()?,
                 page: None,
+                look: None,
             });
         }
         let ready = Ready::read(self.source(origin)?.0)?;
@@ -92,6 +107,7 @@ impl App {
             is_in_parts,
             content: Hosted::made(names),
             page: None,
+            look: None,
         })
     }
 

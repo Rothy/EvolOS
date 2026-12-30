@@ -26,6 +26,7 @@ use crate::{
 
 pub(crate) use card::draw_card;
 pub(crate) use evolos_made::is_in_parts;
+pub(crate) use notice::Notice;
 pub(crate) use open::Open;
 pub use origin::Origin;
 pub(crate) use origin::symbol;
@@ -187,7 +188,7 @@ impl App {
         match origin {
             Origin::Message(message) => self.messages[message].text = text,
             Origin::Kept(id) => self.kept.set_text(id, text),
-            Origin::Camera => {}
+            Origin::Camera | Origin::Remote(_) => {}
         }
     }
 

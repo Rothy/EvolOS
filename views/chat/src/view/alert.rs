@@ -25,21 +25,32 @@ impl App {
     }
 }
 
-/// At the lower edge of a view, or else below the buttons at the top, so that all of
-/// them can still be used.
 pub(super) fn draw_alert(scene: &mut Scene, whole: Rect, view: Option<Rect>, alert: &Alert) {
-    let whole = view.unwrap_or(whole);
-    let width = WIDTH.min(whole.width - 2 * MARGIN).max(1);
-    let x = whole.x + (whole.width - width) / 2;
-    let inner = |y| At::new(x + PADDING, y + PADDING, width - 2 * PADDING);
+    let texts = (Tone::Danger, &alert.title[..], &alert.text[..]);
     let buttons = [
         Button::new(Some(Action::ShowAlert), "Show", Look::Strong),
         Button::new(Some(Action::SeeAlert), "Got it", Look::Outlined),
     ];
+    draw_above(scene, whole, view, texts, &buttons);
+}
+
+/// At the lower edge of a view, or else below the buttons at the top, so that all of
+/// them can still be used.
+pub(crate) fn draw_above(
+    scene: &mut Scene,
+    whole: Rect,
+    view: Option<Rect>,
+    (tone, title, text): (Tone, &str, &str),
+    buttons: &[Button<Action>],
+) {
+    let whole = view.unwrap_or(whole);
+    let width = WIDTH.min(whole.width - 2 * MARGIN).max(1);
+    let x = whole.x + (whole.width - width) / 2;
+    let inner = |y| At::new(x + PADDING, y + PADDING, width - 2 * PADDING);
     let draw = |scene: &mut Scene, y| {
         let mut flow = Flow::new(inner(y));
-        flow.add(|at| scene.alert(at, Tone::Danger, &alert.title, &alert.text));
-        flow.near(|at| scene.buttons(at, &buttons));
+        flow.add(|at| scene.alert(at, tone, title, text));
+        flow.near(|at| scene.buttons(at, buttons));
         flow.height()
     };
     let height = scene.measure(|scene| draw(scene, 0)) + 2 * PADDING;

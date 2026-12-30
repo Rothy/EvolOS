@@ -13,6 +13,8 @@ use evolos_unit::{Act, Answer, Call, LEVEL, Part};
 
 use crate::{Center, Effect};
 
+mod session;
+
 const KITCHEN: PublicKey = PublicKey([2; 32]);
 const ATTIC: PublicKey = PublicKey([3; 32]);
 const STRANGER: PublicKey = PublicKey([4; 32]);
@@ -26,6 +28,8 @@ pub struct FakeCalls {
     is_lost: bool,
     calls: Vec<(PublicKey, Call)>,
     pub answers: Vec<(u32, Answer)>,
+    /// The calls that ended here, and whether there is time for a goodbye.
+    pub ended: Vec<(u32, bool)>,
     count: u32,
 }
 

@@ -11,15 +11,15 @@ use core::time::Duration;
 use evolos_cell::{Handle, api::Error, log, now, wait};
 use evolos_device::{PublicKey, package::file_name};
 use evolos_devices::{
-    Center, Done, Effect, Found, Installing, Pairing, Ports, Probing, Progress, Queue, Told,
-    Wanted, retry_after,
+    Center, Done, Effect, ForRemote, Found, Installing, Pairing, Ports, Probing, Progress, Queue,
+    Told, Wanted, retry_after,
 };
 use evolos_protocol::{
     BoardProblem, BoardStep, ConnectionEvent, Contact, ControlEvent, ControlRequest,
     DeviceConnectionRequest, DeviceListEvent, DeviceListRequest, DevicesEvent, DevicesRequest,
     FromManager, Joining, Link, MANAGER, PairingProblem, PluggedState, Probe, ProbeProblem, Probed,
-    ROUND, SerialEvent, SerialRequest, Service, ToManager, UnitConnectionEvent,
-    UnitConnectionRequest, VERSION,
+    ROUND, RemoteSide, SerialEvent, SerialRequest, Service, SessionEvent, SessionRequest,
+    TimeEvent, TimeRequest, ToManager, UnitConnectionEvent, UnitConnectionRequest, VERSION,
 };
 
 evolos_cell::main!(main, heap: 24 << 20);
@@ -50,6 +50,27 @@ struct Cell {
     control: Option<Link<ControlEvent, ControlRequest>>,
     /// Since when it does not read.
     control_behind: Option<Duration>,
+    /// The clock on the wall, for who was here when.
+    clock: Option<Link<TimeRequest, TimeEvent>>,
+    /// To the cell `remote`, while a manager sees this screen.
+    shown: ToSmall,
+    /// To a view that shows another computer.
+    looker: ToSmall,
+}
+
+/// The channels to the small cells on one side of a session.
+#[derive(Default)]
+struct ToSmall {
+    /// For the next session. Of two that wait, the newer one counts.
+    waits: Option<Link<SessionRequest, SessionEvent>>,
+    /// Of the session that goes on. No other one touches it.
+    runs: Option<Link<SessionRequest, SessionEvent>>,
+}
+
+impl ToSmall {
+    fn all(&self) -> impl Iterator<Item = &Link<SessionRequest, SessionEvent>> {
+        self.waits.iter().chain(&self.runs)
+    }
 }
 
 fn main() {
@@ -69,15 +90,21 @@ fn main() {
         units: None,
         control: None,
         control_behind: None,
+        clock: None,
+        shown: ToSmall::default(),
+        looker: ToSmall::default(),
     };
     loop {
         cell.serve_manager();
+        cell.serve_clock();
         cell.serve_storage();
         cell.serve_ports();
         cell.serve_chat();
         cell.serve_network();
         cell.serve_units();
         cell.serve_control();
+        cell.serve_small(RemoteSide::Shown);
+        cell.serve_small(RemoteSide::Looker);
         let effects = cell.center.go_on(now());
         cell.follow(effects);
         cell.save();
@@ -90,6 +117,7 @@ fn main() {
 
 impl Cell {
     fn serve_manager(&mut self) {
+        let _ = self.manager.flush();
         for _ in 0..ROUND {
             let message = self.manager.receive().expect("the manager is gone");
             let Some((message, handle)) = message else {
@@ -108,6 +136,11 @@ impl Cell {
             }
             if let FromManager::Computer(computer) = message {
                 self.center.set_version(computer.version);
+                continue;
+            }
+            if let FromManager::RemoteStopped = message {
+                let effects = self.center.remote_stopped(now());
+                self.follow(effects);
                 continue;
             }
             let (
@@ -155,9 +188,92 @@ impl Cell {
                     self.driver = Some(Link::new(channel));
                     self.tell(told);
                 }
+                Service::Time => self.clock = Some(Link::new(channel)),
+                Service::Session(side) => {
+                    self.small(side).waits = Some(Link::new(channel));
+                    let effects = self.center.session_connected(side, now());
+                    self.follow(effects);
+                }
                 _ => {}
             }
         }
+    }
+
+    fn serve_clock(&mut self) {
+        for _ in 0..ROUND {
+            match self.clock.as_mut().map(Link::receive) {
+                Some(Ok(Some((TimeEvent::Time { started, .. }, _)))) => {
+                    self.center.set_time(started);
+                }
+                // What it said last stays true.
+                Some(Err(_)) => self.clock = None,
+                _ => break,
+            }
+        }
+    }
+
+    fn small(&mut self, side: RemoteSide) -> &mut ToSmall {
+        match side {
+            RemoteSide::Shown => &mut self.shown,
+            RemoteSide::Looker => &mut self.looker,
+        }
+    }
+
+    fn serve_small(&mut self, side: RemoteSide) {
+        let waits = &mut self.small(side).waits;
+        // It says nothing before it is asked.
+        if let Some(Err(_)) = waits.as_mut().map(Link::receive) {
+            *waits = None;
+            self.center.session_left(side);
+        }
+        for _ in 0..ROUND {
+            match self.small(side).runs.as_mut().map(Link::receive) {
+                Some(Ok(Some((event, _)))) => {
+                    let effects = self.center.session(side, event, now());
+                    self.follow(effects);
+                }
+                Some(Err(_)) => self.lose_small(side),
+                _ => break,
+            }
+        }
+        let runs = self.small(side).runs.as_mut();
+        if runs.is_some_and(|small| small.flush().is_err()) {
+            self.lose_small(side);
+        }
+    }
+
+    fn lose_small(&mut self, side: RemoteSide) {
+        self.small(side).runs = None;
+        // If a person stopped it, that is there already.
+        self.serve_manager();
+        let effects = self.center.session_lost(side, now());
+        self.follow(effects);
+    }
+
+    /// What sessions need, right after everything that led to it.
+    fn tell_small(&mut self) {
+        while let Some(what) = self.center.next_remote() {
+            match what {
+                ForRemote::Open => self.tell_manager(&ToManager::OpenRemote),
+                ForRemote::Close => self.tell_manager(&ToManager::CloseRemote),
+                ForRemote::Say(side, request) => {
+                    let small = self.small(side);
+                    if let SessionRequest::Start(_) = request {
+                        small.runs = small.waits.take();
+                    }
+                    let sent = small.runs.as_mut().map(|small| small.send(&request));
+                    if !matches!(sent, Some(Ok(()))) {
+                        self.lose_small(side);
+                    }
+                }
+                ForRemote::Drop(side) => self.small(side).runs = None,
+            }
+        }
+    }
+
+    fn tell_manager(&mut self, message: &ToManager) {
+        let sent = self.manager.send(message);
+        sent.expect("the manager is gone");
     }
 
     fn serve_storage(&mut self) {
@@ -636,12 +752,10 @@ impl Cell {
                 }
                 Effect::Note(note) => log!("{note}"),
                 Effect::Log(line) => log!("{line}"),
-                Effect::Restart => {
-                    let sent = self.manager.send(&ToManager::Restart);
-                    sent.expect("the manager is gone");
-                }
+                Effect::Restart => self.tell_manager(&ToManager::Restart),
             }
         }
+        self.tell_small();
         if is_lost && self.network.is_some() {
             self.lose_network();
         }
@@ -687,12 +801,20 @@ impl Cell {
         let is_telling = self.chat.as_ref().is_some_and(Link::is_behind);
         let is_saving = self.storage.as_ref().is_some_and(Link::is_behind);
         let is_sending = self.network.as_ref().is_some_and(Link::is_behind)
-            || self.units.as_ref().is_some_and(Link::is_behind);
+            || self.units.as_ref().is_some_and(Link::is_behind)
+            || self.manager.is_behind()
+            || self
+                .shown
+                .all()
+                .chain(self.looker.all())
+                .any(Link::is_behind);
         let mut handles = Vec::from([self.manager.handle()]);
         handles.extend(self.network.as_ref().map(Link::handle));
         handles.extend(self.units.as_ref().map(Link::handle));
         handles.extend(self.storage.as_ref().map(Link::handle));
         handles.extend(self.driver.as_ref().map(Link::handle));
+        handles.extend(self.clock.as_ref().map(Link::handle));
+        handles.extend(self.shown.all().chain(self.looker.all()).map(Link::handle));
         handles.extend(self.chat.as_ref().filter(|_| !is_telling).map(Link::handle));
         let hears = self.center.hears_control();
         handles.extend(self.control.as_ref().filter(|_| hears).map(Link::handle));

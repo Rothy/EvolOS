@@ -2,6 +2,8 @@
 //! rules and what is really in `UNIT.DAT`. Only the chat, the network and the storage
 //! are played: docs/adr/0073-operate-another-evolos.md
 
+mod session;
+
 use std::time::Duration;
 
 use evolos_device::PublicKey;

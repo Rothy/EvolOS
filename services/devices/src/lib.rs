@@ -79,4 +79,5 @@ pub use pairing::{Paired, Pairing, Progress, Wanted};
 pub use plugged::{Ports, Told};
 pub use probing::{Found, Probing};
 pub use queue::Queue;
+pub use remote::ForRemote;
 pub use stick::OnStick;

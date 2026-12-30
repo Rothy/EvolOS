@@ -4,9 +4,13 @@ use alloc::{format, string::String, vec::Vec};
 use core::time::Duration;
 use evolos_device::PublicKey;
 use evolos_protocol::{DevicesEvent, PcOrder, PcSays, PcState, RemoteRefusal, version_text};
+use evolos_secure::Random;
 use evolos_unit::{Answer, Call};
 
-use super::Step;
+use super::{
+    Step,
+    session::{Looker, refusal_word},
+};
 
 /// How often an open page asks its computer.
 const AGAIN: Duration = Duration::from_secs(10);
@@ -19,8 +23,9 @@ struct Watch {
     next: Duration,
 }
 
-#[derive(Default)]
 pub struct There {
+    /// What somebody here sees of another one.
+    pub looker: Looker,
     watch: Option<Watch>,
     /// The orders whose answers are not here yet, with the numbers of their calls.
     orders: Vec<(u32, PublicKey, PcOrder)>,
@@ -29,6 +34,15 @@ pub struct There {
 }
 
 impl There {
+    pub fn new(random: Random) -> Self {
+        There {
+            looker: Looker::new(random),
+            watch: None,
+            orders: Vec::new(),
+            logged: None,
+        }
+    }
+
     pub fn watch(&mut self, key: Option<PublicKey>, now: Duration) {
         let is_asking = |watch: &Watch| Some(watch.key) == key && watch.call.is_some();
         if !self.watch.as_ref().is_some_and(is_asking) {
@@ -41,16 +55,24 @@ impl There {
     }
 
     /// Does what is due.
-    pub fn go_on(&mut self, now: Duration) -> Option<Step> {
+    pub fn go_on(&mut self, now: Duration) -> Vec<Step> {
+        let mut steps = self.looker.go_on(now);
         let due = |watch: &&mut Watch| watch.call.is_none() && now >= watch.next;
-        let watch = self.watch.as_mut().filter(due)?;
-        watch.next = now + AGAIN;
-        Some(Step::Call(watch.key, Call::Look))
+        if let Some(watch) = self.watch.as_mut().filter(due) {
+            watch.next = now + AGAIN;
+            steps.push(Step::Call(watch.key, Call::Look));
+        }
+        steps
     }
 
     pub fn deadline(&self) -> Option<Duration> {
-        let watch = self.watch.as_ref()?;
-        watch.call.is_none().then_some(watch.next)
+        let watch = self.watch.as_ref().filter(|watch| watch.call.is_none());
+        let looker = self.looker.deadline();
+        watch
+            .map(|watch| watch.next)
+            .into_iter()
+            .chain(looker)
+            .min()
     }
 
     /// The call is on its way with this number. `None`: nobody knows where to.
@@ -67,13 +89,20 @@ impl There {
                 Vec::new()
             }
             (Call::Order(order), None) => ended(to, *order, Err(RemoteRefusal::Unreachable)),
-            // Nobody asks for a session yet.
-            (Call::Open { .. } | Call::Why, _) => Vec::new(),
+            (Call::Open { .. } | Call::Why, id) => self.looker.called(id),
         }
     }
 
     /// Nothing in it gets out as it is, because somebody else wrote it.
-    pub fn answered(&mut self, id: u32, answer: Result<Answer, RemoteRefusal>) -> Vec<Step> {
+    pub fn answered(
+        &mut self,
+        id: u32,
+        answer: Result<Answer, RemoteRefusal>,
+        now: Duration,
+    ) -> Vec<Step> {
+        if self.looker.is_for(id) {
+            return self.looker.answered(answer, now);
+        }
         if let Some(watch) = self.watch.as_mut().filter(|watch| watch.call == Some(id)) {
             watch.call = None;
             let key = watch.key;
@@ -114,7 +143,7 @@ fn says(key: PublicKey, says: Result<PcSays, RemoteRefusal>) -> Step {
 fn ended(to: PublicKey, order: PcOrder, result: Result<(), RemoteRefusal>) -> Vec<Step> {
     let line = match &result {
         Ok(()) => format!("remote: {order:?} was accepted"),
-        Err(why) => format!("remote: refused: {why:?}"),
+        Err(why) => format!("remote: refused: {}", refusal_word(why)),
     };
     let event = DevicesEvent::Ordered { to, order, result };
     Vec::from([Step::Log(line), Step::Chat(event)])

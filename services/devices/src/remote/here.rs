@@ -7,9 +7,13 @@ use evolos_protocol::{
     Choice, DevicesEvent, PcOrder, PcState, RemoteAnswer, RemoteChoice, RemoteQuestion,
     RemoteRefusal, RemoteWish, UpdateRequest, What,
 };
+use evolos_secure::Random;
 use evolos_unit::{Answer, Call, LEVEL, Part, Unit};
 
-use super::Step;
+use super::{
+    Step,
+    session::{Shown, Wanted, refusal_word, short_layout},
+};
 use crate::{devices::Devices, stick::OnStick};
 
 /// How long a question stays. The one that asks waits a little longer.
@@ -32,15 +36,23 @@ pub struct Rules<'a> {
     /// The active manager is just handing the unit over, or this computer is about to
     /// get it and waits for its stick.
     is_changing: bool,
+    /// Another computer that somebody here sees or wants to see.
+    looks_at: Option<PublicKey>,
 }
 
 impl<'a> Rules<'a> {
-    pub fn new(on_stick: &OnStick, devices: &'a Devices, is_next: bool) -> Self {
+    pub fn new(
+        on_stick: &OnStick,
+        devices: &'a Devices,
+        is_next: bool,
+        looks_at: Option<PublicKey>,
+    ) -> Self {
         let choice = on_stick.choice().unwrap_or_default();
         Rules {
             choice: on_stick.knows_choice().then_some(choice),
             unit: devices.unit(),
             is_changing: devices.seat().is_paused() || is_next,
+            looks_at,
         }
     }
 
@@ -50,10 +62,16 @@ impl<'a> Rules<'a> {
         all.find(|one| one.key == key).map(|one| &*one.name)
     }
 
-    /// What this member may do here with an order.
-    fn operate(&self, from: PublicKey) -> Choice {
-        let choice = self.choice.filter(|_| self.name(from).is_some());
-        choice.unwrap_or_default().of(What::Operate)
+    pub fn is_member(&self, key: PublicKey) -> bool {
+        self.name(key).is_some()
+    }
+
+    /// Whether this member may do this here. `None` until the stick has said what a
+    /// person chose.
+    pub fn allows(&self, from: PublicKey, what: What) -> Option<Choice> {
+        let choice = self.choice?;
+        let choice = self.is_member(from).then_some(choice);
+        Some(choice.unwrap_or_default().of(what))
     }
 }
 
@@ -68,18 +86,53 @@ struct Open {
 }
 
 enum Kind {
-    /// A person has to decide it for the call with this id.
-    Question {
-        id: u32,
-        from: PublicKey,
-        order: PcOrder,
-    },
+    /// A person has to decide it.
+    Question(Question),
     /// Accepted. It happens, whatever the chat does.
     Restart { is_seen: bool },
 }
 
-#[derive(Default)]
+/// What a manager wants, and the id of the call that waits for the answer.
+enum Question {
+    Order {
+        id: u32,
+        from: PublicKey,
+        order: PcOrder,
+    },
+    Session(Wanted),
+}
+
+impl Question {
+    fn id(&self) -> u32 {
+        match self {
+            Question::Order { id, .. } | Question::Session(Wanted { id, .. }) => *id,
+        }
+    }
+
+    fn from(&self) -> PublicKey {
+        match self {
+            Question::Order { from, .. } | Question::Session(Wanted { from, .. }) => *from,
+        }
+    }
+
+    fn what(&self) -> What {
+        match self {
+            Question::Order { .. } => What::Operate,
+            Question::Session(wanted) => wanted.what,
+        }
+    }
+
+    fn wish(&self) -> RemoteWish {
+        match self {
+            Question::Order { order, .. } => RemoteWish::Order(*order),
+            Question::Session(wanted) => RemoteWish::Session(wanted.what),
+        }
+    }
+}
+
 pub struct Here {
+    /// Who sees this screen.
+    pub shown: Shown,
     version: String,
     /// What the chat said last. `None` if it cannot be true any more.
     state: Option<PcState>,
@@ -98,6 +151,21 @@ pub struct Here {
 }
 
 impl Here {
+    pub fn new(random: Random) -> Self {
+        Here {
+            shown: Shown::new(random),
+            version: String::new(),
+            state: None,
+            has_chat: false,
+            tells_until: None,
+            looks: Vec::new(),
+            count: 0,
+            open: None,
+            told: None,
+            must_tell: false,
+        }
+    }
+
     pub fn set_version(&mut self, version: String) {
         self.version = version;
     }
@@ -143,18 +211,24 @@ impl Here {
         }
     }
 
+    /// What a new chat has to know.
+    pub fn show_all(&self, now: Duration) -> impl Iterator<Item = Step> + use<> {
+        let shown = self.shown.show().filter(|_| self.has_chat);
+        shown.into_iter().chain(self.show(now))
+    }
+
     /// What is open, for the chat. Without one, nothing: the next chat gets it.
-    pub fn show(&self, now: Duration) -> Option<Step> {
+    fn show(&self, now: Duration) -> Option<Step> {
         let open = self.open.as_ref().filter(|_| self.has_chat)?;
         let number = open.number;
         let from = open.name.clone();
-        Some(Step::Chat(match open.kind {
-            Kind::Question { order, .. } => {
+        Some(Step::Chat(match &open.kind {
+            Kind::Question(question) => {
                 let left = open.until.saturating_sub(now);
                 DevicesEvent::RemoteQuestion(Some(RemoteQuestion {
                     number,
                     from,
-                    wish: RemoteWish::Order(order),
+                    wish: question.wish(),
                     seconds: Some(left.as_millis().div_ceil(1000) as u16),
                 }))
             }
@@ -190,9 +264,27 @@ impl Here {
         let order = match call {
             Call::Look => return self.look(id, rules, now),
             Call::Order(order) => order,
-            // There is no session here yet.
-            Call::Open { .. } => return refuse(id, RemoteRefusal::TooOld),
-            Call::Why => return Vec::from([Step::Answer(id, Answer::Ended(None))]),
+            Call::Open {
+                what,
+                layout,
+                secret,
+                instead,
+            } => {
+                let wanted = Wanted {
+                    id,
+                    from,
+                    name: rules.name(from).unwrap_or_default().into(),
+                    what,
+                    layout: short_layout(layout),
+                    secret,
+                    instead,
+                };
+                return self.wants_session(wanted, rules, now);
+            }
+            Call::Why => {
+                let end = Answer::Ended(self.shown.why(from));
+                return Vec::from([Step::Answer(id, end)]);
+            }
         };
         let mut steps = Vec::from([Step::Log(format!("remote: a manager wants {order:?}"))]);
         let cannot = match order {
@@ -203,18 +295,88 @@ impl Here {
             PcOrder::Restart => rules.is_changing,
         };
         let is_busy = self.open.is_some() || cannot;
-        steps.extend(match rules.operate(from) {
-            _ if rules.choice.is_none() => refuse(id, RemoteRefusal::NotNow),
-            Choice::Never => refuse(id, RemoteRefusal::Never),
+        steps.extend(match rules.allows(from, What::Operate) {
+            None => refuse(id, RemoteRefusal::NotNow),
+            Some(Choice::Never) => refuse(id, RemoteRefusal::Never),
             _ if is_busy => refuse(id, RemoteRefusal::NotNow),
-            Choice::Always => self.accept(id, from, order, rules, now),
-            Choice::Ask => {
-                let name = rules.name(from).unwrap_or_default();
-                self.open(name, now + CARD, Kind::Question { id, from, order });
-                let asks = Step::Answer(id, Answer::Asks);
-                [asks].into_iter().chain(self.show(now)).collect()
-            }
+            Some(Choice::Always) => self.accept(id, from, order, rules, now),
+            Some(Choice::Ask) => self.question(Question::Order { id, from, order }, rules, now),
         });
+        steps
+    }
+
+    /// A person here has to decide it.
+    fn question(&mut self, question: Question, rules: &Rules, now: Duration) -> Vec<Step> {
+        let name = rules.name(question.from()).unwrap_or_default();
+        let asks = Step::Answer(question.id(), Answer::Asks);
+        self.open(name, now + CARD, Kind::Question(question));
+        [asks].into_iter().chain(self.show(now)).collect()
+    }
+
+    /// A manager wants to see this screen.
+    fn wants_session(&mut self, wanted: Wanted, rules: &Rules, now: Duration) -> Vec<Step> {
+        let id = wanted.id;
+        let mut steps = Vec::from([Step::Log(format!(
+            "remote: a manager wants {:?}",
+            wanted.what
+        ))]);
+        // It has lost the connection and asks again, so nobody waits for the old card.
+        let old = self.open.as_ref().and_then(|open| match &open.kind {
+            Kind::Question(Question::Session(old)) if old.from == wanted.from => Some(old.id),
+            _ => None,
+        });
+        let has_other_card = self.open.is_some() && old.is_none();
+        let allowed = match rules.allows(wanted.from, wanted.what) {
+            // This EvolOS cannot be used from elsewhere yet.
+            _ if wanted.what == What::Operate => Err(RemoteRefusal::TooOld),
+            None => Err(RemoteRefusal::NotNow),
+            Some(Choice::Never) => Err(RemoteRefusal::Never),
+            _ if has_other_card => Err(RemoteRefusal::NotNow),
+            Some(choice) => self.is_free_for(&wanted, rules).map(|()| choice),
+        };
+        let choice = match allowed {
+            Ok(choice) => choice,
+            Err(why) => {
+                steps.extend(refuse(id, why));
+                return steps;
+            }
+        };
+        if let Some(old) = old {
+            steps.extend(self.end_question(old, RemoteRefusal::NotNow));
+        }
+        steps.extend(match choice {
+            Choice::Always => self.show_screen(wanted, rules, now),
+            _ => self.question(Question::Session(wanted), rules, now),
+        });
+        steps
+    }
+
+    /// Whether nobody else is in the way of this manager.
+    fn is_free_for(&self, wanted: &Wanted, rules: &Rules) -> Result<(), RemoteRefusal> {
+        if wanted.instead {
+            return Ok(());
+        }
+        if let Some(name) = self.shown.is_busy_for(wanted.from) {
+            return Err(RemoteRefusal::Busy(name.into()));
+        }
+        match rules.looks_at {
+            Some(there) => {
+                let name = rules.name(there).unwrap_or_default();
+                Err(RemoteRefusal::Elsewhere(name.into()))
+            }
+            None => Ok(()),
+        }
+    }
+
+    /// Nobody has to agree to it any more.
+    fn show_screen(&mut self, wanted: Wanted, rules: &Rules, now: Duration) -> Vec<Step> {
+        if let Err(why) = self.is_free_for(&wanted, rules) {
+            return refuse(wanted.id, why);
+        }
+        let choice = rules.allows(wanted.from, wanted.what).unwrap_or_default();
+        let mut steps = Vec::from([Step::Log(format!("remote: agreed to {:?}", wanted.what))]);
+        steps.extend(rules.looks_at.map(|_| Step::CloseLooker));
+        steps.extend(self.shown.begin(wanted, choice, now));
         steps
     }
 
@@ -289,12 +451,11 @@ impl Here {
     /// Whoever asked does not wait any more.
     pub fn gone(&mut self, id: u32) -> Vec<Step> {
         self.looks.retain(|look| *look != id);
-        let is_it =
-            |open: &mut Open| matches!(open.kind, Kind::Question { id: of, .. } if of == id);
+        let is_it = |open: &mut Open| matches!(&open.kind, Kind::Question(one) if one.id() == id);
         let gone = self.open.take_if(is_it);
-        gone.and_then(|_| self.question_is_over())
-            .into_iter()
-            .collect()
+        let mut steps = self.shown.gone(id);
+        steps.extend(gone.and_then(|_| self.question_is_over()));
+        steps
     }
 
     fn question_is_over(&self) -> Option<Step> {
@@ -332,16 +493,24 @@ impl Here {
                     open.until = now + Duration::from_secs(NOTICE.into()) + LATE;
                 }
             }
-            (Kind::Question { id, .. }, RemoteAnswer::No) => {
-                let id = *id;
+            (Kind::Question(question), RemoteAnswer::No) => {
+                let id = question.id();
                 steps.extend(self.end_question(id, RemoteRefusal::No));
             }
-            (&mut Kind::Question { id, from, order }, RemoteAnswer::Yes) => {
-                self.open = None;
+            (Kind::Question(_), RemoteAnswer::Yes) => {
+                let kind = self.open.take().map(|open| open.kind);
                 steps.extend(self.question_is_over());
-                steps.extend(self.accept(id, from, order, rules, now));
+                steps.extend(match kind {
+                    Some(Kind::Question(Question::Order { id, from, order })) => {
+                        self.accept(id, from, order, rules, now)
+                    }
+                    Some(Kind::Question(Question::Session(wanted))) => {
+                        self.show_screen(wanted, rules, now)
+                    }
+                    Some(Kind::Restart { .. }) | None => Vec::new(),
+                });
             }
-            (Kind::Question { .. }, RemoteAnswer::Seen)
+            (Kind::Question(_), RemoteAnswer::Seen)
             | (Kind::Restart { .. }, RemoteAnswer::No | RemoteAnswer::Yes) => {}
         }
         steps
@@ -351,6 +520,7 @@ impl Here {
     pub fn go_on(&mut self, rules: &Rules, now: Duration) -> Vec<Step> {
         let mut steps = self.answer_looks(rules, now);
         steps.extend(self.go_on_with_open(rules, now));
+        steps.extend(self.shown.go_on(rules, now));
         steps
     }
 
@@ -359,19 +529,21 @@ impl Here {
             return Vec::new();
         };
         let is_over = now >= open.until;
-        match open.kind {
-            Kind::Question { id, from, .. }
-                if rules.choice.is_some() && rules.operate(from) == Choice::Never =>
-            {
-                self.end_question(id, RemoteRefusal::Never)
+        match &open.kind {
+            Kind::Question(question) => {
+                let id = question.id();
+                match rules.allows(question.from(), question.what()) {
+                    Some(Choice::Never) => self.end_question(id, RemoteRefusal::Never),
+                    _ if is_over => self.end_question(id, RemoteRefusal::NoAnswer),
+                    _ => Vec::new(),
+                }
             }
-            Kind::Question { id, .. } if is_over => self.end_question(id, RemoteRefusal::NoAnswer),
             Kind::Restart { .. } if is_over => {
                 self.open = None;
                 let line = "the chat does not answer, so this computer restarts without it";
                 Vec::from([Step::Log(format!("remote: {line}")), Step::Restart])
             }
-            Kind::Question { .. } | Kind::Restart { .. } => Vec::new(),
+            Kind::Restart { .. } => Vec::new(),
         }
     }
 
@@ -379,11 +551,12 @@ impl Here {
         let open = self.open.as_ref().map(|open| open.until);
         let is_asked = !self.looks.is_empty();
         let looks = is_asked.then(|| self.tells_until.unwrap_or_default());
-        open.into_iter().chain(looks).min()
+        let shown = self.shown.deadline();
+        open.into_iter().chain(looks).chain(shown).min()
     }
 }
 
-fn refuse(id: u32, why: RemoteRefusal) -> Vec<Step> {
-    let line = format!("remote: refused: {why:?}");
+pub fn refuse(id: u32, why: RemoteRefusal) -> Vec<Step> {
+    let line = format!("remote: refused: {}", refusal_word(&why));
     Vec::from([Step::Log(line), Step::Answer(id, Answer::Refused(why))])
 }

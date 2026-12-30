@@ -1,6 +1,8 @@
 //! Several EvolOS with the real encryption and a network in memory that can
 //! fail, and somebody in it who wants to do harm.
 
+mod small;
+
 use std::{
     collections::{BTreeMap, BTreeSet, VecDeque},
     net::SocketAddr,
@@ -24,6 +26,7 @@ use crate::{
     talk::{PART, WINDOW},
     tests::{address, load, output},
 };
+use small::SmallCells;
 
 const STEP: Duration = Duration::from_millis(250);
 
@@ -49,6 +52,8 @@ pub(crate) struct Pc {
     /// What its `UNIT.DAT` has, and what is still on the way there.
     pub unit_file: Vec<u8>,
     saving: Vec<u8>,
+    /// What sessions need.
+    pub small: SmallCells,
     /// Its clock started so much earlier than the one of the home.
     pub ahead: Duration,
 }
@@ -182,6 +187,7 @@ fn pc(list: &[u8], record: &[u8], unit_file: &[u8]) -> Pc {
         restarts: 0,
         unit_file: unit_file.into(),
         saving: Vec::new(),
+        small: SmallCells::default(),
         ahead: Duration::ZERO,
     }
 }
@@ -246,7 +252,7 @@ impl Home {
         if core::mem::replace(&mut self.is_following, true) {
             return;
         }
-        while let Some((at, effect)) = self.waiting.pop_front() {
+        while let Some((at, effect)) = self.next_effect() {
             match effect {
                 Effect::Chat(DevicesEvent::AskState) => {
                     if let Some(state) = self.pcs[at].says.clone() {
@@ -262,6 +268,18 @@ impl Home {
             }
         }
         self.is_following = false;
+    }
+
+    /// Sessions get what they need as soon as everything before it is done.
+    fn next_effect(&mut self) -> Option<(usize, Effect)> {
+        loop {
+            if let Some(effect) = self.waiting.pop_front() {
+                return Some(effect);
+            }
+            let mut all = self.pcs.iter_mut().enumerate();
+            let (at, what) = all.find_map(|(at, pc)| Some((at, pc.center.next_remote()?)))?;
+            self.for_remote(at, what);
+        }
     }
 
     pub fn connect_things(&mut self, at: usize) {
@@ -389,7 +407,14 @@ impl Home {
     }
 
     fn line(&mut self, at: usize, event: ConnectionEvent) {
+        let ended = match event {
+            ConnectionEvent::Closed { id } => Some(id),
+            _ => None,
+        };
         self.tell(at, UnitConnectionEvent::Connection(event));
+        if let Some(id) = ended {
+            self.small_line_ended(at, id);
+        }
     }
 
     fn network(&mut self, at: usize, request: UnitConnectionRequest) {
@@ -465,13 +490,13 @@ impl Home {
                 }
             }
             UnitConnectionRequest::Close { id } => {
+                self.pcs[at].small.forget(id);
                 if let Some((other, there)) = self.pcs[at].lines.remove(&id) {
                     self.pcs[other].lines.remove(&there);
                     self.line(other, ConnectionEvent::Closed { id: there });
                 }
             }
-            // No test has a session.
-            UnitConnectionRequest::Pass { .. } => {}
+            UnitConnectionRequest::Pass { id } => self.hand_over(at, id),
         }
     }
 
@@ -481,7 +506,9 @@ impl Home {
             return;
         }
         let lines: Vec<u32> = self.pcs[at].lines.keys().copied().collect();
-        for id in lines.into_iter().filter(|id| *id >= FIRST_ACCEPTED) {
+        let is_unit = |id: &u32| *id >= FIRST_ACCEPTED && !self.pcs[at].small.has_line(*id);
+        let lines: Vec<u32> = lines.into_iter().filter(is_unit).collect();
+        for id in lines {
             self.cut(at, id);
         }
     }
@@ -573,6 +600,7 @@ impl Home {
             }
         }
         self.pcs[at].is_on = false;
+        self.pcs[at].small = SmallCells::default();
     }
 
     /// With what is on its stick.

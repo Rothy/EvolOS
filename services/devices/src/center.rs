@@ -6,8 +6,8 @@ use core::time::Duration;
 use evolos_device::PublicKey;
 use evolos_protocol::{
     ConnectionEvent, ControlEvent, ControlRequest, DeviceConnectionRequest, DeviceListRequest,
-    DevicesEvent, DevicesRequest, PairingProblem, Saving, UnitConnectionEvent,
-    UnitConnectionRequest,
+    DevicesEvent, DevicesRequest, PairingProblem, RemoteAnswer, RemoteSide, Saving, SessionEvent,
+    UnitConnectionEvent, UnitConnectionRequest, VISITS_PER_MESSAGE,
 };
 use evolos_secure::{Identity, Random};
 use evolos_unit::{Act, Answer, Call, Managers, News, Order, Part, PartName, Unit, Unreadable};
@@ -17,7 +17,7 @@ use crate::{
     devices::{Devices, Input, NotAdded, Output},
     lines::{Lines, Step},
     pairing::Paired,
-    remote::{self, Here, Rules, There},
+    remote::{self, ForRemote, Here, Rules, There, Wish},
     stick::OnStick,
 };
 
@@ -44,6 +44,8 @@ pub struct Center {
     here: Here,
     /// What a person here wants from other computers.
     there: There,
+    /// What a session needs next.
+    for_remote: VecDeque<ForRemote>,
     /// What a change of its place led to, until the next [`Center::go_on`].
     waiting: Vec<Effect>,
     /// Other managers may need a newer list.
@@ -69,8 +71,9 @@ impl Center {
             lines: Lines::new(random),
             managers: Managers::new(random),
             automation: Automation::new(),
-            here: Here::default(),
-            there: There::default(),
+            here: Here::new(random),
+            there: There::new(random),
+            for_remote: VecDeque::new(),
             waiting: Vec::new(),
             may_share: true,
             unit: None,
@@ -163,6 +166,59 @@ impl Center {
     /// The version of this EvolOS.
     pub fn set_version(&mut self, version: String) {
         self.here.set_version(version);
+    }
+
+    /// The clock of all cells began then, in milliseconds since 1970.
+    pub fn set_time(&mut self, started: u64) {
+        self.here.shown.set_time(started);
+    }
+
+    /// The next thing that a session needs from the manager of the cells or from a small
+    /// cell. Ask until nothing comes, after everything else here.
+    pub fn next_remote(&mut self) -> Option<ForRemote> {
+        self.for_remote.pop_front()
+    }
+
+    /// A new channel to a small cell. It waits for the next session of its side, in place
+    /// of one that waits already.
+    pub fn session_connected(&mut self, side: RemoteSide, now: Duration) -> Vec<Effect> {
+        let steps = match side {
+            RemoteSide::Shown => self.here.shown.connected(),
+            RemoteSide::Looker => self.there.looker.connected(),
+        };
+        self.carry_out(steps, now)
+    }
+
+    /// The channel that waited is gone.
+    pub fn session_left(&mut self, side: RemoteSide) {
+        if side == RemoteSide::Looker {
+            self.there.looker.left();
+        }
+    }
+
+    /// From the small cell of the session that goes on.
+    pub fn session(&mut self, side: RemoteSide, event: SessionEvent, now: Duration) -> Vec<Effect> {
+        let steps = match side {
+            RemoteSide::Shown => self.here.shown.event(event, now),
+            RemoteSide::Looker => self.there.looker.event(event, now),
+        };
+        self.carry_out(steps, now)
+    }
+
+    /// The channel of the session that goes on is gone. If the manager of the cells still
+    /// has something to say, hear that first.
+    pub fn session_lost(&mut self, side: RemoteSide, now: Duration) -> Vec<Effect> {
+        let steps = match side {
+            RemoteSide::Shown => self.here.shown.lost(now),
+            RemoteSide::Looker => self.there.looker.lost(),
+        };
+        self.carry_out(steps, now)
+    }
+
+    /// `FromManager::RemoteStopped`: a person here does not show this screen any more.
+    pub fn remote_stopped(&mut self, now: Duration) -> Vec<Effect> {
+        let steps = self.here.shown.stopped(now);
+        self.carry_out(steps, now)
     }
 
     /// Looks where Automation runs now.
@@ -297,14 +353,22 @@ impl Center {
     pub fn chat_connected(&mut self, now: Duration) -> Vec<Effect> {
         let acts = self.managers.chat_connected();
         self.act(acts, now);
-        self.there.watch(None, now);
+        self.lose_views(now);
         self.here.chat_connected(now);
         self.show_all(now)
     }
 
+    /// The rest follows with the next [`Center::go_on`].
     pub fn chat_lost(&mut self, now: Duration) {
-        self.there.watch(None, now);
+        self.lose_views(now);
         self.here.chat_lost(now);
+    }
+
+    fn lose_views(&mut self, now: Duration) {
+        self.there.watch(None, now);
+        let steps = self.there.looker.chat_lost(now);
+        let effects = self.carry_out(steps, now);
+        self.waiting.extend(effects);
     }
 
     /// Everything that the chat has to know. The choice for the managers follows with
@@ -316,7 +380,7 @@ impl Center {
         let question = self.automation.question();
         let question = question.map(|question| DevicesEvent::Question(Some(question)));
         effects.extend(question.map(Effect::Chat));
-        let open = self.here.show(now);
+        let open = self.here.show_all(now);
         effects.extend(self.carry_out(open, now));
         effects
     }
@@ -435,11 +499,7 @@ impl Center {
                 },
                 Act::Asked { id, from, call } => {
                     self.look_at_unit();
-                    let rules = Rules::new(
-                        &self.on_stick,
-                        &self.devices,
-                        self.managers.waits_for_stick(),
-                    );
+                    let rules = rules(&self.on_stick, &self.devices, &self.managers, &self.there);
                     let steps = self.here.asked(id, from, call, &rules, now);
                     effects.extend(self.carry_out(steps, now));
                 }
@@ -448,11 +508,14 @@ impl Center {
                     effects.extend(self.carry_out(steps, now));
                 }
                 Act::Answered { id, answer, .. } => {
-                    let steps = self.there.answered(id, answer);
+                    let steps = self.there.answered(id, answer, now);
                     effects.extend(self.carry_out(steps, now));
                 }
-                // No call here leads to a session yet.
-                Act::Over { .. } => {}
+                Act::Over { id, why } => {
+                    let mut steps = self.here.shown.line_over(id, why.clone(), now);
+                    steps.extend(self.there.looker.line_over(id, why, now));
+                    effects.extend(self.carry_out(steps, now));
+                }
             }
         }
         effects
@@ -489,23 +552,58 @@ impl Center {
                 self.carry_out([call], now)
             }
             DevicesRequest::AnswerRemote { number, answer } => {
-                self.look_at_unit();
-                let rules = Rules::new(
-                    &self.on_stick,
-                    &self.devices,
-                    self.managers.waits_for_stick(),
-                );
-                let steps = self.here.answered(number, answer, &rules, now);
+                self.answer_remote(number, answer, now)
+            }
+            DevicesRequest::OpenRemote {
+                id,
+                to,
+                what,
+                layout,
+                instead,
+            } => {
+                let wish = Wish {
+                    id,
+                    to,
+                    what,
+                    layout,
+                    instead,
+                };
+                let steps = self.there.looker.open(wish, now);
                 self.carry_out(steps, now)
             }
-            // There is no session yet, and no visit.
-            DevicesRequest::OpenRemote { .. }
-            | DevicesRequest::CloseRemote(_)
-            | DevicesRequest::ReadVisits => Vec::new(),
+            DevicesRequest::CloseRemote(side) => {
+                let steps = match side {
+                    RemoteSide::Shown => self.here.shown.stop(now),
+                    RemoteSide::Looker => self.there.looker.close(now),
+                };
+                self.carry_out(steps, now)
+            }
+            DevicesRequest::ReadVisits => self.show_visits(),
             request => self.asked(request, now),
         };
         effects.extend(self.settle(now));
         effects
+    }
+
+    fn answer_remote(&mut self, number: u32, answer: RemoteAnswer, now: Duration) -> Vec<Effect> {
+        self.look_at_unit();
+        let rules = rules(&self.on_stick, &self.devices, &self.managers, &self.there);
+        let steps = self.here.answered(number, answer, &rules, now);
+        self.carry_out(steps, now)
+    }
+
+    fn show_visits(&self) -> Vec<Effect> {
+        let all = self.on_stick.visits();
+        let count = all.len().div_ceil(VISITS_PER_MESSAGE).max(1);
+        let event = |at: usize| DevicesEvent::Visits {
+            visits: all
+                .chunks(VISITS_PER_MESSAGE)
+                .nth(at)
+                .unwrap_or_default()
+                .into(),
+            last: at + 1 == count,
+        };
+        (0..count).map(event).map(Effect::Chat).collect()
     }
 
     fn asked(&mut self, request: DevicesRequest, now: Duration) -> Vec<Effect> {
@@ -595,11 +693,7 @@ impl Center {
     }
 
     fn go_on_remote(&mut self, now: Duration) -> Vec<Effect> {
-        let rules = Rules::new(
-            &self.on_stick,
-            &self.devices,
-            self.managers.waits_for_stick(),
-        );
+        let rules = rules(&self.on_stick, &self.devices, &self.managers, &self.there);
         let mut steps = self.here.go_on(&rules, now);
         steps.extend(self.there.go_on(now));
         let choice = self.here.choice_news(&self.on_stick, &self.devices);
@@ -629,6 +723,17 @@ impl Center {
                 remote::Step::Chat(event) => effects.push(Effect::Chat(event)),
                 remote::Step::Log(line) => effects.push(Effect::Log(line)),
                 remote::Step::Restart => effects.push(Effect::Restart),
+                remote::Step::Cells(what) => self.for_remote.push_back(what),
+                remote::Step::EndCall { id, has_goodbye } => {
+                    let acts = self.end_call(id, has_goodbye, now);
+                    effects.extend(self.act(acts, now));
+                }
+                remote::Step::CloseLooker => {
+                    let steps = self.there.looker.close(now);
+                    effects.extend(self.carry_out(steps, now));
+                }
+                remote::Step::VisitBegins(visit) => self.on_stick.visit_began(visit),
+                remote::Step::VisitEnds { seconds, end } => self.on_stick.visit_ended(seconds, end),
             }
         }
         effects
@@ -641,6 +746,15 @@ impl Center {
             return Vec::new();
         }
         self.managers.answer(id, answer, now)
+    }
+
+    fn end_call(&mut self, id: u32, has_goodbye: bool, now: Duration) -> Vec<Act<Vec<Output>>> {
+        #[cfg(test)]
+        if let Some(fake) = &mut self.fake_calls {
+            fake.ended.push((id, has_goodbye));
+            return Vec::new();
+        }
+        self.managers.end_call(id, has_goodbye, now)
     }
 
     /// `None` if this is no other computer of the unit, or nobody knows where it is.
@@ -731,6 +845,17 @@ impl Center {
 
 /// The number of a call, and what has to happen for it.
 type Called = (u32, Vec<Act<Vec<Output>>>);
+
+/// What counts for managers at this moment.
+fn rules<'a>(
+    on_stick: &OnStick,
+    devices: &'a Devices,
+    managers: &Managers<Devices>,
+    there: &There,
+) -> Rules<'a> {
+    let is_next = managers.waits_for_stick();
+    Rules::new(on_stick, devices, is_next, there.looker.looks_at())
+}
 
 fn id(unit: &Unit) -> [u8; 16] {
     unit.members.id

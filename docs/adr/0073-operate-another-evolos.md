@@ -56,6 +56,16 @@ How it works in the code:
 - The chat tells `devices` how its computer is, shows the question and the ten seconds, these also above the [question for the passphrase](0070-keys-at-the-start.md), and installs a new version. Each time a manager looks, `devices` asks the chat first. If it says nothing for five seconds, the page says that its chat may hang and does not repeat what was true before. So installing needs a chat that works. A restart does not: if the chat has not shown it after five seconds, `devices` restarts the computer.
 - Both computers need this version. For an older one, the page says that it needs a newer version.
 
+### The screen, planned
+
+Nothing of this works yet. The messages are fixed, so that several people can build it at the same time: [`session.rs`](../../sdk/protocol/src/session.rs), [`show.rs`](../../sdk/protocol/src/show.rs) and [`talk.rs`](../../sdk/remote/src/talk.rs).
+
+- Each computer has one session at a time, on either side. So nobody can look in a circle. Whoever takes over an empty computer that looks at a third one closes that view first.
+- The small cell of the shown computer is `remote`, and the one of the manager is `afar`. Both have no rights. `remote` can only read the copy of the screen, and `afar` runs in the cell of a view.
+- Both sides of a session prove one secret. The manager makes a new one for each session and sends it with its call.
+- A session ends with a reason, so each side can say who ended it.
+- A screen can have up to 4096 x 2304 points.
+
 ### What is tested
 
 - The tests of [`services/devices`](../../services/devices/src/operating_tests.rs) and of the [chat](../../views/chat/src/remote/whole_tests.rs) let two and three computers operate each other in memory, with the real calls, rules, files and views, and with the keys that a person presses. This includes a chat that hangs, an active manager that is off, one that was removed, lost messages, and "never" while a page is open.

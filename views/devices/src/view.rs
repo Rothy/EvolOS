@@ -649,10 +649,20 @@ impl Devices {
             ),
             _ => return,
         };
+        let cuts_off = match self.question {
+            Some(Question::RemoveManager(key)) => self.is_operated_from(key),
+            _ => false,
+        };
         let mut scroll = take(&mut self.dialog);
         scene.dialog(&title, &mut scroll, |scene, at| {
             let mut flow = Flow::new(at);
             flow.add(|at| scene.body(at, &text));
+            if cuts_off {
+                let text = "Whoever operates this computer from there is cut off at once. To come \
+                            back, that EvolOS has to join the unit again, and somebody has to be \
+                            here for it.";
+                flow.add(|at| scene.alert(at, Tone::Warning, "", text));
+            }
             flow.add(|at| {
                 let buttons = [
                     Button::new(Some(Action::Cancel), "Cancel", Look::Outlined),

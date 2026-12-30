@@ -171,6 +171,49 @@ fn without_a_clock_or_a_unit_nothing_wrong_is_said() {
     assert!(!text(&mut view).contains("Study"));
 }
 
+/// Nobody may be here to help them back.
+#[test]
+fn whoever_operates_this_computer_hears_what_locks_them_out() {
+    let less = "If you allow less than now, this connection ends.";
+    let cut_off = "Whoever operates this computer from there is cut off at once.";
+    let operates = |with: &str, end| {
+        DevicesEvent::Session(RemoteSession {
+            with: with.into(),
+            what: What::Operate,
+            layout: String::new(),
+            end,
+        })
+    };
+    let mut view = opened();
+    let DevicesEvent::Unit(Some(mut unit)) = unit() else {
+        unreachable!();
+    };
+    let key = PublicKey([2; 32]);
+    unit.managers.push(ManagerInfo {
+        key,
+        name: "Study".into(),
+        is_active: false,
+        is_me: false,
+        ..unit.managers[0].clone()
+    });
+    view.event(DevicesEvent::Unit(Some(unit)));
+    for (with, is_said) in [("Study", true), ("Somewhere else", false)] {
+        for (action, sentence, is_said) in [
+            (Action::AskAccess, less, true),
+            (Action::AskRemoveManager(key), cut_off, is_said),
+        ] {
+            view.act(action);
+            assert!(!text(&mut view).contains(sentence));
+            view.event(operates(with, None));
+            let shown = text(&mut view);
+            assert_eq!(shown.contains(sentence), is_said, "{shown}");
+            view.event(operates(with, Some(RemoteEnd::Closed)));
+            assert!(!text(&mut view).contains(sentence));
+            view.act(Action::Cancel);
+        }
+    }
+}
+
 #[test]
 fn whoever_operates_this_computer_hears_what_ends_it_for_good() {
     let nobody = "nobody can operate this computer from elsewhere";

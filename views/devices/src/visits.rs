@@ -3,6 +3,7 @@
 
 use alloc::{format, string::String, vec::Vec};
 use core::mem::{replace, take};
+use evolos_device::PublicKey;
 use evolos_elements::{
     flow::{At, Flow},
     scene::{Button, Look, Scene as AnyScene},
@@ -26,8 +27,8 @@ pub(crate) struct Visits {
     was_asked: bool,
     /// Somebody sees this screen now.
     goes_on: bool,
-    /// Also with mouse and keyboard.
-    is_operated: bool,
+    /// The one that also uses mouse and keyboard here, by its name in the unit.
+    operator: Option<String>,
 }
 
 impl Devices {
@@ -54,13 +55,21 @@ impl Devices {
     /// Another visit has begun, or it is over.
     pub(crate) fn show_session(&mut self, session: &RemoteSession) {
         self.visits.goes_on = session.end.is_none();
-        self.visits.is_operated = self.visits.goes_on && session.what == What::Operate;
+        let operates = self.visits.goes_on && session.what == What::Operate;
+        self.visits.operator = operates.then(|| session.with.clone());
         self.visits.was_asked = false;
     }
 
     /// Somebody operates this computer from another one of the unit.
     pub(crate) fn is_operated(&self) -> bool {
-        self.visits.is_operated
+        self.visits.operator.is_some()
+    }
+
+    /// Whether they sit at that one.
+    pub(crate) fn is_operated_from(&self, key: PublicKey) -> bool {
+        let one = self.manager(|one| one.key == key);
+        let name = self.visits.operator.as_deref();
+        name.is_some_and(|name| one.is_some_and(|one| !one.is_me && one.name == name))
     }
 
     pub(crate) fn forget_visits(&mut self) {

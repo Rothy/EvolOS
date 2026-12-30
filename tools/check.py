@@ -52,8 +52,9 @@ def check_code(with_model: bool) -> None:
     # Together, they would share the features of their libraries.
     for program in ("start", "boot"):
         clippy(KERNEL_TARGET, "--release", *packages((program,)))
-    clippy(CELL_TARGET, "--release", *packages((*CELLS, INTERPRETER, MADE, *CAMERA, *REMOTE, "probe", "flood", "intruder", "reporter", "stuck")))
-    # Without its feature, only its library was checked.
+    # The player needs `std`, and the others would get it from its libraries.
+    others = [cell for cell in CELLS if cell != PLAYER]
+    clippy(CELL_TARGET, "--release", *packages((*others, INTERPRETER, MADE, *CAMERA, *REMOTE, "probe", "flood", "intruder", "reporter", "stuck")))
     std_cell.cargo("clippy", PLAYER, "--no-deps", "--", "-D", "warnings")
     for chip in CHIPS:
         if has_compiler(chip):

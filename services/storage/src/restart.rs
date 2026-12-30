@@ -1,7 +1,8 @@
-//! Keeps the password of a Wi-Fi for one start, so that a PC without a cable comes back
-//! after a restart that was ordered from far away. The start that finds it uses it up:
-//! its place on the disk is overwritten at once. Only a new version on its first start
-//! leaves it for the version before, until it is clear which of the two stays.
+//! Keeps the password of a Wi-Fi for one start, so that a PC comes back into it after a
+//! restart that was ordered from far away. The start that finds it uses it up: its place
+//! on the disk is overwritten first, and without that nobody gets it. Only a new version
+//! on its first start leaves it for the version before, until it is clear which of the
+//! two stays.
 //! docs/adr/0073-operate-another-evolos.md
 
 use alloc::{string::String, vec::Vec};
@@ -90,8 +91,11 @@ impl Restart {
         self.must_tell = self.login.is_some();
     }
 
+    /// Nothing while the password is still on the disk, because each later start would
+    /// find it as well.
     pub fn take_event(&mut self) -> Option<KeyFileEvent> {
-        let login = self.login.as_ref();
+        let is_for_one_start = !self.is_used || self.is_on_trial;
+        let login = self.login.as_ref().filter(|_| is_for_one_start);
         let login = login.filter(|_| core::mem::take(&mut self.must_tell))?;
         Some(KeyFileEvent::AfterRestart(login.clone()))
     }
@@ -131,7 +135,8 @@ impl Restart {
         }
         self.attempt = Some(next);
         let is_first = !attempt.is_slow();
-        line.or(is_first.then_some("the stick does not take what a restart needs"))
+        let failure = is_first.then_some("the stick does not take what a restart needs");
+        failure.or(line)
     }
 
     /// Reads what the last start left. Whoever gets it uses it, connected or not.
@@ -429,13 +434,39 @@ pub(crate) mod tests {
         }
     }
 
+    /// Otherwise each start would get it, also after a power cut.
+    #[test]
+    fn a_stick_that_cannot_be_overwritten_gives_nothing_away() {
+        for writes in 0..2 {
+            let mut stick = new_stick();
+            keep(&mut started(&mut stick, false), &mut stick);
+            for _ in 0..3 {
+                stick.writes_left = Some(writes);
+                assert_eq!(found(&mut started(&mut stick, false)), None);
+            }
+        }
+        let mut stick = new_stick();
+        keep(&mut started(&mut stick, false), &mut stick);
+        let mut restart = Restart::default();
+        restart.stick_is_new();
+        stick.writes_left = Some(0);
+        let line = restart.work(&mut stick, START, &ID, NOW);
+        assert_eq!(line, Some("the stick does not take what a restart needs"));
+        assert_eq!(found(&mut restart), None);
+        // The next try works.
+        stick.writes_left = None;
+        work(&mut restart, &mut stick);
+        assert_eq!(found(&mut restart), Some(home()));
+        assert!(!is_on(&stick));
+    }
+
     #[test]
     fn a_power_cut_while_it_is_overwritten_leaves_it_for_no_longer_than_one_start() {
         for writes in 0..2 {
             let mut stick = new_stick();
             keep(&mut started(&mut stick, false), &mut stick);
             stick.writes_left = Some(writes);
-            assert_eq!(found(&mut started(&mut stick, false)), Some(home()));
+            assert_eq!(found(&mut started(&mut stick, false)), None, "not yet");
             stick.writes_left = None;
             let login = found(&mut started(&mut stick, false));
             assert_eq!(login, (writes == 0).then(home));

@@ -7,7 +7,7 @@ use evolos_protocol::{
 use crate::{Action, Analysis, Order};
 
 const SIZE: (i32, i32) = (1366, 768);
-const STEPS: [Step; 10] = [
+pub(crate) const STEPS: [Step; 10] = [
     Step::Empty,
     Step::Thinking,
     Step::Photo,
@@ -28,7 +28,7 @@ fn go_to(view: &mut Analysis, step: Step) {
     }));
 }
 
-fn at(step: Step) -> Analysis {
+pub(crate) fn at(step: Step) -> Analysis {
     let mut view = Analysis::default();
     view.set_model("Strong".into());
     view.event(AnalysisEvent::Said("I have a good lead.".into()));

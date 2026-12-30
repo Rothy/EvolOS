@@ -7,6 +7,7 @@ extern crate alloc;
 
 mod helper;
 mod pictures;
+mod question;
 mod state;
 #[cfg(test)]
 mod tests;

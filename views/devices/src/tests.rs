@@ -78,6 +78,11 @@ fn view(rights: Rights) -> Devices {
     view
 }
 
+/// Its page, where the second function can do harm.
+pub(crate) fn with_heater() -> Devices {
+    view(Rights::ALL)
+}
+
 pub(crate) fn actions(view: &mut Devices, size: (i32, i32)) -> Vec<Action> {
     view.view(&mut Fonts::new(), size);
     view.stops.iter().map(|stop| stop.action).collect()

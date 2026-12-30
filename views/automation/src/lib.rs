@@ -11,6 +11,7 @@ mod alerts;
 mod apart;
 mod cards;
 pub mod net;
+mod question;
 mod rooms;
 mod sensors;
 mod state;

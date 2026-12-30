@@ -8,7 +8,7 @@ use evolos_protocol::{
 use crate::{Action, Order, Workshop};
 
 const SIZE: (i32, i32) = (1366, 768);
-const STEPS: [Step; 14] = [
+pub(crate) const STEPS: [Step; 14] = [
     Step::Empty,
     Step::Guessing,
     Step::Question,
@@ -26,7 +26,7 @@ const STEPS: [Step; 14] = [
 ];
 const PROGRAM: &str = "function start() {}";
 
-fn device(product: u16) -> UsbDevice {
+pub(crate) fn device(product: u16) -> UsbDevice {
     UsbDevice {
         vendor: 0x08E6,
         product,
@@ -44,7 +44,7 @@ fn go_to(view: &mut Workshop, step: Step) {
     }));
 }
 
-fn put(view: &mut Workshop, paper: Paper, text: &str) {
+pub(crate) fn put(view: &mut Workshop, paper: Paper, text: &str) {
     view.event(WorkshopEvent::Paper {
         paper,
         text: text.into(),
@@ -52,7 +52,7 @@ fn put(view: &mut Workshop, paper: Paper, text: &str) {
     });
 }
 
-fn at(step: Step) -> Workshop {
+pub(crate) fn at(step: Step) -> Workshop {
     let mut view = Workshop::default();
     view.set_model("Strong".into());
     go_to(&mut view, step);

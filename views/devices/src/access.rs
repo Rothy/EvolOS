@@ -40,9 +40,15 @@ pub(crate) struct Access {
     has_joined: bool,
     /// Where the question leads to when it is over.
     leads_to_unit: bool,
+    /// Nobody opened the question.
+    came_by_itself: bool,
 }
 
 impl Access {
+    pub fn came_by_itself(&self) -> bool {
+        self.came_by_itself
+    }
+
     /// Whoever may operate a computer sees its screen, too. So one choice moves the
     /// other one, and the person sees what is going to be saved.
     fn select(&mut self, what: What, choice: Choice) {
@@ -113,6 +119,7 @@ impl Devices {
         }
         self.open_access();
         self.access.leads_to_unit = has_joined;
+        self.access.came_by_itself = true;
         // Whoever presses Enter at this moment must not answer by accident.
         self.focus = None;
     }
@@ -122,6 +129,7 @@ impl Devices {
         if self.access.known.is_some() {
             self.open_access();
             self.access.leads_to_unit = true;
+            self.access.came_by_itself = false;
         }
     }
 

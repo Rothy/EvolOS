@@ -117,6 +117,7 @@ fn whoever_joins_is_asked_in_every_order_of_the_events() {
     for order in [[0, 1, 2], [0, 2, 1], [2, 0, 1]] {
         let mut view = joined(order.map(|place: usize| events[place].clone()));
         assert_eq!(view.question, Some(Question::Access), "{order:?}");
+        assert!(view.asks_by_itself());
         let text = texts(&mut view, SIZE);
         for part in [
             "What may the other computers of Home do here?",
@@ -220,6 +221,7 @@ fn a_person_changes_it_in_the_unit() {
     assert!(text.contains("Operate this computer Ask here"), "{text}");
     assert!(text.contains("See this screen Always"), "{text}");
     view.act(Action::AskAccess);
+    assert!(!view.asks_by_itself());
     assert!(has(&mut view, Action::Save), "the old choice is selected");
     view.act(Action::Allowed(What::Operate, Choice::Never));
     press(&mut view, keys::ESCAPE);

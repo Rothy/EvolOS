@@ -1569,6 +1569,7 @@ dependencies = [
  "evolos-device",
  "evolos-elements",
  "evolos-protocol",
+ "evolos-setup",
 ]
 
 [[package]]

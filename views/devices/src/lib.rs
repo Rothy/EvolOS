@@ -25,6 +25,7 @@ mod folders;
 mod joining;
 mod leading;
 mod plugged;
+mod question;
 mod setup;
 mod state;
 #[cfg(test)]

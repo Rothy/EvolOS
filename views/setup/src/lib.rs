@@ -16,6 +16,7 @@ pub mod map;
 pub mod models;
 pub mod network;
 mod other_keys;
+mod question;
 mod sections;
 mod settings;
 mod sharing;
@@ -26,6 +27,7 @@ mod view;
 mod wifi;
 
 pub use drivers::{DriverState, KeptDriver, Origin, listed::Search};
+pub use question::key_of;
 pub use sharing::{Consent, Consents, Part};
 pub use state::{LONGEST_PASSPHRASE, Setup};
 pub use view::{Known, OwnModel, layout_name};

@@ -51,6 +51,12 @@ impl Default for Choice {
     }
 }
 
+impl Choice {
+    pub fn ending(&self) -> Option<&Introduction> {
+        self.ends.as_ref()
+    }
+}
+
 /// What a device does when two of them work together.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Side {

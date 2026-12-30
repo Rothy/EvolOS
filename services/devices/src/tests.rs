@@ -527,7 +527,7 @@ fn a_device_tells_where_else_it_can_be_reached() {
     let mut say_places = |places: [&str; 2]| {
         let places = places.map(|place| place.parse().unwrap());
         home.node
-            .network_connected(&places.into_iter().collect(), -50);
+            .network_connected(home.node.network().0, &places.into_iter().collect(), -50);
         home.connect();
         let known = home.devices.addresses(KEY).to_vec();
         known.iter().map(ToString::to_string).collect::<Vec<_>>()

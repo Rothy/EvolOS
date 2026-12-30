@@ -135,10 +135,10 @@ fn main() {
         {
             // It is asked again and again, as often as a real one tries.
             if let Some(problem) = wifi.refuses(access) {
-                device.node.network_failed(problem);
+                device.node.network_failed(turn, problem);
             } else {
                 let addresses = wifi.addresses.iter().copied().collect();
-                device.node.network_connected(&addresses, -50);
+                device.node.network_connected(turn, &addresses, -50);
                 joined = turn;
             }
         }

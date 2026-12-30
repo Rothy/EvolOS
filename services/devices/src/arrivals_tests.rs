@@ -249,7 +249,9 @@ fn it_waits_until_the_device_had_time_for_its_wifi() {
         device.over_cable(Request::Join(access()));
         let own = ["fe80::1".parse().unwrap()];
         let own = evolos_device::Addresses::from_slice(&own).unwrap();
-        device.node.network_connected(&own, -50);
+        device
+            .node
+            .network_connected(device.node.network().0, &own, -50);
         // It has power again.
         device.start();
         let mut desk = Desk::new(device);
@@ -259,7 +261,10 @@ fn it_waits_until_the_device_had_time_for_its_wifi() {
         (desk, own)
     };
     let (mut desk, own) = joining();
-    desk.cable.device.node.network_connected(&own, -50);
+    desk.cable
+        .device
+        .node
+        .network_connected(desk.cable.device.node.network().0, &own, -50);
     desk.pass(2);
     assert!(matches!(desk.last().network.link, Link::Connected { .. }));
 
@@ -268,16 +273,22 @@ fn it_waits_until_the_device_had_time_for_its_wifi() {
     desk.cable
         .device
         .node
-        .network_failed(NetworkProblem::Silent);
+        .network_failed(desk.cable.device.node.network().0, NetworkProblem::Silent);
     desk.pass(5);
     assert_eq!(desk.chat, []);
-    desk.cable.device.node.network_connected(&own, -50);
+    desk.cable
+        .device
+        .node
+        .network_connected(desk.cable.device.node.network().0, &own, -50);
     desk.pass(2);
     assert!(matches!(desk.last().network.link, Link::Connected { .. }));
 
     let (mut desk, _) = joining();
     let problem = NetworkProblem::Password;
-    desk.cable.device.node.network_failed(problem);
+    desk.cable
+        .device
+        .node
+        .network_failed(desk.cable.device.node.network().0, problem);
     desk.pass(16);
     let network = desk.last().network;
     assert_eq!(network.link, Link::Connecting(Some(problem)));
@@ -352,7 +363,10 @@ fn a_device_that_was_paired_says_where_it_is_now() {
     desk.cable.device.over_cable(Request::Join(access()));
     let own = ["fe80::1".parse().unwrap()];
     let own = evolos_device::Addresses::from_slice(&own).unwrap();
-    desk.cable.device.node.network_connected(&own, -50);
+    desk.cable
+        .device
+        .node
+        .network_connected(desk.cable.device.node.network().0, &own, -50);
     desk.arrivals.forget(PORT);
     assert_eq!(desk.arrivals.show_all(&desk.devices), []);
     desk.pass(10);

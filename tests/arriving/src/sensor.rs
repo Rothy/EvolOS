@@ -151,13 +151,13 @@ impl Sensor {
             .iter()
             .find(|(name, _)| *name == access.name.as_str());
         match found {
-            None => node.network_failed(NetworkProblem::NotFound),
+            None => node.network_failed(turn, NetworkProblem::NotFound),
             Some((_, password)) if *password != access.password.0.as_str() => {
-                node.network_failed(NetworkProblem::Password);
+                node.network_failed(turn, NetworkProblem::Password);
             }
             Some(_) => {
                 let own = Addresses::from_slice(&[self.address]).unwrap();
-                node.network_connected(&own, -50);
+                node.network_connected(turn, &own, -50);
                 self.joined = Some(turn);
             }
         }

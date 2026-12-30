@@ -1260,7 +1260,9 @@ impl Home {
             name: "home".try_into().unwrap(),
             password: Password("a long password".try_into().unwrap()),
         }));
-        device.node.network_connected(&addresses, -50);
+        device
+            .node
+            .network_connected(device.node.network().0, &addresses, -50);
         let last = SocketAddr::new(addresses[0], 48630);
         self.move_thing(thing, Some(last));
     }

@@ -86,9 +86,13 @@ impl Desk {
             if access.password.0 == PASSWORD {
                 let own: [IpAddr; 1] = ["192.168.1.77".parse().unwrap()];
                 let own = Addresses::from_slice(&own).unwrap();
-                self.device.node.network_connected(&own, -50);
+                self.device
+                    .node
+                    .network_connected(self.device.node.network().0, &own, -50);
             } else {
-                self.device.node.network_failed(NetworkProblem::Password);
+                self.device
+                    .node
+                    .network_failed(self.device.node.network().0, NetworkProblem::Password);
             }
         }
     }

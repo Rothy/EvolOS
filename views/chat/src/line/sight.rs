@@ -42,11 +42,18 @@ impl App {
                 };
                 (name, shown.to_string())
             }
+            // What a stranger says about itself is only for the person.
+            View::Devices if self.devices.shows_computer() => {
+                return "The page of another computer is open. Only the person can see what it \
+                        says.\n"
+                    .into();
+            }
             view => {
                 let name = match view {
                     View::Setup => "The setup of EvolOS",
                     View::Devices => "The view with my devices",
                     View::Automation => "The list with the outputs and contacts of my devices",
+                    View::Tasks => "The list with the tasks",
                     View::Music => "The list with my music",
                     View::Analysis => "The view for old devices",
                     _ => "The workshop for drivers",

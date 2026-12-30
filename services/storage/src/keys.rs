@@ -122,10 +122,14 @@ impl Storage {
         self.changed_keys = Changed::default();
         self.key_file = KeyFile::default();
         self.key_file.read_again();
+        self.restart.keys_connected();
     }
 
     pub fn key_request(&mut self, request: KeyFileRequest) {
-        let KeyFileRequest::Save { base, data, last } = request;
+        let (base, data, last) = match request {
+            KeyFileRequest::Save { base, data, last } => (base, data, last),
+            KeyFileRequest::ForRestart(login) => return self.restart.keep(login),
+        };
         match self.changed_keys.add(&data, last) {
             None => {}
             Some(file) if file.is_empty() => {
@@ -137,7 +141,9 @@ impl Storage {
 
     /// For the cell with the keys.
     pub fn take_key_events(&mut self) -> Vec<KeyFileEvent> {
-        core::mem::take(&mut self.key_file.events)
+        let mut events = core::mem::take(&mut self.key_file.events);
+        events.extend(self.restart.take_event());
+        events
     }
 
     pub(crate) fn tell_of_keys(&mut self) {

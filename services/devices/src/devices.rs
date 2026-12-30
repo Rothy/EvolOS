@@ -476,6 +476,12 @@ impl Devices {
             | DevicesRequest::ChangeActive(_)
             | DevicesRequest::TakeOver
             | DevicesRequest::RunAutomation(_)
+            // See `remote`.
+            | DevicesRequest::AllowRemote(_)
+            | DevicesRequest::MyState(_)
+            | DevicesRequest::WatchPc(_)
+            | DevicesRequest::OrderPc { .. }
+            | DevicesRequest::AnswerRemote { .. }
             // See `Automation`.
             | DevicesRequest::StartAutomationOver => Vec::new(),
             DevicesRequest::RenameUnit(name) => {

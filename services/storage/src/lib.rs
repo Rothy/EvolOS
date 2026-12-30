@@ -10,6 +10,7 @@ mod device_files;
 pub mod fat;
 mod file;
 mod firmware;
+mod kept;
 mod keys;
 mod model_reader;
 mod models;
@@ -19,7 +20,9 @@ mod own_files;
 pub mod partitions;
 mod photos;
 mod report;
+mod restart;
 mod start_disk;
+mod task_file;
 mod versions;
 mod views;
 
@@ -35,7 +38,7 @@ use evolos_protocol::{
     InnerDisk, MAX_DEVICE_NAME, MAX_SETTING_NAME, MAX_SETTING_VALUE, ModelFileRequest,
     ModelFilesEvent, ModelFilesRequest, OpenFileRequest, OwnFilesEvent, OwnFilesRequest,
     PhotosEvent, PhotosRequest, RunningModel, SavedFiles, Saving, SettingsEvent, SettingsRequest,
-    ToManager, ViewsEvent, ViewsRequest, is_offer_id,
+    TaskFileEvent, TaskFileRequest, ToManager, ViewsEvent, ViewsRequest, is_offer_id,
 };
 use evolos_saved::{CHOICE, ModelFile, SETTINGS};
 
@@ -54,7 +57,9 @@ use other_keys::OtherKeys;
 pub use own_files::Answer as OpenFileAnswer;
 use own_files::OwnFiles;
 use photos::{Photos, Place};
+use restart::Restart;
 use start_disk::StartDisk;
+use task_file::TaskFile;
 pub use versions::Job;
 use versions::Versions;
 use views::Views;
@@ -196,6 +201,10 @@ pub struct Storage {
     views: Views,
     versions: Versions,
     device_files: DeviceFiles,
+    restart: Restart,
+    /// What the user of this service heard last.
+    told_keeps_wifi: bool,
+    task_file: TaskFile,
     firmware: FirmwareFiles,
     /// Set before the stick was read, so they count more.
     early: BTreeSet<String>,
@@ -226,6 +235,10 @@ impl Storage {
             self.note("a stick has other keys".into());
         }
         self.events.extend(news.map(SettingsEvent::OtherKeys));
+        let keeps_wifi = self.open.is_some() && self.restart.can_keep();
+        if core::mem::replace(&mut self.told_keeps_wifi, keeps_wifi) != keeps_wifi {
+            self.events.push(SettingsEvent::KeepsWifi(keeps_wifi));
+        }
         core::mem::take(&mut self.events)
     }
 
@@ -238,6 +251,8 @@ impl Storage {
     pub fn take_found(&mut self) -> Vec<ToManager> {
         let answer = self.versions.take_answer().map(ToManager::Stored);
         self.found.extend(answer);
+        let is_kept = self.restart.take_answer();
+        self.found.extend(is_kept.then_some(ToManager::WifiKept));
         // A disk that nobody looked at yet could be a copy.
         if let Some(Some(files)) = &self.files
             && self.unknown.is_empty()
@@ -251,6 +266,11 @@ impl Storage {
     /// For another version of EvolOS.
     pub fn store(&mut self, job: Job) {
         self.versions.request(job);
+    }
+
+    /// Whether this version may still go back to the one before by itself.
+    pub fn trial(&mut self, is_on_trial: bool) {
+        self.restart.trial(is_on_trial);
     }
 
     /// Lines for the log.
@@ -306,6 +326,8 @@ impl Storage {
                 self.unknown.retain(|(_, waiting)| waiting.disk != disk);
                 if self.open.take_if(|open| open.disk == disk).is_some() {
                     self.device_files.stick_gone();
+                    self.restart.stick_gone();
+                    self.task_file.stick_gone();
                 }
                 self.start.take_if(|start| *start == disk);
                 self.start_disk.remove(disk);
@@ -326,6 +348,7 @@ impl Storage {
         self.events.clear();
         self.saving = None;
         self.told_report_saved = false;
+        self.told_keeps_wifi = false;
         self.is_all_sent = false;
         self.other_keys.forget();
         if self.was_read {
@@ -404,6 +427,12 @@ impl Storage {
                 let lines = self.device_files.work(disk, files.start, &files.id, now);
                 self.notes.extend(lines.into_iter().map(String::from));
                 let disk = disks.disk(open.disk, open.blocks);
+                let line = self.restart.work(disk, files.start, &files.id, now);
+                self.notes.extend(line.map(String::from));
+                let disk = disks.disk(open.disk, open.blocks);
+                let line = self.task_file.work(disk, files.start, &files.id, now);
+                self.notes.extend(line.map(String::from));
+                let disk = disks.disk(open.disk, open.blocks);
                 self.firmware.work(disk, files.start, now);
             }
         }
@@ -414,6 +443,8 @@ impl Storage {
             self.views.no_stick();
             self.versions.no_stick();
             self.device_files.no_stick();
+            self.restart.no_stick();
+            self.task_file.no_stick();
             self.firmware.no_stick();
         }
         if no_more && !self.is_all_sent {
@@ -583,6 +614,7 @@ impl Storage {
             DeviceListRequest::ConfirmAutomation(number) => {
                 self.device_files.confirm_automation(number);
             }
+            DeviceListRequest::SaveUnit { data, last } => self.device_files.save_unit(data, last),
         }
     }
 
@@ -590,6 +622,19 @@ impl Storage {
     pub fn next_device_list_event(&mut self) -> Option<DeviceListEvent> {
         let event = self.device_files.next_event();
         event.or_else(|| self.firmware.take_event())
+    }
+
+    pub fn tasks_connected(&mut self) {
+        self.task_file.user_connected();
+    }
+
+    pub fn task_file_request(&mut self, request: TaskFileRequest) {
+        self.task_file.request(request);
+    }
+
+    /// For the cell `tasks`, one after the other.
+    pub fn next_task_file_event(&mut self) -> Option<TaskFileEvent> {
+        self.task_file.next_event()
     }
 
     /// Its number and its blocks, `None` until its files are open.
@@ -700,6 +745,8 @@ impl Storage {
             self.views.due(),
             self.versions.due(),
             self.device_files.due(),
+            self.restart.due(),
+            self.task_file.due(),
             self.firmware.due(),
             self.model_reader.due(),
         ];
@@ -768,6 +815,8 @@ impl Storage {
         self.views.stick_is_new();
         self.versions.stick_is_new();
         self.device_files.stick_opened();
+        self.restart.stick_is_new();
+        self.task_file.stick_opened();
         self.firmware.forget();
         self.report_is_new();
     }
@@ -892,7 +941,7 @@ mod tests {
         report::tests::{add_file, content as report_on},
     };
     use alloc::vec;
-    use evolos_protocol::{KeyFileEvent, MAX_KEY_FILE, MAX_TEXT};
+    use evolos_protocol::{KeyFileEvent, KeyFileRequest, MAX_KEY_FILE, MAX_TEXT};
     use evolos_saved::{REPORT_HEADER, fill_report};
 
     const MAX_CONTENT: usize = SETTINGS.most;
@@ -1281,7 +1330,7 @@ mod tests {
             storage.request(set("a", content), Duration::ZERO);
             storage.work(&mut shelf, time);
         }
-        let (mut reads, mut of_keys, mut of_devices) = (0, 0, 0);
+        let (mut reads, mut of_keys, mut of_devices, mut of_others) = (0, 0, 0, 0);
         loop {
             shelf.0.get_mut(&1).unwrap().fails_after = Some(reads);
             let mut storage = opened(&mut shelf, 1);
@@ -1290,8 +1339,9 @@ mod tests {
             }
             let all = [value("a", "new"), ALL_SENT];
             let known = events(&mut storage);
-            // The file with the keys comes after the settings, and then the
-            // list of devices. Only what could not be read has to wait.
+            // The file with the keys comes after the settings, then the list of
+            // devices, then what a restart left, then the tasks. Only what could not
+            // be read has to wait.
             let keys = storage.take_key_events();
             let no_devices = Some(DeviceListEvent::Saving(Saving::Fails));
             let devices = storage.next_device_list_event();
@@ -1301,12 +1351,15 @@ mod tests {
                 // One file does not wait for the other.
                 assert_eq!((&devices, of_devices), (&no_devices, 0), "read {reads}");
                 of_keys += 1;
-            } else {
-                assert!(keys == [KeyFileEvent::Missing] && devices.is_none());
+            } else if devices.is_none() {
+                assert!(keys == [KeyFileEvent::Missing] && of_others == 0);
                 of_devices += 1;
+            } else {
+                assert!(keys == [KeyFileEvent::Missing] && devices == no_devices);
+                of_others += 1;
             }
             assert_eq!(work_on(&mut storage, &mut shelf), PAUSE);
-            let is_first = of_keys + of_devices == 0;
+            let is_first = of_keys + of_devices + of_others == 0;
             let expected = if is_first { &all[..] } else { &[] };
             assert_eq!(events(&mut storage), expected);
             let keys = storage.take_key_events();
@@ -1314,7 +1367,9 @@ mod tests {
             assert_eq!(devices.or(storage.next_device_list_event()), no_devices);
             reads += 1;
         }
-        assert!(reads - of_keys - of_devices > 5 && of_keys > 1 && of_devices > 1);
+        assert!(reads - of_keys - of_devices - of_others > 5);
+        // What a restart left and the tasks, with at least two for each.
+        assert!(of_keys > 1 && of_devices > 1 && of_others > 3);
 
         events(&mut storage);
         storage.request(set("a", "newer"), 3 * LATER);
@@ -1329,7 +1384,7 @@ mod tests {
     }
 
     #[test]
-    fn the_cell_devices_has_two_files() {
+    fn the_cell_devices_has_three_files() {
         let mut shelf = Shelf([(1, device_files::tests::new_stick())].into());
         for (state, before) in [(&b"on"[..], &b""[..]), (b"off", b"on")] {
             let mut storage = Storage::default();
@@ -1347,6 +1402,10 @@ mod tests {
                     data: before.into(),
                     last: true,
                 },
+                DeviceListEvent::Unit {
+                    data: before.into(),
+                    last: true,
+                },
             ];
             assert_eq!(heard.collect::<Vec<_>>(), expected);
             let notes = storage.take_notes();
@@ -1355,16 +1414,21 @@ mod tests {
                     .iter()
                     .any(|note| note == "read the state of automation")
             );
-            storage.device_list_request(DeviceListRequest::SaveAutomation {
-                data: state.into(),
-                last: true,
-            });
+            let (data, last) = (Vec::from(state), true);
+            let request = DeviceListRequest::SaveUnit {
+                data: data.clone(),
+                last,
+            };
+            storage.device_list_request(request);
+            storage.device_list_request(DeviceListRequest::SaveAutomation { data, last });
             storage.device_list_request(DeviceListRequest::ConfirmAutomation(7));
             work_on(&mut storage, &mut shelf);
             let done = DeviceListEvent::SavingAutomation(Saving::Done);
             assert_eq!(storage.next_device_list_event(), Some(done));
             let confirmed = DeviceListEvent::AutomationConfirmed(7);
             assert_eq!(storage.next_device_list_event(), Some(confirmed));
+            let done = DeviceListEvent::SavingUnit(Saving::Done);
+            assert_eq!(storage.next_device_list_event(), Some(done));
             let notes = storage.take_notes();
             assert!(
                 notes
@@ -1372,6 +1436,60 @@ mod tests {
                     .any(|note| note == "saved the state of automation")
             );
         }
+    }
+
+    /// The cell `keys` brings it and gets it back, and the chat can say before that
+    /// whether this works.
+    #[test]
+    fn the_wifi_for_the_next_start_comes_from_the_keys_and_goes_back_to_them() {
+        use restart::tests::{home, is_on, with_file};
+        let mut shelf = Shelf([(1, with_file(new_stick()))].into());
+        for before in [None, Some(home())] {
+            let mut storage = started(&mut shelf, 1);
+            assert!(!is_on(&shelf.0[&1]), "it is used up");
+            let keeps = SettingsEvent::KeepsWifi(true);
+            assert_eq!(events(&mut storage), [ALL_SENT, keeps.clone()]);
+            storage.user_connected();
+            assert_eq!(events(&mut storage), [keeps]);
+            // Nobody listens yet.
+            storage.take_key_events();
+            storage.keys_connected();
+            storage.work(&mut shelf, LATER);
+            let expected = before.map(KeyFileEvent::AfterRestart);
+            let mut heard = storage.take_key_events();
+            heard.retain(|event| *event != KeyFileEvent::Missing);
+            assert!(heard == Vec::from_iter(expected));
+
+            storage.take_found();
+            storage.key_request(KeyFileRequest::ForRestart(Some(home())));
+            assert_eq!(storage.take_found(), []);
+            storage.work(&mut shelf, LATER);
+            assert_eq!(storage.take_found(), [ToManager::WifiKept]);
+            assert!(is_on(&shelf.0[&1]));
+            let notes = storage.take_notes().concat();
+            assert!(!notes.contains("Home") && !notes.contains("password"));
+
+            assert_eq!(events(&mut storage), [ALL_SENT]);
+            storage.disk(BlockEvent::Gone { disk: 1 });
+            let gone = SettingsEvent::KeepsWifi(false);
+            assert_eq!(events(&mut storage), [gone]);
+        }
+    }
+
+    #[test]
+    fn a_stick_from_before_can_keep_no_wifi() {
+        let mut shelf = Shelf([(1, new_stick())].into());
+        let mut storage = started(&mut shelf, 1);
+        assert_eq!(events(&mut storage), [ALL_SENT]);
+        let home = restart::tests::home();
+        for files in [Some(FILES), None] {
+            storage.files(files);
+            storage.key_request(KeyFileRequest::ForRestart(Some(home.clone())));
+            storage.work(&mut shelf, LATER);
+            assert!(storage.take_found().contains(&ToManager::WifiKept));
+            storage = Storage::default();
+        }
+        assert_eq!(shelf.0[&1].writes, 0);
     }
 
     #[test]

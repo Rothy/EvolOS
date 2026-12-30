@@ -5,14 +5,14 @@ use alloc::{collections::VecDeque, string::String, vec::Vec};
 use core::{cell::Cell, net::SocketAddr, time::Duration};
 use evolos_device::PublicKey;
 use evolos_protocol::{
-    Announcement, Changing, ConnectionEvent, FIRST_ACCEPTED, Joining, UNIT_PORT,
+    Announcement, Changing, ConnectionEvent, FIRST_ACCEPTED, Joining, RemoteRefusal, UNIT_PORT,
     UnitConnectionEvent, UnitConnectionRequest,
 };
 use evolos_secure::Identity;
 
 mod old;
 
-use crate::{Act, Follower, Managers, News, Order, Part, Seat, Unit, Unreadable};
+use crate::{Act, Answer, Call, Follower, Managers, News, Order, Part, Seat, Unit, Unreadable};
 
 const STEP: Duration = Duration::from_millis(250);
 
@@ -95,12 +95,23 @@ impl Part for Note {
 pub(crate) struct Pc {
     pub note: Note,
     pub managers: Managers<Note>,
-    me: Identity,
-    announced: Option<Announcement>,
+    pub me: Identity,
+    pub announced: Option<Announcement>,
+    /// Others can connect, also without an announcement.
+    pub listens: bool,
     is_on: bool,
     pub news: Vec<News>,
     /// From the part on another EvolOS.
     pub messages: Vec<(PublicKey, Vec<u8>)>,
+    /// Direct calls: who asked it what, which of them went away, and what others
+    /// answered.
+    pub asked: Vec<(u32, PublicKey, Call)>,
+    pub gone: Vec<u32>,
+    pub answered: Vec<(u32, PublicKey, Result<Answer, RemoteRefusal>)>,
+    /// Everything that it wanted from the network, but not what it sent.
+    pub requests: Vec<UnitConnectionRequest>,
+    /// How many messages it sent on each line.
+    pub sent: Vec<(u32, usize)>,
     /// It is an EvolOS from before, and only the text is in its note.
     old: Option<old::Old>,
 }
@@ -110,7 +121,7 @@ pub(crate) struct Home {
     /// Who called with which number, and the number on the other side.
     lines: Vec<[(usize, u32); 2]>,
     calls: u32,
-    now: Duration,
+    pub now: Duration,
     /// What has not arrived yet, and at which PC. On each line, the order stays.
     on_way: VecDeque<(usize, UnitConnectionEvent)>,
     /// The line breaks after so many more messages of this PC.
@@ -121,6 +132,10 @@ pub(crate) struct Home {
     pub old_files: Option<(Stick, [bool; 2])>,
     /// Whoever hears something goes on at once, before the next message arrives.
     pub is_busy: bool,
+    /// Somebody calls another one directly.
+    pub has_calls: bool,
+    /// Nobody answers there, not even with a no.
+    pub silent: Vec<SocketAddr>,
     /// Nothing that it still wanted to do happens.
     without_power: Option<usize>,
 }
@@ -133,7 +148,7 @@ pub(crate) struct Stick {
     pub follower: Option<Vec<u8>>,
 }
 
-fn address(pc: usize) -> SocketAddr {
+pub(crate) fn address(pc: usize) -> SocketAddr {
     SocketAddr::from(([10, 0, 0, pc as u8 + 1], UNIT_PORT))
 }
 
@@ -149,11 +164,21 @@ impl Pc {
             managers,
             me,
             announced: None,
+            listens: false,
             is_on: true,
             news: Vec::new(),
             messages: Vec::new(),
+            asked: Vec::new(),
+            gone: Vec::new(),
+            answered: Vec::new(),
+            requests: Vec::new(),
+            sent: Vec::new(),
             old: None,
         }
+    }
+
+    fn is_reachable(&self) -> bool {
+        self.listens || self.announced.is_some()
     }
 }
 
@@ -169,6 +194,8 @@ impl Home {
             restarts: false,
             old_files: None,
             is_busy: false,
+            has_calls: false,
+            silent: Vec::new(),
             without_power: None,
         }
     }
@@ -267,6 +294,7 @@ impl Home {
     pub fn turn_off(&mut self, pc: usize) {
         self.pcs[pc].is_on = false;
         self.pcs[pc].announced = None;
+        self.pcs[pc].listens = false;
         self.on_way.retain(|(to, _)| *to != pc);
         let is_its = |line: &mut [(usize, u32); 2]| line.iter().any(|end| end.0 == pc);
         for [caller, called] in self.lines.extract_if(.., is_its) {
@@ -350,6 +378,15 @@ impl Home {
         self.turn_on(pc);
     }
 
+    /// Somebody in between changes what arrives next at this PC.
+    pub fn change_next(&mut self, change: impl FnOnce(usize, &mut Vec<u8>)) {
+        if let Some((pc, event)) = self.on_way.front_mut()
+            && let UnitConnectionEvent::Connection(ConnectionEvent::Data { data, .. }) = event
+        {
+            change(*pc, data);
+        }
+    }
+
     /// At which PC something arrived.
     pub fn deliver_next(&mut self) -> Option<usize> {
         let (pc, event) = self.on_way.pop_front()?;
@@ -384,22 +421,38 @@ impl Home {
                 Act::News(news) => self.pcs[pc].news.push(news),
                 Act::Changed(text) => assert_eq!(text, self.pcs[pc].note.text),
                 Act::Message { from, data, .. } => self.pcs[pc].messages.push((from, data)),
+                act => {
+                    assert!(self.has_calls, "nobody calls another one directly");
+                    let pc = &mut self.pcs[pc];
+                    match act {
+                        Act::Asked { id, from, call } => pc.asked.push((id, from, call)),
+                        Act::Gone { id } => pc.gone.push(id),
+                        Act::Answered { id, from, answer } => {
+                            pc.answered.push((id, from, answer));
+                        }
+                        act => unreachable!("{act:?}"),
+                    }
+                }
             }
         }
     }
 
-    fn network(&mut self, pc: usize, request: UnitConnectionRequest) {
+    pub fn network(&mut self, pc: usize, request: UnitConnectionRequest) {
         let connection = UnitConnectionEvent::Connection;
+        match &request {
+            UnitConnectionRequest::Send { id, .. } => {
+                let sent = &mut self.pcs[pc].sent;
+                match sent.iter_mut().find(|(one, _)| one == id) {
+                    Some((_, count)) => *count += 1,
+                    None => sent.push((*id, 1)),
+                }
+            }
+            request => self.pcs[pc].requests.push(request.clone()),
+        }
         match request {
             UnitConnectionRequest::Announce(unit) => {
-                if unit.is_none() {
-                    let is_called = |line: &&[(usize, u32); 2]| line[1].0 == pc;
-                    let called = self.lines.iter().filter(is_called).map(|line| line[1].1);
-                    for id in called.collect::<Vec<u32>>() {
-                        self.cut(pc, id);
-                    }
-                }
                 self.pcs[pc].announced = unit;
+                self.end_accepted(pc);
             }
             UnitConnectionRequest::Find => {
                 for other in (0..self.pcs.len()).filter(|other| *other != pc) {
@@ -411,14 +464,22 @@ impl Home {
                 self.tell(pc, UnitConnectionEvent::Searched);
             }
             UnitConnectionRequest::Open { id, to } => {
+                if self.silent.contains(&to) {
+                    return;
+                }
                 let mut all = 0..self.pcs.len();
                 let other = all.find(|other| address(*other) == to).unwrap();
-                if self.pcs[other].announced.is_none() {
+                if !self.pcs[other].is_reachable() {
                     return self.tell(pc, connection(ConnectionEvent::Closed { id }));
                 }
                 self.calls += 1;
                 let accepted = FIRST_ACCEPTED + self.calls;
                 self.lines.push([(pc, id), (other, accepted)]);
+                let came = UnitConnectionEvent::CameFrom {
+                    id: accepted,
+                    at: address(pc).ip(),
+                };
+                self.tell(other, came);
                 self.tell(other, connection(ConnectionEvent::Opened { id: accepted }));
                 self.tell(pc, connection(ConnectionEvent::Opened { id }));
             }
@@ -440,6 +501,10 @@ impl Home {
                     self.tell(other, connection(ConnectionEvent::Data { id, data }));
                 }
             }
+            UnitConnectionRequest::Listen(listens) => {
+                self.pcs[pc].listens = listens;
+                self.end_accepted(pc);
+            }
             UnitConnectionRequest::Close { id } => {
                 let other = self.other_end(pc, id);
                 self.lines.retain(|line| !line.contains(&(pc, id)));
@@ -450,8 +515,19 @@ impl Home {
         }
     }
 
+    /// What others opened ends as soon as nobody can connect any more.
+    fn end_accepted(&mut self, pc: usize) {
+        if !self.pcs[pc].is_reachable() {
+            let is_called = |line: &&[(usize, u32); 2]| line[1].0 == pc;
+            let called = self.lines.iter().filter(is_called).map(|line| line[1].1);
+            for id in called.collect::<Vec<u32>>() {
+                self.cut(pc, id);
+            }
+        }
+    }
+
     /// The network ends a line for both. What was sent before still arrives.
-    fn cut(&mut self, pc: usize, id: u32) {
+    pub fn cut(&mut self, pc: usize, id: u32) {
         let other = self.other_end(pc, id);
         self.lines.retain(|line| !line.contains(&(pc, id)));
         for (pc, id) in other.into_iter().chain([(pc, id)]) {

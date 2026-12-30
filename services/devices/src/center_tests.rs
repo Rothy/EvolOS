@@ -113,6 +113,8 @@ impl Home {
                 Effect::Units(request) => panic!("{request:?}"),
                 Effect::Chat(event) => self.events.push(event),
                 Effect::Note(note) => panic!("{note}"),
+                Effect::Log(line) => panic!("{line}"),
+                Effect::Restart => panic!("nobody wants it"),
                 Effect::Network(request) => {
                     for event in self.network(request) {
                         effects.extend(self.center.network(event, self.now));

@@ -256,6 +256,7 @@ pub(crate) mod tests {
         let sources = [
             "src",
             "../setup/src",
+            "../automation/src",
             "../devices/src",
             "../workshop/src",
             "../analysis/src",

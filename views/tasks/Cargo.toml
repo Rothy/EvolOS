@@ -1,0 +1,13 @@
+[package]
+name = "evolos-tasks-view"
+version = "0.1.0"
+edition = "2024"
+license = "GPL-3.0-or-later"
+publish = false
+description = "Shows what remains until it is done"
+
+[dependencies]
+evolos-elements = { path = "../../elements" }
+evolos-protocol = { path = "../../sdk/protocol" }
+evolos-setup = { path = "../setup" }
+evolos-zones = { path = "../../abilities/time/zones" }

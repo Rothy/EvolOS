@@ -6,6 +6,7 @@ use crate::{
     apart::{FromLeader, ToLeader},
     managers_tests::StickState,
 };
+use evolos_protocol::{Choice, PcOrder, RemoteChoice, RemoteRefusal};
 
 const YES: Result<(), NotKept> = Ok(());
 const NOBODY: [Result<(), NotKept>; 0] = [];
@@ -365,6 +366,32 @@ fn the_next_active_manager_waits_for_its_own_stick_but_not_for_long() {
         apart.pass(seconds);
         assert_eq!(apart.active_minds(), [1], "{state:?}");
         assert_eq!(apart.minds[1].state.as_deref(), Some(&b"rule"[..]));
+    }
+}
+
+/// It says in a moment that it is the active one, and the other one waits for that.
+#[test]
+fn nobody_restarts_the_next_active_manager_while_it_waits_for_its_stick() {
+    let mut apart = Apart::new(2, 1);
+    let always = RemoteChoice::new(Choice::Never, Choice::Always);
+    apart.ask(1, DevicesRequest::AllowRemote(always));
+    apart.pass(12);
+    apart.set_stick(1, StickState::Silent);
+    apart.write(0, b"rule");
+    apart.pass(3);
+    let to = apart.home.own_key(1);
+    let order = PcOrder::Restart;
+    apart.ask(0, DevicesRequest::ChangeActive(to));
+    apart.pass(1);
+    for result in [Err(RemoteRefusal::NotNow), Ok(())] {
+        let is_waiting = apart.center(1).devices.is_passive();
+        assert_eq!(is_waiting, result.is_err());
+        apart.ask(0, DevicesRequest::OrderPc { to, order });
+        apart.pass(1);
+        let answer = DevicesEvent::Ordered { to, order, result };
+        assert!(apart.home.pcs[0].events.contains(&answer), "{answer:?}");
+        apart.set_stick(1, StickState::Works);
+        apart.pass(1);
     }
 }
 

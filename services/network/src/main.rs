@@ -344,6 +344,10 @@ impl Cell {
                 UnitConnectionRequest::Open { id, to } => network.open_unit(id, to, now()),
                 UnitConnectionRequest::Send { id, data } => network.send(Side::Units, id, data),
                 UnitConnectionRequest::Close { id } => network.close(Side::Units, id),
+                UnitConnectionRequest::Listen(is_wanted) => {
+                    log!("members can call: {is_wanted}");
+                    network.listen(is_wanted);
+                }
             }
         }
         network.poll(now());

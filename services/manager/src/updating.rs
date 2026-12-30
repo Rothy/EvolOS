@@ -209,7 +209,7 @@ impl Manager {
             self.updating.paused = Some(Paused::Step);
             return;
         }
-        while !self.versions.is_busy() && self.switching_off.is_none() {
+        while !self.versions.is_busy() && !self.is_ending() {
             let Some(update) = &mut self.updating.update else {
                 return;
             };

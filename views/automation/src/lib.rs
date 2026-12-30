@@ -7,8 +7,12 @@
 
 extern crate alloc;
 
+mod alerts;
 mod apart;
+mod cards;
+pub mod net;
 mod rooms;
+mod sensors;
 mod state;
 #[cfg(test)]
 mod tests;
@@ -16,5 +20,6 @@ mod things;
 mod view;
 mod words;
 
+pub use alerts::Alert;
 pub use apart::{Return, Runs};
 pub use state::{Action, Automation, Paired};

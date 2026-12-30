@@ -132,7 +132,7 @@ impl Manager {
 
     pub fn take_over(&mut self) {
         // The chat hears the question again after an installation.
-        if self.versions.is_busy() || self.switching_off.is_some() || self.is_installing() {
+        if self.versions.is_busy() || self.is_ending() || self.is_installing() {
             return;
         }
         let Some(mut new) = self.replacing.waiting.take() else {
@@ -186,7 +186,8 @@ impl Manager {
         }
         swap(&mut self.info.computer.version, &mut other.version);
         for (index, manifest) in CELLS.iter().enumerate() {
-            if manifest.grants.contains(&Grant::Overview) {
+            let knows_computer = |grant| matches!(grant, &Grant::Overview | &Grant::Remote);
+            if manifest.grants.iter().any(knows_computer) {
                 let computer = self.info.computer.clone();
                 let _ = self.tell(index, FromManager::Computer(computer));
             }

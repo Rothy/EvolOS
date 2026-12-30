@@ -13,8 +13,8 @@ use evolos_analysis_view::Analysis;
 use evolos_protocol::{
     AnalysisRequest, AutomationRequest, CellInfo, CellState, DevicesRequest, End, FetchEvent,
     FetchRequest, FromManager, InstallEvent, LibraryEvent, ModelRequest, OwnFilesRequest,
-    PlayerRequest, Server, SettingsEvent, SharingRequest, Speed, ToManager, UsbDevice,
-    ViewsRequest, WebRequest, WorkshopRequest,
+    PlayerRequest, Server, SettingsEvent, SharingRequest, Speed, TasksRequest, ToManager,
+    UsbDevice, ViewsRequest, WebRequest, WorkshopRequest,
 };
 
 use evolos_automation_view::{Action as ThingChange, Automation};
@@ -28,10 +28,12 @@ use evolos_elements::{
 };
 use evolos_player_view::Player;
 use evolos_setup::{Action as Change, Effect as Request, Section, Setup};
+use evolos_tasks_view::Tasks;
 use evolos_workshop_view::Workshop;
 
 use crate::{
     automation::Asked,
+    card::Seen,
     devices::Ordered,
     drivers::Drivers,
     hosted::{Order, Places},
@@ -39,6 +41,7 @@ use crate::{
     line::Line,
     listed::ListedDrivers,
     made::{Built, Open, Origin},
+    remote::Remote,
     share::Sharing,
     shelf::Shelf,
     unlock::Unlock,
@@ -122,6 +125,11 @@ pub enum Action {
     OpenChat,
     OpenDevices,
     OpenAutomation,
+    /// Leads from an alert to its card.
+    ShowAlert,
+    /// The person has seen the alert.
+    SeeAlert,
+    OpenTasks,
     OpenMusic,
     /// Opens the menu with the views, for the keyboard.
     ShowViews,
@@ -160,6 +168,7 @@ pub enum View {
     Setup,
     Devices,
     Automation,
+    Tasks,
     /// The music on a stick.
     Music,
     Workshop,
@@ -183,6 +192,8 @@ pub enum Question {
     Sites,
     /// Whether Automation may switch something.
     Automation,
+    /// Whether another manager of the unit may do something here.
+    Remote,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -194,6 +205,7 @@ pub enum Effect {
     Views(ViewsRequest),
     Devices(DevicesRequest),
     Automation(AutomationRequest),
+    Tasks(TasksRequest),
     Workshop(WorkshopRequest),
     Analysis(AnalysisRequest),
     OwnFiles(OwnFilesRequest),
@@ -272,6 +284,11 @@ pub struct App {
     pub(crate) before_automation: View,
     pub(crate) automation: Automation,
     pub(crate) asked_by_automation: Asked,
+    /// What other managers of the unit want here.
+    pub(crate) remote: Remote,
+    /// Where the tasks lead back to.
+    pub(crate) before_tasks: View,
+    pub(crate) tasks: Tasks,
     /// Where the music leads back to.
     pub(crate) before_music: View,
     pub(crate) player: Player,
@@ -331,6 +348,8 @@ pub struct App {
     /// The cell with its details, while the cells are shown beside the chat.
     pub(crate) shown: Option<usize>,
     pub(crate) question: Option<Question>,
+    /// Of a card that opened by itself.
+    pub(crate) card_seen: Seen,
     /// Cells of a new version wait to take over, the chat among them or not.
     may_replace: Option<bool>,
     /// What the last command did, and whether it is a warning.
@@ -400,6 +419,9 @@ impl App {
             before_automation: View::default(),
             automation: Automation::default(),
             asked_by_automation: Asked::default(),
+            remote: Remote::default(),
+            before_tasks: View::default(),
+            tasks: Tasks::default(),
             before_music: View::default(),
             player: Player::default(),
             workshop: Workshop::default(),
@@ -441,6 +463,7 @@ impl App {
             in_words: false,
             shown: None,
             question: None,
+            card_seen: Seen::No,
             hint: None,
             sends_when_ready: false,
             focus: None,
@@ -475,6 +498,7 @@ impl App {
     pub fn take_effects(&mut self) -> Vec<Effect> {
         self.load_for_pages();
         self.orders_for_views();
+        self.tell_state();
         #[cfg(test)]
         self.run_guests();
         self.orders_of_analysis();
@@ -493,6 +517,7 @@ impl App {
         effects.extend(of_devices.into_iter().map(Effect::Devices));
         let of_automation = self.automation.take_effects();
         effects.extend(of_automation.into_iter().map(Effect::Automation));
+        effects.extend(self.tasks.take_effects().into_iter().map(Effect::Tasks));
         if effects.is_empty()
             && self
                 .may_replace
@@ -512,7 +537,8 @@ impl App {
             || !self.ordered.is_empty()
             || self.automation.is_waiting()
             || self.setup.loads_models()
-            || self.is_sending();
+            || self.is_sending()
+            || self.is_restarting();
         // A new chat would not ask for the passphrase again.
         !is_busy && !(chat && (self.is_used() || self.unlock.is_open() || self.player.plays()))
     }
@@ -524,7 +550,8 @@ impl App {
         self.setup.clock.tick(now);
         self.devices.tick(now);
         self.automation.tick(now);
-        self.open_waiting_question();
+        self.restart_in_time();
+        self.open_waiting_card();
         self.watch_click();
         self.check_newer();
         self.tick_views();
@@ -535,7 +562,7 @@ impl App {
         // The lists say how long ago something was.
         let has_times = matches!(self.view, View::Devices | View::Automation);
         // A wish without an answer ends after a while, also behind another view.
-        let has_times = has_times || self.automation.is_waiting();
+        let has_times = has_times || self.automation.is_waiting() || self.automation.may_alert();
         let of_devices = has_times.then_some(Duration::from_secs(30));
         let rests = [
             self.setup.clock.rest(),
@@ -544,6 +571,7 @@ impl App {
             self.rest_of_building(),
             self.rest_of_newer(),
             self.unlock.rest(self.now),
+            self.rest_of_restart(),
             of_devices,
         ];
         rests.into_iter().flatten().min()
@@ -670,6 +698,9 @@ impl App {
     }
 
     pub fn settings(&mut self, event: SettingsEvent) {
+        if let SettingsEvent::KeepsWifi(keeps_wifi) = event {
+            self.remote.keeps_wifi = keeps_wifi;
+        }
         let is_all = event == SettingsEvent::AllSent;
         let could_save = !self.setup.cannot_save;
         self.setup.settings(event);
@@ -767,6 +798,13 @@ impl App {
                 _ => View::Chat,
             };
         }
+        if view == View::Tasks && self.view != View::Tasks {
+            // None of these leads back here.
+            self.before_tasks = match before {
+                View::Made(_) | View::Devices | View::Automation => before,
+                _ => View::Chat,
+            };
+        }
         if view == View::Music && self.view != View::Music {
             self.before_music = match before {
                 View::Made(_) => before,
@@ -804,12 +842,14 @@ impl App {
         let before = (
             self.before_devices,
             self.before_automation,
+            self.before_tasks,
             self.before_music,
         );
         self.show(view);
         (
             self.before_devices,
             self.before_automation,
+            self.before_tasks,
             self.before_music,
         ) = before;
     }
@@ -869,7 +909,19 @@ impl App {
             ThingChange::ShowDevices => self.show_devices(""),
             ThingChange::ShowCells => self.act(Action::ToggleCells),
             ThingChange::RunHere => self.run_automation_here(),
-            ThingChange::Search | ThingChange::Switch(..) => {}
+            ThingChange::Forget => {
+                let request = DevicesRequest::StartAutomationOver;
+                self.effects.push(Effect::Devices(request));
+            }
+            ThingChange::Search
+            | ThingChange::Switch(..)
+            | ThingChange::Choose(..)
+            | ThingChange::Change(_)
+            | ThingChange::Prove(_)
+            | ThingChange::End(_)
+            | ThingChange::Quiet(..)
+            | ThingChange::AskToForget(_)
+            | ThingChange::Net(_) => {}
         }
     }
 

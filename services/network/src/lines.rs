@@ -55,6 +55,8 @@ pub struct Network {
     /// The card that a fixed address belongs to.
     fixed: Option<Card>,
     announced: Option<Announcement>,
+    /// Others can connect also without an announcement.
+    is_listening: bool,
     choice: Choice,
     routes: Vec<Route>,
     /// On which line somebody was found or reached.
@@ -80,6 +82,7 @@ impl Network {
             addressing: Addressing::Automatic,
             fixed: None,
             announced: None,
+            is_listening: false,
             choice: Choice::default(),
             routes: Vec::new(),
             places: VecDeque::new(),
@@ -135,6 +138,7 @@ impl Network {
         };
         let mut line = Line::new(address, number, seed, self.now);
         line.announce(self.announced.clone(), self.now);
+        line.listen(self.is_listening);
         self.all.push(Entry {
             line,
             id,

@@ -57,6 +57,32 @@ pub const AUTOMATE: Layout = Layout {
     most: 64 << 10,
 };
 
+/// What remains until it is done, and what was done.
+pub const TASKS: Layout = Layout {
+    name: "TASKS.DAT",
+    half: 512 << 10,
+    most: 448 << 10,
+};
+
+/// What this computer keeps about its unit for itself, such as what the managers
+/// may do here. Not in the list of devices, because that one is the same on all
+/// managers, and an older EvolOS has to be able to read it again.
+pub const UNIT: Layout = Layout {
+    name: "UNIT.DAT",
+    half: 256 << 10,
+    most: 128 << 10,
+};
+
+/// What lets a PC come back into its Wi-Fi after a restart that was ordered from far
+/// away: the password of this network, readable for one start. Otherwise both copies
+/// are empty. Each is one block, so an empty one leaves nothing of the last one. In a
+/// file of its own, because this one is never copied and an older EvolOS skips it.
+pub const RESTART: Layout = Layout {
+    name: "RESTART.DAT",
+    half: 64 << 10,
+    most: BLOCK - HEAD,
+};
+
 /// The devices in the PC as text that anybody can read. Behind it are spaces.
 pub const REPORT: &str = "HARDWARE.TXT";
 pub const REPORT_BYTES: usize = 32 << 10;
@@ -211,6 +237,22 @@ mod tests {
         }
         assert_eq!(record(MOST + 1).write(MOST), None);
         assert_eq!(record(MAX_VIEW).write(MAX_VIEW).unwrap().len(), VIEW);
+    }
+
+    #[test]
+    fn the_longest_content_of_each_file_fits_into_its_half() {
+        for layout in [SETTINGS, DEVICES, AUTOMATE, UNIT, RESTART] {
+            let longest = record(layout.most).write(layout.most).unwrap();
+            assert!(longest.len() <= layout.half, "{}", layout.name);
+        }
+    }
+
+    #[test]
+    fn an_empty_copy_for_a_restart_covers_the_longest_one() {
+        for length in [0, 1, RESTART.most] {
+            let copy = record(length).write(RESTART.most).unwrap();
+            assert_eq!(copy.len(), BLOCK);
+        }
     }
 
     #[test]

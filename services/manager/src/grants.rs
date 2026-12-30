@@ -114,6 +114,9 @@ impl Manager {
                 self.tell(index, FromManager::NetworkCards(self.network_cards.clone()))
             }
             Grant::SavedFiles => {
+                // Before it reads anything. The version before may need the same.
+                let is_on_trial = self.versions.trial.is_some();
+                self.tell(index, FromManager::Trial(is_on_trial))?;
                 self.tell_saved_files(index)?;
                 self.give_window(index)
             }
@@ -133,6 +136,7 @@ impl Manager {
                 self.tell(index, FromManager::Random(seed))
             }
             Grant::Updates => self.introduce_updates(index),
+            Grant::Remote => self.tell(index, FromManager::Computer(self.info.computer.clone())),
             Grant::Hardware | Grant::Control | Grant::Loan => Ok(()),
         }
     }

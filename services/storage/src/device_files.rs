@@ -1,18 +1,24 @@
-//! Keeps two files for the cell `devices`: the list of paired devices, and who
-//! runs Automation. What they say is not looked at here, and nobody else gets it.
+//! Keeps three files for the cell `devices`: the list of paired devices, who runs
+//! Automation, and what this computer keeps about its unit for itself. What they
+//! say is not looked at here, and nobody else gets it.
 
 use alloc::vec::Vec;
 use core::time::Duration;
-use evolos_protocol::{DeviceListEvent, MAX_TEXT, Saving};
-use evolos_saved::{AUTOMATE, DEVICES, Id, Layout};
+use evolos_protocol::DeviceListEvent;
+use evolos_saved::{AUTOMATE, DEVICES, Id, UNIT};
 
-use crate::{Attempt, Watched, fat::Disk, file::SavedFile};
+use crate::{
+    Watched,
+    fat::Disk,
+    kept::{Kept, Lines, News},
+};
 
 /// The list goes first in everything. The unit is in it, and without that,
-/// nobody knows whether the other file still counts.
+/// nobody knows whether the others still count.
 pub struct DeviceFiles {
     list: Kept,
     automation: Kept,
+    unit: Kept,
 }
 
 impl Default for DeviceFiles {
@@ -20,50 +26,61 @@ impl Default for DeviceFiles {
         DeviceFiles {
             list: Kept::new(DEVICES, &OF_LIST),
             automation: Kept::new(AUTOMATE, &OF_AUTOMATION),
+            unit: Kept::new(UNIT, &OF_UNIT),
         }
     }
 }
 
 impl DeviceFiles {
+    fn all(&mut self) -> [&mut Kept; 3] {
+        [&mut self.list, &mut self.automation, &mut self.unit]
+    }
+
     pub fn user_connected(&mut self) {
-        self.list.user_connected();
-        self.automation.user_connected();
+        self.all().into_iter().for_each(Kept::user_connected);
     }
 
     pub fn stick_opened(&mut self) {
-        self.list.stick_opened();
-        self.automation.stick_opened();
+        self.all().into_iter().for_each(Kept::stick_opened);
     }
 
     pub fn stick_gone(&mut self) {
-        self.list.stick_gone();
-        self.automation.stick_gone();
+        self.all().into_iter().for_each(Kept::stick_gone);
     }
 
     /// The stick did not come in time. It can still come later.
     pub fn no_stick(&mut self) {
-        self.list.no_stick();
-        self.automation.no_stick();
+        self.all().into_iter().for_each(Kept::no_stick);
     }
 
     pub fn due(&self) -> Option<Duration> {
-        let automation = self.automation.due().filter(|_| self.list.was_read());
-        self.list.due().into_iter().chain(automation).min()
+        let others = [self.automation.due(), self.unit.due()].into_iter();
+        let others = others.flatten().filter(|_| self.list.was_read());
+        self.list.due().into_iter().chain(others).min()
     }
 
     /// The next message, so that a long content never has to wait in a channel.
     pub fn next_event(&mut self) -> Option<DeviceListEvent> {
+        use DeviceListEvent as Event;
         let list = self.list.next_news().and_then(|news| match news {
-            News::Content { data, last } => Some(DeviceListEvent::Content { data, last }),
-            News::Saving(saving) => Some(DeviceListEvent::Saving(saving)),
+            News::Content { data, last } => Some(Event::Content { data, last }),
+            News::Saving(saving) => Some(Event::Saving(saving)),
             // Nobody asks for it.
             News::Confirmed(_) => None,
         });
-        list.or_else(|| {
+        let automation = || {
             self.automation.next_news().map(|news| match news {
-                News::Content { data, last } => DeviceListEvent::Automation { data, last },
-                News::Saving(saving) => DeviceListEvent::SavingAutomation(saving),
-                News::Confirmed(number) => DeviceListEvent::AutomationConfirmed(number),
+                News::Content { data, last } => Event::Automation { data, last },
+                News::Saving(saving) => Event::SavingAutomation(saving),
+                News::Confirmed(number) => Event::AutomationConfirmed(number),
+            })
+        };
+        list.or_else(automation).or_else(|| {
+            self.unit.next_news().and_then(|news| match news {
+                News::Content { data, last } => Some(Event::Unit { data, last }),
+                News::Saving(saving) => Some(Event::SavingUnit(saving)),
+                // Nobody asks for it.
+                News::Confirmed(_) => None,
             })
         })
     }
@@ -73,7 +90,7 @@ impl DeviceFiles {
         self.list.save(data, last);
     }
 
-    /// Takes a part of what the other file gets.
+    /// Takes a part of what the file of Automation gets.
     pub fn save_automation(&mut self, data: Vec<u8>, last: bool) {
         self.automation.save(data, last);
     }
@@ -81,6 +98,11 @@ impl DeviceFiles {
     /// Somebody wants to know when the stick has what came last.
     pub fn confirm_automation(&mut self, number: u32) {
         self.automation.confirm(number);
+    }
+
+    /// Takes a part of what the file of the unit gets.
+    pub fn save_unit(&mut self, data: Vec<u8>, last: bool) {
+        self.unit.save(data, last);
     }
 
     /// Returns lines for the log.
@@ -95,27 +117,17 @@ impl DeviceFiles {
             disk,
             has_failed: false,
         };
-        let list = self.list.work(&mut disk, start, id, now);
-        let automation = if self.list.was_read() {
-            self.automation.work(&mut disk, start, id, now)
-        } else {
-            // Nobody could use it without the list.
-            if self.list.is_missing {
-                self.automation.no_stick();
+        let mut lines = Vec::from_iter(self.list.work(&mut disk, start, id, now));
+        for file in [&mut self.automation, &mut self.unit] {
+            if self.list.was_read() {
+                lines.extend(file.work(&mut disk, start, id, now));
+            } else if self.list.is_missing {
+                // Nobody could use it without the list.
+                file.no_stick();
             }
-            None
-        };
-        list.into_iter().chain(automation).collect()
+        }
+        lines
     }
-}
-
-/// For the log.
-struct Lines {
-    was_read: &'static str,
-    was_saved: &'static str,
-    is_missing: &'static str,
-    cannot_be_read: &'static str,
-    is_not_taken: &'static str,
 }
 
 const OF_LIST: Lines = Lines {
@@ -132,215 +144,13 @@ const OF_AUTOMATION: Lines = Lines {
     cannot_be_read: "the state of automation cannot be read",
     is_not_taken: "the stick does not take the state of automation",
 };
-
-/// What the user of this service hears about one file.
-enum News {
-    Content {
-        data: Vec<u8>,
-        last: bool,
-    },
-    Saving(Saving),
-    /// The stick has what came before the question with this number.
-    Confirmed(u32),
-}
-
-/// One of the files.
-struct Kept {
-    layout: Layout,
-    lines: &'static Lines,
-    file: Option<SavedFile>,
-    /// The newest one. `None` until it was read, and until then nothing is
-    /// saved: something new must never replace what was not seen yet.
-    content: Option<Vec<u8>>,
-    /// The new content that is still arriving.
-    parts: Vec<u8>,
-    /// Set while there is something to do on the stick.
-    attempt: Option<Attempt>,
-    /// How much of the content the user of this service has. `None` if there is
-    /// nothing to tell.
-    told: Option<usize>,
-    /// There is no stick with this file, as far as anybody knows.
-    is_missing: bool,
-    saving: Option<Saving>,
-    /// What the user of this service sent last does not count, so nothing says that the
-    /// stick has it.
-    was_dropped: bool,
-    /// A question that waits until the stick has it.
-    asked: Option<u32>,
-    confirmed: Option<u32>,
-}
-
-impl Kept {
-    fn new(layout: Layout, lines: &'static Lines) -> Self {
-        Kept {
-            layout,
-            lines,
-            file: None,
-            content: None,
-            parts: Vec::new(),
-            attempt: None,
-            told: None,
-            is_missing: false,
-            saving: None,
-            was_dropped: false,
-            asked: None,
-            confirmed: None,
-        }
-    }
-
-    fn was_read(&self) -> bool {
-        self.content.is_some()
-    }
-
-    fn user_connected(&mut self) {
-        self.parts.clear();
-        self.told = self.content.is_some().then_some(0);
-        self.saving = self.is_failing().then_some(Saving::Fails);
-        (self.was_dropped, self.asked, self.confirmed) = (false, None, None);
-    }
-
-    fn confirm(&mut self, number: u32) {
-        if !self.was_dropped {
-            self.asked = Some(number);
-            self.look_at_question();
-        }
-    }
-
-    /// Only a copy that was read back from the stick answers it.
-    fn look_at_question(&mut self) {
-        if let (Some(file), Some(content)) = (&self.file, &self.content)
-            && file.has(content)
-        {
-            self.confirmed = self.asked.take().or(self.confirmed);
-        }
-    }
-
-    /// What is new now would not get to the stick, as far as anybody knows.
-    fn is_failing(&self) -> bool {
-        let is_gone = self.was_read() && self.file.is_none() && self.attempt.is_none();
-        self.is_missing || is_gone || self.attempt.is_some_and(Attempt::is_slow)
-    }
-
-    fn stick_opened(&mut self) {
-        self.file = None;
-        self.attempt = Some(Attempt::default());
-    }
-
-    fn stick_gone(&mut self) {
-        self.file = None;
-        self.attempt = None;
-        if self.was_read() {
-            self.saving = Some(Saving::Fails);
-        }
-    }
-
-    fn no_stick(&mut self) {
-        if self.content.is_none() && !self.is_missing {
-            self.fails();
-        }
-    }
-
-    fn fails(&mut self) {
-        self.is_missing = true;
-        self.saving = Some(Saving::Fails);
-    }
-
-    fn due(&self) -> Option<Duration> {
-        self.attempt.map(|attempt| attempt.due)
-    }
-
-    fn next_news(&mut self) -> Option<News> {
-        if let (Some(start), Some(content)) = (self.told, &self.content) {
-            let end = content.len().min(start + MAX_TEXT);
-            let last = end == content.len();
-            self.told = (!last).then_some(end);
-            let data = content[start..end].into();
-            return Some(News::Content { data, last });
-        }
-        let saving = self.saving.take().map(News::Saving);
-        saving.or_else(|| self.confirmed.take().map(News::Confirmed))
-    }
-
-    fn save(&mut self, data: Vec<u8>, last: bool) {
-        self.parts.extend(data);
-        if self.parts.len() > self.layout.most {
-            // Only a cell that has gone mad sends so much.
-            self.parts.clear();
-            (self.was_dropped, self.asked) = (true, None);
-            self.saving = Some(Saving::Fails);
-        } else if last {
-            let content = core::mem::take(&mut self.parts);
-            self.was_dropped = self.content.is_none();
-            if self.content.is_none() {
-                self.saving = Some(Saving::Fails);
-                return;
-            }
-            self.content = Some(content);
-            if self.is_missing || self.file.is_none() && self.attempt.is_none() {
-                self.saving = Some(Saving::Fails);
-            } else {
-                // At once, but a change makes a stick that fails no better.
-                self.attempt.get_or_insert_default().due = Duration::ZERO;
-            }
-        }
-    }
-
-    /// Goes on for as long as the stick is there: it can get better without being
-    /// plugged in again, and then a person must not have to do that. Returns
-    /// whether the quick tries have ended with this one.
-    fn try_again(&mut self, attempt: Attempt, now: Duration) -> bool {
-        let next = attempt.next_or_slow(now);
-        self.attempt = Some(next);
-        next.is_slow() && !attempt.is_slow()
-    }
-
-    /// Returns a line for the log. The slow tries say only that one worked, or
-    /// they would fill it.
-    fn work(
-        &mut self,
-        disk: &mut Watched<impl Disk>,
-        start: u64,
-        id: &Id,
-        now: Duration,
-    ) -> Option<&'static str> {
-        let attempt = self.attempt.take_if(|attempt| attempt.due <= now)?;
-        let lines = self.lines;
-        if self.file.is_none() {
-            disk.has_failed = false;
-            self.file = SavedFile::open(disk, start, id, self.layout);
-            // Without one half, the other could be the older one.
-            if disk.has_failed {
-                self.file = None;
-                if self.try_again(attempt, now) {
-                    self.fails();
-                }
-                return (!attempt.is_slow()).then_some(lines.cannot_be_read);
-            }
-            let Some(file) = &self.file else {
-                self.fails();
-                return Some(lines.is_missing);
-            };
-            self.is_missing = false;
-            if self.content.is_none() {
-                self.content = Some(file.content().into());
-                self.told = Some(0);
-                // That it failed before does not count any more.
-                self.saving = None;
-                return Some(lines.was_read);
-            }
-        }
-        let (file, content) = (self.file.as_mut()?, self.content.as_ref()?);
-        if !file.has(content) && file.save(disk, content.clone()).is_none() {
-            if self.try_again(attempt, now) {
-                self.saving = Some(Saving::Fails);
-            }
-            return (!attempt.is_slow()).then_some(lines.is_not_taken);
-        }
-        self.saving = Some(Saving::Done);
-        self.look_at_question();
-        Some(lines.was_saved)
-    }
-}
+const OF_UNIT: Lines = Lines {
+    was_read: "read what is kept about the unit",
+    was_saved: "saved what is kept about the unit",
+    is_missing: "the stick has no file for the unit",
+    cannot_be_read: "what is kept about the unit cannot be read",
+    is_not_taken: "the stick does not take what is kept about the unit",
+};
 
 #[cfg(test)]
 pub(crate) mod tests {
@@ -351,7 +161,8 @@ pub(crate) mod tests {
         file::{self, tests::ID},
     };
     use alloc::vec;
-    use evolos_saved::Record;
+    use evolos_protocol::{MAX_TEXT, Saving};
+    use evolos_saved::{Layout, Record};
 
     const NOW: Duration = Duration::ZERO;
 
@@ -374,9 +185,16 @@ pub(crate) mod tests {
         stick
     }
 
-    pub fn new_stick() -> Stick {
+    /// From before a computer kept something about its unit for itself.
+    fn stick_without_unit() -> Stick {
         let mut stick = old_stick();
         new_file(&mut stick, b"AUTOMATEDAT", 10_000, AUTOMATE);
+        stick
+    }
+
+    pub fn new_stick() -> Stick {
+        let mut stick = stick_without_unit();
+        new_file(&mut stick, b"UNIT    DAT", 13_000, UNIT);
         stick
     }
 
@@ -401,17 +219,32 @@ pub(crate) mod tests {
         }
     }
 
+    fn save_unit(files: &mut DeviceFiles, content: &[u8]) {
+        for (data, last) in parts(content) {
+            files.save_unit(data, last);
+        }
+    }
+
     /// What the cell `devices` gets, with each content in one piece.
-    #[derive(Debug, PartialEq, Eq)]
+    #[derive(Clone, Debug, PartialEq, Eq)]
     enum Heard {
         List(Vec<u8>),
         Automation(Vec<u8>),
+        Unit(Vec<u8>),
         Saving(Saving),
         SavingAutomation(Saving),
         Confirmed(u32),
+        SavingUnit(Saving),
     }
 
+    /// About the list and Automation. The file of the unit has tests of its own.
     fn all_heard(files: &mut DeviceFiles) -> Vec<Heard> {
+        let mut all = every_file_heard(files);
+        all.retain(|one| !matches!(one, Heard::Unit(_) | Heard::SavingUnit(_)));
+        all
+    }
+
+    fn every_file_heard(files: &mut DeviceFiles) -> Vec<Heard> {
         let (mut all, mut whole) = (Vec::new(), Vec::new());
         while let Some(event) = files.next_event() {
             all.push(match event {
@@ -429,9 +262,17 @@ pub(crate) mod tests {
                     }
                     Heard::Automation(core::mem::take(&mut whole))
                 }
+                DeviceListEvent::Unit { data, last } => {
+                    whole.extend(data);
+                    if !last {
+                        continue;
+                    }
+                    Heard::Unit(core::mem::take(&mut whole))
+                }
                 DeviceListEvent::Saving(state) => Heard::Saving(state),
                 DeviceListEvent::SavingAutomation(state) => Heard::SavingAutomation(state),
                 DeviceListEvent::AutomationConfirmed(number) => Heard::Confirmed(number),
+                DeviceListEvent::SavingUnit(state) => Heard::SavingUnit(state),
                 DeviceListEvent::Firmware { .. } => panic!("nobody asked for it"),
             });
         }
@@ -445,7 +286,11 @@ pub(crate) mod tests {
             match one {
                 Heard::List(content) => list = Some(content),
                 Heard::Saving(state) => saving.push(state),
-                Heard::Automation(_) | Heard::SavingAutomation(_) | Heard::Confirmed(_) => {}
+                Heard::Automation(_)
+                | Heard::SavingAutomation(_)
+                | Heard::Confirmed(_)
+                | Heard::Unit(_)
+                | Heard::SavingUnit(_) => {}
             }
         }
         (list, saving)
@@ -710,7 +555,8 @@ pub(crate) mod tests {
         assert_eq!(all_heard(&mut files), []);
         assert_eq!(files.due(), Some(crate::PAUSE), "not at once and again");
         let lines = files.work(&mut stick, START, &ID, crate::PAUSE);
-        assert_eq!(lines, [OF_LIST.was_read, OF_AUTOMATION.was_read]);
+        let all = [&OF_LIST, &OF_AUTOMATION, &OF_UNIT].map(|of| of.was_read);
+        assert_eq!(lines, all);
         let both = [
             Heard::List(b"devices".into()),
             Heard::Automation(b"on".into()),
@@ -972,8 +818,8 @@ pub(crate) mod tests {
         assert_eq!(all_heard(&mut files), fails);
         files.stick_opened();
         for _ in 0..TRIES + 3 {
-            // Both files begin to read at the same moment.
-            for file in [&mut files.list, &mut files.automation] {
+            // All files begin to read at the same moment.
+            for file in files.all() {
                 stick.fails_after = Some(0);
                 let due = file.due().unwrap();
                 let mut disk = Watched {
@@ -1030,5 +876,167 @@ pub(crate) mod tests {
         assert_eq!(stick.writes, 0, "nothing is different");
         files.user_connected();
         assert_eq!(all_heard(&mut files), content);
+    }
+
+    #[test]
+    fn the_file_of_the_unit_survives_a_restart_and_comes_last() {
+        let mut stick = new_stick();
+        let mut files = opened(&mut stick);
+        let with_unit = |content: &[u8]| {
+            let unit = Heard::Unit(content.into());
+            [Heard::List(vec![]), Heard::Automation(vec![]), unit]
+        };
+        assert_eq!(every_file_heard(&mut files), with_unit(b""));
+        for length in [1, MAX_TEXT, UNIT.most] {
+            let content: Vec<u8> = (0..length).map(|index| (index % 251) as u8).collect();
+            save_unit(&mut files, &content);
+            assert_eq!(files.work(&mut stick, START, &ID, NOW), [OF_UNIT.was_saved]);
+            let done = [Heard::SavingUnit(Saving::Done)];
+            assert_eq!(every_file_heard(&mut files), done);
+            let heard = every_file_heard(&mut opened(&mut stick));
+            assert!(heard == with_unit(&content), "{length}");
+            // The next cell gets it again.
+            files.user_connected();
+            assert!(every_file_heard(&mut files) == with_unit(&content));
+        }
+        save_unit(&mut files, &vec![0; UNIT.most + 1]);
+        let fails = [Heard::SavingUnit(Saving::Fails)];
+        assert_eq!(every_file_heard(&mut files), fails);
+    }
+
+    #[test]
+    fn a_power_cut_leaves_the_old_or_the_new_file_of_the_unit() {
+        let mut stick = new_stick();
+        let mut files = opened(&mut stick);
+        save(&mut files, &[1; 3000]);
+        save_automation(&mut files, &[11; 3000]);
+        save_unit(&mut files, &[21; 3000]);
+        work(&mut files, &mut stick);
+        let before = every_file_heard(&mut opened(&mut stick));
+        let change = |stick: &mut Stick, byte: u8| {
+            let mut files = opened(stick);
+            save_unit(&mut files, &[byte; 3000]);
+            work(&mut files, stick);
+        };
+        let mut changed = stick.clone();
+        change(&mut changed, 22);
+        let writes = changed.writes - stick.writes;
+        assert!(writes >= 6, "{writes}");
+        let mut found = Vec::new();
+        for (cut, seed) in (0..writes + 2).flat_map(|cut| [(cut, 1), (cut, 7)]) {
+            let mut stick = stick.clone();
+            stick.writes_left = Some(cut);
+            change(&mut stick, 22);
+            stick.restart(seed);
+            stick.writes_left = None;
+            let heard = every_file_heard(&mut opened(&mut stick));
+            assert!(heard[..2] == before[..2], "another file changed: {cut}");
+            let [_, _, Heard::Unit(unit)] = &heard[..] else {
+                panic!("it is lost: {cut}");
+            };
+            assert!([21, 22].iter().any(|byte| *unit == [*byte; 3000]), "{cut}");
+            found.push(unit[0]);
+            // The half that was cut off takes the next one.
+            change(&mut stick, 23);
+            let heard = every_file_heard(&mut opened(&mut stick));
+            assert!(heard[2] == Heard::Unit(vec![23; 3000]), "{cut}");
+        }
+        assert!(found.contains(&21) && found.contains(&22));
+    }
+
+    /// The boot part of an older EvolOS does not create it.
+    #[test]
+    fn without_a_file_for_the_unit_everything_else_goes_on() {
+        let mut stick = stick_without_unit();
+        let mut files = opened(&mut stick);
+        let fails = Heard::SavingUnit(Saving::Fails);
+        let expected = [
+            Heard::List(vec![]),
+            Heard::Automation(vec![]),
+            fails.clone(),
+        ];
+        assert_eq!(every_file_heard(&mut files), expected);
+        save_unit(&mut files, b"always");
+        work(&mut files, &mut stick);
+        assert_eq!(every_file_heard(&mut files), [fails]);
+        assert_eq!((files.due(), stick.writes), (None, 0));
+        save(&mut files, b"devices");
+        save_automation(&mut files, b"on");
+        work(&mut files, &mut stick);
+        let done = [
+            Heard::Saving(Saving::Done),
+            Heard::SavingAutomation(Saving::Done),
+        ];
+        assert_eq!(every_file_heard(&mut files), done);
+        files.user_connected();
+        assert_eq!(every_file_heard(&mut files)[2..], expected[2..]);
+    }
+
+    /// The list says to which unit this computer belongs.
+    #[test]
+    fn the_file_of_the_unit_waits_for_the_list_and_not_for_automation() {
+        let mut stick = new_stick();
+        let mut files = opened(&mut stick);
+        save(&mut files, b"devices");
+        save_unit(&mut files, b"always");
+        work(&mut files, &mut stick);
+
+        let mut files = DeviceFiles::default();
+        files.user_connected();
+        files.stick_opened();
+        stick.fails_after = Some(0);
+        work(&mut files, &mut stick);
+        assert_eq!(every_file_heard(&mut files), []);
+        stick.fails_after = None;
+        files.work(&mut stick, START, &ID, PAUSE);
+        let all = [
+            Heard::List(b"devices".into()),
+            Heard::Automation(vec![]),
+            Heard::Unit(b"always".into()),
+        ];
+        assert_eq!(every_file_heard(&mut files), all);
+
+        // No list at all: whoever waits for an answer gets one.
+        let mut other = stick.clone();
+        other.add_file(b"DEVICES DAT", 1000, &[0; 512]);
+        let mut files = opened(&mut other);
+        let fails = [
+            Heard::Saving(Saving::Fails),
+            Heard::SavingAutomation(Saving::Fails),
+            Heard::SavingUnit(Saving::Fails),
+        ];
+        assert_eq!(
+            (every_file_heard(&mut files), files.due()),
+            (fails.into(), None)
+        );
+
+        // Automation is damaged, and the rest is not.
+        let mut other = stick.clone();
+        other.add_file(b"AUTOMATEDAT", 10_000, &[0; 512]);
+        let mut files = opened(&mut other);
+        let expected = [
+            Heard::List(b"devices".into()),
+            Heard::SavingAutomation(Saving::Fails),
+            Heard::Unit(b"always".into()),
+        ];
+        assert_eq!(every_file_heard(&mut files), expected);
+    }
+
+    #[test]
+    fn the_file_of_the_unit_follows_the_stick() {
+        let mut stick = new_stick();
+        let mut files = opened(&mut stick);
+        every_file_heard(&mut files);
+        files.stick_gone();
+        let fails = Heard::SavingUnit(Saving::Fails);
+        assert_eq!(every_file_heard(&mut files).last(), Some(&fails));
+        save_unit(&mut files, b"never");
+        assert_eq!(every_file_heard(&mut files), [fails]);
+        files.stick_opened();
+        work(&mut files, &mut stick);
+        let done = Heard::SavingUnit(Saving::Done);
+        assert_eq!(every_file_heard(&mut files).last(), Some(&done));
+        let heard = every_file_heard(&mut opened(&mut stick));
+        assert_eq!(heard.last(), Some(&Heard::Unit(b"never".into())));
     }
 }

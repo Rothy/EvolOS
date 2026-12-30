@@ -100,6 +100,10 @@ impl Home {
         self.one(who).announce(unit, now);
     }
 
+    fn listen(&mut self, who: u8, is_wanted: bool) {
+        self.one(who).listen(is_wanted);
+    }
+
     fn find(&mut self, who: u8) -> Vec<Event> {
         let now = self.now;
         self.one(who).find_units(now);
@@ -126,6 +130,11 @@ fn unit(name: &str) -> Announcement {
 
 fn opened(id: u32) -> Event {
     Event::Connection(ConnectionEvent::Opened { id })
+}
+
+/// What comes first when somebody else has connected from there.
+fn came(id: u32, from: SocketAddr) -> [Event; 2] {
+    [Event::CameFrom { id, at: from.ip() }, opened(id)]
 }
 
 fn closed(id: u32) -> Event {
@@ -210,10 +219,10 @@ fn two_managers_talk_to_each_other() {
     let mut home = Home::new(2);
     home.announce(1, Some(unit("Home")));
     home.pass(1);
-    for (id, to) in [(1, six_of(1)), (2, four_of(1))] {
+    for (id, to, from) in [(1, six_of(1), six_of(2)), (2, four_of(1), four_of(2))] {
         let accepted = FIRST_ACCEPTED + id - 1;
         assert_eq!(home.connect(2, id, to), [opened(id)]);
-        assert_eq!(home.events(1), [opened(accepted)]);
+        assert_eq!(home.events(1), came(accepted, from));
         home.one(2).send(Side::Units, id, b"question".into());
         home.one(1).send(Side::Units, accepted, b"answer".into());
         home.pass(1);
@@ -245,6 +254,124 @@ fn without_a_unit_no_port_is_open() {
     // A search needs a port only until it is over.
     home.find(2);
     assert!(!is_open(home.one(2)));
+}
+
+#[test]
+fn whoever_listens_can_be_called_but_not_found() {
+    let mut home = Home::new(2);
+    home.listen(1, true);
+    home.pass(3);
+    assert_eq!(home.said, 0, "nobody has to know about it");
+    assert_eq!(home.find(2), [Event::Searched]);
+    assert_eq!(home.connect(2, 1, six_of(1)), [opened(1)]);
+    assert_eq!(home.events(1), came(FIRST_ACCEPTED, six_of(2)));
+    // Once more changes nothing.
+    home.listen(1, true);
+    home.pass(1);
+    assert_eq!((home.events(1), home.events(2)), (vec![], vec![]));
+
+    home.listen(1, false);
+    home.pass(1);
+    assert_eq!(home.events(1), [closed(FIRST_ACCEPTED)]);
+    assert_eq!(home.events(2), [closed(1)]);
+    assert!(!is_open(home.one(1)));
+    assert_eq!(home.connect(2, 2, six_of(1)), [closed(2)]);
+}
+
+/// The active manager becomes a passive one.
+#[test]
+fn an_announcement_can_end_while_calls_go_on() {
+    let mut home = Home::new(2);
+    home.announce(1, Some(unit("Home")));
+    home.listen(1, true);
+    home.pass(3);
+    home.connect(2, 1, six_of(1));
+    home.events(1);
+
+    home.said = 0;
+    home.announce(1, None);
+    home.pass(1);
+    assert!(home.said > 0, "it says goodbye");
+    assert_eq!((home.events(1), home.events(2)), (vec![], vec![]));
+    home.one(2).send(Side::Units, 1, b"question".into());
+    home.one(1)
+        .send(Side::Units, FIRST_ACCEPTED, b"answer".into());
+    home.pass(1);
+    assert_eq!(home.events(1), [data(FIRST_ACCEPTED, b"question")]);
+    assert_eq!(home.events(2), [data(1, b"answer")]);
+    assert_eq!(home.connect(2, 2, four_of(1)), [opened(2)]);
+    assert_eq!(home.events(1), came(FIRST_ACCEPTED + 1, four_of(2)));
+    assert_eq!(home.find(2), [Event::Searched]);
+}
+
+#[test]
+fn an_announced_unit_can_be_called_without_more() {
+    let mut home = Home::new(2);
+    home.announce(1, Some(unit("Home")));
+    home.listen(1, true);
+    home.pass(1);
+    home.connect(2, 1, six_of(1));
+    home.events(1);
+    home.listen(1, false);
+    home.pass(1);
+    assert_eq!((home.events(1), home.events(2)), (vec![], vec![]));
+    // The announcement was the last reason for an open port.
+    home.announce(1, None);
+    home.pass(1);
+    assert_eq!(home.events(1), [closed(FIRST_ACCEPTED)]);
+    assert_eq!(home.events(2), [closed(1)]);
+    assert!(!is_open(home.one(1)));
+}
+
+#[test]
+fn without_the_cell_that_listens_no_port_is_open() {
+    let mut home = Home::new(2);
+    home.listen(1, true);
+    home.pass(1);
+    assert_eq!(home.connect(2, 1, six_of(1)), [opened(1)]);
+    home.one(1).disconnect(Side::Units);
+    home.pass(1);
+    assert_eq!(home.events(2), [closed(1)]);
+    assert!(!is_open(home.one(1)));
+    home.events(1);
+    // The next cell is no active manager. That must not open the port again.
+    home.announce(1, None);
+    home.pass(1);
+    assert!(!is_open(home.one(1)));
+    assert_eq!(home.connect(2, 2, six_of(1)), [closed(2)]);
+}
+
+/// However few messages fit, and also if the connection is over by then.
+#[test]
+fn where_somebody_comes_from_is_told_first() {
+    let mut home = Home::new(3);
+    home.listen(1, true);
+    home.pass(1);
+    for (who, to) in [(2, six_of(1)), (3, four_of(1))] {
+        assert_eq!(home.connect(who, 1, to), [opened(1)]);
+    }
+    home.one(2).send(Side::Units, 1, b"question".into());
+    home.one(3).close(Side::Units, 1);
+    home.pass(1);
+    let mut events = Vec::new();
+    loop {
+        let next = home.one(1).take_unit_events(1);
+        assert!(next.len() <= 1, "more than there is room for");
+        if next.is_empty() {
+            break;
+        }
+        events.extend(next);
+    }
+    let place = |wanted: &Event| {
+        let found = events.iter().filter(|event| *event == wanted).count();
+        assert_eq!(found, 1, "{wanted:?} in {events:?}");
+        events.iter().position(|event| event == wanted)
+    };
+    for (id, from) in [(0, six_of(2)), (1, four_of(3))] {
+        let [came, opened] = came(FIRST_ACCEPTED + id, from);
+        assert!(place(&came) < place(&opened));
+    }
+    assert_eq!(events.len(), 6, "{events:?}");
 }
 
 #[test]
@@ -364,6 +491,20 @@ fn after_a_new_address_the_unit_is_found_there() {
     let found = home.find(2);
     let is_there = |event: &Event| matches!(event, Event::Found { at, .. } if *at == four_of(77));
     assert!(found.iter().any(is_there), "{found:?}");
+}
+
+/// Nobody has to tell the network about it again.
+#[test]
+fn after_a_new_address_or_a_new_cable_it_still_listens() {
+    let mut home = Home::new(2);
+    home.listen(1, true);
+    for cable in [false, true] {
+        let now = home.now;
+        home.one(1).set_cable(cable, now);
+        home.pass(1);
+    }
+    assert_eq!(home.connect(2, 1, six_of(1)), [opened(1)]);
+    assert_eq!(home.connect(2, 2, four_of(1)), [opened(2)]);
 }
 
 /// Two that both announce the same unit have to hear of each other, so that the

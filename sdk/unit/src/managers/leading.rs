@@ -219,9 +219,10 @@ impl<P: Part> Managers<P> {
         self.changing(Changing::Done);
     }
 
-    /// Whom this EvolOS was calling.
+    /// Whom this EvolOS was calling, to become a passive manager. A direct call goes on.
     fn end_calls(&mut self) {
-        for line in self.lines.extract_if(.., |line| line.id < FIRST_ACCEPTED) {
+        let is_over = |line: &Line| line.id < FIRST_ACCEPTED && !line.is_direct();
+        for line in self.lines.extract_if(.., |line| is_over(line)) {
             let close = UnitConnectionRequest::Close { id: line.id };
             self.acts.push(Act::Network(close));
         }
@@ -334,7 +335,10 @@ impl<P: Part> Managers<P> {
         self.has_network
             && (part.seat().is_passive() || has_others)
             && !self.searching
-            && !self.lines.iter().any(|line| line.id < FIRST_ACCEPTED)
+            && !self
+                .lines
+                .iter()
+                .any(|line| line.id < FIRST_ACCEPTED && !line.is_direct())
     }
 
     /// Calls the manager that is right, wherever it was found.

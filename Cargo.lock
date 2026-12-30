@@ -1648,15 +1648,18 @@ dependencies = [
  "evolos-catalog",
  "evolos-cell",
  "evolos-device",
+ "evolos-devices",
  "evolos-devices-view",
  "evolos-driver-files",
  "evolos-elements",
+ "evolos-fake-device",
  "evolos-handbook",
  "evolos-made",
  "evolos-player-view",
  "evolos-protocol",
  "evolos-saved",
  "evolos-setup",
+ "evolos-tasks-view",
  "evolos-view-parts",
  "evolos-views",
  "evolos-workshop-view",
@@ -2112,6 +2115,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "evolos-reporter"
+version = "0.1.0"
+dependencies = [
+ "evolos-cell",
+ "evolos-protocol",
+]
+
+[[package]]
 name = "evolos-saved"
 version = "0.2.0"
 
@@ -2206,6 +2217,27 @@ dependencies = [
 ]
 
 [[package]]
+name = "evolos-tasks"
+version = "0.1.0"
+dependencies = [
+ "evolos-cell",
+ "evolos-protocol",
+ "evolos-saved",
+ "postcard",
+ "serde",
+]
+
+[[package]]
+name = "evolos-tasks-view"
+version = "0.1.0"
+dependencies = [
+ "evolos-elements",
+ "evolos-protocol",
+ "evolos-setup",
+ "evolos-zones",
+]
+
+[[package]]
 name = "evolos-ti"
 version = "0.1.0"
 
@@ -2279,10 +2311,15 @@ version = "0.1.0"
 dependencies = [
  "aes",
  "aes-kw",
+ "argon2",
  "cmac",
  "evolos-cell",
+ "evolos-keys",
+ "evolos-manager",
  "evolos-protocol",
  "evolos-random",
+ "evolos-saved",
+ "evolos-storage",
  "hex-literal",
  "hmac",
  "p256",

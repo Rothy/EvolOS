@@ -27,10 +27,13 @@ evolos-player-view = { path = "../player" }
 evolos-protocol = { path = "../../sdk/protocol" }
 evolos-saved = { path = "../../sdk/saved" }
 evolos-setup = { path = "../setup" }
+evolos-tasks-view = { path = "../tasks" }
 evolos-views = { path = "../../sdk/views" }
 evolos-workshop-view = { path = "../workshop" }
 libm = "0.2.16"
 
 [dev-dependencies]
+evolos-devices = { path = "../../services/devices" }
+evolos-fake-device = { path = "../../tests/device" }
 linked_list_allocator = { version = "0.10.6", default-features = false }
 evolos-zones = { path = "../../abilities/time/zones" }

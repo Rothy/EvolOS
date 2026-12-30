@@ -25,4 +25,9 @@ sha2 = { version = "0.11.3", default-features = false }
 zeroize = { version = "1.9.2", default-features = false, features = ["alloc"] }
 
 [dev-dependencies]
+argon2 = { version = "0.6.0", default-features = false }
+evolos-keys = { path = "../keys" }
+evolos-manager = { path = "../manager" }
+evolos-saved = { path = "../../sdk/saved" }
+evolos-storage = { path = "../storage" }
 hex-literal = "1.1.0"

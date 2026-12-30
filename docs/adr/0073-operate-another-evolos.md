@@ -1,0 +1,115 @@
+# ADR 0073: The managers of a unit operate all its computers
+
+- **Status:** What the maintainer decided is marked. The way to it is proposed. The first step, state and orders, is built and has passed its tests, also in QEMU. It has not run on real PCs yet. The screen, mouse and keyboard are not built
+- **Date:** 2026-12-29
+- **Builds on:** [ADR 0027](0027-device-management.md), [ADR 0051](0051-units.md)
+
+## Context
+
+A [unit](0051-units.md) knows its computers, but shows of them only whether they are connected. An update, a restart or a wrong setting needs a walk to that computer. And only one EvolOS of a unit can change anything.
+
+The maintainer decided on 2026-12-29 (translated):
+
+- **State and orders, the screen, and mouse and keyboard are built one after the other.**
+- **The join asks for seeing and for operating: never, by manual approval, or always.** Once a computer has joined, it can be operated completely from far away.
+- **Joining is the only hurdle.** "Entering words is out of the question. Typing? You have forgotten our principle to think things anew. Why can a device not be taken into the group once, making sure then that it is wanted, and from then on access works? We can put additional protection at the very end of the backlog."
+- **More access is given only at that computer.**
+- **"Always means always."** A stop at the computer has no waiting time after it.
+- **Several managers at once.** "Can several not be active? If several people work in a company and have to do the same... Activating the management on a PC for a group needs a hurdle, but then I can open it no matter where and also work in parallel?"
+
+## Decision
+
+**A computer joins once.** Both screens show the same six digits, and a person compares them. Then the computer asks what the managers of the unit may do there: see its screen, and use its mouse and keyboard, each with never, ask here each time, or always. Nothing is selected beforehand. Whoever closes the question has chosen never. The choice is in its unit later. A computer that was a member before this version starts with never.
+
+**After that, every manager can operate it,** also the one that keeps the order of changes, and also several managers different computers at the same time. One computer is operated by one person at a time. A second one reads who is there and can take it over.
+
+**Operating includes answering the questions on that screen,** also with nobody there and also after a restart. This replaces the older idea that questions are only for whoever sits in front of them.
+
+**Two things need a hand at that computer:** giving more access, and agreeing to somebody who wants to come in. Everything else works from far away.
+
+**Always means always.** Somebody there can end a session with one click. The manager can come back at once, and the computer offers to change the choice. An order to restart is announced there for ten seconds.
+
+**The display shows a session and ends it.** It draws a frame and a sign on top of everything, also of a [forced view](0058-views-on-devices.md), and it copies nothing without them. A click on the sign, or Control + Escape on a keyboard there, ends the session, also if the chat hangs. Mouse and keyboard there always go first.
+
+**A click counts only for what the person saw.** The chat counts what it shows: each view, each dialog, each question. The number travels with the picture and comes back with the click. If another one is on the screen by then, the click is gone.
+
+**Each computer remembers its last visits:** who, when and how long.
+
+**A model never sees it and never does it,** on neither side. There is no action for it.
+
+**How it works.** A manager calls the computer directly on the port of the unit. The cell `devices` proves both sides with the keys of the unit. An order gets its answer, and the connection ends. For a session, both sides hand the open connection to a small cell, so no pixel and no key press passes the cell that holds the keys. The cell that reads the picture has no rights, because the other computer can be hostile. Only what changed on the screen is sent, in tiles without loss. No message contains an address, so a relay in the cloud can follow.
+
+**A restart from far away keeps the password of the Wi-Fi for one start.** The maintainer decided this on 2026-12-29: "When somebody restarts a PC from far away, it keeps the password of its Wi-Fi readable for that one start, so that it comes back without a person. This is always so and needs no setting." [Below](#back-into-the-wi-fi) is how, and what it costs.
+
+## Steps
+
+| | What a person has afterwards | State |
+|---|---|---|
+| 1 | See how another computer is, restart it and update it, from every manager | Built, see [what is tested](#what-is-tested) |
+| 2 | See its screen | Planned |
+| 3 | Use its mouse and keyboard, also with nobody there | Planned |
+
+An order needs the choice for mouse and keyboard, because whoever uses these can do the same. A question on that computer waits for 60 seconds, and then the answer is no. If its chat hangs, the cell `devices` restarts the computer by itself. The orders and the messages are in [`remote.rs`](../../sdk/protocol/src/remote.rs), the direct call in [`direct.rs`](../../sdk/unit/src/direct.rs). Each computer keeps its choice in a file of its own, `UNIT.DAT`, so an older EvolOS can still read its list of devices.
+
+How it works in the code:
+
+- [`managers`](../../sdk/unit/src/managers) in `sdk/unit` makes the calls. All managers share with the unit where each of them can be reached. A manager that has just started, while the active one is off, knows no address until another one calls it. Its page says "Not reached yet" until then.
+- [`here.rs`](../../services/devices/src/remote/here.rs) in the cell `devices` decides what is allowed at this computer, and [`there.rs`](../../services/devices/src/remote/there.rs) asks others. An open page asks every ten seconds. During a planned change of the active manager, an order to restart the old or the next one is refused.
+- The chat tells `devices` how its computer is, shows the question and the ten seconds, these also above the [question for the passphrase](0070-keys-at-the-start.md), and installs a new version. Each time a manager looks, `devices` asks the chat first. If it says nothing for five seconds, the page says that its chat may hang and does not repeat what was true before. So installing needs a chat that works. A restart does not: if the chat has not shown it after five seconds, `devices` restarts the computer.
+- Both computers need this version. For an older one, the page says that it needs a newer version.
+
+### Back into the Wi-Fi
+
+The password of a Wi-Fi is in the [file of keys](0066-wi-fi.md), which nobody opens after a restart from far away. A PC that is reached over Wi-Fi was lost for its managers then, until somebody went there.
+
+| | What happens |
+|---|---|
+| The order | It is `RestartFromAfar`, for the PC a different message than the restart of a person. It comes from the chat after the ten seconds, or from `devices` if the chat hangs |
+| With a cable too | The password is kept all the same. A PC can be in two networks at once, and its managers only in the one of the Wi-Fi |
+| Writing | The manager of the cells asks `wifi`. The name and the password of the network in use go through `keys` to `storage`, over channels that exist anyway, and into the file `RESTART.DAT` |
+| The restart | It comes as soon as `storage` is done, and after ten seconds in any case. If the stick takes nothing or a cell hangs, the PC restarts as before, only without the password |
+| The next start | `storage` reads the file and overwrites both copies in it before it gives the password to `keys`, and so to `wifi`. While the stick does not take that, nobody gets the password. Whether the PC then gets into the Wi-Fi makes no difference |
+
+**A chat that hangs changes nothing.** None of these cells asks it for anything.
+
+**A new version on its first start leaves the file** until it is clear that it works, about half a minute. Then the file is overwritten. If the new version goes back to the one before, that one finds the file and uses it up.
+
+**What is true and what is not:**
+
+- The password is readable on the stick or disk from the moment of writing until the next start of EvolOS, and for a new version until it works. Whoever takes the stick in between can read it. If the power goes in between, the next start uses it up, whenever that is.
+- A stick that can still be read but takes nothing any more keeps the password. EvolOS does not use it then, because it would work for every later start too. This PC waits for a person.
+- Overwriting is not erasing. A USB stick or an SSD can write to another place inside and keep the old block for a while. EvolOS cannot see or change that. Somebody who takes the memory apart could find the password.
+- **A power cut, a crash and a restart by a person write nothing.** After them, a PC with only Wi-Fi still waits for a person.
+- **An open network is not kept.** It has no password, and it needs [a new yes after each start](0066-wi-fi.md). A stick without the file keeps nothing either. EvolOS creates it at the first start with this version. The page of the computer warns in these cases before a restart, unless a cable leads into the same network as the Wi-Fi.
+- The file is of this EvolOS alone. An installation copies it empty, and no view, model, log or other computer gets its content. An older EvolOS ignores it, so it would stay there until a newer version starts again.
+
+### What is tested
+
+- The tests of [`services/devices`](../../services/devices/src/operating_tests.rs) and of the [chat](../../views/chat/src/remote/whole_tests.rs) let two and three computers operate each other in memory, with the real calls, rules, files and views, and with the keys that a person presses. This includes a chat that hangs, an active manager that is off, one that was removed, lost messages, and "never" while a page is open.
+- `tests/qemu/boot_test.py "restarts another computer"` does this with three virtual PCs. It passed on 2026-12-30. Updating another computer is not in it.
+- [One test](../../services/wifi/src/wifi/tests/whole.rs) goes from the order at the manager of the cells to being in the Wi-Fi again, with the real code of `wifi`, `keys` and `storage`, a made-up access point and a stick in memory. It includes a new version that goes back, a stick that takes nothing, and a second start. QEMU has no Wi-Fi card that EvolOS knows, so the scenes there only show that a restart from far away, updates and the file of keys still work. The way of a password through the running cells was compiled, but never run.
+- Two real PCs have not been tested, and neither has a real Wi-Fi card.
+
+## Alternatives
+
+- **Six words or a passphrase for operating.** A lost stick would open nothing. The maintainer decided against it: nobody types.
+- **Questions stay with whoever sits there.** Safer, but an empty computer could not be operated, and this is the purpose.
+- **Only the active EvolOS operates.** Simple, but two people could not work at the same time.
+- **Each computer keeps a connection to each manager.** An order arrives a little sooner, but a company would need hundreds of open connections.
+- **Keep the password of the Wi-Fi readable all the time.** The PC would also come back after a power cut. But then everybody who finds the stick has the password, on every day and not only during a restart.
+- **Ask before each restart, or a setting.** The maintainer decided against it: nobody should have to know about this.
+- **Encrypt it with a key beside it.** Whoever takes the stick has both. The TPM of the PC could hold such a key. EvolOS has no driver for it yet.
+- **Leave it in memory over the restart.** Many PCs clear the memory, and none promises to keep it.
+- **A video format or drawing commands.** The first needs much more code. The second fails with web pages and cameras, which are pixels already.
+
+## Consequences
+
+- **Whoever finds the stick of a manager can operate every computer with "always", until somebody removes this manager.** Accepted by the maintainer. Protection that nobody has to type is [issue 86](https://github.com/Rothy/EvolOS/issues/86).
+- The operated computer can show a false picture, and it knows what somebody types there.
+- A computer needs no monitor for this.
+- A computer that is off, or whose kernel stopped, cannot be reached. Nothing switches it on from far away.
+- Watching the screens of employees has rules in many countries. That was not examined.
+
+## Not part of this
+
+The cloud, computers outside a unit, sound, clipboard, files, recording, several people on one screen.

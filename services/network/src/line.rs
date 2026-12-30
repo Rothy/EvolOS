@@ -358,6 +358,11 @@ impl Line {
         self.units.announce(unit, places, &mut self.sockets, now);
     }
 
+    /// Lets others connect also without an announcement.
+    pub fn listen(&mut self, is_wanted: bool) {
+        self.units.listen(is_wanted, &mut self.sockets);
+    }
+
     /// Looks for units.
     pub fn find_units(&mut self, now: Duration) {
         self.units.find(now);
@@ -402,6 +407,7 @@ impl Line {
             Side::Devices => self.devices.close_all(&mut self.sockets),
             Side::Units => {
                 self.announce(None, Duration::ZERO);
+                self.listen(false);
                 self.units.stop_search();
                 self.units.connections.close_all(&mut self.sockets);
             }

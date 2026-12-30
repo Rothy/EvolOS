@@ -18,7 +18,7 @@ use evolos_protocol::{
     KeyFileRequest, Link, MANAGER, MANY_BLOCKS, ModelFileEvent, ModelFileRequest, ModelFilesEvent,
     ModelFilesRequest, OpenFileEvent, OpenFileRequest, OwnFilesEvent, OwnFilesRequest, PIECE,
     PhotosEvent, PhotosRequest, ROUND, Service, SettingsEvent, SettingsRequest, StoreRequest,
-    TextJoin, ToManager, VERSION, ViewsEvent, ViewsRequest,
+    TaskFileEvent, TaskFileRequest, TextJoin, ToManager, VERSION, ViewsEvent, ViewsRequest,
 };
 use evolos_storage::{Answer, Disks, Job, OpenFileAnswer, Storage, fat::Disk, numbers::Numbers};
 
@@ -61,6 +61,7 @@ type Keys = Option<Link<KeyFileEvent, KeyFileRequest>>;
 type Photos = Option<Link<PhotosEvent, PhotosRequest>>;
 type Views = Option<Link<ViewsEvent, ViewsRequest>>;
 type Devices = Option<Link<DeviceListEvent, DeviceListRequest>>;
+type Tasks = Option<Link<TaskFileEvent, TaskFileRequest>>;
 type Model = Option<Link<ModelFileEvent, ModelFileRequest>>;
 type OwnFiles = Option<Link<OwnFilesEvent, OwnFilesRequest>>;
 /// It can only read the file that a person opened.
@@ -75,6 +76,7 @@ struct Served {
     photos: Photos,
     views: Views,
     devices: Devices,
+    tasks: Tasks,
     model: Model,
     installer: Option<Lending>,
     own_files: OwnFiles,
@@ -105,6 +107,7 @@ fn main() {
             match (message, handle) {
                 (FromManager::SavedFiles(files), _) => storage.files(files),
                 (FromManager::RunningModel(model), _) => storage.running_model(model),
+                (FromManager::Trial(is_on_trial), _) => storage.trial(is_on_trial),
                 (FromManager::Store(StoreRequest::Window), Some(memory)) => {
                     version_window = Registers::map_to_read(&memory).ok();
                 }
@@ -151,6 +154,10 @@ fn main() {
                         served.devices = Some(Link::new(channel));
                         storage.devices_connected();
                     }
+                    Service::TaskFile => {
+                        served.tasks = Some(Link::new(channel));
+                        storage.tasks_connected();
+                    }
                     Service::StartDisk => {
                         served.installer = Lending::new(channel, storage.start_disk()).ok();
                     }
@@ -182,6 +189,13 @@ fn main() {
                 _ => break,
             }
         }
+        for _ in 0..ROUND {
+            match served.tasks.as_mut().map(Link::receive) {
+                Some(Ok(Some((request, _)))) => storage.task_file_request(request),
+                Some(Err(_)) => served.tasks = None,
+                _ => break,
+            }
+        }
         match served.photos.as_mut().map(Link::receive) {
             Some(Ok(Some((request, _)))) => storage.photos_request(request),
             Some(Err(_)) => served.photos = None,
@@ -199,6 +213,7 @@ fn main() {
         tell_photos(&mut served.photos, &mut storage);
         serve_views(&mut served.views, &mut storage);
         tell_devices(&mut served.devices, &mut storage);
+        tell_tasks(&mut served.tasks, &mut storage);
         serve(&mut served.library, &mut storage, &mut blocks);
         let result = hand_out(&mut served.model, &mut window, &mut storage, &mut blocks);
         if let Err(error) = result {
@@ -317,6 +332,18 @@ fn tell_devices(devices: &mut Devices, storage: &mut Storage) {
     }
 }
 
+/// As with the list of devices, no more leaves than the channel takes.
+fn tell_tasks(tasks: &mut Tasks, storage: &mut Storage) {
+    tasks.take_if(|tasks| tasks.flush().is_err());
+    while let Some(link) = tasks.as_mut().filter(|link| !link.is_behind())
+        && let Some(event) = storage.next_task_file_event()
+    {
+        if link.send(&event).is_err() {
+            *tasks = None;
+        }
+    }
+}
+
 fn serve_own_files(program: &mut OwnFiles, storage: &mut Storage) {
     match program.as_mut().map(Link::receive) {
         Some(Ok(Some((request, _)))) => storage.own_files_request(request),
@@ -405,6 +432,7 @@ fn sleep(
         photos,
         views,
         devices,
+        tasks,
         model,
         installer,
         own_files,
@@ -416,6 +444,7 @@ fn sleep(
     handles.extend(photos.as_ref().map(Link::handle));
     handles.extend(views.as_ref().map(Link::handle));
     handles.extend(devices.as_ref().map(Link::handle));
+    handles.extend(tasks.as_ref().map(Link::handle));
     handles.extend(model.as_ref().map(Link::handle));
     handles.extend(installer.as_ref().map(Lending::handle));
     handles.extend(own_files.as_ref().map(Link::handle));
@@ -437,6 +466,7 @@ fn sleep(
         || photos.as_ref().is_some_and(Link::is_behind)
         || views.as_ref().is_some_and(Link::is_behind)
         || devices.as_ref().is_some_and(Link::is_behind)
+        || tasks.as_ref().is_some_and(Link::is_behind)
         || model.as_ref().is_some_and(Link::is_behind)
         || installer.as_ref().is_some_and(Lending::is_behind)
         || own_files.as_ref().is_some_and(Link::is_behind)

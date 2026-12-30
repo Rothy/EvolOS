@@ -4,6 +4,7 @@
 mod bare;
 mod calling;
 mod firmware;
+mod warmth;
 
 use std::{
     cell::{Cell, RefCell},
@@ -88,10 +89,17 @@ fn boot(choices: &mut [Entry; 2]) -> usize {
 #[derive(Clone)]
 pub struct FakeBoard(Rc<RefCell<World>>, FakeBus);
 
-/// Two wires with the parts that a test plugs in: [`LIGHT_SENSOR`], [`SCREEN`]
-/// or something that answers without a driver.
+/// Two wires with the parts that a test plugs in: [`LIGHT_SENSOR`], [`SCREEN`],
+/// [`THERMOMETER`] or something that answers without a driver.
 #[derive(Clone, Default)]
-pub struct FakeBus(Rc<RefCell<Vec<u8>>>, Rc<Cell<Option<u8>>>);
+pub struct FakeBus(
+    Rc<RefCell<Vec<u8>>>,
+    Rc<Cell<Option<u8>>>,
+    /// Thousandths of a degree.
+    Rc<Cell<i32>>,
+);
+
+pub use warmth::THERMOMETER;
 
 pub const LIGHT_SENSOR: u8 = 0x23;
 pub const SCREEN: u8 = 0x3C;
@@ -104,6 +112,10 @@ impl I2c for FakeBus {
     fn transaction(&mut self, address: u8, steps: &mut [Operation<'_>]) -> Result<(), ErrorKind> {
         if !self.0.borrow().contains(&address) {
             return Err(ErrorKind::NoAcknowledge(NoAcknowledgeSource::Address));
+        }
+        if address == THERMOMETER {
+            warmth::answer(steps, self.2.get());
+            return Ok(());
         }
         for step in steps {
             if let Operation::Read(data) = step {
@@ -180,6 +192,11 @@ impl FakeBoard {
     /// What [`LIGHT_SENSOR`] counts, 120 from the start. Six of them are 5 lx.
     pub fn shine(&self, counts: u8) {
         self.1.1.set(Some(counts));
+    }
+
+    /// What [`THERMOMETER`] measures, in thousandths of a degree.
+    pub fn warm(&self, temperature: i32) {
+        self.1.2.set(temperature);
     }
 
     /// Moves the clock of the device forward.

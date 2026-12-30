@@ -6,6 +6,7 @@ use crate::app::{View, tests::*};
 use evolos_automation_view::Action as ThingChange;
 use evolos_devices_view::Action as DeviceChange;
 use evolos_protocol::{AutomationRequest, Contact, DevicesState, ManagerInfo, UnitInfo, keys};
+use std::time::Duration;
 
 const CELLAR: PublicKey = PublicKey([1; 32]);
 const KITCHEN: PublicKey = PublicKey([2; 32]);
@@ -254,4 +255,15 @@ fn without_a_unit_nobody_claims_to_know_where_it_runs() {
     app.devices_lost();
     app.automation(AutomationEvent::Devices(DevicesState::Passive));
     assert!(!all_texts(&mut app).contains(APART));
+}
+
+#[test]
+fn a_person_lets_automation_forget_what_it_cannot_read() {
+    let mut app = at_home();
+    app.automation(AutomationEvent::Unreadable(true));
+    app.change_thing(ThingChange::AskToForget(true));
+    assert_eq!(app.take_effects(), [], "not yet");
+    app.change_thing(ThingChange::Forget);
+    let forget = DevicesRequest::StartAutomationOver;
+    assert_eq!(app.take_effects(), [Effect::Devices(forget)]);
 }

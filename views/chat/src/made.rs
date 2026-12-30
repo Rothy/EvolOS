@@ -400,6 +400,7 @@ impl App {
             View::Setup
             | View::Devices
             | View::Automation
+            | View::Tasks
             | View::Music
             | View::Workshop
             | View::Analysis => false,

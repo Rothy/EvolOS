@@ -130,6 +130,26 @@ impl<A: Copy + PartialEq> Scene<'_, A> {
         }
     }
 
+    /// Badges next to each other, on more lines if needed.
+    pub fn badges(&mut self, at: At, tone: Tone, texts: &[&str]) -> i32 {
+        let (mut x, mut y) = (0, 0);
+        for text in texts {
+            let mark = self.mark();
+            let mut width = self.badge_in((at.x + x, at.y + y), tone, text, i32::MAX);
+            if x + width > at.width {
+                self.back_to(&mark);
+                if x > 0 {
+                    (x, y) = (0, y + BADGE + NEAR);
+                }
+                width = self.badge_in((at.x, at.y + y), tone, text, at.width);
+            }
+            if width > 0 {
+                x += width + NEAR;
+            }
+        }
+        if x == 0 { 0 } else { y + BADGE }
+    }
+
     /// Returns the width.
     pub(crate) fn badge_in(
         &mut self,

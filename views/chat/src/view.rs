@@ -1,5 +1,6 @@
 //! Arranges the elements of the chat.
 
+mod alert;
 mod cells;
 mod question;
 
@@ -30,6 +31,8 @@ use evolos_setup::{
     models::described,
     network::{self, Mood},
 };
+
+use alert::draw_alert;
 
 use crate::{
     app::{Action, App, Author, Message, Model, STARTERS, View},
@@ -66,7 +69,11 @@ impl App {
 
     pub(crate) fn draw(&mut self) -> Vec<Item> {
         if self.unlock.is_open() {
-            return self.draw_unlock();
+            let mut items = self.draw_unlock();
+            let mut fonts = core::mem::take(&mut self.fonts);
+            items.extend(self.draw_notice(&mut fonts));
+            self.fonts = fonts;
+            return items;
         }
         for open in &mut self.open {
             open.content.begin_drawing();
@@ -85,6 +92,7 @@ impl App {
             View::Setup
             | View::Devices
             | View::Automation
+            | View::Tasks
             | View::Music
             | View::Workshop
             | View::Analysis => {
@@ -96,6 +104,16 @@ impl App {
                 Drawn { items, ..line }
             }
         };
+        if let Some(alert) = self.alert_to_show() {
+            let mut scene = self.scene(&mut fonts, whole);
+            // Above the list of a view, it would hide what the alert is about.
+            let place = (self.view != View::Chat).then_some(places.view);
+            draw_alert(&mut scene, whole, place, &alert);
+            let above = scene.finish();
+            drawn.items.extend(above.items);
+            drawn.hits.extend(above.hits);
+            drawn.stops.extend(above.stops);
+        }
         if let Some(question) = self.question {
             let mut scene = self.scene(&mut fonts, whole);
             self.draw_question(&mut scene, whole, question);
@@ -103,12 +121,24 @@ impl App {
             drawn.items.extend(card.items);
             (drawn.hits, drawn.stops) = (card.hits, card.stops);
         }
+        drawn.items.extend(self.draw_notice(&mut fonts));
         self.fonts = fonts;
         (self.hits, self.stops) = (drawn.hits, drawn.stops);
         self.drawn_question = self.question;
         let is_there = |focus| self.stops.iter().any(|stop| stop.action == focus);
         self.focus = self.focus.filter(|&focus| is_there(focus));
         drawn.items
+    }
+
+    /// On top of everything, also of the question for the passphrase: this computer
+    /// restarts in a moment, whatever is open.
+    fn draw_notice(&self, fonts: &mut Fonts) -> Vec<Item> {
+        if !self.is_restarting() {
+            return Vec::new();
+        }
+        let mut scene = self.scene(fonts, Rect::new(0, 0, self.size.0, self.size.1));
+        self.draw_restart(&mut scene);
+        scene.finish().items
     }
 
     /// The open view, if it is one of EvolOS itself.
@@ -130,7 +160,13 @@ impl App {
             View::Automation => {
                 self.automation.set_paired(self.paired());
                 self.automation.set_runs(self.runs());
+                let wall = self.setup.clock.on_the_wall();
+                self.automation.set_clock(wall);
                 self.automation.view(fonts, size)
+            }
+            View::Tasks => {
+                self.tasks.set_zone(self.setup.clock.zone);
+                self.tasks.view(fonts, size)
             }
             View::Music => {
                 self.player.set_sound(self.setup.loudness());

@@ -40,6 +40,8 @@ mod lines;
 mod list_file;
 #[cfg(test)]
 mod managers_tests;
+#[cfg(test)]
+mod operating_tests;
 mod pairing;
 #[cfg(test)]
 mod pairing_tests;
@@ -47,6 +49,10 @@ mod plugged;
 mod probing;
 #[cfg(test)]
 mod probing_tests;
+mod queue;
+mod remote;
+#[cfg(test)]
+mod remote_tests;
 mod saved;
 mod stick;
 #[cfg(test)]
@@ -55,6 +61,7 @@ mod talk {
 }
 #[cfg(test)]
 mod tests;
+mod unit_file;
 #[cfg(test)]
 mod unit_tests;
 mod updating;
@@ -71,4 +78,5 @@ pub use list_file::{Change, ListFile};
 pub use pairing::{Paired, Pairing, Progress, Wanted};
 pub use plugged::{Ports, Told};
 pub use probing::{Found, Probing};
+pub use queue::Queue;
 pub use stick::OnStick;

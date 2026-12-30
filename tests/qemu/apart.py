@@ -14,7 +14,7 @@ from fake_device import ADDRESS, LIGHT, FakeDevice
 from fake_network import ARP, IPV4, FakeNetwork
 from frames import packed
 from qemu import Guest
-from units import let_in, neighbor, second_stick, start_unit, to_the_chat
+from units import finish_first_start, let_in, neighbor, second_stick, start_unit, to_the_chat
 
 if TYPE_CHECKING:
     from boot_test import Person
@@ -46,7 +46,7 @@ def use_other_devices(
     guest.expect(READY, REPLY_TIMEOUT)
     folder, image = second_stick(person)
 
-    with neighbor(image, folder, network) as second:
+    with neighbor(image, folder, network.neighbor) as second:
         other = type(person)(second, folder)
         join(person, other)
         move_there(person, other)
@@ -66,7 +66,7 @@ def use_other_devices(
     guest.expect("[devices] measured off", REPLY_TIMEOUT, log)
     assert not device.light_is_on()
 
-    with neighbor(image, folder, network) as second:
+    with neighbor(image, folder, network.neighbor) as second:
         second.expect(USES_OTHER, BOOT_TIMEOUT)
         second.expect("[automate] knows what was wanted: 1", REPLY_TIMEOUT)
         second.expect("[automate] something was changed elsewhere", REPLY_TIMEOUT)
@@ -79,7 +79,7 @@ def use_other_devices(
     guest.expect(ALONE, REPLY_TIMEOUT, log)
     take_back(person, device)
 
-    with neighbor(image, folder, network) as second:
+    with neighbor(image, folder, network.neighbor) as second:
         # It was named still when it lost its power.
         second.expect("[devices] automation: another manager has the devices", BOOT_TIMEOUT)
         second.expect(NOT_HERE, REPLY_TIMEOUT)
@@ -94,11 +94,9 @@ def use_other_devices(
 
 def join(person: Person, other: Person) -> None:
     """The second one has never been used before."""
-    other.guest.expect("[storage] saved the list of devices", BOOT_TIMEOUT)
-    other.finish_setup()
-    for one in (person, other):
-        one.guest.expect("[network] Online", REPLY_TIMEOUT)
-        one.look()
+    finish_first_start(other)
+    person.guest.expect("[network] Online", REPLY_TIMEOUT)
+    person.look()
     start_unit(person)
     person.press("esc")
     person.look()
@@ -111,7 +109,7 @@ def move_there(person: Person, other: Person) -> None:
     """The unit is still open on the first computer."""
     guest, second = person.guest, other.guest
     person.look()
-    for _ in ["Let another EvolOS join", "Kitchen"]:
+    for _ in ["What the others may do here", "Let another EvolOS join", "Kitchen"]:
         person.press("shift-tab")
     person.press("ret")
     person.look()

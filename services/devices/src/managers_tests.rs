@@ -13,7 +13,7 @@ use evolos_fake_device::{FakeDevice, Place};
 use evolos_protocol::{
     Announcement, ConnectionEvent, Contact, ControlEvent, ControlRequest, DeviceConnectionRequest,
     DeviceListRequest, DeviceProblem, DevicesEvent, DevicesRequest, FIRST_ACCEPTED, JoinProblem,
-    Joining, MAX_WISHES, ManagerInfo, Saving, ThingId, UNIT_PORT, UnitConnectionEvent,
+    Joining, MAX_WISHES, ManagerInfo, PcState, Saving, ThingId, UNIT_PORT, UnitConnectionEvent,
     UnitConnectionRequest, UnitInfo,
 };
 use evolos_unit::{Follower, Part};
@@ -32,12 +32,23 @@ pub(crate) struct Pc {
     pub stick: Stick,
     pub is_on: bool,
     announced: Option<Announcement>,
+    /// Others can call it, also if it announces nothing.
+    pub listens: bool,
     /// Numbers of its lines, and who has the other end with which number.
     pub lines: BTreeMap<u32, (usize, u32)>,
     accepted: u32,
     pub events: Vec<DevicesEvent>,
     /// For the log.
     pub notes: Vec<&'static str>,
+    pub log: Vec<String>,
+    /// What its chat says when it is asked how this computer is. `None`: it hangs, or
+    /// there is none.
+    pub says: Option<PcState>,
+    /// How often it wanted to restart itself without its chat.
+    pub restarts: usize,
+    /// What its `UNIT.DAT` has, and what is still on the way there.
+    pub unit_file: Vec<u8>,
+    saving: Vec<u8>,
     /// Its clock started so much earlier than the one of the home.
     pub ahead: Duration,
 }
@@ -130,12 +141,17 @@ pub(crate) struct Home {
     sockets: BTreeMap<(usize, u32), (usize, Place)>,
 }
 
-/// Not random, but not the same twice.
+/// Not random, but not the same twice. All tests share the count, so the four bytes
+/// of a stamp have to be mixed well: two managers with the same one would never agree.
 fn random(bytes: &mut [u8]) -> bool {
     static COUNT: AtomicU64 = AtomicU64::new(7);
     for byte in bytes {
+        // SplitMix64
         let count = COUNT.fetch_add(1, Ordering::Relaxed);
-        *byte = (count.wrapping_mul(0x9E37_79B9_7F4A_7C15) >> 40) as u8;
+        let mixed = count.wrapping_mul(0x9E37_79B9_7F4A_7C15);
+        let mixed = (mixed ^ (mixed >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+        let mixed = (mixed ^ (mixed >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+        *byte = (mixed ^ (mixed >> 31)) as u8;
     }
     true
 }
@@ -144,9 +160,10 @@ fn place(pc: usize) -> SocketAddr {
     address(&format!("[fe80::{}]:{UNIT_PORT}", pc + 1))
 }
 
-fn pc(list: &[u8], record: &[u8]) -> Pc {
+fn pc(list: &[u8], record: &[u8], unit_file: &[u8]) -> Pc {
     let mut center = Center::new(random);
     load(&mut center, list, record);
+    assert_eq!(center.unit_loaded(unit_file, true), Ok(true));
     Pc {
         center,
         stick: Stick {
@@ -155,18 +172,30 @@ fn pc(list: &[u8], record: &[u8]) -> Pc {
         },
         is_on: true,
         announced: None,
+        listens: false,
         lines: BTreeMap::new(),
         accepted: FIRST_ACCEPTED,
         events: Vec::new(),
         notes: Vec::new(),
+        log: Vec::new(),
+        says: None,
+        restarts: 0,
+        unit_file: unit_file.into(),
+        saving: Vec::new(),
         ahead: Duration::ZERO,
+    }
+}
+
+impl Pc {
+    fn can_be_called(&self) -> bool {
+        self.announced.is_some() || self.listens
     }
 }
 
 impl Home {
     fn new(count: usize) -> Home {
         let mut home = Home {
-            pcs: (0..count).map(|_| pc(&[], &[])).collect(),
+            pcs: (0..count).map(|_| pc(&[], &[], &[])).collect(),
             now: Duration::ZERO,
             waiting: VecDeque::new(),
             is_following: false,
@@ -219,8 +248,15 @@ impl Home {
         }
         while let Some((at, effect)) = self.waiting.pop_front() {
             match effect {
+                Effect::Chat(DevicesEvent::AskState) => {
+                    if let Some(state) = self.pcs[at].says.clone() {
+                        self.ask(at, DevicesRequest::MyState(state));
+                    }
+                }
                 Effect::Chat(event) => self.pcs[at].events.push(event),
                 Effect::Note(note) => self.pcs[at].notes.push(note),
+                Effect::Log(line) => self.pcs[at].log.push(line),
+                Effect::Restart => self.pcs[at].restarts += 1,
                 Effect::Units(request) => self.network(at, request),
                 Effect::Network(request) => self.thing_network(at, request),
             }
@@ -290,9 +326,21 @@ impl Home {
     /// Automation has to remember.
     pub fn read_files(&mut self, at: usize) -> bool {
         while let Some(request) = self.pcs[at].center.next_save() {
-            let DeviceListRequest::Firmware { chip, start } = request else {
-                self.pcs[at].stick.request(request);
-                continue;
+            let (chip, start) = match request {
+                DeviceListRequest::Firmware { chip, start } => (chip, start),
+                DeviceListRequest::SaveUnit { data, last } => {
+                    let pc = &mut self.pcs[at];
+                    pc.saving.extend(data);
+                    if last {
+                        pc.unit_file = core::mem::take(&mut pc.saving);
+                        pc.center.unit_saved(Saving::Done);
+                    }
+                    continue;
+                }
+                request => {
+                    self.pcs[at].stick.request(request);
+                    continue;
+                }
             };
             let file = self.files.get(&chip).map_or(&[][..], Vec::as_slice);
             let rest = file.get(start as usize..).unwrap_or_default();
@@ -347,13 +395,12 @@ impl Home {
     fn network(&mut self, at: usize, request: UnitConnectionRequest) {
         match request {
             UnitConnectionRequest::Announce(unit) => {
-                if unit.is_none() {
-                    let lines: Vec<u32> = self.pcs[at].lines.keys().copied().collect();
-                    for id in lines.into_iter().filter(|id| *id >= FIRST_ACCEPTED) {
-                        self.cut(at, id);
-                    }
-                }
                 self.pcs[at].announced = unit;
+                self.close_if_deaf(at);
+            }
+            UnitConnectionRequest::Listen(listens) => {
+                self.pcs[at].listens = listens;
+                self.close_if_deaf(at);
             }
             UnitConnectionRequest::Find => {
                 for other in (0..self.pcs.len()).filter(|other| *other != at) {
@@ -372,7 +419,7 @@ impl Home {
                 let other = (0..self.pcs.len()).find(|other| place(*other) == to);
                 let other = other.filter(|other| {
                     let other = &self.pcs[*other];
-                    other.is_on && other.announced.is_some() && !is_split
+                    other.is_on && other.can_be_called() && !is_split
                 });
                 let Some(other) = other else {
                     return self.line(at, ConnectionEvent::Closed { id });
@@ -381,6 +428,14 @@ impl Home {
                 self.pcs[other].accepted += 1;
                 self.pcs[at].lines.insert(id, (other, there));
                 self.pcs[other].lines.insert(there, (at, id));
+                let from = place(at).ip();
+                self.tell(
+                    other,
+                    UnitConnectionEvent::CameFrom {
+                        id: there,
+                        at: from,
+                    },
+                );
                 self.line(other, ConnectionEvent::Opened { id: there });
                 self.line(at, ConnectionEvent::Opened { id });
             }
@@ -415,6 +470,17 @@ impl Home {
                     self.line(other, ConnectionEvent::Closed { id: there });
                 }
             }
+        }
+    }
+
+    /// What others opened ends when nobody can call it any more.
+    fn close_if_deaf(&mut self, at: usize) {
+        if self.pcs[at].can_be_called() {
+            return;
+        }
+        let lines: Vec<u32> = self.pcs[at].lines.keys().copied().collect();
+        for id in lines.into_iter().filter(|id| *id >= FIRST_ACCEPTED) {
+            self.cut(at, id);
         }
     }
 
@@ -524,11 +590,11 @@ impl Home {
         record.map(Follower::write).unwrap_or_default()
     }
 
-    /// With both files of its stick.
+    /// With all files of its stick.
     pub fn switch_on_from(&mut self, at: usize, list: &[u8], record: &[u8]) {
         self.pcs[at] = Pc {
             ahead: self.pcs[at].ahead,
-            ..pc(list, record)
+            ..pc(list, record, &self.pcs[at].unit_file)
         };
         self.start(at);
     }
@@ -541,7 +607,7 @@ impl Home {
         center.automation_saved(Saving::Fails);
         self.pcs[at] = Pc {
             center,
-            ..pc(&[], &[])
+            ..pc(&[], &[], &[])
         };
         self.start(at);
     }
@@ -786,7 +852,7 @@ fn an_active_manager_that_forgot_something_is_still_right() {
     home.pass(1);
     assert_eq!(home.names(1)[0].1, "Lost");
     home.switch_off(0);
-    home.pcs[0] = pc(&old, &[]);
+    home.pcs[0] = pc(&old, &[], &home.pcs[0].unit_file);
     home.start(0);
     home.ask(0, rename("Kept"));
     home.pass(40);

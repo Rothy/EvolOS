@@ -35,6 +35,7 @@ impl App {
                 match self.question.take() {
                     Some(Question::SignIn) => self.stop_sharing(),
                     Some(Question::Automation) => self.answer_automation(false),
+                    Some(Question::Remote) => self.answer_manager(false),
                     _ => {}
                 }
                 self.web.asked = None;
@@ -86,6 +87,13 @@ impl App {
             Action::OpenChat => self.leave_view(),
             Action::OpenDevices => self.show_devices(""),
             Action::OpenAutomation => self.show(View::Automation),
+            Action::ShowAlert => {
+                self.automation.see_alert();
+                self.automation.show_alerts();
+                self.show(View::Automation);
+            }
+            Action::SeeAlert => self.automation.see_alert(),
+            Action::OpenTasks => self.show(View::Tasks),
             Action::OpenMusic => self.open_music(),
             Action::SelectCell(index) => self.shown = Some(index),
             Action::Open(section) => self.open(section),
@@ -135,6 +143,9 @@ impl App {
                 self.question = None;
                 self.focus = None;
                 self.answer_automation(true);
+            }
+            Action::Agree if self.question == Some(Question::Remote) => {
+                self.answer_manager(true);
             }
             Action::Agree => self.agree(),
             Action::OpenAgain => self.open_again(),
@@ -247,6 +258,9 @@ impl App {
         } else if let Some(device) = upcycling::wish(&text) {
             self.editor.clear();
             self.open_analysis(device);
+        } else if let Some(view) = self.own_tasks(&text) {
+            self.editor.clear();
+            self.open_kept(view);
         } else if let Some(action) = command(&text) {
             self.editor.clear();
             self.act(action);
@@ -332,6 +346,13 @@ impl App {
             self.hint = Some((hint.into(), false));
         }
     }
+
+    /// Many people build a view with the name "Tasks". Theirs comes first, and the
+    /// menu still leads to the list of EvolOS.
+    fn own_tasks(&self, text: &str) -> Option<u32> {
+        let is_meant = command(text) == Some(Action::OpenTasks);
+        is_meant.then(|| self.kept.named(text)).flatten()
+    }
 }
 
 /// Fixed words work without the model, which could misunderstand them.
@@ -366,6 +387,9 @@ fn command(text: &str) -> Option<Action> {
         | "show automations"
         | "my automations"
         | "show my automations" => Some(Action::OpenAutomation),
+        "tasks" | "show tasks" | "open tasks" | "my tasks" | "show my tasks" => {
+            Some(Action::OpenTasks)
+        }
         "network" | "show network" | "wifi" | "wi fi" | "wlan" | "show wifi" | "show networks"
         | "connect to wifi" | "join wifi" => Some(Action::Open(Section::Network)),
         "models" | "show models" => Some(Action::Open(Section::Model)),

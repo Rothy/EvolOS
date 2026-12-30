@@ -17,7 +17,8 @@ use core::{net::SocketAddr, time::Duration};
 use evolos_device::PublicKey;
 use evolos_protocol::{
     Announcement, Changing, ConnectionEvent, Contact, FIRST_ACCEPTED, JoinProblem, Joining,
-    MAX_LOST, RemoteRefusal, UnitConnectionEvent, UnitConnectionRequest, UnitInfo, unit_name,
+    MAX_LOST, RemoteEnd, RemoteRefusal, UnitConnectionEvent, UnitConnectionRequest, UnitInfo,
+    unit_name,
 };
 use evolos_secure::{Call, FIRST, Identity, Meeting, Met, Random, SECOND, Step};
 
@@ -125,6 +126,16 @@ pub enum Act<T> {
         id: u32,
         from: PublicKey,
         answer: Result<Answer, RemoteRefusal>,
+    },
+    /// About a connection that was passed on after an [`Answer::Yes`]: `id` is the number
+    /// of the [`Managers::call`] here, or of the [`Act::Asked`].
+    /// [`RemoteEnd::Unit`]: both are not in the same unit any more. It ends in two
+    /// seconds at the latest, and until then both sides can say goodbye.
+    /// [`RemoteEnd::Line`]: it has ended. Nothing more follows, and the goodbye may say
+    /// why. No other end comes here.
+    Over {
+        id: u32,
+        why: RemoteEnd,
     },
 }
 
@@ -435,7 +446,9 @@ impl<P: Part> Managers<P> {
                 self.opened(id, part, me, now);
             }
             UnitConnectionEvent::Connection(ConnectionEvent::Data { id, data }) => {
-                if let Some(line) = self.lines.iter_mut().find(|line| line.id == id) {
+                let mut lines = self.lines.iter_mut();
+                let line = lines.find(|line| line.id == id && !line.is_passed());
+                if let Some(line) = line {
                     line.received.extend(data);
                     line.heard = now;
                 }
@@ -690,7 +703,7 @@ impl<P: Part> Managers<P> {
             self.failed(JoinProblem::TimedOut);
         }
         for at in (0..self.lines.len()).rev() {
-            if now >= self.lines[at].ends() {
+            if self.lines[at].ends().is_some_and(|ends| now >= ends) {
                 let is_comparing = matches!(self.lines[at].state, State::Comparing { .. });
                 let id = self.lines[at].id;
                 self.network(UnitConnectionRequest::Close { id });
@@ -731,9 +744,9 @@ impl<P: Part> Managers<P> {
 
     /// When [`Managers::go_on`] has something to do at the latest.
     pub fn deadline(&self, part: &P, now: Duration) -> Option<Duration> {
-        let lines = self.lines.iter().map(|line| match &line.state {
+        let lines = self.lines.iter().filter_map(|line| match &line.state {
             State::Open(open) if line.id < FIRST_ACCEPTED && open.arriving.is_none() => {
-                open.pulse.min(line.ends())
+                Some(open.pulse).into_iter().chain(line.ends()).min()
             }
             _ => line.ends(),
         });
@@ -758,14 +771,14 @@ impl Line {
         }
     }
 
-    /// When this side stops waiting.
-    fn ends(&self) -> Duration {
-        match &self.state {
+    /// When this side stops waiting, if it does.
+    fn ends(&self) -> Option<Duration> {
+        Some(match &self.state {
             State::Comparing { .. } => self.since + COMPARING,
             State::Open(_) => self.heard + SILENCE,
-            State::Direct(direct) => direct.ends(self.since),
+            State::Direct(direct) => return direct.ends(self.since),
             _ => self.since + GREETING,
-        }
+        })
     }
 }
 

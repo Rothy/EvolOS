@@ -10,6 +10,8 @@ const STEP: Duration = Duration::from_millis(250);
 
 type Told = Result<Answer, RemoteRefusal>;
 
+mod session;
+
 fn here() -> Answer {
     Answer::Here {
         level: crate::LEVEL,
@@ -98,6 +100,7 @@ impl Home {
                 Stage::Waiting(secured) => secured,
                 _ => panic!("the other side has not answered yet"),
             },
+            Direct::Passed(_) => panic!("somebody else has it"),
         };
         let data = secured.encrypt(plain);
         self.network(pc, UnitConnectionRequest::Send { id, data });

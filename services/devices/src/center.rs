@@ -451,6 +451,8 @@ impl Center {
                     let steps = self.there.answered(id, answer);
                     effects.extend(self.carry_out(steps, now));
                 }
+                // No call here leads to a session yet.
+                Act::Over { .. } => {}
             }
         }
         effects

@@ -3,6 +3,9 @@
 //!
 //! Such a connection never becomes a line of the unit: it has a state of its own, so
 //! nothing that looks for a [`State::Open`] finds it, and it never carries the list.
+//!
+//! After a yes to a session, the connection is passed on. From then on, others carry
+//! its bytes, and this side only knows that it is there.
 
 use super::{places::is_member, *};
 use crate::{direct::MOST_PLACES, direct::NoPlace};
@@ -22,10 +25,13 @@ const HOLDING: Duration = Duration::from_secs(80);
 /// Whoever is there and does not listen says so within this time. The network gives
 /// up on somebody who is not there later.
 const AT_ONCE: Duration = Duration::from_secs(2);
+/// After the end of a session, for the goodbye on a connection that was passed on.
+const GOODBYE: Duration = Duration::from_secs(2);
 
 pub(super) enum Direct {
     Asking(Asking),
     Asked(Asked),
+    Passed(Passed),
 }
 
 /// This side calls.
@@ -41,8 +47,11 @@ pub(super) struct Asking {
     /// Somebody was there and did not want to talk.
     is_refused: bool,
     /// The answer can still be that somebody has to agree first. It counts once, and
-    /// only for an order: whoever waits keeps one of the few places for calls.
+    /// only for an order or a session: whoever waits keeps one of the few places for
+    /// calls.
     can_ask: bool,
+    /// It asks for a session, so after a yes the connection stays.
+    is_session: bool,
     until: Duration,
 }
 
@@ -57,7 +66,20 @@ enum Stage {
 pub(super) struct Asked {
     secured: Secured,
     turn: Turn,
+    /// See [`Asking::is_session`].
+    is_session: bool,
     until: Duration,
+}
+
+/// The connection of a session. The small cells of both sides use it.
+pub(super) struct Passed {
+    /// Of the call or the question that led to it.
+    number: u32,
+    other: PublicKey,
+    /// Both are not in the same unit any more, and somebody was told.
+    is_stranger: bool,
+    /// `None` as long as the session goes on.
+    until: Option<Duration>,
 }
 
 #[derive(PartialEq, Eq)]
@@ -70,21 +92,25 @@ enum Turn {
 }
 
 impl Direct {
-    pub fn ends(&self, since: Duration) -> Duration {
-        match self {
+    /// `None`: only somebody else ends it.
+    pub fn ends(&self, since: Duration) -> Option<Duration> {
+        let ends = match self {
             // The other address needs some of the time too.
             Direct::Asking(asking) if !asking.places.is_empty() => {
                 asking.until.min(since + GREETING / MOST_PLACES as u32)
             }
             Direct::Asking(asking) => asking.until,
             Direct::Asked(asked) => asked.until,
-        }
+            Direct::Passed(passed) => return passed.until,
+        };
+        Some(ends)
     }
 
     fn other(&self) -> PublicKey {
         match self {
             Direct::Asking(asking) => asking.to,
             Direct::Asked(asked) => asked.secured.other,
+            Direct::Passed(passed) => passed.other,
         }
     }
 }
@@ -92,6 +118,10 @@ impl Direct {
 impl Line {
     pub(super) fn is_direct(&self) -> bool {
         matches!(self.state, State::Direct(_))
+    }
+
+    pub(super) fn is_passed(&self) -> bool {
+        matches!(&self.state, State::Direct(direct) if matches!(**direct, Direct::Passed(_)))
     }
 }
 
@@ -112,7 +142,8 @@ impl<P: Part> Managers<P> {
         let first = places.pop().filter(|_| to.0 != *me.public());
         let first = first.ok_or(NoPlace)?;
         let number = self.number();
-        let is_own = |line: &&Line| line.is_direct() && line.id < FIRST_ACCEPTED;
+        let is_own =
+            |line: &&Line| line.is_direct() && !line.is_passed() && line.id < FIRST_ACCEPTED;
         let has_room =
             self.lines.iter().filter(is_own).count() < MOST_CALLS && self.lines.len() < MOST_LINES;
         if !self.has_network {
@@ -127,7 +158,8 @@ impl<P: Part> Managers<P> {
                 places,
                 stage: Stage::Opening,
                 is_refused: false,
-                can_ask: matches!(call, Question::Order(_)),
+                can_ask: matches!(call, Question::Order(_) | Question::Open { .. }),
+                is_session: matches!(call, Question::Open { .. }),
                 until: now + GREETING,
             };
             self.open_with(first, State::Direct(Direct::Asking(asking).into()), now);
@@ -140,8 +172,9 @@ impl<P: Part> Managers<P> {
     }
 
     /// Answers the [`Act::Asked`] with this number. After the last answer, the call
-    /// is over as soon as the other side has it, see [`Answer::is_last`]. A number
-    /// that nobody waits for does nothing.
+    /// is over as soon as the other side has it, see [`Answer::is_last`]. After an
+    /// [`Answer::Yes`] to a session, the connection is passed on, and [`Act::Over`] tells
+    /// of its end. A number that nobody waits for does nothing.
     pub fn answer(&mut self, id: u32, answer: &Answer, now: Duration) -> Vec<Act<P::Told>> {
         let line = self.lines.iter_mut().find(|line| line.id == id);
         let asked = line.and_then(|line| match &mut line.state {
@@ -151,8 +184,57 @@ impl<P: Part> Managers<P> {
             },
             _ => None,
         });
-        let message = asked.map(|asked| asked.answer(answer, now));
+        let mut session = None;
+        let message = asked.map(|asked| {
+            session = (asked.is_session && *answer == Answer::Yes).then_some(asked.secured.other);
+            asked.answer(answer, now)
+        });
         self.send(id, message);
+        if let Some(other) = session {
+            self.pass(id, id, other);
+        }
+        self.acts()
+    }
+
+    /// From now on, the small cell of a session has this connection.
+    fn pass(&mut self, id: u32, number: u32, other: PublicKey) {
+        self.network(UnitConnectionRequest::Pass { id });
+        let passed = Passed {
+            number,
+            other,
+            is_stranger: false,
+            until: None,
+        };
+        if let Some(line) = self.lines.iter_mut().find(|line| line.id == id) {
+            line.received.clear();
+            line.state = State::Direct(Direct::Passed(passed).into());
+        }
+    }
+
+    /// Ends the [`Managers::call`] with this number, or the connection that came of it or
+    /// of the [`Act::Asked`] with this number. A question that waits for its answer here
+    /// stays. After it, nothing more is said about a call. With `has_goodbye`, a
+    /// connection that was passed on ends in two seconds at the latest, so that the last
+    /// words still arrive, and [`Act::Over`] comes. Otherwise it ends at once.
+    pub fn end_call(&mut self, number: u32, has_goodbye: bool, now: Duration) -> Vec<Act<P::Told>> {
+        let line = self.lines.iter_mut().find(|line| match &line.state {
+            State::Direct(direct) => match &**direct {
+                Direct::Asking(asking) => asking.number == number,
+                Direct::Passed(passed) => passed.number == number,
+                Direct::Asked(_) => false,
+            },
+            _ => false,
+        });
+        if let Some(line) = line {
+            let id = line.id;
+            let fades = match &mut line.state {
+                State::Direct(direct) => has_goodbye && direct.fades(now),
+                _ => false,
+            };
+            if !fades {
+                self.close(id);
+            }
+        }
         self.acts()
     }
 
@@ -182,6 +264,7 @@ impl<P: Part> Managers<P> {
         let asked = Asked {
             secured,
             turn: Turn::Question,
+            is_session: false,
             until: now + GREETING,
         };
         self.set(id, State::Direct(Direct::Asked(asked).into()));
@@ -214,6 +297,9 @@ impl<P: Part> Managers<P> {
                 self.hear_question(id, asked, message, part, now)
             }
             Direct::Asked(_) => false,
+            // It came before the network knew who has it now, and nobody waits for it:
+            // the one that called speaks first.
+            Direct::Passed(_) => true,
         };
         self.set(id, State::Direct(direct));
         is_fine
@@ -252,7 +338,9 @@ impl<P: Part> Managers<P> {
             return false;
         };
         let (number, to) = (asking.number, asking.to);
-        if answer.is_last() {
+        if asking.is_session && answer == Answer::Yes {
+            self.pass(id, number, to);
+        } else if answer.is_last() {
             self.close(id);
         } else {
             asking.can_ask = false;
@@ -284,6 +372,7 @@ impl<P: Part> Managers<P> {
         match question {
             Some(call) => {
                 asked.turn = Turn::Answer;
+                asked.is_session = matches!(call, Question::Open { .. });
                 asked.until = now + HOLDING;
                 self.acts.push(Act::Asked { id, from, call });
             }
@@ -310,6 +399,11 @@ impl<P: Part> Managers<P> {
                 if asked.turn == Turn::Answer {
                     self.acts.push(Act::Gone { id });
                 }
+                return;
+            }
+            Direct::Passed(passed) => {
+                let (id, why) = (passed.number, RemoteEnd::Line);
+                self.acts.push(Act::Over { id, why });
                 return;
             }
         };
@@ -342,11 +436,23 @@ impl<P: Part> Managers<P> {
     }
 
     /// Whoever is not in the unit any more gets no answer and no question, whatever
-    /// the reason is: somebody removed it, or this EvolOS has left.
+    /// the reason is: somebody removed it, or this EvolOS has left. In a session, both
+    /// sides can still say goodbye.
     pub(super) fn settle_calls(&mut self, part: &P, now: Duration) {
         self.forget_strangers(part);
+        for line in &mut self.lines {
+            if let State::Direct(direct) = &mut line.state
+                && let Direct::Passed(passed) = &mut **direct
+                && !is_member(part, passed.other)
+                && !core::mem::replace(&mut passed.is_stranger, true)
+            {
+                let (id, why) = (passed.number, RemoteEnd::Unit);
+                self.acts.push(Act::Over { id, why });
+                direct.fades(now);
+            }
+        }
         let is_over = |line: &mut Line| match &line.state {
-            State::Direct(direct) => !is_member(part, direct.other()),
+            State::Direct(direct) => !line.is_passed() && !is_member(part, direct.other()),
             _ => false,
         };
         let over: Vec<Line> = self.lines.extract_if(.., is_over).collect();
@@ -360,6 +466,17 @@ impl<P: Part> Managers<P> {
                 self.direct_ended((line.id, line.since), direct, why, now);
             }
         }
+    }
+}
+
+impl Direct {
+    /// A connection that was passed on ends soon now. False if it is none.
+    fn fades(&mut self, now: Duration) -> bool {
+        let Direct::Passed(passed) = self else {
+            return false;
+        };
+        passed.until.get_or_insert(now + GOODBYE);
+        true
     }
 }
 

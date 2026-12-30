@@ -5,8 +5,8 @@ use alloc::{collections::VecDeque, string::String, vec::Vec};
 use core::{cell::Cell, net::SocketAddr, time::Duration};
 use evolos_device::PublicKey;
 use evolos_protocol::{
-    Announcement, Changing, ConnectionEvent, FIRST_ACCEPTED, Joining, RemoteRefusal, UNIT_PORT,
-    UnitConnectionEvent, UnitConnectionRequest,
+    Announcement, Changing, ConnectionEvent, FIRST_ACCEPTED, Joining, RemoteEnd, RemoteRefusal,
+    UNIT_PORT, UnitConnectionEvent, UnitConnectionRequest,
 };
 use evolos_secure::Identity;
 
@@ -108,6 +108,8 @@ pub(crate) struct Pc {
     pub asked: Vec<(u32, PublicKey, Call)>,
     pub gone: Vec<u32>,
     pub answered: Vec<(u32, PublicKey, Result<Answer, RemoteRefusal>)>,
+    /// What became of connections that were passed on.
+    pub over: Vec<(u32, RemoteEnd)>,
     /// Everything that it wanted from the network, but not what it sent.
     pub requests: Vec<UnitConnectionRequest>,
     /// How many messages it sent on each line.
@@ -134,6 +136,8 @@ pub(crate) struct Home {
     pub is_busy: bool,
     /// Somebody calls another one directly.
     pub has_calls: bool,
+    /// The ends of connections that somebody else has now, with what arrived there.
+    pub passed: Vec<(usize, u32, Vec<u8>)>,
     /// Nobody answers there, not even with a no.
     pub silent: Vec<SocketAddr>,
     /// Nothing that it still wanted to do happens.
@@ -171,6 +175,7 @@ impl Pc {
             asked: Vec::new(),
             gone: Vec::new(),
             answered: Vec::new(),
+            over: Vec::new(),
             requests: Vec::new(),
             sent: Vec::new(),
             old: None,
@@ -195,6 +200,7 @@ impl Home {
             old_files: None,
             is_busy: false,
             has_calls: false,
+            passed: Vec::new(),
             silent: Vec::new(),
             without_power: None,
         }
@@ -401,6 +407,15 @@ impl Home {
     }
 
     fn arrived(&mut self, pc: usize, event: UnitConnectionEvent) {
+        if let UnitConnectionEvent::Connection(ConnectionEvent::Data { id, data }) = &event
+            && let Some((.., heard)) = self
+                .passed
+                .iter_mut()
+                .find(|(of, one, _)| (*of, one) == (pc, id))
+        {
+            heard.extend(data);
+            return;
+        }
         let it = &mut self.pcs[pc];
         if let Some(old) = &mut it.old {
             let acts = old.event(event, &mut it.note, &it.me);
@@ -430,6 +445,7 @@ impl Home {
                         Act::Answered { id, from, answer } => {
                             pc.answered.push((id, from, answer));
                         }
+                        Act::Over { id, why } => pc.over.push((id, why)),
                         act => unreachable!("{act:?}"),
                     }
                 }
@@ -512,8 +528,10 @@ impl Home {
                     self.tell(other, connection(ConnectionEvent::Closed { id }));
                 }
             }
-            // A test finds it among the requests.
-            UnitConnectionRequest::Pass { .. } => {}
+            UnitConnectionRequest::Pass { id } => {
+                assert!(self.other_end(pc, id).is_some(), "there is no connection");
+                self.passed.push((pc, id, Vec::new()));
+            }
         }
     }
 

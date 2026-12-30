@@ -171,6 +171,9 @@ impl Automation {
         if choice.is_new_elsewhere {
             flow.add(|at| scene.alert(at, Tone::Info, "", words::CHANGED_ELSEWHERE));
         }
+        if choice.is_gone {
+            flow.add(|at| scene.alert(at, Tone::Warning, "", words::NOT_THERE));
+        }
         if self.groups.is_not_saved(About::Choice) {
             flow.add(|at| scene.alert(at, Tone::Warning, "", words::NOT_SAVED));
         }

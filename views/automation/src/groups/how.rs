@@ -5,7 +5,11 @@ use alloc::{format, string::String, vec::Vec};
 use core::time::Duration;
 use evolos_protocol::{Group, Member, Sensor, ThingKind, Watched};
 
-use super::{whole_devices, words};
+use super::{
+    name::{Sort, sort_of_contacts},
+    whole_devices, words,
+    words::Since,
+};
 use crate::{
     cards::number,
     state::Automation,
@@ -15,6 +19,8 @@ use crate::{
 
 /// A contact that was not measured for so long is no closed window.
 const OLD: Duration = Duration::from_secs(30 * 60);
+/// What this view heard so much later than Automation is the same.
+const LATE: Duration = Duration::from_secs(60);
 /// So many are named, the others are counted.
 const NAMED: usize = 3;
 /// So many kinds of values are told on one line.
@@ -48,14 +54,17 @@ pub(crate) struct How<'a> {
 }
 
 impl Automation {
-    /// Each thing once, also if its whole device is in the group.
+    /// Each thing once, also if its whole device is in the group. One that is gone is
+    /// missing even then, as for Automation.
     pub(crate) fn parts_of<'a>(&'a self, members: &'a [Member]) -> Vec<Part<'a>> {
         let whole = whole_devices(members);
         let mut parts = Vec::new();
         for member in members {
             let count = parts.len();
             match member {
-                Member::Thing(id) if whole.contains(&id.owner) => continue,
+                Member::Thing(id) if whole.contains(&id.owner) && self.exists(member) => {
+                    continue;
+                }
                 Member::Thing(id) => {
                     let thing = self.things.find(id);
                     parts.extend(thing.map(|(number, one)| Part::Thing(number, one)));
@@ -79,8 +88,18 @@ impl Automation {
     }
 
     pub(crate) fn how<'a>(&'a self, group: &'a Group) -> How<'a> {
+        let parts = self.parts_of(&group.members);
+        // Their names can say it before a person does.
+        let are_windows = || {
+            let contacts = parts.iter().filter_map(|part| match part {
+                Part::Thing(_, one) if one.kind == ThingKind::Contact => Some(*one),
+                _ => None,
+            });
+            let sort = sort_of_contacts(contacts);
+            matches!(sort, Sort::Windows | Sort::Doors | Sort::WindowsAndDoors)
+        };
         let mut how = How {
-            watches: super::watches(group),
+            watches: super::watches(group) || are_windows(),
             contacts: Vec::new(),
             outputs: Vec::new(),
             values: Vec::new(),
@@ -94,7 +113,7 @@ impl Automation {
             numbers.sort_unstable();
             numbers
         };
-        for part in self.parts_of(&group.members) {
+        for part in parts {
             match part {
                 Part::Thing(number, one) => {
                     let known = self.known(one);
@@ -265,15 +284,16 @@ impl How<'_> {
             let all = all.iter().filter(|(one, ..)| *one == known);
             all.count()
         };
+        let is_complete = self.missing == 0;
         let whole = self.contacts.len();
         if whole > 0 {
             let on = count(&self.contacts, Known::Yes(true));
             let off = count(&self.contacts, Known::Yes(false));
             let names = self.names_of_open();
             all.extend(if self.watches {
-                self.open_or_closed(on, off, &names)
+                words::open(on, off, whole, is_complete, &names)
             } else {
-                words::contacts(on, off, whole, &names)
+                words::contacts(on, off, whole, is_complete, &names)
             });
         }
         let whole = self.outputs.len();
@@ -281,7 +301,7 @@ impl How<'_> {
             let on = count(&self.outputs, Known::Yes(true));
             let off = count(&self.outputs, Known::Yes(false));
             let is_alone = self.contacts.is_empty();
-            all.extend(words::outputs(on, off, whole, is_alone));
+            all.extend(words::outputs(on, off, whole, is_complete, is_alone));
         }
         all.extend(self.sentence_of_values());
         if self.count() == 0 {
@@ -294,16 +314,29 @@ impl How<'_> {
     pub fn short(&self) -> String {
         let count = |known| self.contacts_that_are(known).len();
         let (open, closed) = (count(Known::Yes(true)), count(Known::Yes(false)));
-        self.open_or_closed(open, closed, "").unwrap_or_default()
+        let (whole, is_complete) = (self.contacts.len(), self.missing == 0);
+        words::open(open, closed, whole, is_complete, "").unwrap_or_default()
     }
 
-    /// If something is missing, nobody says that all is closed.
-    fn open_or_closed(&self, open: usize, closed: usize, names: &str) -> Option<String> {
-        let whole = self.contacts.len();
-        if self.missing > 0 && whole > 0 && closed == whole {
-            return Some(words::rest_closed(whole));
+    /// Since when one is open, if that is still one that is known to be open. `then` and
+    /// `ago` come from Automation, which also counts one that is not reached now.
+    pub fn since<'t>(&self, then: Duration, ago: Option<&'t str>) -> Since<'t> {
+        let mut contacts = self.contacts.iter();
+        let is_sure = !self.has_unknown()
+            || contacts.any(|(known, _, one)| {
+                *known == Known::Yes(true) && one.since <= then.saturating_add(LATE)
+            });
+        match ago {
+            _ if !is_sure => Since::NotKnown,
+            Some(ago) => Since::For(ago),
+            None => Since::Now,
         }
-        words::open(open, closed, whole, names)
+    }
+
+    /// Whether there are contacts of which nobody knows how they are.
+    pub fn has_unknown(&self) -> bool {
+        let mut contacts = self.contacts.iter();
+        contacts.any(|(known, ..)| !matches!(known, Known::Yes(_)))
     }
 
     /// The least and the most of each kind of value.
@@ -348,31 +381,48 @@ impl How<'_> {
         (!texts.is_empty()).then(|| words::values(&words::list(&texts, more)))
     }
 
-    /// What is not known, so that nobody takes silence for a good sign.
-    pub fn doubt(&self) -> String {
-        let all = || {
-            let all = self.contacts.iter().chain(&self.outputs);
-            all.map(|(known, _, one)| (*known, *one))
-        };
+    /// Which things are not reached and which are not measured.
+    fn unknown(&self, of: &[&[(Known, u32, &Kept)]], has_names: bool) -> Vec<String> {
         let these = |known: Known| -> Vec<&Kept> {
-            let all = all().filter(|(one, _)| *one == known);
-            all.map(|(_, one)| one).collect()
+            let all = of.iter().flat_map(|all| all.iter());
+            let all = all.filter(|(one, ..)| *one == known);
+            all.map(|(_, _, one)| *one).collect()
+        };
+        let names = |of: &[&Kept]| match has_names {
+            true => self.names(of),
+            false => String::new(),
         };
         let mut texts = Vec::new();
         let away = these(Known::NotReached);
         if !away.is_empty() {
-            texts.push(words::not_reached(away.len(), &self.names(&away)));
+            texts.push(words::not_reached(away.len(), &names(&away)));
         }
         let unknown = these(Known::NotMeasured);
         if !unknown.is_empty() {
-            texts.push(words::not_measured(unknown.len(), &self.names(&unknown)));
+            texts.push(words::not_measured(unknown.len(), &names(&unknown)));
         }
+        texts
+    }
+
+    /// The contacts of which nobody knows whether they are open.
+    pub fn doubt_of_contacts(&self) -> String {
+        self.unknown(&[&self.contacts], true).join(" ")
+    }
+
+    /// What is not known, so that nobody takes silence for a good sign.
+    pub fn doubt(&self, has_names: bool) -> String {
+        let mut texts = self.unknown(&[&self.contacts, &self.outputs], has_names);
         let old = self.values.iter().filter(|(is_new, _)| !is_new);
         let old: Vec<&Sensor> = old.map(|(_, one)| *one).collect();
         if !old.is_empty() {
-            let names = old.iter().take(NAMED).map(|one| value_name(one));
-            let names: Vec<String> = names.collect();
-            let names = words::list(&names, old.len() - names.len());
+            let names = match has_names {
+                true => {
+                    let names = old.iter().take(NAMED).map(|one| value_name(one));
+                    let names: Vec<String> = names.collect();
+                    words::list(&names, old.len() - names.len())
+                }
+                false => String::new(),
+            };
             texts.push(words::no_value(old.len(), &names));
         }
         if self.missing > 0 {

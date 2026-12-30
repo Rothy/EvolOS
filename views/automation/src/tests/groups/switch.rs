@@ -108,8 +108,7 @@ fn two_that_need_a_yes_never_go_together() {
     view.switch_group(7, true, things.collect());
     let mut open: Vec<(u32, ThingId, bool)> = Vec::new();
     let mut done = BTreeSet::new();
-    while view.switches_group().is_some() {
-        assert_eq!(view.switches_group(), Some(7));
+    while view.is_switching(7) {
         open.extend(left(&mut view));
         assert!(!open.is_empty() && open.len() <= MOST_AT_ONCE, "{open:?}");
         let asking = open.iter().filter(|(_, id, _)| needs_yes(id)).count();
@@ -145,7 +144,7 @@ fn a_question_that_fails_lets_the_next_one_go() {
         view.event(AutomationEvent::Failed { id, problem });
     }
     assert!(left(&mut view).is_empty(), "nothing is tried again");
-    assert_eq!(view.switches_group(), None);
+    assert!(!view.is_switching(7));
     assert!(says(&mut view, "It did not work for 3 of them:"));
 }
 
@@ -189,7 +188,7 @@ fn a_single_switch_counts_more_than_the_group() {
         open.extend(left(&mut view));
         assert!(open.iter().all(|(_, id, _)| *id != waiting), "only once");
     }
-    assert_eq!(view.switches_group(), None);
+    assert!(!view.is_switching(7));
     assert!(view.is_waiting(), "the single one");
 }
 
@@ -198,15 +197,16 @@ fn a_group_can_be_stopped() {
     let (mut view, _) = lit(6);
     view.switch_group(7, true, harmless(view.outputs_to_switch(7, true)));
     let open = left(&mut view);
-    view.stop_group();
-    assert_eq!(view.switches_group(), Some(7), "four are on their way");
+    view.stop_group(7);
+    assert!(view.is_switching(7), "four are on their way");
     for one in &open {
         answer(&mut view, one);
     }
     assert!(left(&mut view).is_empty());
-    assert_eq!(view.switches_group(), None);
+    assert!(!view.is_switching(7));
     assert!(says(&mut view, "4 of 6 are on."));
-    view.stop_group();
+    view.stop_group(7);
+    assert!(says(&mut view, "2 were not switched: Room 5, Room 6."));
 }
 
 /// Who changes their mind does not wait for the first wish to end everywhere.
@@ -226,7 +226,7 @@ fn the_other_way_round_replaces_what_waits() {
         open.extend(left(&mut view));
         assert!(open.len() <= MOST_AT_ONCE);
     }
-    assert_eq!(view.switches_group(), None);
+    assert!(!view.is_switching(7));
     assert!(says(&mut view, "All 6 are off."));
 }
 
@@ -250,8 +250,9 @@ fn what_cannot_be_switched_any_more_is_skipped() {
     for one in &open {
         answer(&mut view, one);
     }
-    assert!(left(&mut view).is_empty() && view.switches_group().is_none());
+    assert!(left(&mut view).is_empty() && !view.is_switching(7));
     assert!(!says(&mut view, "It did not work"));
+    assert!(says(&mut view, "1 was not switched: Room 6."));
 }
 
 #[test]
@@ -260,7 +261,7 @@ fn a_lost_cell_ends_it_and_says_so() {
     view.switch_group(7, true, harmless(view.outputs_to_switch(7, true)));
     left(&mut view);
     view.lost();
-    assert_eq!(view.switches_group(), None);
+    assert!(!view.is_switching(7));
     assert!(!view.is_waiting());
     assert!(says(
         &mut view,
@@ -320,7 +321,7 @@ fn nothing_is_switched_long_after_somebody_wanted_it() {
             assert!(left(&mut view).is_empty());
         }
     }
-    assert_eq!((sent, view.switches_group()), (6, None));
+    assert_eq!((sent, view.is_switching(7)), (6, false));
     assert!(!view.is_waiting());
     assert!(says(&mut view, "did not answer") || says(&mut view, "It did not work for"));
 }
@@ -342,4 +343,249 @@ fn the_keyboard_goes_the_way_back_once_all_have_turned() {
     let off = Action::SwitchGroup(7, false);
     assert_eq!(view.focus, Some(off));
     assert_eq!(press(&mut view, keys::ENTER), Some(off));
+}
+
+/// Lamps in the groups 7 and 8, four in each.
+fn two_groups() -> (Automation, Vec<Thing>) {
+    let all = lamps(&[Some(false); 8]);
+    let mut view = home(&all, None, Watched::Well);
+    for (number, name, own) in [(7, "First", &all[..4]), (8, "Second", &all[4..])] {
+        tell(
+            &mut view,
+            number,
+            &group(name, members(own), None),
+            Watched::Well,
+        );
+    }
+    (view, all)
+}
+
+fn owners(open: &[(u32, ThingId, bool)]) -> Vec<u8> {
+    open.iter().map(|(_, id, _)| id.owner[0]).collect()
+}
+
+fn with_yes(things: Vec<ThingId>) -> Vec<(ThingId, bool)> {
+    things.into_iter().map(|one| (one, true)).collect()
+}
+
+#[test]
+fn a_second_group_waits_for_its_turn_and_drops_nothing() {
+    let (mut view, _) = two_groups();
+    for group in [7, 8] {
+        view.switch_group(group, true, with_yes(view.outputs_to_switch(group, true)));
+    }
+    let mut done = Vec::new();
+    while view.is_switching(7) || view.is_switching(8) {
+        let open = left(&mut view);
+        assert_eq!(open.len(), 1, "one question at a time, in all groups");
+        assert_eq!(view.is_switching(7), done.len() < 4);
+        assert!(view.is_switching(8));
+        answer(&mut view, &open[0]);
+        done.extend(owners(&open));
+    }
+    assert_eq!(done, [1, 2, 3, 4, 5, 6, 7, 8]);
+    assert!(!says(&mut view, "not switched"));
+}
+
+#[test]
+fn four_wishes_are_the_most_of_all_groups_together() {
+    let (mut view, _) = two_groups();
+    // The question of the first group does not hold up what needs none.
+    view.switch_group(7, true, with_yes(view.outputs_to_switch(7, true)));
+    view.switch_group(8, true, harmless(view.outputs_to_switch(8, true)));
+    let mut open = left(&mut view);
+    assert_eq!(owners(&open), [1, 5, 6, 7]);
+    answer(&mut view, &open.remove(3));
+    open.extend(left(&mut view));
+    assert_eq!(owners(&open), [1, 5, 6, 8]);
+}
+
+#[test]
+fn a_no_for_one_group_is_none_for_another() {
+    let (mut view, _) = two_groups();
+    for group in [7, 8] {
+        view.switch_group(group, true, with_yes(view.outputs_to_switch(group, true)));
+    }
+    let first = left(&mut view).remove(0);
+    assert!(view.may_ask(&first.1, true));
+    view.end_question(&first.1, false);
+    view.stop_group(7);
+    let problem = ControlProblem::Declined;
+    view.event(AutomationEvent::Failed {
+        id: first.0,
+        problem,
+    });
+    assert!(!view.is_switching(7) && view.is_switching(8));
+    let text = "Nobody agreed to switch these, so nothing happened to them: Room 1. 3 were not \
+                switched: Room 2, Room 3, Room 4.";
+    assert!(says(&mut view, text));
+    for owner in 5..9 {
+        let open = left(&mut view);
+        assert_eq!(owners(&open), [owner]);
+        answer(&mut view, &open[0]);
+    }
+    assert!(says(&mut view, "All 4 are on.") && says(&mut view, text));
+}
+
+/// Without `stop_group`, a no is about one thing only.
+#[test]
+fn a_no_to_something_else_ends_nothing() {
+    let (mut view, all) = two_groups();
+    view.switch_group(7, true, with_yes(view.outputs_to_switch(7, true)));
+    let first = left(&mut view).remove(0);
+    let single = number(&view, &all[7].id);
+    view.act(Action::Switch(single, true));
+    let single = left(&mut view).remove(0);
+    assert!(view.may_ask(&single.1, true));
+    view.end_question(&single.1, false);
+    let problem = ControlProblem::Declined;
+    view.event(AutomationEvent::Failed {
+        id: single.0,
+        problem,
+    });
+    let mut next = first;
+    for owner in 1..5 {
+        assert_eq!(next.1.owner[0], owner);
+        answer(&mut view, &next);
+        if owner < 4 {
+            next = left(&mut view).remove(0);
+        }
+    }
+    assert!(!view.is_switching(7));
+}
+
+/// Whoever removes a group does not take back what somebody else wanted.
+#[test]
+fn a_run_goes_on_although_its_group_is_gone() {
+    let (mut view, _) = two_groups();
+    view.switch_group(7, true, with_yes(view.outputs_to_switch(7, true)));
+    view.event(AutomationEvent::GroupGone(7));
+    for owner in 1..5 {
+        let open = left(&mut view);
+        assert_eq!(owners(&open), [owner]);
+        answer(&mut view, &open[0]);
+    }
+    assert!(left(&mut view).is_empty() && !view.is_switching(7));
+}
+
+#[test]
+fn a_thing_in_two_groups_does_what_was_wanted_last() {
+    let all = lamps(&[Some(false), Some(true), Some(false)]);
+    let mut view = home(&all, None, Watched::Well);
+    tell(
+        &mut view,
+        7,
+        &group("First", members(&all), None),
+        Watched::Well,
+    );
+    tell(
+        &mut view,
+        8,
+        &group("Second", members(&all[1..]), None),
+        Watched::Well,
+    );
+    view.switch_group(7, true, with_yes(members_to_ids(&all)));
+    let first = left(&mut view).remove(0);
+    view.switch_group(8, false, with_yes(members_to_ids(&all[1..])));
+    answer(&mut view, &first);
+    assert!(!view.is_switching(7), "the second group has all others");
+    for owner in [2, 3] {
+        let open = left(&mut view);
+        assert_eq!((owners(&open), open[0].2), (vec![owner], false));
+        answer(&mut view, &open[0]);
+    }
+    assert!(left(&mut view).is_empty() && !says(&mut view, "not switched"));
+}
+
+fn members_to_ids(things: &[Thing]) -> Vec<ThingId> {
+    things.iter().map(|one| one.id.clone()).collect()
+}
+
+#[test]
+fn what_was_dropped_is_named_until_it_is_so_or_wanted_again() {
+    let (mut view, all) = two_groups();
+    let drop_three = |view: &mut Automation| {
+        view.switch_group(7, true, with_yes(view.outputs_to_switch(7, true)));
+        view.stop_group(7);
+    };
+    drop_three(&mut view);
+    let first = left(&mut view).remove(0);
+    answer(&mut view, &first);
+    assert!(says(
+        &mut view,
+        "3 were not switched: Room 2, Room 3, Room 4."
+    ));
+    // Somebody switches one of them at the device, and off again.
+    for on in [true, false] {
+        let one = output(2, "lamp", "Room 2", Some(on));
+        view.event(AutomationEvent::Thing(one));
+        assert!(says(&mut view, "2 were not switched: Room 3, Room 4."));
+    }
+    // And one of them alone here.
+    let third = number(&view, &all[2].id);
+    view.act(Action::Switch(third, true));
+    assert!(says(&mut view, "1 was not switched: Room 4."));
+    view.switch_group(8, true, harmless(view.outputs_to_switch(8, true)));
+    assert!(
+        says(&mut view, "1 was not switched: Room 4."),
+        "another group"
+    );
+    view.switch_group(7, true, harmless(view.outputs_to_switch(7, true)));
+    assert!(!says(&mut view, "not switched:"));
+}
+
+/// A person clicks where the switch was a moment ago.
+#[test]
+fn nothing_moves_the_switches_below_a_group() {
+    for size in [(1366, 768), (700, 768), (400, 1000)] {
+        let (mut view, all) = two_groups();
+        let place = |view: &mut Automation| {
+            view.view(&mut Fonts::new(), size);
+            let mut stops = view.stops.iter();
+            let is_it = |action| matches!(action, Action::Group(GroupStep::Change(8)));
+            stops.find(|stop| is_it(stop.action)).unwrap().area
+        };
+        let before = place(&mut view);
+        view.switch_group(7, true, harmless(view.outputs_to_switch(7, true)));
+        assert_eq!(place(&mut view), before, "{size:?}, while it is switched");
+        for one in left(&mut view) {
+            answer(&mut view, &one);
+            assert_eq!(place(&mut view), before);
+        }
+        for one in &all[..4] {
+            view.event(AutomationEvent::Thing(Thing {
+                is_reached: false,
+                ..one.clone()
+            }));
+            assert_eq!(place(&mut view), before, "{size:?}, not reached");
+        }
+        view.event(AutomationEvent::Thing(Thing {
+            reported: None,
+            ..all[0].clone()
+        }));
+        assert_eq!(place(&mut view), before, "{size:?}, not known");
+    }
+    // What EvolOS promises is longer than one line.
+    let all = [window(1, "Bath", Some(true)), window(2, "Hall", Some(true))];
+    let mut view = home(&all, Some(Tells::AfterAWhile), Watched::Well);
+    let lamp = lamps(&[Some(true)]);
+    view.event(AutomationEvent::Thing(lamp[0].clone()));
+    tell(
+        &mut view,
+        8,
+        &group("Z", members(&lamp), None),
+        Watched::Well,
+    );
+    let place = |view: &mut Automation| {
+        view.view(&mut Fonts::new(), (400, 1000));
+        let mut stops = view.stops.iter();
+        let wanted = Action::SwitchGroup(8, false);
+        stops.find(|stop| stop.action == wanted).unwrap().area
+    };
+    let before = place(&mut view);
+    view.event(AutomationEvent::Thing(Thing {
+        is_reached: false,
+        ..all[0].clone()
+    }));
+    assert_eq!(place(&mut view), before);
 }

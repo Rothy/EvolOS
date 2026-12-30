@@ -2,7 +2,7 @@
 //! the number that it has in this view.
 
 use alloc::{string::String, vec::Vec};
-use core::cmp::Ordering;
+use core::{cmp::Ordering, time::Duration};
 use evolos_elements::{
     editor::{Edit, Editor},
     flow::Scroll,
@@ -12,7 +12,7 @@ use evolos_protocol::{
     AutomationRequest, DevicesState, Group, MAX_GROUP_NAME, Member, Tells, ThingId,
 };
 
-use super::{About, News, choice::Choice, clean, is_of, watches};
+use super::{About, News, choice::Choice, clean, is_of};
 use crate::state::{Action, Automation};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -21,6 +21,8 @@ pub enum GroupStep {
     New,
     /// Does it again for this one.
     Change(u32),
+    /// Back to what was selected before the person went somewhere else.
+    GoOn,
     /// Selects something, or no longer.
     Pick(Pick),
     /// Writes the name.
@@ -53,6 +55,9 @@ pub enum Pick {
     Missing(u32),
 }
 
+/// After a start, Automation sends all groups sooner than this.
+const ALL_ARRIVED: Duration = Duration::from_secs(60);
+
 impl Automation {
     /// Whether a person can make and change groups here now.
     pub(crate) fn may_change_groups(&self) -> bool {
@@ -60,20 +65,80 @@ impl Automation {
     }
 
     pub(crate) fn is_choosing(&self) -> bool {
-        self.groups.choice.is_some() && !self.is_empty()
+        let choice = self.groups.choice.as_ref();
+        choice.is_some_and(|choice| !choice.is_aside) && !self.is_empty()
+    }
+
+    /// Whether the person can go on with something that they selected before.
+    pub(crate) fn has_choice_aside(&self) -> bool {
+        let choice = self.groups.choice.as_ref();
+        choice.is_some_and(|choice| choice.is_aside)
+    }
+
+    /// The person goes somewhere else. What they selected stays.
+    pub(crate) fn put_choice_aside(&mut self) {
+        let is_saving = self.groups.is_saving(About::Choice);
+        let Some(choice) = self.groups.choice.as_mut().filter(|one| !one.is_aside) else {
+            return;
+        };
+        if choice.is_untouched() && !is_saving {
+            self.groups.forget_choice();
+        } else {
+            // They did not answer the question whether to remove it.
+            choice.is_asked_to_remove &= is_saving;
+            choice.is_aside = true;
+        }
+        self.clear_search();
+    }
+
+    fn go_on(&mut self) {
+        let Some(choice) = self.groups.choice.as_mut().filter(|one| one.is_aside) else {
+            return;
+        };
+        choice.is_aside = false;
+        self.groups.was_removed = false;
+        self.clear_search();
+        if self.focus.is_some() {
+            self.go(Some(Action::Search));
+        }
+    }
+
+    /// A group that is changed here did not come back after Automation started again.
+    pub(crate) fn follow_missing_group(&mut self) {
+        let is_saving = self.groups.is_saving(About::Choice);
+        let have_arrived = self
+            .active_since
+            .is_some_and(|since| self.now.saturating_sub(since) >= ALL_ARRIVED);
+        let groups = &mut self.groups;
+        let choice = groups
+            .choice
+            .as_ref()
+            .filter(|_| have_arrived && !is_saving);
+        let number = choice.and_then(Choice::number);
+        if number.is_some_and(|number| groups.get(number).is_none())
+            && let Some(choice) = &mut groups.choice
+        {
+            choice.make_new();
+            groups.not_saved.take_if(|about| *about == About::Choice);
+        }
     }
 
     pub(crate) fn group_step(&mut self, step: GroupStep) {
         match step {
             GroupStep::New if self.may_change_groups() => self.choose_for(Choice::new()),
+            GroupStep::GoOn if self.may_change_groups() => self.go_on(),
             GroupStep::Change(number) if self.may_change_groups() => {
+                let aside = self.groups.choice.as_ref().filter(|one| one.is_aside);
+                if aside.and_then(Choice::number) == Some(number) {
+                    return self.go_on();
+                }
                 let known = self.groups.get(number);
                 if let Some(known) = known.filter(|_| !self.is_saving_group(number)) {
                     let choice = Choice::of(number, &known.group);
                     self.choose_for(choice);
                 }
             }
-            GroupStep::New | GroupStep::Change(_) => {}
+            GroupStep::New | GroupStep::Change(_) | GroupStep::GoOn => {}
             GroupStep::Pick(pick) => self.pick(pick),
             GroupStep::Name => self.go(Some(Action::Group(step))),
             GroupStep::When(tells) => {
@@ -83,7 +148,7 @@ impl Automation {
             }
             GroupStep::Save => self.save_choice(),
             GroupStep::Cancel => {
-                if !self.groups.is_saving(About::Choice) {
+                if self.choice_to_change().is_some() {
                     self.end_choice();
                 }
             }
@@ -113,7 +178,7 @@ impl Automation {
                     return;
                 };
                 let known = self.groups.get(number);
-                if known.is_some_and(|known| known.group.has(&id) && watches(&known.group)) {
+                if known.is_some_and(|one| one.group.has(&id) && self.how(&one.group).watches) {
                     self.save_group(number, |group| turn(group, id));
                 }
             }
@@ -127,7 +192,8 @@ impl Automation {
     /// While something is saved, nothing changes below it.
     fn choice_to_change(&mut self) -> Option<&mut Choice> {
         let is_saving = self.groups.is_saving(About::Choice);
-        self.groups.choice.as_mut().filter(|_| !is_saving)
+        let choice = self.groups.choice.as_mut();
+        choice.filter(|choice| !is_saving && !choice.is_aside)
     }
 
     pub(crate) fn is_saving_group(&self, number: u32) -> bool {
@@ -150,6 +216,10 @@ impl Automation {
         let Some(choice) = &self.groups.choice else {
             return;
         };
+        if choice.is_aside {
+            // The person does something else now.
+            return self.groups.forget_choice();
+        }
         let from = match (choice.number(), &choice.sent) {
             (Some(number), _) => Some(number),
             // The new group.
@@ -212,20 +282,16 @@ impl Automation {
 
     fn save_choice(&mut self) {
         self.refresh_choice();
-        if self.why_not_saved().is_some() || self.groups.is_saving(About::Choice) {
+        if self.why_not_saved().is_some() {
             return;
         }
-        let Some(choice) = &self.groups.choice else {
+        let Some(choice) = self.choice_to_change() else {
             return;
         };
-        let (number, mut group) = (choice.number(), choice.group());
+        let (number, group) = (choice.number(), choice.group());
         let known = number.and_then(|number| self.groups.get(number));
-        if let Some(known) = known {
-            let turned = known.group.turned.iter();
-            group.turned = turned.filter(|one| group.has(one)).cloned().collect();
-            if known.group == group {
-                return self.end_choice();
-            }
+        if known.is_some_and(|known| known.group == group) {
+            return self.end_choice();
         }
         let id = self.next_id();
         let requests = self
@@ -234,6 +300,8 @@ impl Automation {
         self.effects.extend(requests);
         let has_keyboard = self.focus.is_some();
         if let Some(choice) = &mut self.groups.choice {
+            // Without what has gone since it was selected.
+            choice.picked = group.members.iter().cloned().collect();
             (choice.sent, choice.has_keyboard) = (Some(group), has_keyboard);
         }
     }
@@ -285,12 +353,12 @@ impl Automation {
     }
 
     pub(crate) fn group_gone(&mut self, number: u32) {
-        let choice = self.groups.choice.as_ref();
+        let choice = self.groups.choice.as_ref().filter(|one| !one.is_aside);
         let had_keyboard = choice.map(|one| one.has_keyboard || self.focus.is_some());
         self.groups.remove(number);
-        if self.groups.run.as_ref().map(|run| run.group) == Some(number) {
-            self.stop_group();
-        }
+        // What a person wanted still happens.
+        let runs = &mut self.groups.runs;
+        runs.retain(|run| run.group != number || !run.waiting.is_empty());
         if let Some(had_keyboard) = had_keyboard
             && self.groups.choice.is_none()
         {
@@ -329,7 +397,8 @@ impl Automation {
     /// It was not saved, so the person can go on where they were.
     pub(crate) fn give_focus_back(&mut self) {
         let is_saving = self.groups.is_saving(About::Choice);
-        let Some(choice) = self.groups.choice.as_mut().filter(|_| !is_saving) else {
+        let choice = self.groups.choice.as_mut();
+        let Some(choice) = choice.filter(|one| !is_saving && !one.is_aside) else {
             return;
         };
         if core::mem::take(&mut choice.has_keyboard) && self.focus.is_none() {

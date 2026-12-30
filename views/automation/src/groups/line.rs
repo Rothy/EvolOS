@@ -66,6 +66,9 @@ impl Automation {
 
     pub(crate) fn draw_groups(&self, scene: &mut Scene, at: At, lines: &[Line]) -> i32 {
         let mut flow = Flow::new(at);
+        if self.has_choice_aside() && self.groups.is_not_saved(About::Choice) {
+            flow.add(|at| scene.alert(at, Tone::Warning, "", words::ASIDE_NOT_SAVED));
+        }
         if self.groups.was_removed {
             flow.add(|at| scene.alert(at, Tone::Info, "", words::REMOVED_ELSEWHERE));
         }
@@ -124,33 +127,65 @@ impl Automation {
         scene.text((at.x, at.y), BODY, Face::Bold, TEXT, &name);
         let mut flow = Flow::new(at);
         flow.add(|_| BODY.1);
-        let (sentence, doubt) = match self.devices {
+        let sentence: String = match self.devices {
             // The states are where the devices are.
             DevicesState::Passive if matches!(self.runs, Runs::Elsewhere { .. }) => {
-                (WITH_OTHER.into(), String::new())
+                WITH_OTHER.into()
             }
-            DevicesState::Passive => (WITH_ACTIVE.into(), String::new()),
-            DevicesState::Missing => (words::NOT_TOLD.into(), String::new()),
-            DevicesState::Active => (line.how.sentence(), line.how.doubt()),
-        };
-        let last = if let Some(progress) = self.progress(line.number) {
-            progress
-        } else if self.is_saving_group(line.number) {
-            words::SAVING.into()
-        } else {
-            self.promise(line).unwrap_or_default().into()
+            DevicesState::Passive => WITH_ACTIVE.into(),
+            DevicesState::Missing => words::NOT_TOLD.into(),
+            DevicesState::Active => line.how.sentence(),
         };
         // It is as large as the name, because it is what people look for.
         flow.near(|at| scene.body(at, &sentence));
-        for (color, text) in [(AMBER, doubt), (MUTED, last)] {
-            if !text.is_empty() {
-                flow.near(|at| {
-                    let place = (at.x, at.y);
-                    scene.paragraph(place, SMALL, Face::Regular, color, &text, at.width)
-                });
-            }
+        if self.devices != DevicesState::Passive {
+            flow.near(|at| self.draw_note_of_group(scene, at, line));
+        }
+        if sentence.is_empty() {
+            // Nothing is known now. The switches below stay where they are.
+            flow.near(|_| BODY.1);
         }
         flow.height()
+    }
+
+    /// One of: what happens now, what is not known, and what EvolOS does about it. Its
+    /// place stays also without a text, or the switches below would move while somebody
+    /// clicks.
+    fn draw_note_of_group(&self, scene: &mut Scene, at: At, line: &Line) -> i32 {
+        let draw = |scene: &mut Scene, color, text: &str| {
+            scene.paragraph((at.x, at.y), SMALL, Face::Regular, color, text, at.width)
+        };
+        let is_active = self.devices == DevicesState::Active;
+        let longest = match line.known.group.tells {
+            Some(Tells::Never) => Some(words::NOT_WATCHED),
+            tells => tells.and_then(words::promise),
+        };
+        let longest = longest.filter(|_| is_active && !line.how.contacts.is_empty());
+        let mut height = SMALL.1;
+        if let Some(text) = longest {
+            height = height.max(scene.measure(|scene| draw(scene, MUTED, text)));
+        }
+        let now = self.progress(line.number).or_else(|| {
+            let is_saving = self.is_saving_group(line.number);
+            is_saving.then(|| words::SAVING.into())
+        });
+        let doubt = if is_active && now.is_none() {
+            let whole = line.how.doubt(true);
+            // "Show each" has the names too.
+            match scene.measure(|scene| draw(scene, AMBER, &whole)) <= height {
+                true => whole,
+                false => line.how.doubt(false),
+            }
+        } else {
+            String::new()
+        };
+        let own = match (now, self.promise(line)) {
+            (Some(now), _) => draw(scene, MUTED, &now),
+            _ if !doubt.is_empty() => draw(scene, AMBER, &doubt),
+            (_, Some(promise)) => draw(scene, MUTED, promise),
+            _ => 0,
+        };
+        height.max(own)
     }
 
     /// What EvolOS does about it. Only while it is true.
@@ -187,13 +222,16 @@ impl Automation {
         let mut buttons = Vec::from([show]);
         if self.devices != DevicesState::Passive {
             let may = self.may_change_groups() && !self.is_saving_group(number);
-            let change = step(GroupStep::Change(number)).filter(|_| may);
+            let change = step(GroupStep::Change(number));
+            let change = change.filter(|one| may || self.focus == Some(*one));
             buttons.push(Button::new(change, words::CHANGE, Look::Outlined));
         }
         let own = buttons.iter().map(|one| scene.width_of(one) + BESIDE);
         let own = own.sum::<i32>() - BESIDE;
         let width = width_of_switch(scene);
-        let has_switch = self.draw_switch_of_group(scene, At::new(at.x, at.y, width), line) > 0;
+        self.draw_switch_of_group(scene, At::new(at.x, at.y, width), line);
+        // Its place stays while no device is reached.
+        let has_switch = !line.how.outputs.is_empty() && self.devices != DevicesState::Passive;
         if is_wide {
             scene.buttons(At::new(at.x + at.width - own, at.y, own), &buttons);
             return BUTTON;
@@ -208,20 +246,16 @@ impl Automation {
         height + scene.buttons(At::new(at.x, at.y + height, at.width), &buttons)
     }
 
-    /// Returns 0 if there is nothing to switch.
-    fn draw_switch_of_group(&self, scene: &mut Scene, at: At, line: &Line) -> i32 {
+    fn draw_switch_of_group(&self, scene: &mut Scene, at: At, line: &Line) {
         let action = |on| Some(Action::SwitchGroup(line.number, on));
         match self.state_of_all(&line.how.outputs) {
-            All::Nothing => {
-                self.keep_focus_of_group(scene, at, line.number);
-                0
-            }
-            All::Same(on) => scene.switch(at, state_name(on), on, action(!on)),
+            All::Nothing => self.keep_focus_of_group(scene, at, line.number),
+            All::Same(on) => _ = scene.switch(at, state_name(on), on, action(!on)),
             // A switch would claim that all are on, or that all are off.
             All::Mixed => {
                 let labels = [(false, words::ALL_OFF), (true, words::ALL_ON)];
                 let choices = labels.map(|(on, label)| Segment::new(label, action(on)));
-                scene.segments(at, "", &choices, None)
+                scene.segments(at, "", &choices, None);
             }
         }
     }
@@ -255,7 +289,8 @@ impl Automation {
         let news = match line.known.watched {
             _ if self.devices != DevicesState::Active => None,
             Watched::Alert { since } => {
-                let text = words::open_for(ago(since).as_deref());
+                let ago = ago(since);
+                let text = words::open_for(line.how.since(since, ago.as_deref()));
                 Some((Tone::Danger, text))
             }
             Watched::Silent { since } => {
@@ -274,13 +309,17 @@ impl Automation {
     fn draw_question_of_group(&self, scene: &mut Scene, at: At, line: &Line) -> i32 {
         let may = !self.is_saving_group(line.number);
         let answers = words::ANSWERS.map(|(tells, label)| {
-            let action = step(GroupStep::Tell(line.number, tells)).filter(|_| may);
+            // The keyboard keeps its place while the answer is saved.
+            let action = step(GroupStep::Tell(line.number, tells));
+            let action = action.filter(|one| may || self.focus == Some(*one));
             Button::new(action, label, Look::Outlined)
         });
         let mut flow = Flow::new(at);
         flow.add(|at| scene.heading(at, 3, words::QUESTION));
         flow.near(|at| scene.buttons(at, &answers));
-        flow.near(|at| scene.note(at, words::QUESTION_NOTE));
+        if !line.how.watches {
+            flow.near(|at| scene.note(at, words::QUESTION_NOTE));
+        }
         flow.height()
     }
 
@@ -308,7 +347,7 @@ impl Automation {
             Part::Thing(number, one) if one.kind == ThingKind::Contact && line.how.watches => {
                 let action = step(GroupStep::Turn(line.number, number));
                 let may = self.may_change_groups() && !self.is_saving_group(line.number);
-                let action = action.filter(|_| may);
+                let action = action.filter(|one| may || self.focus == Some(*one));
                 Some(Button::new(action, words::TURN, Look::Outlined))
             }
             _ => None,

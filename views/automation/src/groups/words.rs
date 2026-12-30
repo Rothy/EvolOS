@@ -8,6 +8,8 @@ use super::name::Sort;
 
 pub(crate) const HEADING: &str = "Groups";
 pub(crate) const NEW: &str = "New group";
+/// In its place, if a person went somewhere else before they saved or cancelled.
+pub(crate) const GO_ON: &str = "Go on with the group";
 pub(super) const CHANGE_TITLE: &str = "Change the group";
 pub(super) const CHANGE: &str = "Change";
 pub(super) const SAVE: &str = "Save";
@@ -38,6 +40,12 @@ pub(super) const CHANGED_ELSEWHERE: &str =
     "Somebody else has just changed this group. This is how it is now.";
 pub(super) const REMOVED_ELSEWHERE: &str =
     "Somebody else has just removed the group that you wanted to change.";
+/// While the person is somewhere else.
+pub(super) const ASIDE_NOT_SAVED: &str =
+    "What you did with the group is not saved. Select \"Go on with the group\".";
+/// It did not come back after Automation started again.
+pub(super) const NOT_THERE: &str =
+    "This group is not there any more. Select \"Save\" to make it again.";
 pub(super) const IGNORED: &str =
     "There are more groups than this list can show. Some are missing here.";
 
@@ -132,10 +140,21 @@ pub(super) fn name_with_number(name: &str, number: usize) -> String {
     format!("{name} {number}")
 }
 
-/// Contacts of which EvolOS knows that they are windows or doors.
-pub(super) fn open(open: usize, closed: usize, all: usize, names: &str) -> Option<String> {
+/// Contacts of which EvolOS knows that they are windows or doors. Nobody says "all" if
+/// something in the group does not exist any more, here and below.
+pub(super) fn open(
+    open: usize,
+    closed: usize,
+    all: usize,
+    is_complete: bool,
+    names: &str,
+) -> Option<String> {
     Some(match (open, closed) {
         (0, 0) => return None,
+        (1, _) if all == 1 && !is_complete => "The one that is there is open.".into(),
+        (0, _) if all == 1 && !is_complete => "The one that is there is closed.".into(),
+        _ if closed == all && !is_complete => format!("The {all} that are there are closed."),
+        _ if open == all && !is_complete => format!("The {all} that are there are open."),
         (1, _) if all == 1 => "It is open.".into(),
         (0, _) if all == 1 => "It is closed.".into(),
         (0, _) if closed == all => format!("All {all} are closed."),
@@ -153,18 +172,20 @@ pub(super) fn in_room(name: &str, room: &str) -> String {
     format!("{name} ({room})")
 }
 
-/// If something else in the group does not exist any more.
-pub(super) fn rest_closed(count: usize) -> String {
-    match count {
-        1 => "The one that is there is closed.".into(),
-        _ => format!("The {count} that are there are closed."),
-    }
-}
-
 /// Contacts that can be anything.
-pub(super) fn contacts(on: usize, off: usize, all: usize, names: &str) -> Option<String> {
+pub(super) fn contacts(
+    on: usize,
+    off: usize,
+    all: usize,
+    is_complete: bool,
+    names: &str,
+) -> Option<String> {
     Some(match (on, off) {
         (0, 0) => return None,
+        (1, _) if all == 1 && !is_complete => "The contact that is there is on.".into(),
+        (0, _) if all == 1 && !is_complete => "The contact that is there is off.".into(),
+        _ if off == all && !is_complete => format!("The {all} contacts that are there are off."),
+        _ if on == all && !is_complete => format!("The {all} contacts that are there are on."),
         (1, _) if all == 1 => "The contact is on.".into(),
         (0, _) if all == 1 => "The contact is off.".into(),
         (0, _) if off == all => format!("All {all} contacts are off."),
@@ -177,7 +198,26 @@ pub(super) fn contacts(on: usize, off: usize, all: usize, names: &str) -> Option
 }
 
 /// If there are contacts too, the sentence says what it is about.
-pub(super) fn outputs(on: usize, off: usize, all: usize, is_alone: bool) -> Option<String> {
+pub(super) fn outputs(
+    on: usize,
+    off: usize,
+    all: usize,
+    is_complete: bool,
+    is_alone: bool,
+) -> Option<String> {
+    if !is_complete && on.max(off) == all {
+        return Some(match (on, all, is_alone) {
+            (_, 0, _) => return None,
+            (1, 1, true) => "The one that is there is on.".into(),
+            (0, 1, true) => "The one that is there is off.".into(),
+            (1, 1, false) => "The output that is there is on.".into(),
+            (0, 1, false) => "The output that is there is off.".into(),
+            (0, _, true) => format!("The {all} that are there are off."),
+            (0, _, false) => format!("The {all} outputs that are there are off."),
+            (_, _, true) => format!("The {all} that are there are on."),
+            (_, _, false) => format!("The {all} outputs that are there are on."),
+        });
+    }
     Some(match (on, off, is_alone) {
         (0, 0, _) => return None,
         (1, _, true) if all == 1 => "It is on.".into(),
@@ -216,8 +256,11 @@ pub(super) fn values(list: &str) -> String {
     format!("Measured: {list}.")
 }
 
+/// Without names if there is no room for them, here and below.
 pub(super) fn not_reached(count: usize, names: &str) -> String {
     match count {
+        1 if names.is_empty() => "1 is not reached.".into(),
+        _ if names.is_empty() => format!("{count} are not reached."),
         1 => format!("1 is not reached: {names}."),
         _ => format!("{count} are not reached: {names}."),
     }
@@ -225,6 +268,8 @@ pub(super) fn not_reached(count: usize, names: &str) -> String {
 
 pub(super) fn not_measured(count: usize, names: &str) -> String {
     match count {
+        1 if names.is_empty() => "1 has no measurement now.".into(),
+        _ if names.is_empty() => format!("{count} have no measurement now."),
         1 => format!("1 has no measurement now: {names}."),
         _ => format!("{count} have no measurement now: {names}."),
     }
@@ -232,6 +277,8 @@ pub(super) fn not_measured(count: usize, names: &str) -> String {
 
 pub(super) fn no_value(count: usize, names: &str) -> String {
     match count {
+        1 if names.is_empty() => "1 sends no new values.".into(),
+        _ if names.is_empty() => format!("{count} send no new values."),
         1 => format!("1 sends no new values: {names}."),
         _ => format!("{count} send no new values: {names}."),
     }
@@ -259,12 +306,22 @@ pub(crate) const fn promise(tells: Tells) -> Option<&'static str> {
     }
 }
 
-pub(super) fn open_for(time: Option<&str>) -> String {
+/// Since when something is open.
+#[derive(Clone, Copy)]
+pub(crate) enum Since<'a> {
+    For(&'a str),
+    Now,
+    /// It could be another one that was open first, and that nobody reaches now.
+    NotKnown,
+}
+
+pub(super) fn open_for(time: Since) -> String {
     match time {
-        Some(time) => {
+        Since::For(time) => {
             format!("One has been open for {time}. Close what should not be open.")
         }
-        None => "One has just opened. Close what should not be open.".into(),
+        Since::Now => "One has just opened. Close what should not be open.".into(),
+        Since::NotKnown => "Close what should not be open.".into(),
     }
 }
 
@@ -287,6 +344,14 @@ pub(super) fn switching(on: bool, done: usize, all: usize) -> String {
         format!("Switching on, {done} of {all} are done")
     } else {
         format!("Switching off, {done} of {all} are done")
+    }
+}
+
+/// The person stopped it, or it could not be switched any more.
+pub(super) fn dropped(count: usize, names: &str) -> String {
+    match count {
+        1 => format!("1 was not switched: {names}."),
+        _ => format!("{count} were not switched: {names}."),
     }
 }
 
@@ -325,20 +390,28 @@ pub(crate) fn some_are_open(sort: Sort, count: usize, name: &str) -> String {
     }
 }
 
+/// The title if nobody reaches what was open.
+pub(crate) fn was_open(name: &str) -> String {
+    format!("One was open, and nobody knows whether it still is: {name}")
+}
+
 /// Its text: which ones, since when, and what to do.
-pub(crate) fn open_where(count: usize, names: &str, time: Option<&str>) -> String {
+pub(crate) fn open_where(count: usize, names: &str, time: Since) -> String {
     match (count, time) {
         // It was closed or not reached in this moment.
         (0, _) => "Close what should not be open.".into(),
-        (1, Some(time)) => {
+        (1, Since::For(time)) => {
             format!("Open for {time}: {names}. Close it if it should not be open.")
         }
-        (1, None) => format!("It has just opened: {names}. Close it if it should not be open."),
-        (_, Some(time)) => format!(
+        (1, Since::Now) => {
+            format!("It has just opened: {names}. Close it if it should not be open.")
+        }
+        (1, Since::NotKnown) => format!("Open now: {names}. Close it if it should not be open."),
+        (_, Since::For(time)) => format!(
             "Open now: {names}. The first one has been open for {time}. Close what should not be \
              open."
         ),
-        (_, None) => format!("Open now: {names}. Close what should not be open."),
+        _ => format!("Open now: {names}. Close what should not be open."),
     }
 }
 

@@ -81,7 +81,7 @@ fn a_new_group_needs_no_typing() {
     assert!(view.is_choosing(), "the answer comes next");
     view.event(AutomationEvent::Chosen { id });
     assert!(!view.is_choosing() && !view.is_waiting());
-    assert!(says(&mut view, "All 2 contacts are on."));
+    assert!(says(&mut view, "All 2 are closed."));
     assert!(says(&mut view, "When should EvolOS tell you?"));
 }
 
@@ -541,4 +541,166 @@ fn the_choice_works_on_a_tiny_screen() {
             assert!(seen, "{size:?}: {focus:?} is out of sight");
         }
     }
+}
+
+#[test]
+fn whoever_goes_somewhere_else_can_go_on_later() {
+    for by_alert in [true, false] {
+        let mut view = choosing();
+        pick(&mut view, &from(3, "window"));
+        let leave = |view: &mut Automation| match by_alert {
+            true => view.show_alerts(),
+            false => view.act(Action::Close),
+        };
+        leave(&mut view);
+        assert!(!view.is_choosing() && !says(&mut view, "selected"));
+        assert!(says(&mut view, "Go on with the group") && !says(&mut view, "New group"));
+        // Late clicks change nothing that nobody sees.
+        pick(&mut view, &from(1, "lamp"));
+        step(&mut view, GroupStep::Save);
+        assert_eq!(view.take_effects(), []);
+        step(&mut view, GroupStep::GoOn);
+        assert!(says(&mut view, "1 selected: window (Bath)"));
+        leave(&mut view);
+        // Also after the cell was lost.
+        view.connected();
+        view.event(AutomationEvent::Devices(DevicesState::Active));
+        for one in things() {
+            view.event(AutomationEvent::Thing(one));
+        }
+        step(&mut view, GroupStep::GoOn);
+        step(&mut view, GroupStep::Save);
+        assert_eq!(sent(&mut view).2.members, members(&things()[3..]));
+    }
+}
+
+#[test]
+fn nothing_is_kept_that_nobody_did() {
+    let all = things();
+    let mut view = with(all.clone());
+    let old = group("Mine", members(&all[..1]), Some(Tells::AtOnce));
+    tell(&mut view, 4, &old, Watched::Well);
+    for begin in [GroupStep::New, GroupStep::Change(4)] {
+        step(&mut view, begin);
+        view.act(Action::Close);
+        assert!(view.groups.choice.is_none() && says(&mut view, "New group"));
+    }
+    step(&mut view, GroupStep::Change(4));
+    step(&mut view, GroupStep::When(Tells::Never));
+    step(&mut view, GroupStep::AskToRemove(true));
+    view.act(Action::Close);
+    step(&mut view, GroupStep::Change(4));
+    let choice = view.groups.choice.as_ref().unwrap();
+    assert_eq!(choice.tells, Some(Tells::Never), "it goes on with this one");
+    assert!(
+        !choice.is_asked_to_remove,
+        "that question was answered with no"
+    );
+}
+
+/// The answer comes while the person reads something else.
+#[test]
+fn a_choice_that_is_saved_later_does_not_disturb() {
+    let mut view = choosing();
+    pick(&mut view, &from(3, "window"));
+    step(&mut view, GroupStep::Save);
+    let (id, _, group) = sent(&mut view);
+    view.act(Action::Close);
+    write(&mut view, "lamp");
+    let focus = view.focus;
+    tell(&mut view, 1, &group, Watched::Well);
+    view.event(AutomationEvent::Chosen { id });
+    assert!(view.groups.choice.is_none() && view.focus == focus);
+    assert_eq!(view.search.text(), "lamp");
+}
+
+#[test]
+fn whoever_is_somewhere_else_hears_that_it_was_not_saved() {
+    let mut view = choosing();
+    pick(&mut view, &from(3, "window"));
+    step(&mut view, GroupStep::Save);
+    let (id, ..) = sent(&mut view);
+    view.act(Action::Close);
+    let text = "What you did with the group is not saved. Select \"Go on with the group\".";
+    assert!(!says(&mut view, text));
+    view.event(AutomationEvent::NotChosen { id });
+    assert!(says(&mut view, text));
+    step(&mut view, GroupStep::GoOn);
+    step(&mut view, GroupStep::Save);
+    let (id, ..) = sent(&mut view);
+    view.event(AutomationEvent::Chosen { id });
+    assert!(!says(&mut view, text) && says(&mut view, "New group"));
+}
+
+#[test]
+fn a_late_answer_does_not_end_what_was_selected_since() {
+    let mut view = choosing();
+    pick(&mut view, &from(3, "window"));
+    step(&mut view, GroupStep::Save);
+    let (_, _, group) = sent(&mut view);
+    view.tick(NOW + Duration::from_secs(90));
+    pick(&mut view, &from(2, "window"));
+    tell(&mut view, 6, &group, Watched::Well);
+    assert!(view.is_choosing() && says(&mut view, "2 selected"));
+    assert!(!says(&mut view, "EvolOS could not save this"), "it did");
+    step(&mut view, GroupStep::Save);
+    let (_, number, group) = sent(&mut view);
+    assert_eq!((number, group.members.len()), (Some(6), 2));
+    // Selecting it and taking it out again is no difference.
+    let mut view = choosing();
+    pick(&mut view, &from(3, "window"));
+    step(&mut view, GroupStep::Save);
+    let (_, _, group) = sent(&mut view);
+    view.tick(NOW + Duration::from_secs(90));
+    pick(&mut view, &from(2, "window"));
+    pick(&mut view, &from(2, "window"));
+    tell(&mut view, 6, &group, Watched::Well);
+    assert!(!view.is_choosing());
+}
+
+/// Automation starts again while a group is changed.
+fn changing_after_a_start() -> (Automation, Group) {
+    let all = things();
+    let mut view = with(all.clone());
+    view.tick(NOW);
+    let mut old = group("Mine", members([&all[0], &all[2]]), Some(Tells::AtOnce));
+    old.turned = vec![all[0].id.clone()];
+    tell(&mut view, 4, &old, Watched::Well);
+    step(&mut view, GroupStep::Change(4));
+    pick(&mut view, &all[3].id);
+    view.connected();
+    for one in all {
+        view.event(AutomationEvent::Thing(one));
+    }
+    view.event(AutomationEvent::Devices(DevicesState::Active));
+    (view, old)
+}
+
+#[test]
+fn what_is_turned_round_is_not_lost_with_the_cell() {
+    let (mut view, old) = changing_after_a_start();
+    step(&mut view, GroupStep::Save);
+    let (id, number, group) = sent(&mut view);
+    assert_eq!((number, &group.turned), (Some(4), &old.turned));
+    assert_eq!(group.members.len(), 3);
+    // It was too early, and then the group arrives.
+    view.event(AutomationEvent::NotChosen { id });
+    tell(&mut view, 4, &old, Watched::Well);
+    view.tick(NOW + Duration::from_secs(600));
+    step(&mut view, GroupStep::Save);
+    assert_eq!(sent(&mut view).1, Some(4));
+}
+
+#[test]
+fn a_group_that_does_not_come_back_can_be_made_again() {
+    let (mut view, old) = changing_after_a_start();
+    view.tick(NOW + Duration::from_secs(59));
+    assert!(!says(&mut view, "is not there any more"));
+    view.tick(NOW + Duration::from_secs(60));
+    let text = "This group is not there any more. Select \"Save\" to make it again.";
+    assert!(says(&mut view, text) && says(&mut view, "3 selected"));
+    step(&mut view, GroupStep::Save);
+    let (_, number, group) = sent(&mut view);
+    assert_eq!((number, group.members.len()), (None, 3));
+    assert_eq!((group.turned, group.tells), (old.turned, old.tells));
 }

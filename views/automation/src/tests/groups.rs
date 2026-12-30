@@ -37,6 +37,13 @@ fn window(owner: u8, room: &str, on: Option<bool>) -> Thing {
     }
 }
 
+/// Nobody knows by its name what it is.
+fn contact(owner: u8, room: &str, on: Option<bool>) -> Thing {
+    let mut one = window(owner, room, on);
+    one.id.name = "in1".into();
+    one
+}
+
 fn group(name: &str, members: impl IntoIterator<Item = Member>, tells: Option<Tells>) -> Group {
     let mut members: Vec<Member> = members.into_iter().collect();
     members.sort();
@@ -135,7 +142,11 @@ fn a_group_says_in_one_sentence_how_it_goes() {
     }
     // Nobody said yet that these are windows, or that they are not.
     for tells in [None, Some(Tells::Never)] {
-        let mut view = home(&all(&[0]), tells, Watched::Well);
+        let mut contacts = all(&[0]);
+        for one in &mut contacts {
+            one.id.name = "in1".into();
+        }
+        let mut view = home(&contacts, tells, Watched::Well);
         assert!(says(
             &mut view,
             "5 of 6 contacts are on: Attic, Bath, Cellar and 2 more."
@@ -330,6 +341,10 @@ fn a_contact_can_be_turned_round() {
     assert_eq!(sent(&mut view).2.turned, [], "and back");
 
     // EvolOS does not know that these are windows, so nothing is wrong either.
+    let all = [
+        contact(1, "Kitchen", Some(true)),
+        contact(2, "Bath", Some(true)),
+    ];
     let mut view = home(&all, Some(Tells::Never), Watched::Well);
     step(&mut view, GroupStep::Show(7));
     assert!(turns(&mut view).is_empty());
@@ -525,4 +540,140 @@ fn everything_about_a_group_fits_on_every_screen() {
             assert_eq!(other, None, "{width}: {one:?}");
         }
     }
+}
+
+/// Nobody understands "4 of 6 contacts are on" for a window.
+#[test]
+fn a_name_can_say_that_it_is_a_window() {
+    let mut door = window(2, "Bath", Some(false));
+    door.id.name = "door".into();
+    let all = [window(1, "Kitchen", Some(true)), door];
+    for tells in [None, Some(Tells::Never)] {
+        let mut view = home(&all, tells, Watched::Well);
+        assert!(says(&mut view, "1 of 2 is open: Bath."));
+        assert_eq!(
+            says(&mut view, "When should EvolOS tell you?"),
+            tells.is_none()
+        );
+        assert!(
+            !says(&mut view, "This is for windows and doors"),
+            "known already"
+        );
+        step(&mut view, GroupStep::Show(7));
+        assert!(says(&mut view, "It is the other way round"));
+        let turned = number(&view, &all[0].id);
+        step(&mut view, GroupStep::Turn(7, turned));
+        let (_, _, group) = sent(&mut view);
+        assert_eq!(
+            (group.turned, group.tells),
+            (vec![all[0].id.clone()], tells)
+        );
+    }
+    // One of them can be anything.
+    let mixed = [all[0].clone(), contact(3, "Hall", Some(true))];
+    let mut view = home(&mixed, None, Watched::Well);
+    assert!(says(&mut view, "All 2 contacts are on."));
+    assert!(says(&mut view, "This is for windows and doors"));
+}
+
+#[test]
+fn nobody_says_all_while_something_is_missing() {
+    let (on, off) = (Some(true), Some(false));
+    let lamp = |owner, state| output(owner, "lamp", &format!("Room {owner}"), state);
+    let shut = |owner, state| window(owner, &format!("Room {owner}"), state);
+    let some = |owner, state| contact(owner, &format!("Room {owner}"), state);
+    for (things, text) in [
+        (vec![lamp(1, off)], "The one that is there is off."),
+        (
+            vec![lamp(1, on), lamp(2, on)],
+            "The 2 that are there are on.",
+        ),
+        (
+            vec![lamp(1, off), lamp(2, off)],
+            "The 2 that are there are off.",
+        ),
+        (vec![shut(1, on)], "The one that is there is closed."),
+        (vec![shut(1, off)], "The one that is there is open."),
+        (
+            vec![shut(1, off), shut(2, off)],
+            "The 2 that are there are open.",
+        ),
+        (vec![some(1, on)], "The contact that is there is on."),
+        (
+            vec![some(1, off), some(2, off)],
+            "The 2 contacts that are there are off.",
+        ),
+        (
+            vec![some(1, on), some(2, on)],
+            "The 2 contacts that are there are on.",
+        ),
+        (
+            vec![shut(1, on), lamp(2, off)],
+            "The one that is there is closed. The output that is there is off.",
+        ),
+        (
+            vec![shut(1, on), lamp(2, on), lamp(3, on)],
+            "The one that is there is closed. The 2 outputs that are there are on.",
+        ),
+    ] {
+        let mut view = home(&things, None, Watched::Well);
+        let all = members(&things).into_iter();
+        let all = all.chain([Member::Thing(from(9, "lamp"))]);
+        tell(&mut view, 7, &group("Mine", all, None), Watched::Well);
+        let known = view.groups.get(7).unwrap().group.clone();
+        assert_eq!(view.how(&known).sentence(), text);
+        assert!(says(&mut view, "1 is missing."));
+    }
+}
+
+/// The view is drawn while something is saved, and then there are no buttons.
+#[test]
+fn the_keyboard_keeps_its_place_at_a_group() {
+    let all = [
+        window(1, "Kitchen", Some(true)),
+        window(2, "Bath", Some(true)),
+    ];
+    let mut view = home(&all, None, Watched::Well);
+    let reach = |view: &mut Automation, wanted: GroupStep| {
+        for _ in 0..60 {
+            if view.focus == Some(Action::Group(wanted)) {
+                return;
+            }
+            press(view, keys::TAB);
+        }
+        panic!("{wanted:?} is not reached");
+    };
+    let answer = GroupStep::Tell(7, Tells::AtOnce);
+    reach(&mut view, answer);
+    for is_saved in [false, true] {
+        press(&mut view, keys::ENTER);
+        let (id, _, group) = sent(&mut view);
+        view.view(&mut Fonts::new(), SIZE);
+        assert_eq!(view.focus, Some(Action::Group(answer)), "while it is saved");
+        press(&mut view, keys::ENTER);
+        assert_eq!(view.take_effects(), [], "it does nothing then");
+        if is_saved {
+            tell(&mut view, 7, &group, Watched::Well);
+            view.event(AutomationEvent::Chosen { id });
+        } else {
+            view.event(AutomationEvent::NotChosen { id });
+        }
+        view.view(&mut Fonts::new(), SIZE);
+    }
+    let hide = Action::Group(GroupStep::Show(7));
+    assert_eq!(view.focus, Some(hide), "the question is gone");
+    assert_eq!(view.enter(), Some(hide), "and the first Enter works");
+
+    let turn = GroupStep::Turn(7, number(&view, &all[1].id));
+    reach(&mut view, turn);
+    press(&mut view, keys::ENTER);
+    let (id, _, group) = sent(&mut view);
+    view.view(&mut Fonts::new(), SIZE);
+    assert_eq!(view.focus, Some(Action::Group(turn)));
+    tell(&mut view, 7, &group, Watched::Well);
+    view.event(AutomationEvent::Chosen { id });
+    view.view(&mut Fonts::new(), SIZE);
+    assert_eq!(view.focus, Some(Action::Group(turn)));
+    press(&mut view, keys::ENTER);
+    assert_eq!(sent(&mut view).2.turned, [], "and back");
 }

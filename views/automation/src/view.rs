@@ -23,7 +23,7 @@ use crate::{
     apart::{MOVED, NOT_ALLOWED, Runs},
     groups::{
         GroupStep,
-        words::{NEW, list},
+        words::{GO_ON, NEW, list},
     },
     net::{SHOW, Step},
     rooms::Room,
@@ -171,8 +171,16 @@ impl Automation {
         head.add(|at| scene.heading(at, 1, "Automation"));
         let mut buttons = Vec::new();
         if self.may_change_groups() {
-            let new = Some(Action::Group(GroupStep::New));
-            buttons.push(Button::new(new, NEW, Look::Outlined));
+            let (step, label) = if self.has_choice_aside() {
+                (GroupStep::GoOn, GO_ON)
+            } else {
+                (GroupStep::New, NEW)
+            };
+            buttons.push(Button::new(
+                Some(Action::Group(step)),
+                label,
+                Look::Outlined,
+            ));
         }
         let show = Some(Action::Net(Step::Open));
         buttons.push(Button::new(show, SHOW, Look::Outlined));

@@ -62,8 +62,8 @@ pub(crate) struct Groups {
     pub open: Option<u32>,
     /// The next picture begins with this one, because the person comes from it.
     pub to_show: Option<u32>,
-    /// The switch of a group that a person used last.
-    pub run: Option<Run>,
+    /// The switches of groups that a person used, the oldest one first. One for each group.
+    pub runs: Vec<Run>,
     /// Somebody else removed the group that was open for a change.
     pub was_removed: bool,
     /// There was one that makes no sense, or too many.
@@ -182,11 +182,19 @@ impl Groups {
         if !is_it {
             return false;
         }
-        if choice.sent.as_ref() == Some(group) {
-            // Otherwise the answer comes next.
-            return !is_saving;
+        if choice.sent.as_ref() != Some(group) {
+            choice.follow(number, group);
+            return false;
         }
-        choice.follow(number, group);
+        if is_saving {
+            // The answer comes next.
+            return false;
+        }
+        if choice.is_still(group) {
+            return true;
+        }
+        choice.go_on_from(number, group);
+        self.not_saved.take_if(|about| *about == About::Choice);
         false
     }
 

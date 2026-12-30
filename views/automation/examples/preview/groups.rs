@@ -121,6 +121,9 @@ pub fn save_groups(folder: &Path) {
     save_states(folder);
     save_switching(folder);
     save_in_net(folder);
+    save_doubt(folder);
+    save_going_on(folder);
+    save_two_switches(folder);
     measure();
 }
 
@@ -243,6 +246,87 @@ fn save_in_net(folder: &Path) {
     tell(&mut view, 2, &doors, Watched::Well);
     view.act(Action::Net(Step::ToWhole));
     save(&mut view, folder, "81-net-whole", USUAL);
+}
+
+fn away(view: &mut Automation, thing: Thing) {
+    view.event(AutomationEvent::Thing(Thing {
+        is_reached: false,
+        ..thing
+    }));
+}
+
+/// What nobody knows, and what is missing.
+fn save_doubt(folder: &Path) {
+    let mut view = house(&["Kitchen", "Bath"], &["Hall"]);
+    tell(&mut view, 1, &windows(None), Watched::Well);
+    step(&mut view, GroupStep::Show(1));
+    save(&mut view, folder, "90-question-shown", TALL);
+    step(&mut view, GroupStep::Show(1));
+    let since = NOW - Duration::from_secs(25 * 60);
+    let told = windows(Some(Tells::AfterAWhile));
+    tell(&mut view, 1, &told, Watched::Alert { since });
+    away(&mut view, window("Kitchen", true));
+    tell(&mut view, 2, &lights(), Watched::Well);
+    save_sizes(&mut view, folder, "91-alert-away");
+    let alert = view.alert().expect("an alert");
+    println!("alert: {} | {}", alert.title, alert.text);
+    away(&mut view, window("Bath", true));
+    let alert = view.alert().expect("an alert");
+    println!("alert: {} | {}", alert.title, alert.text);
+
+    let mut view = house(&[], &[]);
+    let mut lamps = lights();
+    lamps.members.push(Member::Device([9; 16]));
+    lamps.members.sort();
+    tell(&mut view, 2, &lamps, Watched::Well);
+    save(&mut view, folder, "92-one-missing", USUAL);
+}
+
+/// The person was somewhere else.
+fn save_going_on(folder: &Path) {
+    let mut view = house(&["Kitchen", "Bath"], &["Hall"]);
+    tell(&mut view, 2, &lights(), Watched::Well);
+    step(&mut view, GroupStep::New);
+    for room in ["Kitchen", "Bath", "Hall"] {
+        pick(&mut view, &window(room, false).id);
+    }
+    view.show_alerts();
+    save_sizes(&mut view, folder, "93-go-on");
+    step(&mut view, GroupStep::GoOn);
+    save(&mut view, folder, "94-gone-on", USUAL);
+    step(&mut view, GroupStep::Cancel);
+
+    // Automation starts again, and the group does not come back.
+    step(&mut view, GroupStep::Change(2));
+    view.connected();
+    view.event(AutomationEvent::Devices(DevicesState::Active));
+    for room in ROOMS {
+        view.event(AutomationEvent::Thing(lamp(room, false)));
+    }
+    view.tick(NOW + Duration::from_secs(61));
+    save(&mut view, folder, "95-not-there", USUAL);
+}
+
+/// Two groups at the same time, and one that is stopped.
+fn save_two_switches(folder: &Path) {
+    let mut view = house(&[], &["Hall", "Bath", "Office"]);
+    let below = |rooms: [&str; 3], name: &str| {
+        let ids = rooms.map(|room| lamp(room, false).id);
+        group(name, ids, None)
+    };
+    let groups = [
+        below(["Kitchen", "Bath", "Living room"], "Lights above"),
+        below(["Hall", "Cellar", "Office"], "Lights below"),
+    ];
+    for (number, group) in (1..).zip(&groups) {
+        tell(&mut view, number, group, Watched::Well);
+        let things = view.outputs_to_switch(number, true).into_iter();
+        // Each of them needs a yes.
+        view.switch_group(number, true, things.map(|one| (one, true)).collect());
+    }
+    save(&mut view, folder, "96-two-switches", USUAL);
+    view.stop_group(2);
+    save_sizes(&mut view, folder, "97-stopped");
 }
 
 /// As much as there can be.

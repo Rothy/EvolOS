@@ -29,6 +29,12 @@ pub(crate) struct Choice {
     pub tells: Option<Tells>,
     pub is_asked_to_remove: bool,
     pub is_removing: bool,
+    /// The person went somewhere else, and can go on with it.
+    pub is_aside: bool,
+    /// The group did not come back after Automation started again.
+    pub is_gone: bool,
+    /// The contacts that are the other way round. The person does not change them here.
+    pub turned: Vec<ThingId>,
     /// Somebody else changed the group meanwhile, so the selection begins anew.
     pub is_new_elsewhere: bool,
     /// What was sent to be saved.
@@ -105,6 +111,9 @@ impl Choice {
             tells: None,
             is_asked_to_remove: false,
             is_removing: false,
+            is_aside: false,
+            is_gone: false,
+            turned: Vec::new(),
             is_new_elsewhere: false,
             sent: None,
             has_keyboard: false,
@@ -124,6 +133,7 @@ impl Choice {
             name: name_editor(&group.name),
             is_named: true,
             tells: group.tells,
+            turned: group.turned.clone(),
             before: Some((number, group.clone())),
             ..Choice::new()
         }
@@ -160,29 +170,75 @@ impl Choice {
             if self.tells == before.tells {
                 self.tells = group.tells;
             }
+            self.turned.clone_from(&group.turned);
             self.before = Some((number, group.clone()));
             return;
         }
         *self = Choice {
+            is_aside: self.is_aside,
             is_new_elsewhere: true,
             moves: self.moves.wrapping_add(1),
             ..Choice::of(number, group)
         };
     }
 
-    /// As it is saved. Which contacts are the other way round is not said here.
-    pub fn group(&self) -> Group {
+    /// Whether the person has changed nothing since this was sent.
+    pub fn is_still(&self, sent: &Group) -> bool {
+        // Only an answer about contacts is sent.
+        let is_unsent = sent.tells.is_none() && !self.has_contacts;
+        (!self.is_named || self.own_name() == sent.name)
+            && (self.tells == sent.tells || is_unsent)
+            && self.picked.iter().eq(&sent.members)
+    }
+
+    /// This is saved now, and the person has selected something else since.
+    pub fn go_on_from(&mut self, number: u32, group: &Group) {
+        self.turned.clone_from(&group.turned);
+        (self.before, self.sent) = (Some((number, group.clone())), None);
+        self.is_gone = false;
+        self.things_changed();
+    }
+
+    /// The group does not exist any more, so it can only be made again.
+    pub fn make_new(&mut self) {
+        (self.before, self.sent) = (None, None);
+        (self.is_gone, self.is_asked_to_remove) = (true, false);
+        self.things_changed();
+    }
+
+    /// Whether nothing would be lost without it.
+    pub fn is_untouched(&self) -> bool {
+        let name = self.name.text();
+        match &self.before {
+            Some((_, group)) => {
+                let is_same = self.name.text() == group.name && self.tells == group.tells;
+                is_same && self.picked.iter().eq(&group.members)
+            }
+            None => self.picked.is_empty() && (!self.is_named || name.trim().is_empty()),
+        }
+    }
+
+    /// What the person called it, or else what EvolOS suggests.
+    fn own_name(&self) -> String {
         let own = self.name.text();
         let name = match own.trim() {
             "" => self.suggested.as_str(),
             own => own,
         };
-        Group {
-            name: cut(name, MAX_GROUP_NAME),
+        cut(name, MAX_GROUP_NAME)
+    }
+
+    /// As it is saved.
+    pub fn group(&self) -> Group {
+        let mut group = Group {
+            name: self.own_name(),
             members: self.selected.clone(),
             tells: self.tells.filter(|_| self.has_contacts),
             turned: Vec::new(),
-        }
+        };
+        let turned = self.turned.iter().filter(|one| group.has(one));
+        group.turned = turned.cloned().collect();
+        group
     }
 
     pub fn is_picked(&self, id: &ThingId) -> bool {

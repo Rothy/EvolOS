@@ -196,3 +196,83 @@ fn a_group_that_is_removed_takes_its_alert_along() {
     tell(&mut view, 7, &nothing, Watched::Alert { since: NOW });
     assert_eq!(title(&view), "One is open: Doors");
 }
+
+/// While a contact is open, the cell says nothing about what is missing or silent.
+#[test]
+fn what_was_read_does_not_come_again_after_each_window() {
+    let since = NOW;
+    for watched in [Watched::Gone, Watched::Silent { since }] {
+        let mut view = open(&[], Tells::AtOnce, watched);
+        let group = view.groups.get(7).unwrap().group.clone();
+        assert!(view.alert().is_some());
+        view.see_alert();
+        for _ in 0..3 {
+            tell(&mut view, 7, &group, Watched::Alert { since });
+            assert!(title(&view).contains("open"));
+            view.see_alert();
+            tell(&mut view, 7, &group, watched);
+            assert_eq!(view.alert(), None, "{watched:?}");
+        }
+        for well in [Watched::Well, Watched::Beyond { since }] {
+            tell(&mut view, 7, &group, well);
+            tell(&mut view, 7, &group, watched);
+            assert!(view.alert().is_some(), "this is something new");
+            view.see_alert();
+        }
+    }
+}
+
+/// The kitchen is open and then not reached, and after that the bath opens.
+#[test]
+fn the_time_is_only_said_of_the_one_that_is_open_for_so_long() {
+    let since = NOW + minutes(40);
+    let mut view = open(&["Kitchen"], Tells::AtOnce, Watched::Alert { since });
+    let away = Thing {
+        is_reached: false,
+        ..window(1, "Kitchen", Some(false))
+    };
+    view.event(AutomationEvent::Thing(away));
+    assert_eq!(
+        title(&view),
+        "One was open, and nobody knows whether it still is: Windows, Downstairs"
+    );
+    assert_eq!(
+        text(&view),
+        "Close what should not be open. 1 is not reached: Kitchen."
+    );
+    set(&mut view, "Bath", true);
+    assert_eq!(
+        text(&view),
+        "Open now: Bath. Close it if it should not be open. 1 is not reached: Kitchen."
+    );
+    set(&mut view, "Hall", true);
+    assert_eq!(
+        text(&view),
+        "Open now: Bath, Hall. Close what should not be open. 1 is not reached: Kitchen."
+    );
+    assert!(!says(&mut view, "20 minutes") && !says(&mut view, "just opened"));
+    // The one that is open for so long is reached, and another one is not.
+    let mut view = open(&["Bath"], Tells::AtOnce, Watched::Alert { since });
+    let away = Thing {
+        is_reached: false,
+        ..window(1, "Kitchen", Some(true))
+    };
+    view.event(AutomationEvent::Thing(away));
+    assert!(text(&view).starts_with("Open for 20 minutes: Bath. "));
+}
+
+#[test]
+fn an_alert_that_was_read_while_the_window_was_away_stays_read() {
+    let mut view = open(&["Kitchen"], Tells::AtOnce, Watched::Alert { since: NOW });
+    let kitchen = window(1, "Kitchen", Some(false));
+    let away = Thing {
+        is_reached: false,
+        ..kitchen.clone()
+    };
+    view.event(AutomationEvent::Thing(away));
+    view.see_alert();
+    view.event(AutomationEvent::Thing(kitchen));
+    assert_eq!(view.alert(), None);
+    set(&mut view, "Bath", true);
+    assert!(view.alert().is_some(), "one more");
+}

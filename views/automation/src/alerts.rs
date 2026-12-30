@@ -115,9 +115,17 @@ impl Automation {
             (Cause::Open(_), Watched::Alert { since }) => {
                 let contacts = how.contacts.iter().map(|(_, _, one)| *one);
                 let (sort, open) = (sort_of_contacts(contacts), how.open());
-                let time = long_ago(since, self.now);
-                let text = words::open_where(open, &how.names_of_open(), time.as_deref());
-                (words::some_are_open(sort, open, name), text)
+                let ago = long_ago(since, self.now);
+                let time = how.since(since, ago.as_deref());
+                let text = words::open_where(open, &how.names_of_open(), time);
+                let title = match open {
+                    0 if how.has_unknown() => words::was_open(name),
+                    _ => words::some_are_open(sort, open, name),
+                };
+                match how.doubt_of_contacts().as_str() {
+                    "" => (title, text),
+                    doubt => (title, format!("{text} {doubt}")),
+                }
             }
             (Cause::GroupSilent(_), _) => (
                 words::silent_title(name),
@@ -171,9 +179,9 @@ impl Automation {
             }
             self.seen.retain(|seen| seen.cause != cause);
             let value = match cause {
-                // The title has told of all of them.
+                // The title has told of all of them, also of one that is not reached now.
                 Cause::Open(number) => {
-                    let open = self.how_of(number).map(|(_, how)| how.open());
+                    let open = self.how_of(number).map(|(_, how)| how.open().max(1));
                     open.and_then(|open| i32::try_from(open).ok())
                 }
                 _ => self.value(cause),
@@ -303,7 +311,20 @@ impl Automation {
     /// What was seen and is over can come again as something new.
     pub(crate) fn forget_seen(&mut self) {
         let causes = self.causes();
-        self.seen.retain(|seen| causes.contains(&seen.cause));
+        let groups = &self.groups;
+        // While something is open, Automation does not say that something else is missing or
+        // silent. It is still so, until all is well.
+        let is_hidden = |cause| match cause {
+            Cause::GroupSilent(number) | Cause::GroupGone(number) => {
+                let known = groups.get(number);
+                known.is_some_and(|known| {
+                    !matches!(known.watched, Watched::Well | Watched::Beyond { .. })
+                })
+            }
+            _ => false,
+        };
+        self.seen
+            .retain(|seen| causes.contains(&seen.cause) || is_hidden(seen.cause));
         let sensors = &self.sensors;
         self.over.retain(|over| sensors.get(over.number).is_some());
     }
@@ -313,9 +334,9 @@ impl Automation {
         if self.is_net_shown() {
             self.act(Action::Net(Step::ToList));
         }
+        self.put_choice_aside();
         self.clear_search();
         self.sensors.leave();
-        self.groups.forget_choice();
         // Cards that only ask something can be above it.
         self.groups.to_show = match self.seen.last().map(|seen| seen.cause) {
             Some(Cause::Open(number) | Cause::GroupSilent(number) | Cause::GroupGone(number)) => {

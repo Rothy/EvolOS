@@ -114,8 +114,8 @@ pub(crate) struct Wish {
     pub waits: bool,
     /// What the person said, or `false` if they said nothing in time.
     pub agreed: Option<bool>,
-    /// The use of the switch of a group that it belongs to.
-    pub run: Option<u32>,
+    /// The group whose switch the person used.
+    pub group: Option<u32>,
     /// The program expects a question about it.
     pub needs_yes: bool,
 }
@@ -131,6 +131,8 @@ pub struct Automation {
     /// `None` after a change, until somebody looks at the list.
     pub(crate) shown: Option<Shown>,
     pub(crate) devices: DevicesState,
+    /// Since when Automation can say everything.
+    pub(crate) active_since: Option<Duration>,
     /// The cell with the things is there.
     pub(crate) is_there: bool,
     /// Another version wrote what is saved.
@@ -172,6 +174,7 @@ impl Default for Automation {
             over: Vec::new(),
             shown: None,
             devices: DevicesState::Missing,
+            active_since: None,
             is_there: false,
             is_unreadable: false,
             is_asked_to_forget: false,
@@ -203,12 +206,13 @@ impl Automation {
         self.now = now;
         self.sensors.tick(now);
         self.groups.tick(now);
+        self.follow_missing_group();
         while let Some(place) = self.wishes.iter().position(|wish| wish.is_late(now)) {
             let wish = self.wishes.remove(place);
             self.fail_wish(&wish, wish.without_answer());
         }
-        self.end_late_group();
-        self.go_on_with_group();
+        self.end_late_groups();
+        self.go_on_with_groups();
     }
 
     pub fn set_paired(&mut self, paired: Paired) {
@@ -232,13 +236,13 @@ impl Automation {
     /// The cell is gone, and with it every answer.
     pub fn lost(&mut self) {
         self.is_there = false;
-        self.devices = DevicesState::Missing;
+        (self.devices, self.active_since) = (DevicesState::Missing, None);
         let lost = self.wishes.iter().filter_map(|wish| {
             let one = self.things.get(wish.number)?;
             Some((wish.without_answer(), full_name(one)))
         });
         self.unanswered.extend(lost);
-        let waiting = self.groups.run.iter().flat_map(|run| &run.waiting);
+        let waiting = self.groups.runs.iter().flat_map(|run| &run.waiting);
         let not_sent = waiting.filter_map(|(number, _)| {
             let one = self.things.get(*number)?;
             Some((ControlProblem::Busy, full_name(one)))
@@ -260,11 +264,15 @@ impl Automation {
             AutomationEvent::Devices(state) => {
                 self.devices = state;
                 if state == DevicesState::Active {
+                    self.active_since.get_or_insert(self.now);
                     self.things.forget_passive();
+                } else {
+                    self.active_since = None;
                 }
             }
             AutomationEvent::Thing(thing) => {
                 let has_changed = self.things.learn(thing, self.now);
+                self.follow_dropped();
                 self.follow(has_changed);
             }
             AutomationEvent::Gone(id) => {
@@ -312,7 +320,7 @@ impl Automation {
                         _ => problem,
                     };
                     self.fail_wish(&wish, problem);
-                    self.go_on_with_group();
+                    self.go_on_with_groups();
                 }
             }
         }
@@ -331,7 +339,7 @@ impl Automation {
             let things = &self.things;
             self.wishes.retain(|wish| things.get(wish.number).is_some());
             self.follow_things();
-            self.go_on_with_group();
+            self.go_on_with_groups();
         }
     }
 
@@ -354,12 +362,12 @@ impl Automation {
                 at: now,
             });
         }
-        self.go_on_with_group();
+        self.go_on_with_groups();
     }
 
     fn fail_wish(&mut self, wish: &Wish, problem: ControlProblem) {
-        if let Some(run) = wish.run {
-            self.note_failure(run, wish.number);
+        if let Some(group) = wish.group {
+            self.note_failure(group, wish.number);
         }
         self.fail(wish.number, problem);
     }
@@ -379,7 +387,7 @@ impl Automation {
     /// Whether a person waits for an answer.
     pub fn is_waiting(&self) -> bool {
         !self.wishes.is_empty()
-            || self.switches_group().is_some()
+            || self.is_switching_any()
             || self.sensors.is_waiting()
             || self.groups.is_waiting()
     }
@@ -450,7 +458,7 @@ impl Automation {
             Action::Group(step) => self.group_step(step),
             Action::Close => {
                 self.unanswered.clear();
-                self.groups.forget_choice();
+                self.put_choice_aside();
                 self.groups.was_removed = false;
                 self.net.close();
             }
@@ -471,7 +479,7 @@ impl Automation {
             return;
         }
         // What the person wants now counts, and not what they wanted of the group.
-        self.drop_waiting(|one| one == number);
+        self.forget_in_runs(|one| one == number);
         if !self.send_wish(number, on, None, false) {
             return;
         }
@@ -498,7 +506,7 @@ impl Automation {
         &mut self,
         number: u32,
         on: bool,
-        run: Option<u32>,
+        group: Option<u32>,
         needs_yes: bool,
     ) -> bool {
         let Some(thing) = self.things.id_of(number).cloned() else {
@@ -514,7 +522,7 @@ impl Automation {
             was_asked: false,
             waits: false,
             agreed: None,
-            run,
+            group,
             needs_yes,
         });
         self.effects
@@ -669,13 +677,20 @@ impl Automation {
     pub(crate) fn settle_focus(&mut self) -> bool {
         let is_there = |focus: &Action| self.stops.iter().any(|stop| stop.action == *focus);
         let turned = self.focus.and_then(Action::turned);
-        let places = [self.meant, self.focus, turned];
+        // Once a question is answered, its buttons are gone, and another one is there.
+        let next = match self.focus {
+            Some(Action::Group(GroupStep::Tell(number, _))) => Some(GroupStep::Show(number)),
+            Some(Action::Group(GroupStep::GoOn)) => Some(GroupStep::New),
+            _ => None,
+        };
+        let next = next.map(Action::Group);
+        let places = [self.meant, self.focus, turned, next];
         let found = places.into_iter().flatten().find(is_there);
         if found == self.focus {
             return false;
         }
         self.focus = found;
-        if found.is_none() || (self.did.is_some() && self.did == self.meant) {
+        if found.is_none() || found == next || (self.did.is_some() && self.did == self.meant) {
             // What the person wanted has worked, so they know that it turned.
             (self.meant, self.did) = (found, None);
         }

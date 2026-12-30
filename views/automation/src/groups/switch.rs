@@ -14,10 +14,8 @@ pub(crate) const MOST_AT_ONCE: usize = 4;
 /// Nobody expects a lamp to go on so long after they used the switch.
 const LONGEST: Duration = Duration::from_secs(5 * 60);
 
-/// One use of the switch of a group.
+/// The last use of the switch of a group. The runs of several groups stand in a queue.
 pub(crate) struct Run {
-    /// No other run has it.
-    pub id: u32,
     pub group: u32,
     pub on: bool,
     /// The things whose wishes have not left yet, and which of them need a yes.
@@ -26,7 +24,9 @@ pub(crate) struct Run {
     /// All that it switches.
     total: usize,
     /// Those that did not work.
-    failed: Vec<u32>,
+    pub failed: Vec<u32>,
+    /// Those whose wishes never left.
+    pub dropped: Vec<u32>,
 }
 
 /// What the switch of a group shows.
@@ -72,56 +72,78 @@ impl Automation {
         ids
     }
 
-    /// Switches exactly these, and says of each whether device management asks for a
-    /// yes. It knows only one question at a time, so the next one of these waits for the
-    /// answer to the one before.
+    /// Switches exactly these, after what other groups still wait for. Of each it says
+    /// whether device management asks for a yes. It knows only one question at a time, so
+    /// the next one of these waits for the answer to the one before.
     pub fn switch_group(&mut self, group: u32, on: bool, things: Vec<(ThingId, bool)>) {
-        self.stop_group();
         let mut waiting: Vec<(u32, bool)> = Vec::new();
+        let mut dropped = Vec::new();
         let mut known = BTreeSet::new();
         for (id, needs_yes) in things {
             let number = self.things.number_of(&id);
-            let number = number.filter(|&number| {
-                let one = self.things.get(number);
-                one.is_some_and(|one| self.may_switch(one)) && known.insert(number)
-            });
-            waiting.extend(number.map(|number| (number, needs_yes)));
-        }
-        if waiting.is_empty() {
-            return;
-        }
-        for (number, _) in &waiting {
-            if let Some(one) = self.things.get_mut(*number) {
-                (one.problem, one.answer) = (None, None);
+            let Some(number) = number.filter(|number| known.insert(*number)) else {
+                continue;
+            };
+            let Some(one) = self.things.get_mut(number) else {
+                continue;
+            };
+            (one.problem, one.answer) = (None, None);
+            if self
+                .things
+                .get(number)
+                .is_some_and(|one| self.may_switch(one))
+            {
+                waiting.push((number, needs_yes));
+            } else {
+                dropped.push(number);
             }
+        }
+        // What a person wants last counts, for a thing and for a group.
+        self.forget_in_runs(|number| known.contains(&number));
+        self.groups.runs.retain(|run| run.group != group);
+        if known.is_empty() && !self.is_switching(group) {
+            return;
         }
         self.unanswered.clear();
         self.did_with(Action::SwitchGroup(group, on));
-        self.groups.run = Some(Run {
-            id: self.next_id(),
+        self.groups.runs.push(Run {
             group,
             on,
-            total: waiting.len(),
+            total: waiting.len() + self.on_their_way(group),
             waiting,
             began: self.now,
             failed: Vec::new(),
+            dropped,
         });
-        self.go_on_with_group();
+        self.follow_dropped();
+        self.go_on_with_groups();
     }
 
-    /// The group whose wishes are not all answered yet.
-    pub fn switches_group(&self) -> Option<u32> {
-        let run = self.groups.run.as_ref()?;
-        let is_going_on = !run.waiting.is_empty() || self.on_their_way(run.id) > 0;
-        is_going_on.then_some(run.group)
+    /// Whether not all wishes of this group are answered yet.
+    pub fn is_switching(&self, group: u32) -> bool {
+        let is_waiting = |run: &Run| !run.waiting.is_empty();
+        self.run_of(group).is_some_and(is_waiting) || self.on_their_way(group) > 0
     }
 
-    /// Drops what has not left yet. The rest runs to its end.
-    pub fn stop_group(&mut self) {
-        if let Some(run) = &mut self.groups.run {
+    pub(crate) fn is_switching_any(&self) -> bool {
+        self.groups.runs.iter().any(|run| !run.waiting.is_empty())
+            || self.wishes.iter().any(|wish| wish.group.is_some())
+    }
+
+    /// Drops what has not left yet of this group, and says so there. The rest runs to its
+    /// end.
+    pub fn stop_group(&mut self, group: u32) {
+        let mut runs = self.groups.runs.iter_mut();
+        if let Some(run) = runs.find(|run| run.group == group) {
             run.total -= run.waiting.len();
-            run.waiting.clear();
+            let waiting = core::mem::take(&mut run.waiting).into_iter();
+            run.dropped.extend(waiting.map(|(number, _)| number));
         }
+        self.follow_dropped();
+    }
+
+    fn run_of(&self, group: u32) -> Option<&Run> {
+        self.groups.runs.iter().find(|run| run.group == group)
     }
 
     /// The thing behind the number of a switch.
@@ -129,77 +151,99 @@ impl Automation {
         self.things.id_of(number)
     }
 
-    fn on_their_way(&self, run: u32) -> usize {
+    fn on_their_way(&self, group: u32) -> usize {
         let wishes = self.wishes.iter();
-        wishes.filter(|wish| wish.run == Some(run)).count()
+        wishes.filter(|wish| wish.group == Some(group)).count()
     }
 
-    /// Sends as many wishes as there is room for.
-    pub(crate) fn go_on_with_group(&mut self) {
+    /// Sends as many wishes as there is room for, the oldest ones first.
+    pub(crate) fn go_on_with_groups(&mut self) {
         loop {
-            // Also those of the last group, if the person was fast.
-            let of_groups = self.wishes.iter().filter(|wish| wish.run.is_some());
+            let of_groups = self.wishes.iter().filter(|wish| wish.group.is_some());
             if of_groups.count() >= MOST_AT_ONCE {
                 return;
             }
             let mut wishes = self.wishes.iter();
             let is_asking = wishes.any(|wish| wish.needs_yes || wish.is_asked_now());
-            let Some(run) = &self.groups.run else {
-                return;
-            };
-            let place = run.waiting.iter().position(|&(number, needs_yes)| {
+            let may_go = |&(number, needs_yes): &(u32, bool)| {
                 // One wish after the other, or nobody knows which one an answer means.
                 !(needs_yes && is_asking) && self.wish_for(number).is_none()
-            });
-            let Some(place) = place else {
+            };
+            let mut runs = self.groups.runs.iter().enumerate();
+            let next = runs.find_map(|(at, run)| Some((at, run.waiting.iter().position(may_go)?)));
+            let Some((at, place)) = next else {
                 return;
             };
-            let (id, on) = (run.id, run.on);
-            let (number, needs_yes) = self.take_waiting(place);
+            let run = &mut self.groups.runs[at];
+            let (group, on) = (run.group, run.on);
+            let (number, needs_yes) = run.waiting.remove(place);
+            // An older wish for it can have failed meanwhile.
+            run.failed.retain(|one| *one != number);
             let one = self.things.get(number);
-            let is_sent = one.is_some_and(|one| self.may_switch(one))
-                && self.send_wish(number, on, Some(id), needs_yes);
-            if let Some(run) = self.groups.run.as_mut().filter(|_| !is_sent) {
+            let may_switch = one.is_some_and(|one| self.may_switch(one));
+            if let Some(one) = self.things.get_mut(number).filter(|_| may_switch) {
+                (one.problem, one.answer) = (None, None);
+            }
+            if !(may_switch && self.send_wish(number, on, Some(group), needs_yes)) {
+                let run = &mut self.groups.runs[at];
                 run.total -= 1;
+                run.dropped.push(number);
+                self.follow_dropped();
             }
         }
     }
 
-    fn take_waiting(&mut self, place: usize) -> (u32, bool) {
-        let run = self.groups.run.as_mut().expect("somebody looked");
-        run.waiting.remove(place)
+    /// The person wants something else for these now.
+    pub(crate) fn forget_in_runs(&mut self, is_forgotten: impl Fn(u32) -> bool) {
+        for run in &mut self.groups.runs {
+            let count = run.waiting.len();
+            run.waiting.retain(|(number, _)| !is_forgotten(*number));
+            run.total -= count - run.waiting.len();
+            run.failed.retain(|number| !is_forgotten(*number));
+            run.dropped.retain(|number| !is_forgotten(*number));
+        }
     }
 
-    /// The person wants something else for this one, or it is gone.
-    pub(crate) fn drop_waiting(&mut self, is_dropped: impl Fn(u32) -> bool) {
-        if let Some(run) = &mut self.groups.run {
-            let count = run.waiting.len();
-            run.waiting.retain(|(number, _)| !is_dropped(*number));
-            run.total -= count - run.waiting.len();
+    /// What was dropped can be so anyway now, and then nobody has to hear of it.
+    pub(crate) fn follow_dropped(&mut self) {
+        let (things, wishes) = (&self.things, &self.wishes);
+        for run in &mut self.groups.runs {
+            let on = run.on;
+            run.dropped.retain(|number| {
+                // An older wish on its way can still turn it round.
+                let mut wishes = wishes.iter();
+                let will_be = wishes.find(|wish| wish.number == *number);
+                let is = things.get(*number).and_then(|one| one.reported);
+                is != Some(on) || will_be.is_some_and(|wish| wish.on != on)
+            });
         }
     }
 
     pub(crate) fn waits_in_group(&self, number: u32) -> bool {
-        let run = self.groups.run.as_ref();
-        run.is_some_and(|run| run.waiting.iter().any(|(one, _)| *one == number))
+        let mut runs = self.groups.runs.iter();
+        runs.any(|run| run.waiting.iter().any(|(one, _)| *one == number))
     }
 
     /// A wish of a group did not work.
-    pub(crate) fn note_failure(&mut self, run: u32, number: u32) {
-        let own = self.groups.run.as_mut();
-        if let Some(own) = own.filter(|own| own.id == run) {
-            own.failed.push(number);
+    pub(crate) fn note_failure(&mut self, group: u32, number: u32) {
+        let mut runs = self.groups.runs.iter_mut();
+        if let Some(run) = runs.find(|run| run.group == group) {
+            run.failed.push(number);
         }
     }
 
-    pub(crate) fn end_late_group(&mut self) {
-        let run = self.groups.run.as_mut();
-        let Some(run) = run.filter(|run| self.now.saturating_sub(run.began) >= LONGEST) else {
-            return;
-        };
-        let late = core::mem::take(&mut run.waiting);
-        run.failed.extend(late.iter().map(|(number, _)| *number));
-        for (number, _) in late {
+    pub(crate) fn end_late_groups(&mut self) {
+        let now = self.now;
+        let mut late = Vec::new();
+        for run in &mut self.groups.runs {
+            if now.saturating_sub(run.began) >= LONGEST {
+                let own = core::mem::take(&mut run.waiting).into_iter();
+                let own: Vec<u32> = own.map(|(number, _)| number).collect();
+                run.failed.extend(&own);
+                late.extend(own);
+            }
+        }
+        for number in late {
             self.fail(number, ControlProblem::Busy);
         }
     }
@@ -223,24 +267,32 @@ impl Automation {
 
     /// How far the switch of this group is.
     pub(super) fn progress(&self, group: u32) -> Option<String> {
-        self.switches_group().filter(|one| *one == group)?;
-        let run = self.groups.run.as_ref()?;
-        let open = run.waiting.len() + self.on_their_way(run.id);
+        let run = self.run_of(group).filter(|_| self.is_switching(group))?;
+        let open = run.waiting.len() + self.on_their_way(group);
         Some(words::switching(run.on, run.total - open, run.total))
     }
 
-    /// One sentence for all that did not work, as long as it is true.
+    /// One sentence for all that did not work, and one for all that was dropped, as long
+    /// as it is true.
     pub(super) fn failure(&self, group: u32, how: &How) -> Option<String> {
-        let run = self.groups.run.as_ref().filter(|run| run.group == group)?;
+        let run = self.run_of(group)?;
+        let mut texts = Vec::new();
         let failed = run.failed.iter().filter_map(|&number| {
             let one = self.things.get(number)?;
             Some((one.problem?, one))
         });
         let failed: Vec<_> = failed.collect();
         let mut problems = failed.iter().map(|(problem, _)| *problem);
-        let first = problems.next()?;
-        let same = problems.all(|one| one == first).then_some(first);
-        let all: Vec<_> = failed.iter().map(|(_, one)| *one).collect();
-        Some(words::not_switched(same, all.len(), &how.names(&all)))
+        if let Some(first) = problems.next() {
+            let same = problems.all(|one| one == first).then_some(first);
+            let all: Vec<_> = failed.iter().map(|(_, one)| *one).collect();
+            texts.push(words::not_switched(same, all.len(), &how.names(&all)));
+        }
+        let dropped = run.dropped.iter();
+        let dropped: Vec<_> = dropped.filter_map(|one| self.things.get(*one)).collect();
+        if !dropped.is_empty() {
+            texts.push(words::dropped(dropped.len(), &how.names(&dropped)));
+        }
+        (!texts.is_empty()).then(|| texts.join(" "))
     }
 }

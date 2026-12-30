@@ -211,7 +211,7 @@ impl App {
         }
         if let Some((view, look)) = open.and_then(|open| Some((&open.content, open.look.as_ref()?)))
         {
-            let (line, color) = look.line(view.has_picture());
+            let (line, color) = look.line(view.has_picture(), self.is_shown_to_others());
             let real = look.real_size().map(|is_real| {
                 let label = short("Real size");
                 own(Action::ToggleRealSize, label, Icon::Search, is_real)

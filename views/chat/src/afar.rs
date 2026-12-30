@@ -102,15 +102,21 @@ impl Look {
         }
     }
 
-    /// The line in the header.
-    pub fn line(&self, has_picture: bool) -> (&'static str, u32) {
-        match self.state {
-            RemoteAway::Open(What::See) if has_picture => {
-                ("You see this screen. Control + Escape leads back.", MUTED)
+    /// The line in the header. While somebody sees this computer too, Control and Escape
+    /// first stop that, so another way out is named.
+    pub fn line(&self, has_picture: bool, is_seen_too: bool) -> (&'static str, u32) {
+        let text = match self.state {
+            RemoteAway::Ended(_) if has_picture => return (LAST_PICTURE, AMBER),
+            RemoteAway::Open(What::See) if has_picture && is_seen_too => {
+                "You see this screen. The arrow leads back."
             }
-            RemoteAway::Ended(_) if has_picture => (LAST_PICTURE, AMBER),
-            _ => ("Control + Escape leads back.", MUTED),
-        }
+            RemoteAway::Open(What::See) if has_picture => {
+                "You see this screen. Control + Escape leads back."
+            }
+            _ if is_seen_too => "The arrow leads back.",
+            _ => "Control + Escape leads back.",
+        };
+        (text, MUTED)
     }
 
     pub fn real_size(&self) -> Option<bool> {
@@ -317,6 +323,9 @@ impl App {
             }
             true
         });
+        // The last one is what a person sees, and nobody sees these any more.
+        let is_seen = |open: &Open| open.look.as_ref().is_none_or(|look| look.closes.is_none());
+        self.open.sort_by_key(is_seen);
         if says_goodbye {
             let close = DevicesRequest::CloseRemote(RemoteSide::Looker);
             self.effects.push(Effect::Devices(close));

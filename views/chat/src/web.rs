@@ -631,4 +631,4 @@ fn open_with(open: &mut [Open], serial: u32) -> Option<(usize, &mut Open)> {
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;

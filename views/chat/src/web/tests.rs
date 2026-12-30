@@ -75,7 +75,7 @@ fn opens(app: &mut App, text: &str) {
     click(app, Action::Agree);
 }
 
-fn with_page() -> App {
+pub(crate) fn with_page() -> App {
     let mut app = connected();
     opens(&mut app, "open example.com");
     caused(&mut app);

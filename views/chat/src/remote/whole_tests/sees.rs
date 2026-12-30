@@ -8,6 +8,8 @@ use RemoteSide::{Looker, Shown};
 
 const SEE: &str = "remote: See was accepted";
 const YOU_SEE_IT: &str = "You see this screen. Control + Escape leads back.";
+/// While somebody sees this one as well, these keys stop that first.
+const YOU_SEE_IT_TOO: &str = "You see this screen. The arrow leads back.";
 const FIRST: &str = "The EvolOS that started the unit";
 
 impl Home {
@@ -24,7 +26,8 @@ impl Home {
         self.assert_logged(other, "remote: begins: See");
         self.in_real_size(at);
         self.assert_same_picture(at, other);
-        self.assert_sees(at, YOU_SEE_IT);
+        let is_seen = self.is_shared(at);
+        self.assert_sees(at, if is_seen { YOU_SEE_IT_TOO } else { YOU_SEE_IT });
         assert!(self.is_shared(other));
     }
 

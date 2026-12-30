@@ -6,6 +6,7 @@ use crate::{
         Order,
         tests::{closed, opened, paint, told},
     },
+    web::tests::with_page,
 };
 use evolos_devices_view::Action as DeviceChange;
 use evolos_protocol::{
@@ -247,6 +248,59 @@ fn the_way_back_leads_to_the_page_of_that_computer() {
     app.change_device(DeviceChange::Cancel);
     app.change_device(DeviceChange::Close);
     assert_eq!(app.view, View::Chat, "nothing leads back to the screen");
+}
+
+/// Control and Escape would first stop the other session, which the bar says.
+#[test]
+fn whoever_is_seen_as_well_reads_another_way_back() {
+    let (mut app, _) = looking();
+    let seen = |end| {
+        DevicesEvent::Session(evolos_protocol::RemoteSession {
+            with: "Attic".into(),
+            what: What::See,
+            layout: "us".into(),
+            end,
+        })
+    };
+    let says = |app: &mut App, text| all_text(app).contains(text);
+    app.device(seen(None));
+    assert_sees(&mut app, "You see this screen. The arrow leads back.");
+    assert!(!says(&mut app, "Control + Escape leads back."));
+    assert_sees(&mut app, "or press Control + Escape to stop.");
+    app.device(seen(Some(RemoteEnd::Closed)));
+    assert_sees(
+        &mut app,
+        "You see this screen. Control + Escape leads back.",
+    );
+    app.device(seen(None));
+    click(&mut app, Action::BackToChat);
+    assert!(!app.is_afar());
+    calls(&mut app);
+    assert_sees(&mut app, "The arrow leads back.");
+    assert!(!says(&mut app, "Control + Escape leads back."));
+}
+
+#[test]
+fn what_says_goodbye_is_not_in_the_way() {
+    let mut app = with_page();
+    app.devices_connected();
+    app.device(unit());
+    let page = app.view;
+    let its_number = app.open.last().unwrap().content.serial;
+    app.act(Action::OpenDevices);
+    app.show_computer(KITCHEN);
+    app.device(says(KITCHEN));
+    let id = calls(&mut app);
+    app.view();
+    app.take_effects();
+    press_with_control(&mut app, keys::ESCAPE);
+    assert_eq!(wishes(&app.take_effects()), goodbye());
+    app.lead_back(page);
+    assert_eq!(app.open.len(), 2, "the goodbye is still on its way");
+    assert_eq!(app.open.last().unwrap().content.serial, its_number);
+    assert!(!all_text(&mut app).contains("Kitchen"));
+    is(&mut app, id, RemoteAway::Ended(RemoteEnd::Closed));
+    assert_eq!(app.open.len(), 1);
 }
 
 #[test]

@@ -69,6 +69,7 @@ What holds for it:
 
 - Each computer shows its screen to one manager at a time, and looks at one other computer at a time. It can do both at once: whoever operates it from elsewhere may look at a third computer from there. But a computer that looks lets nobody new in, so nobody can look in a circle. Whoever takes over an empty computer that looks at a third one closes that view first.
 - The small cell of the shown computer is [`remote`](../../services/remote), and the one of the manager is [`afar`](../../views/afar). Both have no rights. `remote` can only read the copy of the screen, and `afar` runs in the cell of a view.
+- On a computer that is seen and also looks at another one, Control + Escape stops the first of both, because the display hears it before the chat. The header there names the arrow as the way back.
 - The copy never contains the frame, the sign or the pointer. The place of the pointer travels apart, and `afar` draws it.
 - A stop there needs only the display and the manager of the cells. The cells `chat`, `remote` and `devices` can hang.
 - If the line falls silent, both sides end the session after ten seconds. A slow line gets fewer pictures and no end.

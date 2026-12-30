@@ -28,11 +28,13 @@ All checks together take more than an hour. So nobody runs them for a change, ho
 - **Lints and tests** of the changed packages and of those that use them, on your PC. For the chat on Windows, for example:
 
   ```text
-  cargo clippy --release -p evolos-chat --target x86_64-unknown-linux-musl -- -D warnings
-  cargo test --lib -p evolos-chat --target x86_64-pc-windows-gnu
+  python tools/turn.py cargo clippy --release -p evolos-chat --target x86_64-unknown-linux-musl -- -D warnings
+  python tools/turn.py cargo test --lib -p evolos-chat --target x86_64-pc-windows-gnu
   ```
 
 - **The scenes in QEMU** that use what you changed, by a part of their name: `python tests/qemu/boot_test.py "builds a driver"`
+
+**Builds take turns.** If you work in several copies of the repository, or several agents do, many builds at the same time slow down the whole PC. With `python tools/turn.py` in front, a command waits until no other build runs, says which one it waits for, and leaves some processors free for you. The tools and tests here do that by themselves when they build. Do not put it in front of a test in QEMU or a program that keeps running, because everybody else would wait for its end.
 
 After a change to the kernel, the boot loader or the protocol between the cells, that is more scenes, but still not all of them. A new version needs the [update test](../tests/qemu/update_test.py) too.
 

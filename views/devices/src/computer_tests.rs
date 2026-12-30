@@ -364,6 +364,79 @@ fn a_computer_that_has_not_looked_yet_can_be_updated_too() {
     );
 }
 
+/// The other computer may never say more about it, and a restart is what helps most.
+#[test]
+fn an_order_that_leads_to_nothing_leaves_the_buttons() {
+    let unknown = says(KITCHEN, Choice::Always, state(UpdateState::Unknown, 60));
+    let mut view = at(FIRST, unknown.clone());
+    view.act(INSTALL);
+    view.event(ordered(PcOrder::Install, Ok(())));
+    wait(&mut view, 10);
+    view.event(unknown.clone());
+    assert!(!has(&mut view, INSTALL) && !has(&mut view, RESTART), "soon");
+    wait(&mut view, 10);
+    view.event(unknown.clone());
+    let explains = "Somebody may have turned off new versions there";
+    assert!(text(&mut view).contains(explains));
+    assert!(has(&mut view, INSTALL) && has(&mut view, RESTART));
+    view.take_effects();
+    view.act(RESTART);
+    let order = PcOrder::Restart;
+    let request = DevicesRequest::OrderPc { to: KITCHEN, order };
+    assert_eq!(view.take_effects(), [request]);
+    view.event(ordered(order, Ok(())));
+    assert!(text(&mut view).contains("Kitchen restarts."));
+}
+
+/// Somebody there has changed it, as the page has said.
+#[test]
+fn a_new_choice_there_ends_the_refusal() {
+    let says = |choice| says(KITCHEN, choice, state(available(), 60));
+    let refused = "This computer allows no access.";
+    for choice in [Choice::Ask, Choice::Always] {
+        let mut view = at(FIRST, says(choice));
+        view.act(RESTART);
+        view.event(ordered(PcOrder::Restart, Err(RemoteRefusal::Never)));
+        assert!(text(&mut view).contains(refused));
+        view.event(says(Choice::Never));
+        assert!(text(&mut view).contains(refused));
+        assert!(!has(&mut view, RESTART));
+        view.event(says(choice));
+        assert!(!text(&mut view).contains(refused));
+        assert!(has(&mut view, RESTART));
+    }
+    // What a person there said stays.
+    let mut view = at(FIRST, says(Choice::Ask));
+    view.act(RESTART);
+    view.event(ordered(PcOrder::Restart, Err(RemoteRefusal::No)));
+    view.event(says(Choice::Ask));
+    assert!(text(&mut view).contains("Somebody at Kitchen said no."));
+}
+
+/// Whoever restarts that computer for it takes away what is not saved there.
+#[test]
+fn a_version_that_takes_over_needs_no_restart() {
+    let version = || String::from("0.8.0");
+    let restart = |update| {
+        let mut view = at(FIRST, says(KITCHEN, Choice::Always, state(update, 60)));
+        let items = view.view(&mut Fonts::new(), SIZE);
+        let look = items.iter().find_map(|item| match &item.shape {
+            Shape::Text { text, color, .. } if text == "Restart" => Some(format!("{color:?}")),
+            _ => None,
+        });
+        (text(&mut view), look.expect("the button"))
+    };
+    let (shown, usual) = restart(available());
+    assert!(!shown.contains("is ready"));
+    let (shown, look) = restart(UpdateState::TakesOver { version: version() });
+    let expected = "Version 0.8.0 is ready. It takes over without a restart as soon as nobody there \
+                    would lose anything.";
+    assert!(shown.contains(expected), "{shown}");
+    assert_eq!(look, usual, "nobody has to press it");
+    let (_, look) = restart(UpdateState::NextStart { version: version() });
+    assert_ne!(look, usual, "here it helps");
+}
+
 #[test]
 fn whoever_loses_the_wifi_is_warned() {
     let alone = PcState {

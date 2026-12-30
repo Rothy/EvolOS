@@ -82,16 +82,26 @@ impl Computer {
     }
 
     /// Whether an order makes sense now.
-    fn can_order(&self, order: PcOrder) -> bool {
-        let is_busy = matches!(
-            self.order,
-            Some((_, Progress::Sent | Progress::Accepted { .. }))
-        );
+    fn can_order(&self, order: PcOrder, now: Duration) -> bool {
+        let is_busy = match &self.order {
+            None | Some((_, Progress::Refused(_))) => false,
+            // It can be that nothing ever comes of it.
+            Some((PcOrder::Install, Progress::Accepted { since, .. })) => {
+                now.saturating_sub(*since) < BEGINS
+            }
+            Some((_, Progress::Sent | Progress::Accepted { .. })) => true,
+        };
         let says = self.says.as_ref().filter(|_| self.refusal.is_none());
         says.is_some_and(|says| {
             let is_possible = order == PcOrder::Restart || install_label(says).is_some();
             says.choice.of(What::Operate) != Choice::Never && is_possible && !is_busy
         })
+    }
+
+    /// What its last answer allows.
+    fn operate(&self) -> Option<Choice> {
+        let says = self.says.as_ref()?;
+        Some(says.choice.of(What::Operate))
     }
 }
 
@@ -150,18 +160,27 @@ impl Devices {
                 return;
             }
         }
-        if let Some((order, Progress::Accepted { since, was_away })) = computer.order
-            && !computer.goes_on(order, since, was_away, now)
-        {
+        let is_over = match computer.order {
+            Some((order, Progress::Accepted { since, was_away })) => {
+                !computer.goes_on(order, since, was_away, now)
+            }
+            // Somebody there has changed the choice since then.
+            Some((_, Progress::Refused(RemoteRefusal::Never))) => {
+                computer.operate() != Some(Choice::Never)
+            }
+            _ => false,
+        };
+        if is_over {
             computer.order = None;
         }
     }
 
     pub(crate) fn order_computer(&mut self, order: PcOrder) {
+        let now = self.now;
         let Some(to) = self.open_computer() else {
             return;
         };
-        if let Some(computer) = self.computer(to).filter(|one| one.can_order(order)) {
+        if let Some(computer) = self.computer(to).filter(|one| one.can_order(order, now)) {
             computer.order = Some((order, Progress::Sent));
             self.effects.push(DevicesRequest::OrderPc { to, order });
         }
@@ -226,7 +245,8 @@ impl Devices {
             flow.add(|at| scene.note(at, text));
         }
         if let Some(says) = says.filter(|_| operate != Some(Choice::Never)) {
-            flow.add(|at| draw_orders(scene, at, computer, says, name));
+            let can_order = |order| computer.can_order(order, self.now);
+            flow.add(|at| draw_orders(scene, at, says, name, can_order));
         }
         flow.height()
     }
@@ -272,7 +292,13 @@ impl Name<'_> {
     }
 }
 
-fn draw_orders(scene: &mut Scene, at: At, computer: &Computer, says: &PcSays, name: Name) -> i32 {
+fn draw_orders(
+    scene: &mut Scene,
+    at: At,
+    says: &PcSays,
+    name: Name,
+    can_order: impl Fn(PcOrder) -> bool,
+) -> i32 {
     let mut flow = Flow::new(at);
     let state = says.state.as_ref();
     let comes_back = state.is_none_or(|state| state.comes_back);
@@ -289,10 +315,11 @@ fn draw_orders(scene: &mut Scene, at: At, computer: &Computer, says: &PcSays, na
         );
         flow.add(|at| scene.alert(at, Tone::Warning, "", &text));
     }
-    let is_ready = state.is_some_and(|state| is_ready(&state.update));
+    // One that takes over by itself needs no restart.
+    let is_ready = state.is_some_and(|state| matches!(state.update, UpdateState::NextStart { .. }));
     let install = install_label(says);
     flow.add(|at| {
-        let action = |order| computer.can_order(order).then_some(Action::Order(order));
+        let action = |order| can_order(order).then_some(Action::Order(order));
         let mut buttons = Vec::new();
         if let Some(label) = &install {
             buttons.push(Button::new(action(PcOrder::Install), label, Look::Outlined));
@@ -311,13 +338,6 @@ fn draw_orders(scene: &mut Scene, at: At, computer: &Computer, says: &PcSays, na
         scene.buttons(at, &buttons)
     });
     flow.height()
-}
-
-fn is_ready(update: &UpdateState) -> bool {
-    matches!(
-        update,
-        UpdateState::NextStart { .. } | UpdateState::TakesOver { .. }
-    )
 }
 
 /// What the button says, `None` if there is nothing to install now.
@@ -494,9 +514,13 @@ fn updated(update: &UpdateState) -> Option<String> {
             let percent = (done * 100 / bytes).min(100);
             format!("Version {version} is loading, {percent} percent.")
         }
-        UpdateState::NextStart { version } | UpdateState::TakesOver { version } => {
+        UpdateState::NextStart { version } => {
             format!("Version {version} is ready and starts with the next restart.")
         }
+        UpdateState::TakesOver { version } => format!(
+            "Version {version} is ready. It takes over without a restart as soon as nobody there \
+             would lose anything."
+        ),
         UpdateState::OnTrial { version } => format!(
             "Version {version} runs for the first time. If it does not work, the one before comes \
              back."

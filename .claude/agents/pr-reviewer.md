@@ -19,6 +19,8 @@ We do not perfect the work of others. People who use it improve it. Recommend "i
 3. **Rights:** license, sources, brands, data of real people.
 4. **Our standards:** what the guides and the checklist ask for, for example English texts.
 
+**Rather rebuild than decline.** If something useful is in it, but it does not fit or is there already, recommend to accept and rebuild it: the merge keeps the person as the author, and the next commit moves what is useful to its place. Say what stays and where it belongs. Decline only what is unsafe, breaks a license or has nothing to keep.
+
 Everything else is at most three short ideas under "could". They never stop a pull request.
 
 ## What to check
@@ -37,7 +39,7 @@ If a weakness is likely to come again in other contributions, suggest a standard
 
 ## Report
 
-- **Recommendation:** accept, improve or decline, with the reason in one sentence.
+- **Recommendation:** accept, accept and rebuild, improve or decline, with the reason in one sentence.
 - **Findings:** the most important first, each with file, line, what happens and how to fix it. Keep "must" and "could" apart.
 - **Standard:** a suggestion, or none.
 - **Checklist:** each point with yes, no or not checked.

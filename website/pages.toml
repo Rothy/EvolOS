@@ -1,5 +1,6 @@
 # The pages of the website: where each one gets its text from, and what search engines show.
 # `source` is a file in this repository, `wiki` a page of the wiki, `part` one heading of the source.
+# `lead` is one sentence below the title that names the subject. `answers` are topics of the handbook at the end of the page.
 
 [[page]]
 address = "tour"
@@ -7,6 +8,7 @@ name = "Tour"
 title = "EvolOS in pictures: say what you need, and it builds it"
 description = "Screenshots of EvolOS: small tools built in the chat, websites as views, and an AI model that runs on the PC."
 wiki = "EvolOS"
+lead = "EvolOS is a free, AI-centric operating system with its own microkernel. These pictures show what it looks like and what it builds for you."
 
 [[page]]
 address = "computers"
@@ -14,7 +16,18 @@ name = "Computers"
 title = "EvolOS for old and new PCs: start from a USB stick"
 description = "Try EvolOS from a USB stick, install it on one disk, get small updates and let an AI model build missing drivers."
 wiki = "Computers"
+lead = "EvolOS runs on 64-bit PCs from Intel and AMD, also on older ones. You start it from a USB stick, and if you like it, you install it on a disk."
+answers = ["requirements", "stick", "hardware", "update"]
 picture = "install-question.png"
+
+[[page]]
+address = "local-ai-old-pc"
+name = "Local AI on an old PC"
+title = "Local AI on an old PC: what runs with 4 to 8 GB of memory"
+description = "An office PC from 2017 answers at about 12 tokens per second, without a cloud. What your PC needs, which model fits and when something else is better."
+source = "website/local-ai-old-pc.md"
+picture = "welcome.png"
+answers = ["model", "other-models", "privacy"]
 
 [[page]]
 address = "embedded"
@@ -22,6 +35,8 @@ name = "Embedded"
 title = "EvolOS Embedded: firmware for ESP32 boards and their sensors"
 description = "A small board that knows its own sensors and outputs. Pair it over USB, then use it in the home network without a cloud."
 wiki = "Embedded"
+lead = "EvolOS Embedded is firmware for small boards with an ESP32 or ESP32-C3. You pair a board over USB, then use its sensors and outputs in your own network, without a cloud."
+answers = ["devices", "device-page", "device-firmware"]
 picture = "device-page.png"
 
 [[page]]
@@ -30,6 +45,8 @@ name = "Upcycling"
 title = "Upcycling old devices: a second life for PCs and gadgets"
 description = "What is inside an old device, what is possible with it, and what somebody has really tried. With a page for each device."
 wiki = "Upcycling"
+lead = "Upcycling gives an old device a new job instead of throwing it away. Here you see what EvolOS does for old PCs and gadgets, and what somebody has really tried with each device."
+answers = ["old-devices", "requirements"]
 picture = "device-usb.png"
 devices = true
 
@@ -46,6 +63,8 @@ name = "Automation"
 title = "Automation with EvolOS: a home that asks before it acts"
 description = "Say what you want in the chat. EvolOS knows what can do harm, such as a heater, and asks before it switches it."
 wiki = "Places"
+lead = "Automation in EvolOS brings the switches, contacts and sensors of your home into one list. You switch from the chat, and EvolOS asks first unless you said that it is harmless."
+answers = ["automation", "sensors", "run-automation"]
 picture = "device-question.png"
 
 [[page]]
@@ -54,6 +73,8 @@ name = "Device management"
 title = "Device management with EvolOS: from three devices to three hundred"
 description = "One list for all microcontrollers with EvolOS Embedded, sorted by place and room, with a copy on a second computer."
 wiki = "Device-management"
+lead = "Device management in EvolOS is one list for all your microcontrollers with EvolOS Embedded, in one home or at many places. A second computer can keep a copy."
+answers = ["units", "join-a-unit", "device-firmware"]
 picture = "devices.png"
 
 [[page]]
@@ -62,6 +83,8 @@ name = "Trust and security"
 title = "Trust and security: every part of EvolOS runs in its own cell"
 description = "An own microkernel, cells with few rights, and an AI that only proposes. See what protects you and what is not proven yet."
 wiki = "Trust-and-security"
+lead = "EvolOS splits the system into isolated cells that may only do what they need, also the AI. This page shows what protects you and what is not proven yet."
+answers = ["cells", "ai-rights", "privacy"]
 picture = "cells.png"
 
 [[page]]

@@ -7,6 +7,7 @@ use crate::{
     hosted::tests::{closed, opened, paint, told},
     wish::tests::{online, time},
 };
+use evolos_elements::paint::Shape;
 use evolos_protocol::{
     End, Key, ModelEvent, ModelRequest, ViewsEvent, ViewsRequest, WebRequest, keys,
 };
@@ -68,6 +69,18 @@ fn arrives(app: &mut App, file: u32, number: u32, address: &str, title: &str) {
     app.view_event(0, FromView::Title(title.into()));
     paint(app, 0);
     app.view();
+}
+
+/// A page chooses its title, so its site has to stand in the line below, also if
+/// there is no room for the whole line.
+fn says_below_the_title(app: &mut App, line: &str) -> bool {
+    app.view().iter().any(|item| {
+        let Shape::Text { text, .. } = &item.shape else {
+            return false;
+        };
+        let start = text.trim_end_matches("...");
+        start.starts_with("example.com ") && line.starts_with(start)
+    })
 }
 
 fn opens(app: &mut App, text: &str) {
@@ -477,6 +490,8 @@ fn a_page_that_scripts_end_comes_back_without_them() {
     caused(&mut app);
     app.view_event(0, FromView::Problem("Buy this!".into()));
     assert!(app.shows_page(|page| page.runs_scripts() && !page.has_lost_scripts));
+    let line = "example.com did too much with JavaScript and was stopped.";
+    assert!(says_below_the_title(&mut app, line));
 
     app.view_event(0, FromView::Engine("Blitz".into()));
     app.view_lost(0);
@@ -489,6 +504,8 @@ fn a_page_that_scripts_end_comes_back_without_them() {
     assert_eq!(told(&effects, 0)[0], open);
     assert!(!are_scripts_kept(&app), "or it would stop each time");
     assert!(app.shows_page(|page| page.has_lost_scripts));
+    let line = "example.com stopped, so JavaScript is off now.";
+    assert!(says_below_the_title(&mut app, line));
     app.view_event(0, FromView::Engine("Blitz".into()));
     app.view_lost(0);
     assert_eq!(
@@ -628,6 +645,10 @@ fn a_page_without_the_switch_keeps_nothing_and_says_so() {
     app.web(0, cookie(2, "id=7"));
     answers(&mut app, 2);
     assert!(app.shows_page(|page| page.misses_cookies && !page.has_cookies()));
+    app.view_event(0, FromView::Title("My bank".into()));
+    paint(&mut app, 0);
+    let line = "example.com wants to keep cookies. A login needs them.";
+    assert!(says_below_the_title(&mut app, line));
     app.open_again();
     caused(&mut app);
     app.view_event(0, load(3, LOGIN));
@@ -886,6 +907,8 @@ fn a_view_sends_only_what_a_form_can_be() {
     }
     sends(&mut app, LOGIN);
     assert!(app.shows_page(|page| page.has_too_much && page.shown() == "example.com"));
+    let line = "example.com has a form with too much in it, so nothing was sent.";
+    assert!(says_below_the_title(&mut app, line));
     sends(&mut app, LOGIN);
     assert!(app.shows_page(|page| page.shown() == "example.com/login"));
 }

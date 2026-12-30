@@ -1,15 +1,23 @@
 """Tests how the website is built, with a small wiki of its own."""
 
+import base64
+import http.server
+import json
+import re
 import shutil
 import sys
 import tempfile
+import threading
 import unittest
+from unittest import mock
 from pathlib import Path, PurePosixPath
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "website"))
 
 import build  # noqa: E402
+import pictures  # noqa: E402
+from shrink import Used, shrink  # noqa: E402
 
 
 class Website(unittest.TestCase):
@@ -67,6 +75,107 @@ class Website(unittest.TestCase):
     def test_search_engines_stay_out_until_it_is_live(self) -> None:
         self.assertIn('content="noindex"', self.page(""))
         self.assertIn("Disallow: /", (self.site.out / "robots.txt").read_text(encoding="utf-8"))
+
+    def test_pages_name_their_subject_and_bring_answers(self) -> None:
+        for page in self.site.pages:
+            text = self.page(page["address"])
+            if "lead" in page:
+                self.assertIn('</h1><p class="lead">', text)
+            self.assertEqual('id="questions"' in text, "answers" in page)
+            self.assertNotIn("{{", text)
+            if "answers" in page or page.get("handbook"):
+                self.assertNotIn("Search:", text)
+
+    def test_the_list_of_models_is_the_one_of_evolos(self) -> None:
+        for model in json.loads((ROOT / "services/library/models.json").read_text(encoding="utf-8"))["models"]:
+            self.assertIn(model["name"], self.page("local-ai-old-pc"))
+
+    def test_a_date_is_shown_only_if_git_knows_it(self) -> None:
+        # The wiki of this test has no history.
+        self.assertNotIn("Last changed on", self.page("computers"))
+        with mock.patch.object(build, "history", return_value={"docs/plan.md": "2026-12-03", "docs/plan.md.old": "2026-12-09"}):
+            self.assertEqual(build.changed(ROOT, "docs/plan.md"), "2026-12-03")
+            self.assertEqual(build.changed(ROOT, "docs"), "2026-12-09")
+            self.assertEqual(build.changed(ROOT, "embedded"), "")
+        self.assertIn("Last changed on 3 December 2026", re.sub(r"</?time[^>]*>", "", self.site.article("", "2026-12-03")))
+
+    def test_search_engines_and_models_get_an_overview(self) -> None:
+        about = json.loads(re.search(r'<script type="application/ld\+json">(.*?)</script>', self.page("security"))[1])
+        self.assertEqual([part["@type"] for part in about["@graph"]], ["Organization", "WebPage", "BreadcrumbList"])
+        overview = (self.site.out / "llms.txt").read_text(encoding="utf-8")
+        for address, _ in self.site.addresses[1:]:
+            self.assertIn(f"({address})", overview)
+
+    def test_the_style_sheet_keeps_what_the_pages_use(self) -> None:
+        style = (
+            '@charset "UTF-8";/*! License */:root{--a:1}.used,.gone{color:red}.used:not(.gone):hover{top:0}ul.used>li{top:0}'
+            '.used::before{content:"}"}@media (min-width:9px){.gone{top:0}}@media print{.used{animation:turn 1s}}'
+            "[data-gone] .used{top:0}@keyframes turn{to{top:0}}@keyframes gone{to{top:0}}"
+        )
+        self.assertEqual(
+            shrink(style, Used(['<ul class="used"><li>'])),
+            "/*! License */\n:root{--a:1}.used{color:red}.used:not(.gone):hover{top:0}ul.used>li{top:0}"
+            '.used::before{content:"}"}@media print{.used{animation:turn 1s}}@keyframes turn{to{top:0}}',
+        )
+        whole = (self.site.out / "style.css").read_text(encoding="utf-8")
+        for needed in ("Bootstrap", ".container", ".btn-primary", ".breadcrumb-item", ".table-responsive", ".visually-hidden-focusable", ".hero"):
+            self.assertIn(needed, whole)
+
+
+class Pictures(unittest.TestCase):
+    def setUp(self) -> None:
+        self.folder = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.folder)
+        self.asked: list[tuple[str, dict]] = []
+        self.content = b"RIFF\0\0\0\0WEBPsmall"
+        test = self
+
+        class Service(http.server.BaseHTTPRequestHandler):
+            def do_POST(self) -> None:
+                test.asked.append((self.headers["Authorization"], json.loads(self.rfile.read(int(self.headers["Content-Length"])))))
+                content = base64.b64encode(test.content).decode()
+                body = json.dumps({"variants": [{"width": wide, "content": content} for wide in (1200, 480)]}).encode()
+                self.send_response(201)
+                self.end_headers()
+                self.wfile.write(body)
+
+            def log_message(self, *_: object) -> None:
+                pass
+
+        server = http.server.HTTPServer(("127.0.0.1", 0), Service)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+        self.address = f"http://127.0.0.1:{server.server_port}"
+        self.file = ROOT / "docs/images/chat.png"
+
+    def make(self) -> int:
+        return pictures.make(self.file.read_bytes(), "id", "secret", self.folder, self.address)
+
+    def test_a_picture_gets_its_small_versions(self) -> None:
+        self.assertEqual(pictures.versions(self.file, self.folder), {})
+        self.assertEqual(self.make(), 2)
+        self.assertEqual(list(pictures.versions(self.file, self.folder)), [480, 1200])
+        who, order = self.asked[0]
+        self.assertEqual(base64.b64decode(who.removeprefix("Basic ")), b"id|website:secret")
+        self.assertEqual(base64.b64decode(order["content"]), self.file.read_bytes())
+
+    def test_the_page_offers_them_to_the_browser(self) -> None:
+        self.make()
+        site = build.Site(self.folder, self.folder / "site", live=False)
+        with mock.patch.object(build, "versions", lambda file: pictures.versions(file, self.folder)):
+            text = site.image("docs/images/chat.png", PurePosixPath("."), "A chat", True)
+        self.assertIn('srcset="/images/chat-480.webp 480w, /images/chat-1200.webp 1200w"', text)
+        self.assertTrue((self.folder / "site/images/chat-1200.webp").is_file())
+
+    def test_larger_or_wrong_versions_are_not_used(self) -> None:
+        self.content = b"<html>"
+        with self.assertRaises(SystemExit):
+            self.make()
+        self.assertEqual(pictures.versions(self.file, self.folder), {})
+        self.content = b"RIFF\0\0\0\0WEBP" + bytes(self.file.stat().st_size)
+        self.make()
+        self.assertEqual(pictures.versions(self.file, self.folder), {})
 
 
 if __name__ == "__main__":

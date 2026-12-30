@@ -26,6 +26,8 @@ The [workshop](0035-workshop-for-drivers.md) ends with a program that works with
 
 **A maintainer decides, and GitHub has no key to sign with.** The pull request brings a list of what to check, first the report, the numbers and the license of the sources. A merged driver reaches other PCs through the [signed list](0054-drivers-from-a-signed-list.md).
 
+**Accept and rebuild instead of refuse.** Work that is useful but does not fit is merged and then rebuilt, so the person stays its author. On 2026-12-30 the maintainer said about others who share: "schön wäre es für andere einen PR anzunehmen und ihn dann komplett umzubauen" (it would be nice for others to accept a pull request and then rebuild it completely). The [guide](../../drivers/README.md#a-driver-shared-from-evolos) says how, for a device that already has a driver. What is unsafe or breaks a license is still refused, because a merge stays in the history.
+
 ## Alternatives
 
 - **Sending finished files from the chat.** The message would be simpler, but `sharing` would have to believe that they fit together.

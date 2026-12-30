@@ -37,6 +37,7 @@ mod cell;
 #[allow(dead_code)]
 #[path = "../../../sdk/protocol/src/link.rs"]
 mod link;
+mod session;
 
 #[macro_export]
 macro_rules! main {
@@ -233,56 +234,8 @@ impl Machine {
     }
 
     fn with_others(harm: Harm, others: u8) -> Machine {
-        let shared = Arc::<Mutex<Kernel>>::default();
-        KERNEL.set(shared.clone());
-        let (here, there) = Handle::channel();
-        // The cell finds its own end under its number.
-        assert_eq!(here.0, 0);
-        std::mem::forget(here);
-        let (sleeps, sleeps_here) = mpsc::channel();
-        let (wakes_here, wakes) = mpsc::channel();
         let functions = outputs(others);
-        let mut machine = Machine {
-            cell: None,
-            sleeps: sleeps_here,
-            wakes: wakes_here,
-            until: None,
-            manager: Link::new(there),
-            chat: None,
-            storage: None,
-            network: None,
-            control: None,
-            device: FakeDevice::new(&functions),
-            sockets: BTreeMap::new(),
-            told: Vec::new(),
-            heard: Vec::new(),
-            is_stuck: false,
-            light: None,
-            open: 0,
-            file: firmware_file("0.8.0", 1),
-            kept: Vec::new(),
-        };
-        let list = machine.list();
-        machine.cell = Some(thread::spawn(move || {
-            KERNEL.set(shared);
-            TURNS.set(Some(Turns { sleeps, wakes }));
-            cell::start();
-        }));
-        machine.sleeps();
-        machine.storage = Some(machine.connect(Service::DeviceList));
-        for part in list.chunks(MAX_TEXT) {
-            let data = part.into();
-            let storage = machine.storage.as_mut().unwrap();
-            let last = part.as_ptr_range().end == list.as_ptr_range().end;
-            storage
-                .send(&DeviceListEvent::Content { data, last })
-                .unwrap();
-        }
-        // It comes after the list, and there is nothing in it yet.
-        let (data, last) = (Vec::new(), true);
-        let nothing = DeviceListEvent::Automation { data, last };
-        machine.storage.as_mut().unwrap().send(&nothing).unwrap();
-        machine.chat = Some(machine.connect(Service::Devices));
+        let mut machine = Machine::empty(functions.clone(), Machine::list);
         machine.network = Some(machine.connect(Service::DeviceConnections));
         machine.pass(1);
         let device = machine.device.key();
@@ -309,6 +262,60 @@ impl Machine {
         });
         machine.told.clear();
         machine.heard.clear();
+        machine
+    }
+
+    /// Its list has arrived, and the chat is there.
+    fn empty(functions: Vec<Function>, list: impl FnOnce(&mut Machine) -> Vec<u8>) -> Machine {
+        let shared = Arc::<Mutex<Kernel>>::default();
+        KERNEL.set(shared.clone());
+        let (here, there) = Handle::channel();
+        // The cell finds its own end under its number.
+        assert_eq!(here.0, 0);
+        std::mem::forget(here);
+        let (sleeps, sleeps_here) = mpsc::channel();
+        let (wakes_here, wakes) = mpsc::channel();
+        let mut machine = Machine {
+            cell: None,
+            sleeps: sleeps_here,
+            wakes: wakes_here,
+            until: None,
+            manager: Link::new(there),
+            chat: None,
+            storage: None,
+            network: None,
+            control: None,
+            device: FakeDevice::new(&functions),
+            sockets: BTreeMap::new(),
+            told: Vec::new(),
+            heard: Vec::new(),
+            is_stuck: false,
+            light: None,
+            open: 0,
+            file: firmware_file("0.8.0", 1),
+            kept: Vec::new(),
+        };
+        let list = list(&mut machine);
+        machine.cell = Some(thread::spawn(move || {
+            KERNEL.set(shared);
+            TURNS.set(Some(Turns { sleeps, wakes }));
+            cell::start();
+        }));
+        machine.sleeps();
+        machine.storage = Some(machine.connect(Service::DeviceList));
+        for part in list.chunks(MAX_TEXT) {
+            let data = part.into();
+            let storage = machine.storage.as_mut().unwrap();
+            let last = part.as_ptr_range().end == list.as_ptr_range().end;
+            storage
+                .send(&DeviceListEvent::Content { data, last })
+                .unwrap();
+        }
+        // It comes after the list, and there is nothing in it yet.
+        let (data, last) = (Vec::new(), true);
+        let nothing = DeviceListEvent::Automation { data, last };
+        machine.storage.as_mut().unwrap().send(&nothing).unwrap();
+        machine.chat = Some(machine.connect(Service::Devices));
         machine
     }
 

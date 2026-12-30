@@ -24,6 +24,8 @@ use messages::Random;
 evolos_cell::main!(main, heap: 4 << 20);
 
 const FLOOD: u32 = 2000;
+/// The manager writes a line for each of these.
+const FLOOD_OF_WISHES: u32 = 300;
 /// It gives up a flood if nobody reads for this long.
 const PATIENCE: Duration = Duration::from_millis(500);
 const BETWEEN_WISHES: Duration = Duration::from_millis(500);
@@ -71,6 +73,8 @@ fn main() {
     }
     intruder.talk_nonsense();
     log!("intruder: sent nonsense and foreign messages");
+    let wishes = intruder.flood_manager();
+    log!("intruder: asked {wishes} times to let others use this computer");
     let devices = intruder.flood(true);
     let chat = intruder.flood(false);
     log!("intruder: flooded devices with {devices} messages and the chat with {chat}");
@@ -120,6 +124,19 @@ impl Intruder {
             offer(other, message);
         }
         self.receive(Duration::ZERO);
+    }
+
+    /// Wants again and again that another computer gets mouse and keyboard here. Only
+    /// device management may ask for it. Returns how much was taken.
+    fn flood_manager(&mut self) -> u32 {
+        let wish = messages::encode(&ToManager::OpenRemote(What::Operate));
+        for count in 0..FLOOD_OF_WISHES {
+            if !offer(self.manager.handle(), &wish) {
+                return count;
+            }
+            self.receive(Duration::ZERO);
+        }
+        FLOOD_OF_WISHES
     }
 
     /// Sends as much as it can and does not read the answers of who gets it. Returns

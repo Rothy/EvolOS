@@ -35,7 +35,7 @@ impl App {
                 match self.question.take() {
                     Some(Question::SignIn) => self.stop_sharing(),
                     Some(Question::Automation) => self.answer_automation(false),
-                    Some(Question::Group) => self.end_group(),
+                    Some(Question::Group) => self.cancel_group(),
                     Some(Question::Remote) => self.answer_manager(false),
                     Some(Question::Stopped) => self.close_stopped(),
                     _ => {}

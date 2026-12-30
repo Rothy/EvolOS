@@ -22,7 +22,7 @@ use alloc::{
 };
 use evolos_automation_view::{Paired, Return, Runs};
 use evolos_device::PublicKey;
-use evolos_devices_view::manager_name;
+use evolos_devices_view::{Known as Function, manager_name};
 use evolos_elements::{
     flow::Flow,
     scene::{Button, Look},
@@ -47,8 +47,8 @@ pub(crate) struct Asked {
     unseen: Vec<PublicKey>,
     /// The open card for a whole group.
     group: Option<group::Card>,
-    /// What was agreed to on the last one.
-    agreed: Option<group::Agreed>,
+    /// What was agreed to on such cards.
+    agreed: Vec<group::Agreed>,
 }
 
 /// What the card says. The list of the devices cannot be asked again while the
@@ -64,18 +64,18 @@ struct Facts {
 
 impl App {
     pub fn automation_connected(&mut self) {
-        self.end_group();
+        self.end_all_groups();
         self.automation.connected();
     }
 
     pub fn automation_lost(&mut self) {
-        self.end_group();
+        self.end_all_groups();
         self.automation.lost();
     }
 
     pub fn automation(&mut self, event: AutomationEvent) {
         self.automation.event(event);
-        self.follow_group();
+        self.follow_groups();
     }
 
     /// What the list says while it is empty depends on it.
@@ -187,9 +187,9 @@ impl App {
     pub(crate) fn answer_automation(&mut self, agreed: bool) {
         if let Some(question) = self.take_wanted(agreed) {
             self.tell_devices(question.number, agreed);
-        }
-        if !agreed {
-            self.end_group();
+            if !agreed {
+                self.wants_alone(&question.device, &question.function);
+            }
         }
     }
 
@@ -200,7 +200,7 @@ impl App {
 
     pub(crate) fn forget_devices_of_questions(&mut self) {
         self.end_automation_question();
-        self.end_group();
+        self.end_all_groups();
         self.asked_by_automation.rooms.clear();
         self.asked_by_automation.unseen.clear();
     }
@@ -221,15 +221,19 @@ impl App {
     fn facts_of(&self, device: &PublicKey, function: &str) -> Option<Facts> {
         let mut all = self.devices.functions();
         let known = all.find(|one| one.device == *device && one.name == function)?;
+        Some(self.facts_about(&known))
+    }
+
+    fn facts_about(&self, known: &Function) -> Facts {
         let mut rooms = self.asked_by_automation.rooms.iter();
-        let room = rooms.find(|(key, _)| key == device);
-        Some(Facts {
+        let room = rooms.find(|(key, _)| *key == known.device);
+        Facts {
             name: known.name.into(),
             device: known.device_name.into(),
             room: room.map(|(_, room)| room.clone()),
             connected: known.said.about.to_string(),
             harm: known.said.harm,
-        })
+        }
     }
 
     pub(crate) fn draw_automation_question(&mut self, scene: &mut Scene) {

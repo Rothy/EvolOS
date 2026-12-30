@@ -81,9 +81,7 @@ impl App {
         // The one for a group opens after a click, and a second click can be too fast.
         let has_to_be_read = matches!(
             self.question,
-            Some(
-                Question::Automation | Question::Group | Question::Remote | Question::Stopped
-            )
+            Some(Question::Automation | Question::Group | Question::Remote | Question::Stopped)
         );
         has_to_be_read && !is_known
     }

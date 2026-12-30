@@ -3,9 +3,10 @@
 //! else that device management asks gets a card of its own.
 //! docs/adr/0056-automation-beside-devices.md
 
-use alloc::{string::String, vec::Vec};
+use alloc::{collections::BTreeMap, string::String, vec::Vec};
 use core::time::Duration;
 use evolos_device::PublicKey;
+use evolos_devices_view::Known as Function;
 use evolos_elements::{
     flow::Flow,
     scene::{Button, Look},
@@ -40,11 +41,22 @@ pub(super) struct Card {
     asked: Vec<Known>,
 }
 
-/// What a person agreed to and nobody has asked for yet.
+/// What a person agreed to on one card.
 pub(super) struct Agreed {
+    group: u32,
     on: bool,
     until: Duration,
+    /// All that stood on the card, also after its turn.
+    all: Vec<(PublicKey, String)>,
+    /// What nobody has asked for yet.
     left: Vec<Known>,
+}
+
+impl Agreed {
+    fn has(&self, device: &PublicKey, function: &str) -> bool {
+        let mut all = self.all.iter();
+        all.any(|(key, name)| key == device && name == function)
+    }
 }
 
 impl App {
@@ -53,17 +65,21 @@ impl App {
         if self.question.is_some() {
             return;
         }
-        self.end_group();
+        // The newest wish for a group is the one that counts.
+        self.end_group(group);
         let mut asked = Vec::new();
         let mut things = Vec::new();
+        let known = self.functions_of_things();
         for thing in self.automation.outputs_to_switch(group, on) {
             // What device management does not know here gets no yes from this card.
-            let known = self.known_as(&thing);
-            let is_harmless = known
-                .as_ref()
-                .is_some_and(|one| one.facts.harm == Harm::Harmless);
+            let found = known.get(&(thing.owner, &thing.name[..]));
+            let is_harmless = found.is_some_and(|one| one.said.harm == Harm::Harmless);
+            asked.extend(found.filter(|_| !is_harmless).map(|one| Known {
+                device: one.device,
+                function: one.name.into(),
+                facts: self.facts_about(one),
+            }));
             things.push((thing, !is_harmless));
-            asked.extend(known.filter(|_| !is_harmless));
         }
         let card = Card {
             group,
@@ -78,14 +94,17 @@ impl App {
         self.open_card(Question::Group);
     }
 
-    fn known_as(&self, thing: &ThingId) -> Option<Known> {
-        let mut all = self.devices.functions();
-        let one = all.find(|one| *one.name == *thing.name && owner(&one.device) == thing.owner)?;
-        Some(Known {
-            device: one.device,
-            function: thing.name.clone(),
-            facts: self.facts_of(&one.device, &thing.name)?,
-        })
+    /// Each function under the name that its thing has at Automation.
+    fn functions_of_things(&self) -> BTreeMap<([u8; 16], &str), Function<'_>> {
+        let mut last: Option<(PublicKey, [u8; 16])> = None;
+        let named = self.devices.functions().map(|one| {
+            // Those of one device follow each other, and the hash takes time.
+            let known = last.filter(|(key, _)| *key == one.device);
+            let (_, owner) = known.unwrap_or_else(|| (one.device, owner(&one.device)));
+            last = Some((one.device, owner));
+            ((owner, one.name), one)
+        });
+        named.collect()
     }
 
     pub(crate) fn agree_to_group(&mut self) {
@@ -93,74 +112,108 @@ impl App {
         let Some(card) = self.asked_by_automation.group.take() else {
             return;
         };
-        self.asked_by_automation.agreed = Some(Agreed {
+        let names = card.asked.iter();
+        self.asked_by_automation.agreed.push(Agreed {
+            group: card.group,
             on: card.on,
             until: self.now + PATIENCE,
+            all: names
+                .map(|one| (one.device, one.function.clone()))
+                .collect(),
             left: card.asked,
         });
         self.automation
             .switch_group(card.group, card.on, card.things);
     }
 
-    /// Whether the card of a group already had exactly this. It counts only once.
-    pub(super) fn is_agreed(&mut self, question: &Wanted, facts: &Facts) -> bool {
-        let now = self.now;
-        let agreed = &mut self.asked_by_automation.agreed;
-        let Some(group) = agreed.as_mut().filter(|group| now < group.until) else {
-            *agreed = None;
-            return false;
-        };
-        let place = group
-            .left
-            .iter()
-            .position(|one| one.device == question.device && one.function == question.function);
-        let Some(place) = place else {
-            return false;
-        };
-        let one = group.left.swap_remove(place);
-        let is_same_thing =
-            question.thing.name == one.function && question.thing.owner == owner(&one.device);
-        is_same_thing && group.on == question.on && one.facts == *facts
+    pub(crate) fn cancel_group(&mut self) {
+        self.asked_by_automation.group = None;
+        self.close_card(Question::Group);
     }
 
-    /// Nothing more is switched for the group, and its yes is over.
-    pub(crate) fn end_group(&mut self) {
-        self.asked_by_automation.agreed = None;
-        if self.asked_by_automation.group.take().is_some() {
-            self.close_card(Question::Group);
+    /// Whether the card of a group already had exactly this. It counts only once.
+    pub(super) fn is_agreed(&mut self, question: &Wanted, facts: &Facts) -> bool {
+        self.end_old_groups();
+        let is_same_thing = question.thing.name == question.function
+            && question.thing.owner == owner(&question.device);
+        let is_it =
+            |one: &Known| one.device == question.device && one.function == question.function;
+        let mut is_agreed = false;
+        // Taken out of all of them, so that it counts once even if it is in two groups.
+        for group in &mut self.asked_by_automation.agreed {
+            if let Some(place) = group.left.iter().position(is_it) {
+                let one = group.left.swap_remove(place);
+                is_agreed |= is_same_thing && group.on == question.on && one.facts == *facts;
+            }
         }
-        self.automation.stop_group();
+        is_agreed
+    }
+
+    /// Nothing more is switched for this group, and its yes is over.
+    fn end_group(&mut self, group: u32) {
+        let agreed = &mut self.asked_by_automation.agreed;
+        agreed.retain(|one| one.group != group);
+        self.automation.stop_group(group);
+    }
+
+    fn end_groups(&mut self, is_over: impl Fn(&Agreed) -> bool) {
+        let agreed = self.asked_by_automation.agreed.iter();
+        let over: Vec<u32> = agreed
+            .filter(|one| is_over(one))
+            .map(|one| one.group)
+            .collect();
+        over.into_iter().for_each(|group| self.end_group(group));
+    }
+
+    /// The connection or the conversation is gone.
+    pub(crate) fn end_all_groups(&mut self) {
+        self.cancel_group();
+        self.end_groups(|_| true);
+    }
+
+    /// A person agrees to what happens now. If it takes longer, the rest stays as it is,
+    /// or one card would follow the other.
+    pub(crate) fn end_old_groups(&mut self) {
+        let now = self.now;
+        self.end_groups(|one| now >= one.until);
+    }
+
+    /// When the first yes is over.
+    pub(crate) fn rest_of_groups(&self) -> Option<Duration> {
+        let agreed = self.asked_by_automation.agreed.iter();
+        agreed.map(|one| one.until.saturating_sub(self.now)).min()
     }
 
     /// The yes ends together with the last wish.
-    pub(super) fn follow_group(&mut self) {
-        if self.automation.switches_group().is_none() {
-            self.asked_by_automation.agreed = None;
-        }
+    pub(super) fn follow_groups(&mut self) {
+        let automation = &self.automation;
+        let agreed = &mut self.asked_by_automation.agreed;
+        agreed.retain(|one| automation.is_switching(one.group));
     }
 
-    /// Another wish for one of the things takes the yes away from all of them.
-    pub(crate) fn wants_alone(&mut self, number: u32) {
-        let Some(thing) = self.automation.thing_of(number) else {
+    /// Whoever wants something else for one thing of a card has changed their mind about
+    /// it, also if its turn is over.
+    pub(crate) fn wants_alone(&mut self, device: &PublicKey, function: &str) {
+        self.end_groups(|one| one.has(device, function));
+    }
+
+    /// The same, with the number that the thing has in the view of Automation.
+    pub(crate) fn wants_thing_alone(&mut self, number: u32) {
+        let Some(thing) = self.automation.thing_of(number).cloned() else {
             return;
         };
-        let agreed = self.asked_by_automation.agreed.as_ref();
-        let is_in_group = agreed.is_some_and(|agreed| {
-            let mut left = agreed.left.iter();
-            left.any(|one| one.function == thing.name && owner(&one.device) == thing.owner)
+        self.end_groups(|one| {
+            let mut all = one.all.iter();
+            all.any(|(key, name)| *name == thing.name && owner(key) == thing.owner)
         });
-        if is_in_group {
-            self.asked_by_automation.agreed = None;
-        }
     }
 
     pub(super) fn device_of_group_is_gone(&mut self, gone: &PublicKey) {
-        let asked = &self.asked_by_automation;
-        let of_card = asked.group.iter().flat_map(|card| &card.asked);
-        let agreed = asked.agreed.iter().flat_map(|agreed| &agreed.left);
-        if of_card.chain(agreed).any(|one| one.device == *gone) {
-            self.end_group();
+        let card = self.asked_by_automation.group.as_ref();
+        if card.is_some_and(|card| card.asked.iter().any(|one| one.device == *gone)) {
+            self.cancel_group();
         }
+        self.end_groups(|one| one.all.iter().any(|(key, _)| key == gone));
     }
 
     /// Another list is another question, also for a click that comes late.
@@ -181,7 +234,10 @@ impl App {
                 these.map(Known::line).collect::<Vec<_>>()
             };
             let lists = [
-                ("You said that these can do harm:", with_harm(Harm::Possible)),
+                (
+                    "You said that these can do harm:",
+                    with_harm(Harm::Possible),
+                ),
                 (
                     "You have not said yet whether these can do harm:",
                     with_harm(Harm::Unknown),

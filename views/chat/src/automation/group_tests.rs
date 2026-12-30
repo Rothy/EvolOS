@@ -167,14 +167,17 @@ fn one_yes_is_enough_for_all_on_the_card() {
     let (mut app, first) = agreed();
     ask(&mut app, wanted(1, HALL, "heater", true));
     assert_eq!((app.question, answers(&mut app)), (None, vec![(1, true)]));
-    app.automation(AutomationEvent::Switched { id: first, on: true });
+    app.automation(AutomationEvent::Switched {
+        id: first,
+        on: true,
+    });
     let second = wishes(&mut app);
     assert_eq!(second[0].1, "pump");
     ask(&mut app, wanted(2, HALL, "pump", true));
     assert_eq!((app.question, answers(&mut app)), (None, vec![(2, true)]));
     let id = second[0].0;
     app.automation(AutomationEvent::Switched { id, on: true });
-    assert!(app.asked_by_automation.agreed.is_none(), "the yes is over");
+    assert!(app.asked_by_automation.agreed.is_empty(), "the yes is over");
 }
 
 #[test]
@@ -322,32 +325,114 @@ fn another_list_is_another_scene() {
     }
 }
 
+/// The heater took long, and the pump has already left.
 #[test]
 fn the_yes_ends_after_a_minute() {
     let (mut app, first) = agreed();
     ask(&mut app, wanted(1, HALL, "heater", true));
     assert_eq!(answers(&mut app), [(1, true)]);
     pass(&mut app, 59_000);
-    // The heater took long. So the pump is wanted just now, but the yes is old.
-    app.automation(AutomationEvent::Switched { id: first, on: true });
-    let is_wanted = !wishes(&mut app).is_empty();
+    app.automation(AutomationEvent::Switched {
+        id: first,
+        on: true,
+    });
+    assert_eq!(wishes(&mut app).len(), 1, "the pump");
     pass(&mut app, 1000);
     ask(&mut app, wanted(2, HALL, "pump", true));
-    if is_wanted {
-        gets_its_own_card(&mut app);
-    } else {
-        assert_eq!(answers(&mut app), [(2, false)]);
-    }
+    gets_its_own_card(&mut app);
+}
+
+/// Otherwise one card would follow the other.
+#[test]
+fn what_waits_longer_than_the_yes_is_not_switched() {
+    let (mut app, first) = agreed();
+    let rest = app.rest().expect("something ends by itself");
+    assert!(rest <= Duration::from_secs(60), "{rest:?}");
+    pass(&mut app, 60_000);
+    app.automation(AutomationEvent::Switched {
+        id: first,
+        on: true,
+    });
+    assert!(wishes(&mut app).is_empty(), "the pump stays as it is");
 }
 
 #[test]
 fn a_new_wish_for_one_of_them_ends_the_yes() {
-    let (mut app, _) = agreed();
-    // The numbers of the view: the pump was told second, and still waits for its turn.
-    app.change_thing(ThingChange::Switch(2, true));
-    ask(&mut app, wanted(1, HALL, "pump", true));
-    gets_its_own_card(&mut app);
-    assert!(app.asked_by_automation.agreed.is_none());
+    let device = |app: &mut App| {
+        let function = evolos_actions::DeviceFunction {
+            device: Some(HALL),
+            name: evolos_actions::FunctionName::new("heater").unwrap(),
+        };
+        app.order(function, Some(false), false);
+        app.take_effects();
+    };
+    // The numbers of the view: the heater was told first, the pump second.
+    let heater = |app: &mut App| app.change_thing(ThingChange::Switch(1, false));
+    let pump = |app: &mut App| app.change_thing(ThingChange::Switch(2, false));
+    let ways: [fn(&mut App); 3] = [device, heater, pump];
+    for (which, wish) in ways.into_iter().enumerate() {
+        // Also if the heater was already switched, and only the pump is left.
+        for is_done in [false, true] {
+            let (mut app, first) = agreed();
+            if is_done {
+                ask(&mut app, wanted(1, HALL, "heater", true));
+                assert_eq!(answers(&mut app), [(1, true)]);
+                app.automation(AutomationEvent::Switched {
+                    id: first,
+                    on: true,
+                });
+                wishes(&mut app);
+            }
+            wish(&mut app);
+            assert!(
+                app.asked_by_automation.agreed.is_empty(),
+                "{which} {is_done}"
+            );
+            for (number, name) in [(2, "heater"), (3, "pump")] {
+                ask(&mut app, wanted(number, HALL, name, true));
+                let answers = answers(&mut app);
+                assert!(
+                    !answers.contains(&(number, true)),
+                    "{which} {is_done} {name}"
+                );
+            }
+        }
+    }
+}
+
+/// A no to one group says nothing about another one.
+#[test]
+fn another_group_leaves_the_first_one_alone() {
+    let mut app = with(&["heater", "pump"]);
+    let other = [output("siren", "", Harm::Possible)];
+    told_device(&mut app, ELSEWHERE, "Box in the cellar", &other);
+    let known = KnownGroup {
+        number: GARDEN + 1,
+        group: Group {
+            name: "Cellar".into(),
+            members: vec![Member::Thing(id_on(&ELSEWHERE, "siren"))],
+            tells: None,
+            turned: vec![],
+        },
+        watched: evolos_protocol::Watched::New,
+    };
+    for (data, last) in in_parts(&known) {
+        app.automation(AutomationEvent::Group { data, last });
+    }
+    app.change_thing(ThingChange::SwitchGroup(GARDEN, true));
+    agree(&mut app);
+    app.change_thing(ThingChange::SwitchGroup(GARDEN + 1, true));
+    assert_eq!(app.question, Some(Question::Group));
+    // The card of the second one is open while the first one goes on.
+    let first = wishes(&mut app);
+    ask(&mut app, wanted(1, HALL, "heater", true));
+    assert_eq!(answers(&mut app), [(1, true)]);
+    click(&mut app, Action::Cancel);
+    let id = first[0].0;
+    app.automation(AutomationEvent::Switched { id, on: true });
+    assert_eq!(wishes(&mut app)[0].1, "pump");
+    ask(&mut app, wanted(2, HALL, "pump", true));
+    assert_eq!((app.question, answers(&mut app)), (None, vec![(2, true)]));
 }
 
 #[test]
@@ -362,7 +447,7 @@ fn whatever_breaks_ends_the_yes_and_the_card() {
     for (which, end) in ends.into_iter().enumerate() {
         let (mut app, _) = agreed();
         end(&mut app);
-        assert!(app.asked_by_automation.agreed.is_none(), "{which}");
+        assert!(app.asked_by_automation.agreed.is_empty(), "{which}");
         ask(&mut app, wanted(1, HALL, "heater", true));
         assert_ne!(answers(&mut app), [(1, true)], "{which}");
 
@@ -401,11 +486,14 @@ fn a_long_list_can_be_scrolled_to_its_end() {
         let id = id_on(&HALL, name);
         app.automation(AutomationEvent::Thing(Thing { id, ..thing("") }));
     }
-    told_group(&mut app, &names.iter().map(|name| &name[..]).collect::<Vec<_>>());
+    told_group(
+        &mut app,
+        &names.iter().map(|name| &name[..]).collect::<Vec<_>>(),
+    );
     app.change_thing(ThingChange::SwitchGroup(GARDEN, true));
     pass(&mut app, 0);
     let is_there = |app: &App| app.hits.iter().any(|hit| hit.1 == Action::Agree);
-    assert!(!is_there(&app), "nobody can agree before they saw all");
+    assert!(!is_there(&app), "the way there leads past the list");
     let mut seen = texts(&mut app);
     for _ in 0..200 {
         app.window(evolos_protocol::WindowEvent::Wheel(-1));

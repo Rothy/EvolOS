@@ -237,17 +237,19 @@ mod tests {
     /// Whatever does not work: no half session stays, and `devices` notices it.
     #[test]
     fn devices_notices_a_session_that_cannot_begin() {
-        let mut all = Fake::default();
-        assert_eq!(open(&mut all, What::See), Ok(()));
-        for step in 3..=all.attempts {
-            let mut cells = Fake {
-                fails_at: Some(step),
-                ..Fake::default()
-            };
-            assert_eq!(open(&mut cells, What::See), Err(Error::Limit), "{step}");
-            assert!(!cells.is_running, "{step}");
-            let session = Service::Session(SHOWN);
-            assert!(cells.is_closed_for(Part::Devices, session), "{step}");
+        for what in [What::See, What::Operate] {
+            let mut all = Fake::default();
+            assert_eq!(open(&mut all, what), Ok(()));
+            for step in 3..=all.attempts {
+                let mut cells = Fake {
+                    fails_at: Some(step),
+                    ..Fake::default()
+                };
+                assert_eq!(open(&mut cells, what), Err(Error::Limit), "{step}");
+                assert!(!cells.is_running, "{step}");
+                let session = Service::Session(SHOWN);
+                assert!(cells.is_closed_for(Part::Devices, session), "{step}");
+            }
         }
     }
 
@@ -261,6 +263,30 @@ mod tests {
         assert_eq!(cells.steps[0], "end");
         assert!(cells.closed.borrow().contains(&(first ^ 1)));
         assert!(cells.are_connected(Part::Remote, Part::Display, Service::Show));
+    }
+
+    /// Nothing of the right to operate stays for whoever comes next.
+    #[test]
+    fn whoever_only_sees_after_somebody_operated_gets_no_more() {
+        for [first, next] in [
+            [What::Operate, What::See],
+            [What::See, What::Operate],
+            [What::Operate, What::Operate],
+        ] {
+            let service = |what| match what {
+                What::See => Service::Show,
+                What::Operate => Service::Operate,
+            };
+            let mut cells = Fake::default();
+            assert_eq!(open(&mut cells, first), Ok(()));
+            let old = cells.end_of(Part::Display, service(first)).unwrap();
+            assert_eq!(open(&mut cells, next), Ok(()));
+            assert!(cells.closed.borrow().contains(&(old ^ 1)), "{first:?}");
+            assert!(cells.are_connected(Part::Remote, Part::Display, service(next)));
+            let of_remote = |(part, ..): &&(Part, Service, End)| *part == Part::Remote;
+            let ends: Vec<_> = cells.given.iter().filter(of_remote).collect();
+            assert_eq!(ends.len(), 3, "{first:?} and then {next:?}");
+        }
     }
 
     #[test]

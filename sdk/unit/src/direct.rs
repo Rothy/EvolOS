@@ -152,11 +152,19 @@ mod tests {
             instead: true,
         };
         let opens = [&[2, 0, 2, b'u', b's'], &secret[..], &[1]].concat();
-        let calls: [(Call, &[u8]); 5] = [
+        let operate = Call::Open {
+            what: What::Operate,
+            layout: "de".into(),
+            secret: RemoteSecret(secret),
+            instead: false,
+        };
+        let operates = [&[2, 1, 2, b'd', b'e'], &secret[..], &[0]].concat();
+        let calls: [(Call, &[u8]); 6] = [
             (Call::Look, &[0]),
             (Call::Order(PcOrder::Install), &[1, 0]),
             (Call::Order(PcOrder::Restart), &[1, 1]),
             (open, &opens),
+            (operate, &operates),
             (Call::Why, &[3]),
         ];
         for (call, expected) in calls {

@@ -136,6 +136,9 @@ pub(super) fn write(kept: &KeptDriver) -> Vec<u8> {
         description.len(),
         driver.guesses.len(),
     );
+    if !device.evolos.is_empty() {
+        text += &format!("evolos {}\n", one_line(&device.evolos));
+    }
     if let Some(Origin { publisher, version }) = &kept.origin {
         text += &format!("from {version} {}\n", one_line(publisher));
     }
@@ -165,6 +168,7 @@ pub(super) fn read(data: &[u8]) -> Option<(SharedDriver, Option<Origin>)> {
         let mut values = value.split(' ');
         match key {
             "name" => device.name = one_line(value),
+            "evolos" => device.evolos = one_line(value),
             "usb" | "pci" => {
                 if key == "pci" {
                     device.bus = Bus::Pci;
@@ -218,6 +222,7 @@ mod tests {
                 product,
                 name: "Reader ü".into(),
                 works: true,
+                evolos: "0.8.0".into(),
             },
             documents: "sys/dev/a.c\n\nsys/dev/b.c".into(),
             description: "How it wörks".into(),

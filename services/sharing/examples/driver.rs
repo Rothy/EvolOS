@@ -21,6 +21,7 @@ fn main() {
             product: 0x0202,
             name: "Receipt Printer".into(),
             works: !has("untested"),
+            evolos: "0.8.0".into(),
         },
         documents: if has("alone") { "" } else { documents }.into(),
         description: "Bit 5 of the status says that the paper is empty.\n\n\

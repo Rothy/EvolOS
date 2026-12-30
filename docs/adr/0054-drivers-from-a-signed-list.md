@@ -2,6 +2,7 @@
 
 - **Status:** Accepted
 - **Date:** 2026-12-27
+- **Changed by:** [ADR 0075](0075-listed-drivers-for-pci.md). The list has drivers for PCI devices too
 - **Builds on:** [ADR 0017](0017-drivers-from-the-internet.md), [ADR 0037](0037-drivers-that-stay.md), [ADR 0038](0038-shared-drivers.md), [ADR 0049](0049-updates.md)
 
 ## Context

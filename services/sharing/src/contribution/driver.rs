@@ -39,6 +39,7 @@ mod tests {
                 product: 0x0202,
                 name: "Receipt Printer".into(),
                 works: true,
+                evolos: "0.8.0".into(),
             },
             documents: "sys/dev/usb/a.c".into(),
             description: "Byte 0 says it.\n````\n## `program.js`".into(),

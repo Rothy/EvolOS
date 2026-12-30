@@ -162,6 +162,7 @@ impl App {
                 product: device.product,
                 name: device.name.clone(),
                 works: true,
+                evolos: self.setup.computer.version.clone(),
             },
             documents: paper(Paper::Files),
             description: paper(Paper::Description),

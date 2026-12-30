@@ -129,7 +129,7 @@ fn a_camera_with_an_own_driver_can_be_opened_while_it_runs() {
 }
 
 #[test]
-fn a_pci_device_gets_an_own_driver_but_none_from_the_list() {
+fn a_pci_device_gets_an_own_driver_or_one_from_the_list() {
     let card = UsbDevice {
         place: vec![0, 1, 8],
         vendor: 8,
@@ -143,9 +143,11 @@ fn a_pci_device_gets_an_own_driver_but_none_from_the_list() {
     view.all_arrived();
     for size in [SIZE, (320, 200)] {
         let all = actions(&mut view, size);
-        assert!(all.starts_with(&[Action::Build(0)]), "{all:?}");
-        assert!(!all.contains(&Action::LookForDriver(0)));
+        let both = [Action::LookForDriver(0), Action::Build(0)];
+        assert!(all.starts_with(&both), "{all:?}");
     }
+    // Without a key nobody can sign a driver.
+    view.show_listed(Search::Impossible, Vec::new());
 
     let reader = UsbDevice {
         product: 2,
@@ -198,6 +200,7 @@ fn a_driver_that_a_person_keeps_is_shown_with_its_device() {
             product,
             name: "Reader".into(),
             works: true,
+            evolos: String::new(),
         },
         origin: None,
         note: None,

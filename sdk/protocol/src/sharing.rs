@@ -52,6 +52,8 @@ pub struct TriedDevice {
     pub name: String,
     /// A person used the driver and said so. Nothing else counts as tested.
     pub works: bool,
+    /// The version of EvolOS that the driver was used with. Empty if nobody noted it.
+    pub evolos: String,
     pub bus: Bus,
 }
 

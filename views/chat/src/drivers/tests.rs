@@ -95,6 +95,7 @@ pub(crate) fn stop(number: u8) -> Effect {
 /// With an empty stick.
 pub(crate) fn ready() -> App {
     let mut app = started();
+    app.setup.computer.version = "0.8.0".into();
     app.views_connected();
     app.views(ViewsEvent::AllSent);
     app

@@ -123,7 +123,7 @@ fn place(app: &App, action: Action) -> evolos_elements::paint::Rect {
 }
 
 #[test]
-fn the_chat_is_first_and_what_belongs_to_evolos_is_at_the_bottom() {
+fn what_a_person_uses_is_at_the_top_and_what_sets_up_evolos_at_the_bottom() {
     for (width, height) in [(1920, 1080), (1366, 768), (800, 600)] {
         let mut app = started();
         app.window(WindowEvent::Surface { width, height });
@@ -135,15 +135,17 @@ fn the_chat_is_first_and_what_belongs_to_evolos_is_at_the_bottom() {
         let newest = app.kept.sorted(app.setup.clock.on_the_wall())[0].id;
         let chat = place(&app, Action::OpenChat);
         let first = place(&app, Action::OpenKept(newest));
-        assert!(chat.y == first.y && chat.x < first.x);
-        let setup = place(&app, Action::OpenKept(SETUP));
-        let devices = place(&app, Action::OpenDevices);
-        assert!(setup.x == chat.x && setup.y == devices.y && devices.x > setup.x);
-        // The newest ones of EvolOS are in the last row.
         let tasks = place(&app, Action::OpenTasks);
         let music = place(&app, Action::OpenMusic);
-        assert!(tasks.x == setup.x && tasks.y > setup.y);
-        assert!(music.y == tasks.y && height as i32 - music.bottom() < 30);
+        assert!(chat.y == tasks.y && chat.y == music.y);
+        assert!(chat.x < tasks.x && tasks.x < music.x);
+        assert!(first.x == chat.x && first.y > chat.y);
+        let setup = place(&app, Action::OpenKept(SETUP));
+        let devices = place(&app, Action::OpenDevices);
+        let automation = place(&app, Action::OpenAutomation);
+        assert!(setup.x == chat.x && setup.y == devices.y && setup.y == automation.y);
+        assert!(setup.x < devices.x && devices.x < automation.x);
+        assert!(height as i32 - setup.bottom() < 30);
 
         app.window(WindowEvent::Pointer {
             x: chat.x as u32,

@@ -90,7 +90,7 @@ SCREEN = (1920, 1080)
 BACK = (230, 28)
 EVOLOS = (78, 28)
 # Behind the click on EvolOS, next to the chat.
-FIRST_VIEW = (187, 166)
+FIRST_VIEW = (78, 285)
 # On the table of the card game.
 STOCK = (548, 215)
 WASTE = (700, 270)

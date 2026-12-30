@@ -76,6 +76,14 @@ impl Setup {
         }
     }
 
+    /// For a PC that has no working Wi-Fi card.
+    pub(super) fn draw_keeping_alone(&mut self, scene: &mut Scene, flow: &mut Flow) {
+        if self.keys.keeping != Keeping::Nothing {
+            flow.apart(|at| scene.heading(at, 3, "Wi-Fi of your devices"));
+            self.draw_keeping(scene, flow);
+        }
+    }
+
     pub(super) fn draw_keeping(&mut self, scene: &mut Scene, flow: &mut Flow) {
         match (self.keys.keeping, self.keys.state) {
             (Keeping::Nothing, _) => return,

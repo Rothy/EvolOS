@@ -237,3 +237,28 @@ fn any_answer_fits_on_any_screen() {
     });
     walk(&mut screen);
 }
+
+/// A person can type a password for a device on a PC without a card.
+#[test]
+fn a_pc_without_a_card_can_save_the_wifi_of_its_devices() {
+    for state in [
+        WifiState::NoCard,
+        WifiState::Broken("does not answer".into()),
+    ] {
+        let mut screen = Screen::full();
+        screen.open(Section::Network);
+        screen.setup.wifi(WifiEvent::State {
+            state,
+            looking: false,
+        });
+        told(&mut screen, Keeping::Nothing, NoFile);
+        screen.draw();
+        assert!(!screen.is_shown(NEW));
+        told(&mut screen, Keeping::Waiting, NoFile);
+        screen.click(NEW);
+        screen.write("correct horse");
+        screen.click(Action::MakeKeys);
+        let create = Effect::Keys(KeysRequest::Create("correct horse".into()));
+        assert_eq!(screen.caused(), [create]);
+    }
+}

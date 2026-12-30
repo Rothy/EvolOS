@@ -1,5 +1,5 @@
 # Your other devices
 
-> Search: my devices, show devices, paired devices, pair device, pairing, add device, connect device, manage devices, microcontroller, esp32, "meine geräte", gerät koppeln, geräte verwalten, mikrocontroller
+> Search: my devices, show devices, paired devices, pair device, pairing, add device, connect device, manage devices, microcontroller, esp32, "meine geräte", gerät koppeln, geräte verwalten, mikrocontroller, plug in device, new device, neues gerät, gerät anschließen
 
-EvolOS manages microcontrollers with EvolOS Embedded in your home network. Install that from another PC first. Then plug the device in over USB, write `show devices` and select **Pair**. Give it a name and your Wi-Fi. After that, it needs USB only for power. On its page, select **Use these functions** and choose what EvolOS may do. Then an order in the chat switches or reads something by its name. EvolOS asks first, unless you said that it is harmless. Whoever has the stick can use them too.
+EvolOS manages microcontrollers with EvolOS Embedded in your home network. Install that from another PC first. Then plug the device in over USB and select **Use it** on the card that opens. Otherwise, write `show devices` and select **Find out**. After that, the device needs USB only for power. For what it can switch, select **Use these functions** and say what EvolOS may do. EvolOS asks before it switches, unless you said that it is harmless. Whoever has the stick can use them too.

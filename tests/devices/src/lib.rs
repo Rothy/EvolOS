@@ -226,6 +226,10 @@ struct Machine {
     file: Vec<u8>,
     /// What the stick got for Automation, in parts, and whether one is the last.
     kept: Vec<(Vec<u8>, bool)>,
+    /// All lists that the stick got, one behind the other.
+    saved: Vec<u8>,
+    /// What is plugged in, and the cell `keys`.
+    desk: Option<wifi::Desk>,
 }
 
 impl Machine {
@@ -268,6 +272,15 @@ impl Machine {
 
     /// Its list has arrived, and the chat is there.
     fn empty(functions: Vec<Function>, list: impl FnOnce(&mut Machine) -> Vec<u8>) -> Machine {
+        let mut machine = Machine::without_list(&functions);
+        let list = list(&mut machine);
+        machine.give_list(&list);
+        machine.chat = Some(machine.connect(Service::Devices));
+        machine
+    }
+
+    /// Only the cell and a device.
+    fn without_list(functions: &[Function]) -> Machine {
         let shared = Arc::<Mutex<Kernel>>::default();
         KERNEL.set(shared.clone());
         let (here, there) = Handle::channel();
@@ -286,7 +299,7 @@ impl Machine {
             storage: None,
             network: None,
             control: None,
-            device: FakeDevice::new(&functions),
+            device: FakeDevice::new(functions),
             sockets: BTreeMap::new(),
             told: Vec::new(),
             heard: Vec::new(),
@@ -295,18 +308,24 @@ impl Machine {
             open: 0,
             file: firmware_file("0.8.0", 1),
             kept: Vec::new(),
+            saved: Vec::new(),
+            desk: None,
         };
-        let list = list(&mut machine);
         machine.cell = Some(thread::spawn(move || {
             KERNEL.set(shared);
             TURNS.set(Some(Turns { sleeps, wakes }));
             cell::start();
         }));
         machine.sleeps();
-        machine.storage = Some(machine.connect(Service::DeviceList));
+        machine
+    }
+
+    /// The stick is there and says what it has.
+    fn give_list(&mut self, list: &[u8]) {
+        self.storage = Some(self.connect(Service::DeviceList));
+        let storage = self.storage.as_mut().unwrap();
         for part in list.chunks(MAX_TEXT) {
             let data = part.into();
-            let storage = machine.storage.as_mut().unwrap();
             let last = part.as_ptr_range().end == list.as_ptr_range().end;
             storage
                 .send(&DeviceListEvent::Content { data, last })
@@ -315,9 +334,7 @@ impl Machine {
         // It comes after the list, and there is nothing in it yet.
         let (data, last) = (Vec::new(), true);
         let nothing = DeviceListEvent::Automation { data, last };
-        machine.storage.as_mut().unwrap().send(&nothing).unwrap();
-        machine.chat = Some(machine.connect(Service::Devices));
-        machine
+        storage.send(&nothing).unwrap();
     }
 
     /// As on a stick, with the key that the device accepts.
@@ -372,7 +389,7 @@ impl Machine {
 
     /// Everybody else reads what there is. Returns whether there was anything.
     fn answer(&mut self) -> bool {
-        let mut is_new = false;
+        let mut is_new = self.desk.as_mut().is_some_and(wifi::Desk::answer);
         while let Some(chat) = &mut self.chat
             && let Ok(Some((event, _))) = chat.receive()
         {
@@ -391,6 +408,9 @@ impl Machine {
             is_new = true;
             if let DeviceListRequest::SaveAutomation { data, last } = &request {
                 self.kept.push((data.clone(), *last));
+            }
+            if let DeviceListRequest::Save { data, .. } = &request {
+                self.saved.extend(data);
             }
             if let DeviceListRequest::ConfirmAutomation(number) = request {
                 let confirmed = DeviceListEvent::AutomationConfirmed(number);

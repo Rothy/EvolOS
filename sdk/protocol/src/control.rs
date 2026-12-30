@@ -57,6 +57,35 @@ pub struct DeviceThing {
     pub may_switch: bool,
 }
 
+/// One value that a part on the bus of a device measures, such as a temperature.
+/// Only with the right to observe and a description that a person accepted.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DeviceSensor {
+    /// Its name is the address of the part, a colon and `what`, such as
+    /// "5F:temperature". No function has a colon in its name.
+    pub id: ThingId,
+    /// The name of its manufacturer for the part, such as "HTS221".
+    pub part: String,
+    /// The part said what it is. Otherwise, only the address fits.
+    pub is_certain: bool,
+    pub what: String,
+    pub unit: String,
+    /// Thousandths of the unit. `None` if the part does not answer, or if nobody
+    /// may know it.
+    pub thousandths: Option<i32>,
+    /// When it was measured, on the steady clock of all cells and right within about
+    /// ten seconds. While the network to another EvolOS with the devices fails, a value
+    /// can come up to half a minute late, and looks that much newer. `None` if nobody
+    /// knows how old it is.
+    pub measured: Option<Duration>,
+    /// The name of the device.
+    pub device: String,
+    /// The tag of the group "Room".
+    pub room: Option<String>,
+    /// The last visit worked. The value stays if the next one does not.
+    pub is_reached: bool,
+}
+
 /// Wishes of Automation without an answer, for all devices together. More get
 /// [`ControlProblem::Busy`]. These are fewer than the lines to devices, so the chat
 /// always gets one.
@@ -66,6 +95,9 @@ pub const MAX_WISHES: usize = 4;
 /// [`ControlRequest::Keep`]. With another one, it is from another version, and
 /// Automation does not write over it.
 pub const STATE_FORM: u8 = 1;
+
+/// From this one up to [`STATE_FORM`], this version reads them all.
+pub const OLDEST_STATE_FORM: u8 = 1;
 
 /// A number belongs to one wish on one channel and comes back with its answer. A
 /// new channel ends all of them: their answers are dropped, and a question to the
@@ -78,8 +110,17 @@ pub enum ControlRequest {
     /// What Automation has to remember, as a whole and in parts of at most
     /// [`crate::MAX_TEXT`] bytes. Only while it is active and after
     /// [`ControlEvent::Complete`]. Begins with [`STATE_FORM`], or it does not count.
-    /// Nobody but Automation reads the rest, and there is no answer.
-    Keep { data: Vec<u8>, last: bool },
+    /// Nobody but Automation reads the rest. Each one with `last` gets one
+    /// [`ControlEvent::Kept`].
+    ///
+    /// Usually, the stick gets a new one every ten seconds. With `at_once` on any of its
+    /// parts, it does not wait. Only for what a person wrote: after six of them in a
+    /// row, they wait like all others.
+    Keep {
+        data: Vec<u8>,
+        last: bool,
+        at_once: bool,
+    },
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -93,7 +134,8 @@ pub enum ControlEvent {
     /// It does not exist any more. A device that is only away keeps its things.
     Gone(ThingId),
     /// All things were sent once on this channel. What was not among them does not
-    /// exist any more.
+    /// exist any more. This does not count for sensors: after a start, nobody knows
+    /// those of a device before its next visit. See [`ControlEvent::Bus`] for them.
     Complete,
     /// A person is asked now. Another answer follows.
     Waiting {
@@ -119,6 +161,52 @@ pub enum ControlEvent {
     /// Another EvolOS has the devices and cannot be reached. After that,
     /// everything comes once more, as on a new channel.
     Away,
+    /// Those that are known come before `Complete`. After that, it comes with every
+    /// change and each time it was measured, also if the number is the same. Only the
+    /// newest one waits for an Automation that is slow.
+    Sensor(DeviceSensor),
+    /// The device was removed, or a person accepted a description without the bus.
+    /// A part that is only gone keeps its sensors, without a value. If the device had
+    /// more names than there is room for, one that a person accepted anew can also lose
+    /// those that it does not measure any more.
+    SensorGone(ThingId),
+    /// Whether the device with this [`ThingId::owner`] has a bus that a person accepted.
+    /// Each one that has comes before `Complete`, and then each change. Without one, the
+    /// device has no sensors, also none that Automation knows from an earlier channel.
+    Bus {
+        owner: [u8; 16],
+        is_accepted: bool,
+    },
+    /// What became of a [`ControlRequest::Keep`] with `last`. Each of them gets exactly
+    /// one, in their order, also after `Away` and `Active(false)`. So whoever counts them
+    /// knows which one is meant. Only a new channel ends them all. Do not count anew after
+    /// `Away`: a state can cross it on its way, and nobody could say which side of it an
+    /// answer belongs to.
+    ///
+    /// `Ok`: the stick where the devices are managed has it, or one that Automation sent
+    /// after it. It can take long if the storage says nothing, so do not make a person
+    /// wait for it without a limit.
+    Kept(Result<(), NotKept>),
+}
+
+/// Why nobody can say that the stick has a state. It can still get there later. The same
+/// one again is no work for the stick, and gets a yes as soon as it is there.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum NotKept {
+    /// The stick where the devices are managed takes nothing, or there is none.
+    Stick,
+    /// The EvolOS with the devices is not reached, or something moved in between.
+    Unreachable,
+    /// Automation runs on another EvolOS.
+    Passive,
+    /// The EvolOS with the devices has to be updated, because it cannot say it.
+    TooOld,
+    /// It is too long, or does not begin like one of this version. Or the one that is
+    /// there does not, and nothing but [`crate::DevicesRequest::StartAutomationOver`]
+    /// replaces that.
+    Unfit,
+    /// Too much at once.
+    Busy,
 }
 
 /// Why something was not switched.

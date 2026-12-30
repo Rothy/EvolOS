@@ -94,7 +94,8 @@ struct Found {
     lendable: Vec<Lendable>,
 }
 
-fn find_devices(pci: &mut impl Configuration, limits_devices: bool) -> Found {
+/// `picture` is where the memory of the screen begins.
+fn find_devices(pci: &mut impl Configuration, picture: Option<u64>) -> Found {
     let mut found = Found::default();
     let Found {
         resources,
@@ -154,11 +155,10 @@ fn find_devices(pci: &mut impl Configuration, limits_devices: bool) -> Found {
             None => {}
         }
     }
-    if limits_devices {
-        let all: Vec<_> = devices.iter().map(|(device, _)| *device).collect();
-        let waiting = devices.iter().filter(|(_, driver)| driver.is_none());
-        *lendable = pci::lending::lendable(pci, &all, waiting.map(|(device, _)| *device));
-    }
+    let all: Vec<_> = devices.iter().map(|(device, _)| *device).collect();
+    let waiting = devices.iter().filter(|(_, driver)| driver.is_none());
+    let waiting = waiting.map(|(device, _)| *device);
+    *lendable = pci::lending::lendable(pci, &all, waiting, picture);
     found
 }
 
@@ -200,7 +200,7 @@ struct Manager {
     /// Those of them that serve the network, each with the place of its card
     /// among the network cards.
     own_cards: BTreeMap<usize, usize>,
-    /// PCI devices for such drivers. Empty if nothing limits them.
+    /// PCI devices for such drivers.
     lendable: Vec<Lendable>,
     /// When the last PCI device that came back is reset.
     is_reset: Duration,
@@ -230,9 +230,10 @@ fn main() {
         .map(|(index, name)| (name.clone(), Handle::given(first::MODULES + index as u32)))
         .collect();
     let hardware = Handle::given(first::HARDWARE);
+    let picture = info.screen.map(|(address, _)| address);
     let found = hardware
         .ports(0xCF8, 8)
-        .map(|ports| find_devices(&mut Ports(ports), info.limits_devices))
+        .map(|ports| find_devices(&mut Ports(ports), picture))
         .unwrap_or_default();
 
     let mut report = Hardware::new(found.devices, now());
@@ -242,7 +243,8 @@ fn main() {
         report.problem(CELLS.len(), &problem, now());
     }
     let offered = found.lendable.iter();
-    let offered = offered.map(|known| known.about(pci_kind(known.device.class)));
+    let offered =
+        offered.map(|known| known.about(pci_kind(known.device.class), !info.limits_devices));
     report.offer(offered.collect());
 
     let list = modules.get(LIST_FILE).and_then(|list| text(list).ok());

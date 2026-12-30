@@ -215,3 +215,25 @@ fn a_mistake_in_a_script_is_not_a_limit() {
     let says = settle(&mut window);
     assert_eq!((problems(&says), ground(&window)), (0, GREEN));
 }
+
+#[test]
+fn a_script_reads_and_sets_cookies_if_the_page_may_have_them() {
+    let mut window = Window::new();
+    let says = window.say(ToView::Open {
+        address: ADDRESS.into(),
+        scripts: true,
+    });
+    for (text, is_last) in [("a=1; ", false), ("b=2", true)] {
+        let text = text.into();
+        window.say(ToView::Cookies { text, is_last });
+    }
+    let script = "document.cookie = 'b=3; Path=/'; t.textContent = document.cookie";
+    let page = format!("<title id=t></title><script>{script}</script>");
+    window.answer(load(&says, "/"), page.as_bytes());
+    let says = settle(&mut window);
+    assert!(says.contains(&FromView::Cookie("b=3; Path=/".into())));
+    assert!(
+        says.contains(&FromView::Title("a=1; b=3".into())),
+        "{says:?}"
+    );
+}

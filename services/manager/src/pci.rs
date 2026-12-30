@@ -5,6 +5,7 @@ use evolos_cell::api::PAGE;
 use evolos_protocol::VirtioPart;
 
 pub mod lending;
+pub mod offered;
 
 /// Access to the configuration of all devices. Addresses are laid out as the
 /// port 0xCF8 expects them, without the highest bit.
@@ -59,6 +60,7 @@ const SUBSYSTEM: u32 = 0x2C;
 const FIRST_CAPABILITY: u32 = 0x34;
 const LAST_BAR: u32 = 5;
 
+const PORTS: u32 = 1;
 const MEMORY: u32 = 1 << 1;
 const BUS_MASTER: u32 = 1 << 2;
 const NO_INTERRUPTS: u32 = 1 << 10;
@@ -216,11 +218,11 @@ fn capability_list(pci: &mut impl Configuration, device: &Device) -> Vec<(u32, u
     found
 }
 
-/// The device must not react while its memory ranges are measured.
+/// The device must not react while its ranges are measured.
 fn pause(pci: &mut impl Configuration, device: &Device) -> u32 {
     // The upper half holds events that are cleared by writing a one.
     let command = pci.read(device.address | COMMAND) & 0xFFFF;
-    let paused = command & !(MEMORY | BUS_MASTER);
+    let paused = command & !(PORTS | MEMORY | BUS_MASTER);
     pci.write(device.address | COMMAND, paused);
     command
 }
@@ -232,7 +234,8 @@ fn activate(pci: &mut impl Configuration, device: &Device, command: u32) {
 
 /// A memory range of a paused device that fills whole pages.
 fn memory_range(pci: &mut impl Configuration, device: &Device, bar: u32) -> Option<Registers> {
-    measure(pci, device, bar).filter(|registers| registers.bytes >= PAGE)
+    let usable = PAGE..=MAX_BYTES;
+    measure(pci, device, bar).filter(|registers| usable.contains(&registers.bytes))
 }
 
 /// Reads and measures a memory range of a paused device.
@@ -259,11 +262,30 @@ fn measure(pci: &mut impl Configuration, device: &Device, bar: u32) -> Option<Re
         pci.write(upper, high);
     }
     let bytes = size.wrapping_neg();
-    let plausible = address != 0
-        && bytes.is_power_of_two()
-        && bytes <= MAX_BYTES
-        && address.is_multiple_of(bytes);
+    let plausible = address != 0 && bytes.is_power_of_two() && address.is_multiple_of(bytes);
     plausible.then_some(Registers { address, bytes })
+}
+
+/// Reads and measures the I/O ports of a paused device.
+fn measure_ports(pci: &mut impl Configuration, device: &Device, bar: u32) -> Option<Registers> {
+    /// Those below belong to the board.
+    const FIRST: u32 = 0x1000;
+    const END: u32 = 0x1_0000;
+    let place = device.address | (FIRST_BAR + bar * 4);
+    let value = pci.read(place);
+    pci.write(place, NONE);
+    // The upper half may be missing.
+    let bytes = (pci.read(place) & !3 | !0xFFFF).wrapping_neg();
+    pci.write(place, value);
+    let first = value & !3;
+    let plausible = bytes.is_power_of_two()
+        && (FIRST..END).contains(&first)
+        && first.is_multiple_of(bytes)
+        && first + bytes <= END;
+    plausible.then_some(Registers {
+        address: first.into(),
+        bytes: bytes.into(),
+    })
 }
 
 #[cfg(test)]
@@ -298,6 +320,12 @@ mod tests {
             self.values.insert(register, address as u32 | 4);
             self.values.insert(register + 4, (address >> 32) as u32);
             self.sizes.insert(register, bytes);
+        }
+
+        pub fn ports(&mut self, device: u32, bar: u32, first: u32, count: u64) {
+            let register = device | (FIRST_BAR + 4 * bar);
+            self.values.insert(register, first | 1);
+            self.sizes.insert(register, count);
         }
 
         fn controller(&mut self, device: u32, address: u64, bytes: u64) {
@@ -344,12 +372,18 @@ mod tests {
             let is_range = (0x10..0x28).contains(&(address & 0xFF));
             let command = self.values[&(address & !0xFF | COMMAND)];
             if is_range {
-                assert_eq!(command & MEMORY, 0, "changed while it was active");
+                let active = PORTS | MEMORY;
+                assert_eq!(command & active, 0, "changed while it was active");
             }
             let stored = if self.has_status && address & 0xFF == COMMAND {
                 command & 0xFFFF_0000 | value & 0xFFFF
             } else if let Some(size) = self.sizes.get(&address) {
-                value & !(size - 1) as u32 | self.values[&address] & 15
+                let flags = if self.values[&address] & 1 != 0 {
+                    3
+                } else {
+                    15
+                };
+                value & !(size - 1) as u32 | self.values[&address] & flags
             } else if is_range && self.is_wide(address - 4) {
                 value & (!(self.sizes[&(address - 4)] - 1) >> 32) as u32
             } else {

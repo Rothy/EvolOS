@@ -147,7 +147,12 @@ pub fn keep(count: u32) -> Vec<u8> {
 }
 
 fn part(data: Vec<u8>, last: bool) -> Vec<u8> {
-    encode(&ControlRequest::Keep { data, last })
+    let at_once = false;
+    encode(&ControlRequest::Keep {
+        data,
+        last,
+        at_once,
+    })
 }
 
 /// Nothing at all, another version, nonsense, too much, and one without an end. A

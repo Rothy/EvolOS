@@ -9,6 +9,7 @@ use evolos_protocol::{DeviceProblem, DevicesEvent};
 use evolos_unit::Part;
 
 use crate::{
+    answers::Answers,
     apart::{FromLeader, ON_WAY, ToLeader},
     automation::Results,
     control::Control,
@@ -20,6 +21,10 @@ pub struct Guest {
     /// The numbers of its wishes go on, so an old answer never fits.
     control: Control,
     visit: Option<Visit>,
+    /// The line and the visit of the last [`ToLeader::Sensors`].
+    knows_sensors: Option<(u32, u32)>,
+    /// The same for the last [`ToLeader::Confirms`].
+    knows_answers: Option<(u32, u32)>,
 }
 
 /// From one [`ToLeader::Begin`] to the next one, and on one line.
@@ -34,6 +39,15 @@ struct Visit {
     parts: Parts,
     /// The last one is here, and the other EvolOS does not know that yet.
     has_state: bool,
+    /// A person there wrote something in the state that comes now.
+    at_once: bool,
+    /// It does not know yet that it gets an answer to each state.
+    is_new: bool,
+    /// Only for whoever knows them.
+    knows_answers: bool,
+    /// To each whole state, and how many of them have left.
+    answers: Answers,
+    answered: u32,
 }
 
 impl Guest {
@@ -41,6 +55,8 @@ impl Guest {
         Guest {
             control: Control::for_another(),
             visit: None,
+            knows_sensors: None,
+            knows_answers: None,
         }
     }
 
@@ -55,8 +71,23 @@ impl Guest {
         self.control.heard(event);
     }
 
+    pub fn measured(&mut self, device: PublicKey) {
+        self.control.measured(device);
+    }
+
     pub fn answered(&mut self, number: u32, result: Result<bool, DeviceProblem>) {
         self.control.answered(number, result);
+    }
+
+    /// To the states of this visit.
+    pub fn answers(&mut self) -> Option<&mut Answers> {
+        self.visit.as_mut().map(|visit| &mut visit.answers)
+    }
+
+    /// The oldest and the newest state that wait for the stick.
+    pub fn waits_for(&self) -> [Option<u32>; 2] {
+        let answers = self.visit.as_ref().map(|visit| &visit.answers);
+        answers.map_or([None; 2], |all| [all.oldest(), all.newest()])
     }
 
     /// A message of the EvolOS that runs Automation. What belongs to an earlier
@@ -69,12 +100,23 @@ impl Guest {
         devices: &mut Devices,
         now: Duration,
     ) -> Vec<Output> {
+        if let ToLeader::Sensors { stream } = message {
+            self.knows_sensors = Some((line, stream));
+            return Vec::new();
+        }
+        if let ToLeader::Confirms { stream } = message {
+            self.knows_answers = Some((line, stream));
+            return Vec::new();
+        }
         if let ToLeader::Begin { number, stream } = message {
             // With another one, a newer record is on its way to it.
             let newest = devices.seat().follower().map(|record| record.number());
             if newest == Some(number) {
                 self.end(devices);
                 self.control.connected(devices);
+                let knows_sensors = self.knows_sensors.take() == Some((line, stream));
+                self.control.without_sensors = !knows_sensors;
+                let knows_answers = self.knows_answers.take() == Some((line, stream));
                 self.visit = Some(Visit {
                     line,
                     stream,
@@ -82,6 +124,11 @@ impl Guest {
                     asked: None,
                     parts: Parts::default(),
                     has_state: false,
+                    at_once: false,
+                    is_new: true,
+                    knows_answers,
+                    answers: Answers::default(),
+                    answered: 0,
                 });
             }
             return Vec::new();
@@ -100,10 +147,20 @@ impl Guest {
                 self.control.wish(id, thing, on, devices, now)
             }
             ToLeader::State { stream, data, last } if stream == visit.stream => {
-                if let Some(state) = visit.parts.add(&data, last) {
-                    keeper.add(state);
+                let answers = &mut visit.answers;
+                match visit.parts.add(&data, last) {
+                    Some(Ok(state)) => {
+                        let at_once = core::mem::take(&mut visit.at_once);
+                        keeper.take(state, at_once, Some(devices.seat()), answers);
+                    }
+                    Some(Err(problem)) => answers.refuse(problem),
+                    None => {}
                 }
                 visit.has_state |= last;
+                Vec::new()
+            }
+            ToLeader::AtOnce { stream } if stream == visit.stream => {
+                visit.at_once = true;
                 Vec::new()
             }
             ToLeader::Heard { stream, count } if stream == visit.stream => {
@@ -138,8 +195,23 @@ impl Guest {
         let outputs = self.control.settle(devices, now);
         results.outputs.extend(without_questions(outputs));
         let stream = visit.stream;
+        if core::mem::take(&mut visit.is_new) && visit.knows_answers {
+            results.say(to, &FromLeader::Confirms { stream });
+        }
         if core::mem::take(&mut visit.has_state) {
             results.say(to, &FromLeader::Taken { stream });
+        }
+        while let Some((count, result)) = visit.answers.next_all() {
+            visit.answered = visit.answered.saturating_add(count);
+            let states = visit.answered;
+            let kept = FromLeader::Kept {
+                stream,
+                states,
+                result,
+            };
+            if visit.knows_answers {
+                results.say(to, &kept);
+            }
         }
         let question = self.control.question();
         let number = question.as_ref().map(|question| question.number);
@@ -168,7 +240,10 @@ impl Guest {
 
     pub fn deadline(&self) -> Option<Duration> {
         let visit = self.visit.as_ref()?;
-        if visit.has_state || visit.on_way < ON_WAY && self.control.has_news() {
+        if visit.has_state
+            || visit.answers.is_ready()
+            || visit.on_way < ON_WAY && self.control.has_news()
+        {
             return Some(Duration::ZERO);
         }
         self.control.deadline()

@@ -77,7 +77,7 @@ impl Whole {
         let is_seen = |effect: &Effect| matches!(effect, Effect::Chat(_) | Effect::Note(_));
         is_new |= !effects.iter().all(is_seen);
         self.home.follow(at, effects);
-        self.home.read_files(at);
+        is_new |= self.home.read_files(at);
         while let Some(event) = self.home.pcs[at].center.next_control() {
             is_new = true;
             self.log[at].extend(cell.devices(event, now));
@@ -340,7 +340,11 @@ impl Whole {
     fn keep(&mut self, at: usize, data: &[u8]) {
         let now = self.home.now_of(at);
         let data = data.into();
-        let keep = ControlRequest::Keep { data, last: true };
+        let keep = ControlRequest::Keep {
+            data,
+            last: true,
+            at_once: false,
+        };
         let effects = self.home.pcs[at].center.control(keep, now);
         self.home.follow(at, effects);
         self.pass(15);
@@ -425,9 +429,9 @@ fn a_taken_over_automation_cannot_keep_the_next_one_from_remembering() {
     whole.assert_remembers(1);
 }
 
-/// The way out of a member that lies is to remove it.
+/// The way out of a member that lies is to remove it, and then a person starts over.
 #[test]
-fn without_the_member_that_lies_automation_remembers_again() {
+fn a_member_that_lied_cannot_block_automation_for_ever() {
     for is_moved_first in [false, true] {
         let mut whole = Whole::new(2, 1);
         whole.run_on(0, 1);
@@ -447,14 +451,32 @@ fn without_the_member_that_lies_automation_remembers_again() {
         let kitchen = whole.home.own_key(1);
         whole.ask(0, DevicesRequest::RemoveManager(kitchen));
         whole.pass(5);
+        let state = |whole: &Whole| {
+            let seat = whole.home.pcs[0].center.devices.seat();
+            seat.follower().unwrap().state().to_vec()
+        };
+        whole.switch(0, 0, true, true);
+        whole.pass(15);
+        assert_eq!(state(&whole), [2], "nobody has given it up");
+        whole.switch(0, 0, false, true);
+        whole.ask(0, DevicesRequest::StartAutomationOver);
+        assert_ne!(state(&whole), [2]);
         whole.assert_remembers(0);
+        // What can be read is not thrown away by that.
+        let before = state(&whole);
+        whole.ask(0, DevicesRequest::StartAutomationOver);
+        assert_eq!(state(&whole), before);
+        whole.restart(0);
+        assert_eq!(whole.shown(0, 0), WANTED);
     }
 }
 
-/// It can be from an EvolOS that is only newer, and that still belongs to the unit.
+/// It can be from an EvolOS that is only newer, and it is needed once this one is
+/// updated.
 #[test]
-fn a_state_of_a_newer_version_stays_while_all_members_do() {
+fn a_state_of_a_newer_version_stays_also_if_a_member_leaves() {
     let mut whole = Whole::new(3, 1);
+    let attic = whole.home.own_key(2);
     whole.home.switch_off(1);
     let newer = [&[1, 0, 0][..], &[2, 2, 9]].concat();
     whole.home.switch_off(0);
@@ -464,6 +486,10 @@ fn a_state_of_a_newer_version_stays_while_all_members_do() {
     whole.start(0);
     whole.pass(30);
     whole.switch(0, 0, true, true);
+    whole.pass(15);
+    assert_eq!(whole.home.record(0), newer);
+    whole.ask(0, DevicesRequest::RemoveManager(attic));
+    whole.switch(0, 0, false, true);
     whole.pass(15);
     assert_eq!(whole.home.record(0), newer);
 }

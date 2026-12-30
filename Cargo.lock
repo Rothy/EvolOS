@@ -1540,6 +1540,7 @@ name = "evolos-analysis"
 version = "0.1.0"
 dependencies = [
  "evolos-cell",
+ "evolos-device",
  "evolos-protocol",
  "jpeg-encoder",
  "serde",
@@ -1552,6 +1553,7 @@ dependencies = [
 name = "evolos-analysis-view"
 version = "0.1.0"
 dependencies = [
+ "evolos-device",
  "evolos-elements",
  "evolos-protocol",
 ]
@@ -1793,7 +1795,7 @@ dependencies = [
 
 [[package]]
 name = "evolos-espressif"
-version = "0.8.0"
+version = "0.9.0"
 dependencies = [
  "embassy-executor",
  "embassy-futures",
@@ -1808,6 +1810,7 @@ dependencies = [
  "evolos-device",
  "evolos-embedded",
  "evolos-secure",
+ "heapless",
  "serde",
  "static_cell",
 ]
@@ -1820,6 +1823,7 @@ dependencies = [
  "evolos-cable",
  "evolos-device",
  "evolos-embedded",
+ "evolos-recognize",
  "evolos-secure",
  "getrandom 0.4.4",
  "sha2",
@@ -1909,6 +1913,8 @@ dependencies = [
  "chacha20",
  "evolos-cell",
  "evolos-protocol",
+ "evolos-random",
+ "evolos-saved",
  "hmac",
  "miniz_oxide",
  "roxmltree",
@@ -2066,6 +2072,7 @@ version = "0.1.0"
 dependencies = [
  "evolos-device",
  "md-5",
+ "sha2",
 ]
 
 [[package]]

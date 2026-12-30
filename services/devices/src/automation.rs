@@ -5,12 +5,14 @@ use alloc::{collections::VecDeque, vec::Vec};
 use core::time::Duration;
 use evolos_device::PublicKey;
 use evolos_protocol::{
-    ControlEvent, ControlRequest, DeviceProblem, DevicesEvent, MAX_TEXT, Question, STATE_FORM,
+    ControlEvent, ControlRequest, DeviceProblem, DevicesEvent, MAX_TEXT, NotKept,
+    OLDEST_STATE_FORM, Question, STATE_FORM,
 };
 use evolos_unit::{MOST_MESSAGE, Part, Seat};
 use serde::{Deserialize, Serialize};
 
 use crate::{
+    answers::Answers,
     control::Control,
     devices::{Devices, Output},
     guest::Guest,
@@ -23,6 +25,9 @@ const TO_THE_STICK: Duration = Duration::from_secs(10);
 /// On the way to the active manager, a state may come more often. The next one gets
 /// it as often during a handover, but has to confirm each copy before that ends.
 const TO_THE_LEADER: Duration = Duration::from_secs(2);
+/// Before the devices change hands, Automation may hear that the stick has its last state.
+/// A storage that says nothing does not hold them longer than that.
+const LAST_ANSWERS: Duration = Duration::from_secs(5);
 
 /// Follows from the unit and the record of the [`Seat`], so it is never saved.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -100,6 +105,11 @@ pub struct Automation {
     keeper: Keeper,
     /// Of the state that Automation here is sending.
     parts: Parts,
+    /// A person wrote something in it.
+    at_once: bool,
+    /// To each whole state of Automation here. What was handed on has a number of
+    /// [`Seat::changes`] if the devices are here, and otherwise one of the visit.
+    answers: Answers,
     /// What Automation heard so far came from somewhere else.
     is_moved: bool,
     /// The state for it, in parts.
@@ -107,6 +117,8 @@ pub struct Automation {
     /// It is active as far as it knows, and got the state with that.
     is_told: bool,
     is_paused: bool,
+    /// What was handed on when it began, and how long the handover waits for the stick.
+    last_ones: Option<(u32, Duration)>,
     /// No handover makes a state leave at once before that.
     hurry_at: Duration,
 }
@@ -123,10 +135,13 @@ impl Automation {
             host: Host::default(),
             keeper: Keeper::default(),
             parts: Parts::default(),
+            at_once: false,
+            answers: Answers::default(),
             is_moved: false,
             state: VecDeque::new(),
             is_told: false,
             is_paused: false,
+            last_ones: None,
             hurry_at: Duration::ZERO,
         }
     }
@@ -145,8 +160,7 @@ impl Automation {
     /// so it must not replace the rest.
     pub fn record_came(&mut self, devices: &mut Devices) -> Results {
         self.record_read();
-        self.keeper = Keeper::default();
-        self.parts.drop_begun();
+        self.forget_state();
         let before = self.place;
         let results = self.look(devices);
         if self.place == before {
@@ -155,13 +169,19 @@ impl Automation {
         results
     }
 
-    /// Somebody has left the unit who may have left a state here that Automation
-    /// cannot read. It never writes over such a one, so it would remember nothing any
-    /// more.
-    pub fn member_left(&mut self, devices: &mut Devices) {
-        let record = devices.seat().follower();
-        let is_foreign = record.is_some_and(|record| !is_readable(record.state()));
-        if self.place == Some(Place::Here) && is_foreign {
+    /// Nothing that was on its way counts any more.
+    fn forget_state(&mut self) {
+        self.keeper.forget();
+        self.parts.drop_begun();
+        self.answers.end(NotKept::Unreachable);
+    }
+
+    /// A person gives up a state that this version cannot read. Automation never writes
+    /// over such a one, so without this it would remember nothing any more, also if the
+    /// member that left it here lied and is gone.
+    pub fn start_over(&mut self, devices: &mut Devices) {
+        if self.place == Some(Place::Here) && is_foreign(devices) {
+            self.forget_state();
             devices.seat_mut().keep(Vec::new());
             self.tell_state(devices);
         }
@@ -201,6 +221,10 @@ impl Automation {
 
     /// What Automation has to remember goes along with it.
     fn move_state(&mut self, old: Option<Place>, new: Place, devices: &mut Devices) {
+        // Between two places with the devices, whoever waits for the stick goes on so.
+        if !(new.has_devices() && old.is_some_and(Place::has_devices)) {
+            self.answers.end(NotKept::Unreachable);
+        }
         if new.is_through() && old.is_some_and(Place::is_through) {
             // The next active manager gets it.
             return;
@@ -211,10 +235,25 @@ impl Automation {
             && !has_left
             && let Some(newest) = self.keeper.newest()
         {
-            devices.seat_mut().keep(newest.into());
+            self.hand_on(newest.into(), devices);
         }
-        self.keeper = Keeper::default();
+        self.keeper.forget();
         self.parts.drop_begun();
+    }
+
+    /// Gives it to the record, which gets to the stick and to the others.
+    fn hand_on(&mut self, state: Vec<u8>, devices: &mut Devices) {
+        let seat = devices.seat_mut();
+        let record = seat.follower();
+        let has_it = record.is_some_and(|record| *record.state() == *state);
+        let is_kept = has_it || seat.keep(state);
+        let all = [Some(&mut self.answers), self.guest.answers()];
+        for answers in all.into_iter().flatten() {
+            match is_kept {
+                true => answers.hand_on(seat.changes()),
+                false => answers.end(NotKept::Stick),
+            }
+        }
     }
 
     pub fn connected(&mut self, devices: &mut Devices) -> Vec<Output> {
@@ -232,13 +271,11 @@ impl Automation {
         self.is_told = false;
         self.state.clear();
         self.parts = Parts::default();
+        self.at_once = false;
+        self.answers = Answers::default();
         let mut outputs = self.control.lost(devices);
         outputs.extend(self.host.end());
         outputs
-    }
-
-    fn runs_here(&self) -> bool {
-        matches!(self.place, Some(Place::Here | Place::Through(_)))
     }
 
     /// Whether Automation may ask for more.
@@ -251,10 +288,16 @@ impl Automation {
 
     /// The next message for Automation. Asked for only while it reads.
     pub fn next(&mut self, devices: &Devices) -> Option<ControlEvent> {
-        let place = self.place.filter(|_| self.is_connected)?;
+        if !self.is_connected {
+            return None;
+        }
         if let Some(part) = self.state.pop_front() {
             return Some(part);
         }
+        if let Some(result) = self.answers.next() {
+            return Some(ControlEvent::Kept(result));
+        }
+        let place = self.place?;
         if core::mem::take(&mut self.is_moved) {
             self.is_told = false;
             return Some(ControlEvent::Away);
@@ -303,12 +346,16 @@ impl Automation {
         now: Duration,
     ) -> Results {
         match request {
-            ControlRequest::Keep { data, last } => {
+            ControlRequest::Keep {
+                data,
+                last,
+                at_once,
+            } => {
+                self.at_once |= at_once;
                 // The parts count from the first one, wherever Automation runs.
-                let state = self.parts.add(&data, last);
-                let can_be_kept = |state: &Vec<u8>| self.runs_here() && is_readable(state);
-                if let Some(state) = state.filter(can_be_kept) {
-                    self.keeper.add(state);
+                if let Some(state) = self.parts.add(&data, last) {
+                    let at_once = core::mem::take(&mut self.at_once);
+                    self.take_state(state, at_once, devices);
                 }
                 Results::default()
             }
@@ -317,6 +364,28 @@ impl Automation {
                 _ => self.control.wish(id, thing, on, devices, now).into(),
             },
         }
+    }
+
+    fn take_state(&mut self, state: Result<Vec<u8>, NotKept>, at_once: bool, devices: &Devices) {
+        let problem = match (state, self.place) {
+            (Err(problem), _) => problem,
+            (_, None) => NotKept::Unreachable,
+            (_, Some(Place::There(_) | Place::Elsewhere)) => NotKept::Passive,
+            (Ok(state), _) if !is_readable(&state) => NotKept::Unfit,
+            // Automation writes over none, so it has not read yet that there is one.
+            _ if is_foreign(devices) => NotKept::Unfit,
+            (Ok(state), Some(Place::Through(_))) if !self.host.is_served() => {
+                // The next one with the devices gets it all the same.
+                self.keeper.add(state);
+                NotKept::Unreachable
+            }
+            (Ok(state), Some(place)) => {
+                let seat = place.has_devices().then(|| devices.seat());
+                self.keeper.take(state, at_once, seat, &mut self.answers);
+                return;
+            }
+        };
+        self.answers.refuse(problem);
     }
 
     /// What the person here said. A question of another EvolOS has a number that
@@ -358,7 +427,7 @@ impl Automation {
                 None => Vec::new(),
             },
             Some(Place::Through(leader)) if leader == from => match read(data) {
-                Some(message) => self.host.receive(message, line, now),
+                Some(message) => self.host.receive(message, line, &mut self.answers, now),
                 None => Vec::new(),
             },
             _ => Vec::new(),
@@ -369,6 +438,12 @@ impl Automation {
     pub fn heard(&mut self, event: &DevicesEvent) {
         self.control.heard(event);
         self.guest.heard(event);
+    }
+
+    /// The sensors of this device have something new.
+    pub fn measured(&mut self, device: PublicKey) {
+        self.control.measured(device);
+        self.guest.measured(device);
     }
 
     /// What a device answered to a wish.
@@ -385,17 +460,20 @@ impl Automation {
     }
 
     /// The part that is about to move gets the newest state first.
-    pub fn hurry(&mut self, devices: &mut Devices, now: Duration) {
+    pub fn hurry(&mut self, devices: &mut Devices, is_held: bool, now: Duration) {
         self.keeper.hurry();
-        self.keep(devices, now);
+        self.keep(devices, is_held, now);
     }
 
     /// Gives the record what is new, if this EvolOS has it. The next active manager
-    /// gets it with the record.
-    pub fn keep(&mut self, devices: &mut Devices, now: Duration) {
+    /// gets it with the record. With `is_held`, that one gets nothing any more. Then a new
+    /// one waits until it is known who has the devices, so that nobody hears a yes for
+    /// something that is only here.
+    pub fn keep(&mut self, devices: &mut Devices, is_held: bool, now: Duration) {
         let is_paused = devices.seat().is_paused();
+        let begins = is_paused && !self.is_paused;
         // Another EvolOS can start one handover after the other.
-        if is_paused && !self.is_paused && now >= self.hurry_at {
+        if begins && now >= self.hurry_at {
             self.keeper.hurry();
             self.hurry_at = now + TO_THE_STICK;
         }
@@ -405,10 +483,62 @@ impl Automation {
             false => TO_THE_STICK,
         };
         if self.place.is_some_and(Place::has_devices)
+            && !is_held
             && let Some(state) = self.keeper.due(now, pause)
         {
-            devices.seat_mut().keep(state);
+            self.hand_on(state, devices);
         }
+        if begins {
+            // Those that come later do not make it longer.
+            let newest = self.waits_for();
+            self.last_ones = newest.map(|newest| (newest, now + LAST_ANSWERS));
+        }
+    }
+
+    /// The newest one of [`Seat::changes`] that somebody waits for.
+    pub fn waits_for(&self) -> Option<u32> {
+        let has_devices = self.place.is_some_and(Place::has_devices);
+        let [_, there] = self.guest.waits_for();
+        self.answers.newest().max(there).filter(|_| has_devices)
+    }
+
+    /// Up to which one the stick has them, see [`crate::stick::OnStick::has`]. Returns
+    /// whether the devices have to stay here because of that.
+    pub fn hear_stick(&mut self, has: Result<Option<u32>, NotKept>, now: Duration) -> bool {
+        if !self.place.is_some_and(Place::has_devices) {
+            self.last_ones = None;
+            return false;
+        }
+        let (up_to, result) = match has {
+            Ok(number) => (number, Ok(())),
+            Err(problem) => (Some(u32::MAX), Err(problem)),
+        };
+        let before = self.oldest();
+        if let Some(up_to) = up_to {
+            self.answers.done(up_to, result);
+            if let Some(answers) = self.guest.answers() {
+                answers.done(up_to, result);
+            }
+        }
+        let after = self.oldest();
+        let is_paused = self.is_paused;
+        let is_open =
+            |oldest: Option<u32>, newest: u32| oldest.is_some_and(|oldest| oldest <= newest);
+        self.last_ones
+            .take_if(|(newest, until)| !is_paused || now >= *until || !is_open(before, *newest));
+        if let Some((newest, until)) = &mut self.last_ones
+            && !is_open(after, *newest)
+        {
+            // The answers leave now, and the devices right after them.
+            *until = now;
+        }
+        self.last_ones.is_some()
+    }
+
+    /// Of those that wait for the stick.
+    fn oldest(&self) -> Option<u32> {
+        let [there, _] = self.guest.waits_for();
+        self.answers.oldest().into_iter().chain(there).min()
     }
 
     /// The other EvolOS with a part of the work.
@@ -449,24 +579,28 @@ impl Automation {
     ) {
         if self.host.is_cut(visit) {
             results.outputs.extend(self.host.end());
+            self.answers.end(NotKept::Unreachable);
             self.is_moved = true;
         }
         if let Some(visit) = visit.filter(|_| self.is_connected) {
             self.host.begin(leader, visit, results);
         }
         self.host.go_on(leader, results);
+        let at_once = self.keeper.is_written();
         if self.host.takes_state()
             && let Some(state) = self.keeper.due(now, TO_THE_LEADER)
         {
-            self.host.send_state(leader, &state, results);
+            let answers = &mut self.answers;
+            self.host
+                .send_state(leader, &state, at_once, answers, results);
         }
     }
 
     /// When [`Automation::keep`] or [`Automation::go_on`] has something to do.
-    pub fn deadline(&self) -> Option<Duration> {
+    pub fn deadline(&self, is_held: bool) -> Option<Duration> {
         let can_keep = match self.place {
             Some(Place::Through(_)) => self.host.takes_state(),
-            _ => true,
+            _ => !is_held,
         };
         let keeper = self.keeper.deadline().filter(|_| can_keep);
         let all = [
@@ -474,6 +608,7 @@ impl Automation {
             self.guest.deadline(),
             self.host.deadline(),
             keeper,
+            self.last_ones.map(|(_, until)| until),
         ];
         all.into_iter().flatten().min()
     }
@@ -483,10 +618,17 @@ fn events(state: &[u8]) -> impl Iterator<Item = ControlEvent> {
     in_parts(state, MAX_TEXT).map(|(data, last)| ControlEvent::State { data, last })
 }
 
-/// Whether the cell `automate` of this version can have written it. Nothing else in a
+/// Whether this version cannot read what is there.
+fn is_foreign(devices: &Devices) -> bool {
+    let record = devices.seat().follower();
+    record.is_some_and(|record| !is_readable(record.state()))
+}
+
+/// Whether the cell `automate` of this version reads it. Nothing else in a
 /// state is looked at.
 fn is_readable(state: &[u8]) -> bool {
-    state.first().is_none_or(|form| *form == STATE_FORM)
+    let forms = OLDEST_STATE_FORM..=STATE_FORM;
+    state.first().is_none_or(|form| forms.contains(form))
 }
 
 fn read<'a, T: Deserialize<'a>>(data: &'a [u8]) -> Option<T> {

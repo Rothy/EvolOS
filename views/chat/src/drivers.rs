@@ -2,12 +2,11 @@
 //! gives them their cells.
 
 use alloc::vec::Vec;
-use evolos_devices_view::{DriverState, KeptDriver};
 use evolos_driver_files::{SharedDriver, is_camera};
 use evolos_protocol::{
     CellState, DRIVER_CELLS, DeviceIds, Paper, Step, ToManager, TriedDevice, UsbDevice,
 };
-use evolos_setup::hardware::{OwnDriver, Undriven};
+use evolos_setup::{DriverState, KeptDriver};
 use evolos_workshop_view::Action as Change;
 
 use crate::{
@@ -63,7 +62,7 @@ impl Drivers {
 impl App {
     /// Each device without a driver of EvolOS gets the one that the person keeps.
     pub(crate) fn start_drivers(&mut self) {
-        for device in self.devices.all_unused() {
+        for device in self.setup.all_unused() {
             let is_served = self.drivers.trial.as_ref() == Some(&device.place)
                 || self.drivers.at(&device.place).is_some();
             let Some(driver) = self.kept.driver_for(device.ids()).filter(|_| !is_served) else {
@@ -104,16 +103,7 @@ impl App {
             let run = self.drivers.at(&device.place);
             Some(run.map_or(DriverState::Waiting, |run| run.state))
         };
-        let states: Vec<_> = self.devices.all_unused().iter().map(state).collect();
-        let undriven = self.devices.all_unused().iter().zip(&states);
-        let undriven = undriven.map(|(device, state)| Undriven {
-            port: device.port(),
-            own_driver: state.map(|state| match state {
-                DriverState::Running => OwnDriver::Runs,
-                _ => OwnDriver::Stands,
-            }),
-        });
-        self.setup.undriven(undriven.collect());
+        let states: Vec<_> = self.setup.all_unused().iter().map(state).collect();
         let kept = self.kept.drivers().iter();
         let kept = kept.map(|it| KeptDriver {
             device: it.driver.device.clone(),
@@ -123,13 +113,13 @@ impl App {
             share: self.driver_button(it.ids()),
         });
         let kept = kept.collect();
-        self.devices.show_drivers(kept, states);
+        self.setup.show_drivers(kept, states);
     }
 
     /// All devices are known now.
     pub(crate) fn devices_without_driver(&mut self) {
-        self.devices.all_arrived();
-        let all = self.devices.all_unused();
+        self.setup.all_arrived();
+        let all = self.setup.all_unused();
         self.drivers.forget(|run| {
             let is_there = |it: &UsbDevice| it.place == run.place && it.ids() == run.ids;
             // A driver also ends when its device is unplugged for a moment.
@@ -212,25 +202,9 @@ impl App {
         run.is_some()
     }
 
-    /// The way from Setup to the driver of a device.
-    pub(crate) fn open_driver(&mut self, index: usize) {
-        let Some(device) = self.devices.without_driver(index) else {
-            return;
-        };
-        let ids = device.ids();
-        let has_own = self.kept.driver_for(ids).is_some();
-        if device.is_camera() && !has_own {
-            self.open_camera(device.clone());
-        } else if has_own || self.devices.has_offer(ids) {
-            self.show_devices("");
-        } else {
-            self.open_workshop(device.clone());
-        }
-    }
-
     /// After it crashed or ended.
     pub(crate) fn start_driver_again(&mut self, index: usize) {
-        if let Some(device) = self.devices.without_driver(index) {
+        if let Some(device) = self.setup.without_driver(index) {
             self.drivers.forget(|run| run.place == device.place);
         }
         self.start_drivers();

@@ -6,6 +6,7 @@
 #![cfg_attr(not(test), no_std)]
 
 pub mod frame;
+mod helper;
 mod manager;
 mod neighbor;
 mod network;
@@ -15,6 +16,10 @@ mod part;
 mod rule;
 mod update;
 
+pub use helper::{
+    ABOVE, BELOW, Contact, Ear, HEARD_PART, Heard, LISTENING_PIN, MEASURING_PIN, MOST_MILLIVOLTS,
+    SPEEDS, Voltage, readable,
+};
 pub use manager::{MAX_STEP, Managers};
 pub use neighbor::{
     Event, Events, MAX_EVENTS, MAX_PERMITS, MAX_TARGETS, Permit, Permits, Target, Targets,
@@ -167,6 +172,14 @@ pub enum Request {
     /// How each part on the bus is doing that worked since the device started.
     /// Firmware before 0.8.0 does not understand it.
     Health,
+    /// How high the voltage at a free pin is. Firmware before 0.9.0 understands
+    /// neither this nor the next two.
+    Voltage(u8),
+    /// Listens to the serial port of another device, or stops with it. A new
+    /// description ends it if it needs the pin, and so does a start.
+    Listen(Option<Ear>),
+    /// What was heard, from the character with this number.
+    Heard(u32),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -205,6 +218,10 @@ pub enum Reply {
     Events(Events),
     Managers(Managers),
     Health(AllHealth),
+    Voltage(Voltage),
+    /// Whether the device listens now.
+    Listening(bool),
+    Heard(Heard),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -335,6 +352,13 @@ pub enum Refusal {
     /// The list of managers is not newer or does not fit together, or whoever
     /// asks may not change it like this.
     ManagerList,
+    /// Something else needs this pin, or the chip has no such pin.
+    PinInUse,
+    /// This chip cannot measure at this pin, or not at all.
+    CannotMeasure,
+    /// It is not one of [`SPEEDS`].
+    Speed,
+    NotListening,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]

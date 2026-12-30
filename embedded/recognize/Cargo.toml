@@ -6,6 +6,11 @@ license = "GPL-3.0-or-later"
 publish = false
 description = "Says what is connected to a USB port"
 
+[features]
+# A board for the tests of other parts.
+fake = []
+
 [dependencies]
 evolos-device = { path = "../../sdk/device" }
 md-5 = { version = "0.11", default-features = false }
+sha2 = { version = "0.11.3", default-features = false }

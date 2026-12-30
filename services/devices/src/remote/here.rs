@@ -29,17 +29,18 @@ pub struct Rules<'a> {
     /// `None` until the stick has said what a person chose.
     choice: Option<RemoteChoice>,
     unit: Option<&'a Unit>,
-    /// The active manager is just handing the unit over.
+    /// The active manager is just handing the unit over, or this computer is about to
+    /// get it and waits for its stick.
     is_changing: bool,
 }
 
 impl<'a> Rules<'a> {
-    pub fn new(on_stick: &OnStick, devices: &'a Devices) -> Self {
+    pub fn new(on_stick: &OnStick, devices: &'a Devices, is_next: bool) -> Self {
         let choice = on_stick.choice().unwrap_or_default();
         Rules {
             choice: on_stick.knows_choice().then_some(choice),
             unit: devices.unit(),
-            is_changing: devices.seat().is_paused(),
+            is_changing: devices.seat().is_paused() || is_next,
         }
     }
 

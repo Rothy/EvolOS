@@ -3,8 +3,10 @@
 
 mod alone;
 mod hostile;
+mod kept;
 mod moving;
 mod old;
+mod sensors;
 mod shown;
 mod sleeping;
 mod whole;
@@ -18,10 +20,11 @@ use std::{
 use evolos_device::{MAX_FUNCTIONS, PublicKey, Request};
 use evolos_fake_device::random;
 use evolos_protocol::{
-    ControlEvent, ControlProblem, ControlRequest, DeviceThing, DevicesEvent, DevicesRequest, Harm,
-    MAX_DEVICES, MAX_TEXT, MAX_WISHES, Question, STATE_FORM, Said, Saving, ThingId,
+    ControlEvent, ControlProblem, ControlRequest, DeviceSensor, DeviceThing, DevicesEvent,
+    DevicesRequest, Harm, MAX_DEVICES, MAX_TEXT, MAX_WISHES, NotKept, OLDEST_STATE_FORM, Question,
+    STATE_FORM, Said, Saving, ThingId,
 };
-use evolos_unit::{Part, Unit};
+use evolos_unit::{Follower, Part, Unit};
 
 use crate::{
     Center, Effect, apart::ON_WAY, control_tests::full_center, device::things::owner,
@@ -66,12 +69,20 @@ struct Mind {
     active: Option<bool>,
     is_complete: bool,
     things: BTreeMap<ThingId, DeviceThing>,
+    sensors: BTreeMap<ThingId, DeviceSensor>,
+    /// The owners with a bus.
+    buses: BTreeSet<[u8; 16]>,
     parts: Vec<u8>,
     state: Option<Vec<u8>>,
     /// Wishes without an end.
     open: BTreeSet<u32>,
     ends: Vec<(u32, Result<bool, ControlProblem>)>,
     heard: Vec<ControlEvent>,
+    /// The state that it is sending.
+    keeping: Vec<u8>,
+    /// All that it wanted to be kept, and what became of the first ones.
+    wanted: Vec<Vec<u8>>,
+    answers: Vec<Result<(), NotKept>>,
 }
 
 impl Mind {
@@ -90,6 +101,19 @@ impl Mind {
             ControlEvent::Gone(thing) => {
                 self.things.remove(&thing);
             }
+            ControlEvent::Sensor(sensor) => {
+                self.sensors.insert(sensor.id.clone(), sensor);
+            }
+            ControlEvent::SensorGone(sensor) => {
+                self.sensors.remove(&sensor);
+            }
+            ControlEvent::Bus { owner, is_accepted } => {
+                let is_new = match is_accepted {
+                    true => self.buses.insert(owner),
+                    false => self.buses.remove(&owner),
+                };
+                assert!(is_new, "only a change is told");
+            }
             ControlEvent::Complete => self.is_complete = true,
             ControlEvent::Waiting { id } => assert!(self.open.contains(&id)),
             ControlEvent::Switched { id, on } => self.end(id, Ok(on)),
@@ -101,11 +125,18 @@ impl Mind {
                     self.state = Some(unwritten(&core::mem::take(&mut self.parts)));
                 }
             }
+            ControlEvent::Kept(result) => {
+                assert!(self.parts.is_empty(), "half a state");
+                self.answers.push(result);
+                assert!(self.answers.len() <= self.wanted.len(), "nobody asked");
+            }
             ControlEvent::Away => {
                 assert!(self.parts.is_empty(), "half a state");
                 self.active = None;
                 self.is_complete = false;
                 self.things.clear();
+                self.sensors.clear();
+                self.buses.clear();
                 for id in core::mem::take(&mut self.open) {
                     self.ends.push((id, Err(ControlProblem::Unconfirmed)));
                 }
@@ -116,6 +147,13 @@ impl Mind {
     fn end(&mut self, id: u32, result: Result<bool, ControlProblem>) {
         assert!(self.open.remove(&id), "{id} has two ends");
         self.ends.push((id, result));
+    }
+
+    /// A yes counts for this one, or for one that came later.
+    fn is_true(&self, sticks: &[Vec<u8>]) -> bool {
+        let since = self.answers.len() - 1;
+        let mut meant = self.wanted[since..].iter();
+        self.answers[since].is_err() || meant.any(|state| sticks.contains(state))
     }
 
     fn ends(&mut self) -> Vec<(u32, Result<bool, ControlProblem>)> {
@@ -190,10 +228,21 @@ impl Apart {
         while !self.minds[at].is_stuck
             && let Some(event) = self.center(at).next_control()
         {
+            let is_answer = matches!(event, ControlEvent::Kept(_));
             self.minds[at].hear(event);
+            if is_answer {
+                let sticks: Vec<_> = (0..self.minds.len()).map(|at| self.on_stick(at)).collect();
+                assert!(self.minds[at].is_true(&sticks), "a wrong yes");
+            }
             has_heard = true;
         }
         has_heard
+    }
+
+    /// What its stick has for Automation, word for word.
+    fn on_stick(&self, at: usize) -> Vec<u8> {
+        let record = Follower::read(&self.home.pcs[at].stick.written);
+        record.map_or(Vec::new(), |record| record.state().into())
     }
 
     /// Everybody does what there is to do, without any time passing.
@@ -208,7 +257,7 @@ impl Apart {
                         |effect: &Effect| matches!(effect, Effect::Chat(_) | Effect::Note(_));
                     is_quiet &= effects.iter().all(is_seen);
                     self.home.follow(at, effects);
-                    self.home.read_files(at);
+                    is_quiet &= !self.home.read_files(at);
                     is_quiet &= !self.listen(at);
                 }
             }
@@ -257,6 +306,13 @@ impl Apart {
     }
 
     fn tell(&mut self, at: usize, request: ControlRequest) {
+        if let ControlRequest::Keep { data, last, .. } = &request {
+            let mind = &mut self.minds[at];
+            mind.keeping.extend(data);
+            if *last {
+                mind.wanted.push(core::mem::take(&mut mind.keeping));
+            }
+        }
         let now = self.home.now_of(at);
         let effects = self.center(at).control(request, now);
         self.home.follow(at, effects);
@@ -271,12 +327,25 @@ impl Apart {
     }
 
     fn keep(&mut self, at: usize, state: &[u8]) {
+        self.keep_as(at, state, false);
+    }
+
+    /// The same, but a person wrote something in it.
+    fn write(&mut self, at: usize, state: &[u8]) {
+        self.keep_as(at, state, true);
+    }
+
+    fn keep_as(&mut self, at: usize, state: &[u8], at_once: bool) {
         let state = written(state);
         let parts: Vec<&[u8]> = state.chunks(MAX_TEXT).collect();
         for (number, part) in parts.iter().enumerate() {
             let last = number + 1 == parts.len();
-            let data = part.to_vec();
-            self.tell(at, ControlRequest::Keep { data, last });
+            let keep = ControlRequest::Keep {
+                data: part.to_vec(),
+                last,
+                at_once,
+            };
+            self.tell(at, keep);
         }
     }
 
@@ -963,6 +1032,7 @@ fn the_own_automation_floods_the_stick_as_little() {
         ControlRequest::Keep {
             data: b"half".into(),
             last: false,
+            at_once: false,
         },
     );
     apart.start(0);
@@ -1096,7 +1166,8 @@ fn thousands_of_things_arrive_without_any_other_reason_to_wake() {
         .filter(|event| matches!(event, ControlEvent::Thing(_)));
     assert_eq!(things.count(), MAX_DEVICES * MAX_FUNCTIONS);
     assert_eq!(heard.last(), Some(&ControlEvent::Complete));
-    assert!(most <= usize::from(ON_WAY));
+    // The first ones come with the word that each state gets an answer.
+    assert!(most <= usize::from(ON_WAY) + 1);
     assert!(trips < 300, "{trips}");
 }
 
@@ -1145,7 +1216,12 @@ fn a_record_that_cannot_be_read_stays_on_the_stick() {
         center.control_connected();
         assert_eq!(center.next_control(), Some(ControlEvent::Active(true)));
         let data = written(b"notes");
-        center.control(ControlRequest::Keep { data, last: true }, Duration::ZERO);
+        let keep = ControlRequest::Keep {
+            data,
+            last: true,
+            at_once: false,
+        };
+        center.control(keep, Duration::ZERO);
         center.go_on(Duration::from_secs(1));
         center.automation_saved(Saving::Done);
         let requests: Vec<_> = std::iter::from_fn(|| center.next_save()).collect();

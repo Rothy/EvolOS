@@ -113,8 +113,7 @@ impl<P: Part> Managers<P> {
             }
             Some(Talk::Lead(version)) if !is_active => {
                 self.set(id, State::Open(open));
-                let answer = self.asked_to_lead(version, other, part, now);
-                self.write(id, &answer);
+                self.promote(id, version, part, now);
                 return true;
             }
             Some(Talk::Newest) if !is_active => {

@@ -145,6 +145,10 @@ impl Automation {
                 self.devices_lost(now);
                 self.note_state(before)
             }
+            ControlEvent::Sensor(_)
+            | ControlEvent::SensorGone(_)
+            | ControlEvent::Bus { .. }
+            | ControlEvent::Kept(_) => None,
         }
     }
 

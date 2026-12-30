@@ -40,13 +40,7 @@ Every part has its own folder, so many people can work at the same time.
 
 1. For larger changes, open an issue first so that nobody builds the same thing twice.
 2. Keep changes small and add a test for new behavior. If people can do or see something new, add it to the [handbook](sdk/handbook/README.md), so the AI can explain it.
-3. Before submitting, run:
-
-   ```text
-   python tools/check.py
-   ```
-
-   It runs the same checks as GitHub. While you work, the [tests that your change affects](docs/testing.md#which-tests-to-run) are enough. [Test EvolOS locally](docs/testing.md) also explains what you need and when a real PC is needed.
+3. Before submitting, run the [tests that your change affects](docs/testing.md#which-tests-to-run) on your PC, and name them in the pull request. GitHub runs all checks once each night for `main`, not for a pull request. [Test EvolOS locally](docs/testing.md) also explains what you need and when a real PC is needed.
 
 4. AI-generated code is welcome if you understand it, have tested it and say so in the pull request. Such a pull request is always opened by a person who answers for it. [Drivers](drivers/README.md#rules-for-drivers-written-with-an-ai) have extra rules.
 

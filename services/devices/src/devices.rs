@@ -66,6 +66,8 @@ pub enum Output {
         number: u32,
         result: Result<bool, DeviceProblem>,
     },
+    /// Its sensors have something new for Automation.
+    Measured(PublicKey),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -95,6 +97,8 @@ pub struct Devices {
     pub(crate) introducing: Introducing,
     /// Signs firmware, if it came from another manager of the unit.
     publisher: Option<[u8; 32]>,
+    /// Automation waits for the stick, so the devices do not change hands yet.
+    pub(crate) is_keeping: bool,
 }
 
 impl Devices {
@@ -104,14 +108,24 @@ impl Devices {
     pub fn load(&mut self, data: &[u8]) -> Result<(), Unreadable> {
         let (saved, unit) = SavedList::read(data)?;
         let private_key = saved.private_key;
-        *self = Devices {
+        let new = Devices {
             seat: self.seat.with_unit(unit),
             ..Devices::from_saved(saved)
         };
+        let mut old = core::mem::replace(self, new);
+        self.take_sensors(&mut old);
         if let Some(key) = private_key {
             self.set_private_key(key);
         }
         Ok(())
+    }
+
+    fn take_sensors(&mut self, old: &mut Devices) {
+        for device in &mut self.all {
+            if let Some(old) = old.all.iter_mut().find(|old| old.key == device.key) {
+                device.take_sensors(old);
+            }
+        }
     }
 
     fn from_saved(saved: SavedList) -> Devices {
@@ -137,7 +151,12 @@ impl Devices {
     /// Whether this EvolOS may talk to the devices now. They belong to the
     /// active manager only.
     pub fn may_visit(&self) -> bool {
-        !self.seat.is_passive() && (!self.seat.is_paused() || self.has_orders())
+        !self.seat.is_passive() && (!self.seat.is_paused() || self.is_waited_for())
+    }
+
+    /// Somebody waits for a device.
+    fn is_waited_for(&self) -> bool {
+        self.introducing.is_running() || self.all.iter().any(Device::has_orders)
     }
 
     /// What a device has to know about the unit, or about this EvolOS alone.
@@ -243,8 +262,25 @@ impl Devices {
     /// Whether somebody waits for something from this device or looks at it.
     pub fn is_busy(&self, key: PublicKey) -> bool {
         let mut all = self.all.iter();
-        let is_wanted = self.watched == Some(key) || self.introducing.is_running_on(key);
-        is_wanted || all.any(|device| device.key == key && device.is_busy())
+        self.is_wanted(key) || all.any(|device| device.key == key && device.is_busy())
+    }
+
+    fn is_wanted(&self, key: PublicKey) -> bool {
+        self.watched == Some(key) || self.introducing.is_running_on(key)
+    }
+
+    /// Whether this device can lose its line. It may finish reading its sensors, unless
+    /// somebody needs the other device.
+    pub fn can_leave(&self, key: PublicKey, for_needed: bool) -> bool {
+        let mut all = self.all.iter();
+        let is_measured = |device: &Device| device.key == key && device.is_only_measured();
+        !self.is_busy(key) || for_needed && !self.is_wanted(key) && all.any(is_measured)
+    }
+
+    /// When a visit is due because of the sensors of this device.
+    pub fn measures_at(&self, key: PublicKey) -> Option<Duration> {
+        let device = self.all.iter().find(|device| device.key == key);
+        device?.measures_at()
     }
 
     pub fn count(&self) -> usize {
@@ -445,7 +481,9 @@ impl Devices {
             | DevicesRequest::MyState(_)
             | DevicesRequest::WatchPc(_)
             | DevicesRequest::OrderPc { .. }
-            | DevicesRequest::AnswerRemote { .. } => Vec::new(),
+            | DevicesRequest::AnswerRemote { .. }
+            // See `Automation`.
+            | DevicesRequest::StartAutomationOver => Vec::new(),
             DevicesRequest::RenameUnit(name) => {
                 if let Some(unit) = self.seat.own_unit() {
                     unit.members.rename(&name);
@@ -523,7 +561,10 @@ impl Devices {
                 self.end_introduction(id, &introduction)
             }
             // See `Control`.
-            DevicesRequest::Answer { .. } => Vec::new(),
+            DevicesRequest::Answer { .. }
+            | DevicesRequest::Probe { .. }
+            | DevicesRequest::StopProbe
+            | DevicesRequest::Install { .. } => Vec::new(),
             DevicesRequest::Updates { device, updates } => {
                 self.choose_updates(device, updates);
                 self.with(device, |_| shown())
@@ -589,6 +630,7 @@ impl Devices {
         };
         let send = outcome.send.take();
         let mut outputs: Vec<Output> = events.into_iter().map(Output::Chat).collect();
+        outputs.extend(outcome.has_measured.then_some(Output::Measured(key)));
         outputs.extend(told(outcome));
         outputs.extend(send.map(|(number, request)| Output::Send {
             device: key,
@@ -637,6 +679,7 @@ impl Part for Devices {
         };
         let mut old = core::mem::replace(self, new);
         self.updating.take_files(&mut old.updating);
+        self.take_sensors(&mut old);
         let is_gone = |key: &PublicKey| self.keys().all(|one| one != *key);
         let (gone, names): (Vec<PublicKey>, Vec<String>) = old
             .names()
@@ -671,9 +714,8 @@ impl Part for Devices {
         self.all.is_empty()
     }
 
-    /// Somebody waits for a device.
     fn has_orders(&self) -> bool {
-        self.introducing.is_running() || self.all.iter().any(Device::has_orders)
+        self.is_keeping || self.is_waited_for()
     }
 
     /// `None` if no device has said it yet.

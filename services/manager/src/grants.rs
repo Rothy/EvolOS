@@ -73,14 +73,9 @@ impl Manager {
                 Ok(())
             }
             Grant::Dma => {
-                let authority = if self.info.limits_devices {
-                    let own = self.resources.iter().filter(|known| known.cell == index);
-                    let devices: BTreeSet<u16> = own.map(|known| known.device).collect();
-                    self.dma.dma_for(&Vec::from_iter(devices))?
-                } else {
-                    self.dma.duplicate(Rights::ALL)?
-                };
-                self.give(index, FromManager::Dma, authority, Rights::MANAGE)
+                let own = self.resources.iter().filter(|known| known.cell == index);
+                let devices: BTreeSet<u16> = own.map(|known| known.device).collect();
+                self.give_memory_for(index, &Vec::from_iter(devices))
             }
             Grant::ModelFile => {
                 let cores = self.info.computer.cores;
@@ -141,6 +136,16 @@ impl Manager {
             Grant::Remote => self.tell(index, FromManager::Computer(self.info.computer.clone())),
             Grant::Hardware | Grant::Control | Grant::Loan => Ok(()),
         }
+    }
+
+    /// Lets the cell take memory for these devices. They reach nothing else if
+    /// this PC can limit them.
+    pub fn give_memory_for(&mut self, index: usize, devices: &[u16]) -> Result<(), Error> {
+        let authority = match self.info.limits_devices {
+            true => self.dma.dma_for(devices)?,
+            false => self.dma.duplicate(Rights::ALL)?,
+        };
+        self.give(index, FromManager::Dma, authority, Rights::MANAGE)
     }
 
     fn tell_saved_files(&mut self, index: usize) -> Result<(), Error> {

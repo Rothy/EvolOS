@@ -32,7 +32,7 @@ PROGRAM = WORK / "page.elf"
 RECORD = WORK / "page.json"
 OUTPUT = WORK / "build"
 # These have to fit the version of Blitz.
-SHARED = ("anyrender", "anyrender_vello_cpu", "parley", "peniko")
+SHARED = ("anyrender", "anyrender_vello_cpu", "keyboard-types", "parley", "peniko")
 # Stylo names wasm32 where it means every system without threads.
 STYLO_PLACE = "global_style_data.rs"
 STYLO_OLD = '#[cfg(all(target_arch = "wasm32", not(feature = "gecko")))]'

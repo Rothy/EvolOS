@@ -6,16 +6,20 @@
 
 extern crate alloc;
 
-use alloc::vec::Vec;
+use alloc::{collections::BTreeMap, string::String, vec::Vec};
 use core::time::Duration;
 use evolos_cell::{Handle, api::Error, log, now, wait};
-use evolos_device::PublicKey;
-use evolos_devices::{Center, Effect, Pairing, Ports, Progress, Queue, Told, Wanted, retry_after};
+use evolos_device::{PublicKey, package::file_name};
+use evolos_devices::{
+    Center, Done, Effect, Found, Installing, Pairing, Ports, Probing, Progress, Queue, Told,
+    Wanted, retry_after,
+};
 use evolos_protocol::{
-    ConnectionEvent, Contact, ControlEvent, ControlRequest, DeviceConnectionRequest,
-    DeviceListEvent, DeviceListRequest, DevicesEvent, DevicesRequest, FromManager, Joining, Link,
-    MANAGER, PairingProblem, PluggedState, ROUND, SerialEvent, SerialRequest, Service, ToManager,
-    UnitConnectionEvent, UnitConnectionRequest, VERSION,
+    BoardProblem, BoardStep, ConnectionEvent, Contact, ControlEvent, ControlRequest,
+    DeviceConnectionRequest, DeviceListEvent, DeviceListRequest, DevicesEvent, DevicesRequest,
+    FromManager, Joining, Link, MANAGER, PairingProblem, PluggedState, Probe, ProbeProblem, Probed,
+    ROUND, SerialEvent, SerialRequest, Service, ToManager, UnitConnectionEvent,
+    UnitConnectionRequest, VERSION,
 };
 
 evolos_cell::main!(main, heap: 24 << 20);
@@ -32,6 +36,12 @@ struct Cell {
     ports: Ports,
     /// One at a time, because a person is there for it.
     pairing: Option<Pairing>,
+    /// A device that measures or listens, while a person looks at it.
+    probing: Option<Probing>,
+    /// A board that gets EvolOS Embedded. It goes on without the chat.
+    installing: Option<Installing>,
+    /// The firmware for new boards that this version of EvolOS brings.
+    files: BTreeMap<String, &'static [u8]>,
     driver: Option<Link<SerialRequest, SerialEvent>>,
     network: Option<Link<DeviceConnectionRequest, ConnectionEvent>>,
     /// To the network as well, for the other managers of the unit.
@@ -51,6 +61,9 @@ fn main() {
         storage: None,
         ports: Ports::default(),
         pairing: None,
+        probing: None,
+        installing: None,
+        files: BTreeMap::new(),
         driver: None,
         network: None,
         units: None,
@@ -86,6 +99,13 @@ impl Cell {
                 evolos_random::use_seed(seed);
                 continue;
             }
+            if let (FromManager::DeviceFile { name }, Some(memory)) = (&message, &handle) {
+                // SAFETY: The manager gives no right to write to it, and has none.
+                if let Ok(file) = unsafe { memory.map_constant() } {
+                    self.files.insert(name.clone(), file);
+                }
+                continue;
+            }
             if let FromManager::Computer(computer) = message {
                 self.center.set_version(computer.version);
                 continue;
@@ -103,6 +123,8 @@ impl Cell {
             match service {
                 Service::Devices => {
                     self.chat = Some(Link::new(channel));
+                    // The new one does not know of it.
+                    self.stop_probing();
                     let effects = self.center.chat_connected(now());
                     self.show_all(effects);
                 }
@@ -176,6 +198,9 @@ impl Cell {
                 Some(Ok(Some((DeviceListEvent::SavingAutomation(saving), _)))) => {
                     self.center.automation_saved(saving);
                 }
+                Some(Ok(Some((DeviceListEvent::AutomationConfirmed(number), _)))) => {
+                    self.center.automation_confirmed(number);
+                }
                 Some(Ok(Some((DeviceListEvent::Unit { data, last }, _)))) => {
                     if self.center.unit_loaded(&data, last).is_err() {
                         log!("what this PC keeps about its unit cannot be read and stays as it is");
@@ -201,7 +226,16 @@ impl Cell {
                     let is_pairing = pairing.is_some();
                     let progress = pairing.map(|pairing| pairing.event(event.clone(), now()));
                     self.pair_on(progress);
-                    if !is_pairing || is_gone {
+                    let probing = self.probing.as_mut().filter(|one| one.port == port);
+                    let is_probing = probing.is_some();
+                    let found = probing.map(|probing| probing.event(event.clone(), now()));
+                    self.probe_on(found);
+                    let installing = self.installing.as_mut();
+                    let installing = installing.filter(|one| one.place.port == port);
+                    let is_installing = installing.is_some();
+                    let done = installing.map(|one| one.event(event.clone(), now()));
+                    self.install_on(done);
+                    if !(is_pairing || is_probing || is_installing) || is_gone {
                         let told = self.ports.event(event, now());
                         self.tell(told);
                     }
@@ -212,13 +246,20 @@ impl Cell {
         }
         let progress = self.pairing.as_mut().map(|pairing| pairing.time(now()));
         self.pair_on(progress);
+        let found = self.probing.as_mut().map(|probing| probing.time(now()));
+        self.probe_on(found);
+        let done = self.installing.as_mut().map(|one| one.time(now()));
+        self.install_on(done);
         let told = self.ports.time(now());
         self.tell(told);
     }
 
     fn pair(&mut self, wanted: Wanted) {
         let id = wanted.id;
-        let is_free = self.pairing.is_none() && self.ports.can_pair(wanted.port);
+        self.stop_probing();
+        let is_free = self.pairing.is_none()
+            && !self.is_taken(wanted.port)
+            && self.ports.can_pair(wanted.port);
         let devices = &self.center.devices;
         let publisher = devices.publisher();
         let publisher = publisher.map(|publisher| PublicKey(publisher.public()));
@@ -281,8 +322,115 @@ impl Cell {
         }
     }
 
+    fn probe(&mut self, id: u32, port: u32, probe: Probe) {
+        self.stop_probing();
+        if self.is_taken(port) || !self.ports.can_pair(port) {
+            let probed = Probed::Failed(ProbeProblem::Busy);
+            self.events.push(DevicesEvent::Probed { id, probed });
+            return;
+        }
+        let (probing, open) = Probing::new(id, port, probe, now());
+        log!("helper: {probe:?}");
+        self.probing = Some(probing);
+        self.tell(Told {
+            driver: Vec::from([open]),
+            ..Told::default()
+        });
+    }
+
+    fn probe_on(&mut self, found: Option<Found>) {
+        let (Some(found), Some(id)) = (found, self.probing.as_ref().map(|it| it.id)) else {
+            return;
+        };
+        if found.is_over {
+            self.probing = None;
+        }
+        let chat = found.chat.into_iter();
+        self.tell(Told {
+            chat: chat
+                .map(|probed| DevicesEvent::Probed { id, probed })
+                .collect(),
+            driver: found.driver,
+        });
+    }
+
+    fn stop_probing(&mut self) {
+        if let Some(mut probing) = self.probing.take() {
+            log!("helper: stopped");
+            self.tell(Told {
+                driver: probing.stop(),
+                ..Told::default()
+            });
+        }
+    }
+
+    /// Whether something is going on at this port that nobody may disturb.
+    fn is_taken(&self, port: u32) -> bool {
+        let pairing = self.pairing.as_ref().map(|one| one.wanted.port);
+        let probing = self.probing.as_ref().map(|one| one.port);
+        let installing = self.installing.as_ref().map(|one| one.place.port);
+        [pairing, probing, installing].contains(&Some(port))
+    }
+
+    fn install(&mut self, id: u32, port: u32) {
+        self.stop_probing();
+        let begun = match self.ports.place(port) {
+            _ if self.installing.is_some() || self.is_taken(port) => Err(BoardProblem::Busy),
+            None => Err(BoardProblem::Unfit),
+            Some(place) => {
+                let name = file_name(&place.chip);
+                let file = name.and_then(|name| self.files.get(name.as_str()));
+                Installing::new(id, place, file.copied(), now())
+            }
+        };
+        match begun {
+            Ok((installing, open)) => {
+                self.installing = Some(installing);
+                self.tell_install(id, BoardStep::Writing { percent: 0 });
+                self.tell(Told {
+                    driver: Vec::from([open]),
+                    ..Told::default()
+                });
+            }
+            Err(problem) => self.tell_install(id, BoardStep::Failed(problem)),
+        }
+    }
+
+    fn install_on(&mut self, done: Option<Done>) {
+        let Some((done, installing)) = done.zip(self.installing.as_ref()) else {
+            return;
+        };
+        let (id, port) = (installing.id, installing.place.port);
+        self.tell(Told {
+            driver: done.driver,
+            ..Told::default()
+        });
+        for step in done.chat {
+            self.tell_install(id, step);
+        }
+        if done.is_over {
+            self.installing = None;
+            let told = self.ports.look(port);
+            self.tell(told);
+        }
+    }
+
+    fn tell_install(&mut self, id: u32, step: BoardStep) {
+        log!("board: {step:?}");
+        self.events.push(DevicesEvent::Installing { id, step });
+    }
+
     fn lose_driver(&mut self) {
         self.driver = None;
+        if let Some(installing) = self.installing.take() {
+            let step = BoardStep::Failed(BoardProblem::Unplugged);
+            self.tell_install(installing.id, step);
+        }
+        if let Some(probing) = self.probing.take() {
+            let probed = Probed::Failed(ProbeProblem::Unplugged);
+            let id = probing.id;
+            self.events.push(DevicesEvent::Probed { id, probed });
+        }
         if let Some(pairing) = self.pairing.take() {
             self.events.push(DevicesEvent::NotPaired {
                 id: pairing.wanted.id,
@@ -328,12 +476,8 @@ impl Cell {
 
     fn asked(&mut self, request: DevicesRequest) {
         match request {
-            // While pairing has the port, nobody else may use it.
-            DevicesRequest::Look { port }
-                if self
-                    .pairing
-                    .as_ref()
-                    .is_some_and(|one| one.wanted.port == port) => {}
+            // While something has the port, nobody else may use it.
+            DevicesRequest::Look { port } if self.is_taken(port) => {}
             DevicesRequest::Look { port } => {
                 let told = self.ports.look(port);
                 self.tell(told);
@@ -350,6 +494,9 @@ impl Cell {
                 access,
             }),
             DevicesRequest::StopPairing => self.stop_pairing(),
+            DevicesRequest::Probe { id, port, probe } => self.probe(id, port, probe),
+            DevicesRequest::StopProbe => self.stop_probing(),
+            DevicesRequest::Install { id, port } => self.install(id, port),
             request => {
                 let effects = self.center.chat(request, now());
                 self.follow(effects);
@@ -554,7 +701,11 @@ impl Cell {
         } else {
             let ports = self.ports.deadline(now());
             let pairing = self.pairing.as_ref().map(Pairing::deadline);
-            let all = [self.center.deadline(now()), ports, pairing];
+            let probing = self.probing.as_ref().map(Probing::deadline);
+            let installing = self.installing.as_ref();
+            let installing = installing.map(|one| one.deadline(now()));
+            let devices = self.center.deadline(now());
+            let all = [devices, ports, pairing, probing, installing];
             let deadline = all.into_iter().flatten().min();
             let limit = deadline.map(|deadline| deadline.saturating_sub(now()));
             let behind = self.control_behind;
@@ -628,6 +779,12 @@ fn note(event: &DevicesEvent) {
         DevicesEvent::Question(Some(_)) => log!("automation: the chat gets a question"),
         DevicesEvent::Question(None) => log!("automation: the question is over"),
         DevicesEvent::RemoteQuestion(Some(_)) => log!("remote: the chat gets a question"),
+        // What a board says can be private.
+        DevicesEvent::Probed { probed, .. } => match probed {
+            Probed::Listening => log!("helper: listens"),
+            Probed::Failed(problem) => log!("helper: {problem:?}"),
+            Probed::Voltage(_) | Probed::Heard { .. } => {}
+        },
         _ => {}
     }
 }
@@ -647,7 +804,11 @@ fn note_control(event: &ControlEvent, is_through: bool) {
         ControlEvent::Failed { problem, .. } => log!("automation: failed: {problem:?}"),
         ControlEvent::Thing(_)
         | ControlEvent::Gone(_)
+        | ControlEvent::Sensor(_)
+        | ControlEvent::SensorGone(_)
+        | ControlEvent::Bus { .. }
         | ControlEvent::State { .. }
+        | ControlEvent::Kept(_)
         | ControlEvent::Away => {}
     }
 }

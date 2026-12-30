@@ -95,6 +95,7 @@ def operate_other_computers(guest: Guest, person: Person, network: FakeNetwork) 
         attic.look()
         select_restart(attic)
         second.expect("[network] Online", BOOT_TIMEOUT)
+        kitchen.wait_for_chat()
         kitchen.look()
 
         refuse_everything(kitchen, attic)
@@ -149,6 +150,7 @@ def connects_by_itself(person: Person) -> None:
     """Nobody touches it after the start."""
     person.guest.expect(CONNECTED, BOOT_TIMEOUT)
     person.guest.expect("[network] members can call: true", REPLY_TIMEOUT)
+    person.wait_for_chat()
     person.look()
 
 

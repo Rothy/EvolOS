@@ -45,6 +45,7 @@ How it is built:
 - **The rules for safety are in the program and not only in the question to the model.** The warning about mains voltage is on every page that asks for something. An answer that does not say whether the device has to stay closed counts as none.
 - **What others know comes first.** The folders of [`upcycling/`](../../upcycling) are part of `analysis`. If the words of the person fit a device there, the model reads its folder with the first question. So nobody begins again, no server learns which device a person has, and photos still have to confirm that it is the same version. New folders arrive with the next version of EvolOS.
 - **An analysis stays.** After each answer, the chat puts it next to the views, without the photos. They are on the disk that EvolOS runs from: the stick, or the disk in the PC after installing. Only `analysis` knows what the text means. One device at a time.
+- **A helper measures where a photo is not enough.** EvolOS [makes it from an ESP32-C3](0071-one-helper-for-old-devices.md#in-an-analysis) if the person has none, and gives the values to the model.
 - **Words are enough where they are enough.** For a question such as which tools a person has, there is a page of its own with the field for the answer, and no photo.
 - **The model remembers nothing.** Each question brings its own notes and what happened so far. So a conversation in the chat and an analysis do not mix.
 

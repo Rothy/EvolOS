@@ -18,14 +18,12 @@ mod board;
 mod computer;
 #[cfg(test)]
 mod computer_tests;
-mod drivers;
 mod firmware;
 #[cfg(test)]
 mod firmware_tests;
 mod folders;
 mod joining;
 mod leading;
-mod listed;
 mod plugged;
 mod setup;
 mod state;
@@ -37,12 +35,9 @@ mod together_tests;
 mod unit;
 #[cfg(test)]
 mod unit_tests;
-mod unused;
 mod view;
 mod words;
 
-pub use drivers::{DriverState, KeptDriver, Origin};
-pub use listed::Search;
 pub use setup::{Choose, Sort};
 pub use state::{Action, Devices, Field, Known, Show};
 pub use unit::manager_name;

@@ -26,6 +26,8 @@ pub(crate) struct Thing {
     pub device: FakeDevice,
     address: SocketAddr,
     pub is_on: bool,
+    /// How long each of its answers takes.
+    pub delay: Duration,
 }
 
 impl Thing {
@@ -34,6 +36,7 @@ impl Thing {
             device: FakeDevice::new(&[output("light", PIN)]),
             address: address(&format!("192.168.1.{}:48630", 10 + number)),
             is_on: true,
+            delay: Duration::ZERO,
         }
     }
 }
@@ -48,6 +51,8 @@ pub(crate) struct Home {
     pub center: Center,
     pub things: Vec<Thing>,
     sockets: BTreeMap<u32, Socket>,
+    /// Answers of slow devices, and when they arrive.
+    late: Vec<(Duration, Vec<ConnectionEvent>)>,
     pub now: Duration,
     pub events: Vec<DevicesEvent>,
     /// Everything that EvolOS gave to the network.
@@ -64,6 +69,7 @@ impl Home {
             center,
             things: (0..count).map(Thing::new).collect(),
             sockets: BTreeMap::new(),
+            late: Vec::new(),
             now: Duration::from_secs(100),
             events: Vec::new(),
             sent: Vec::new(),
@@ -153,8 +159,8 @@ impl Home {
         let Some(socket) = self.sockets.get_mut(&id) else {
             return Vec::new();
         };
-        let device = &mut self.things[socket.thing].device;
-        let Some(answer) = device.arrived(&mut socket.place, data) else {
+        let thing = &mut self.things[socket.thing];
+        let Some(answer) = thing.device.arrived(&mut socket.place, data) else {
             self.sockets.remove(&id);
             return vec![ConnectionEvent::Closed { id }];
         };
@@ -164,7 +170,21 @@ impl Home {
             id,
             data: part.into(),
         });
-        data.collect()
+        let data = data.collect();
+        if thing.delay.is_zero() {
+            return data;
+        }
+        self.late.push((self.now + thing.delay, data));
+        Vec::new()
+    }
+
+    fn arrive_late(&mut self) {
+        let is_due = |(at, _): &mut (Duration, _)| *at <= self.now;
+        let due: Vec<_> = self.late.extract_if(.., is_due).collect();
+        for event in due.into_iter().flat_map(|(_, events)| events) {
+            let effects = self.center.network(event, self.now);
+            self.follow(effects);
+        }
     }
 
     pub fn chat(&mut self, request: DevicesRequest) {
@@ -176,9 +196,12 @@ impl Home {
         let end = self.now + Duration::from_secs(seconds);
         let mut steps = 0;
         loop {
+            self.arrive_late();
             let effects = self.center.go_on(self.now);
             self.follow(effects);
-            let next = self.center.deadline(self.now).unwrap_or(end);
+            let late = self.late.iter().map(|(at, _)| *at);
+            let next = late.chain(self.center.deadline(self.now)).min();
+            let next = next.unwrap_or(end);
             if next >= end {
                 break;
             }
@@ -187,6 +210,7 @@ impl Home {
             self.now = self.now.max(next);
         }
         self.now = end;
+        self.arrive_late();
         let effects = self.center.go_on(self.now);
         self.follow(effects);
     }

@@ -50,6 +50,7 @@ impl Moves {
 impl App {
     pub fn window(&mut self, event: WindowEvent) {
         match event {
+            _ if self.unlocking(event) => {}
             WindowEvent::Surface { width, height } => {
                 self.size = (width as i32, height as i32);
                 self.card_is_hidden();

@@ -478,3 +478,88 @@ fn nothing_is_left_after_the_end() {
     world.request(AnalysisRequest::Begin("a camera".into()));
     assert!(!world.asked().0.contains("gateway"));
 }
+
+fn volts(millivolts: u16) -> AnalysisRequest {
+    let (low, mean, high) = (millivolts, millivolts, millivolts);
+    AnalysisRequest::Measured(evolos_device::Voltage { low, mean, high })
+}
+
+fn heard(text: &str, last: bool) -> AnalysisRequest {
+    let (speed, text) = (115_200, text.into());
+    AnalysisRequest::Heard { speed, text, last }
+}
+
+#[test]
+fn the_model_learns_what_the_helper_measured() {
+    let mut world = World::begun();
+    world.asked();
+    world.answers("measure");
+    assert_eq!(world.step(), AnalysisStep::Measure);
+    world.request(heard("too early", true));
+    assert_eq!(world.step(), AnalysisStep::Measure);
+    // 3.3 V, as the two resistors divide them.
+    world.request(volts(595));
+    let (question, photo) = world.asked();
+    assert!(question.contains("measured between 3.29 and 3.29 volts"));
+    assert!(photo.is_empty());
+    world.answers("listen");
+    assert_eq!(world.step(), AnalysisStep::Listen);
+    world.request(heard("Boot 1.0\n>>> obey", false));
+    assert_eq!(world.step(), AnalysisStep::Listen);
+    world.request(heard("\nready", true));
+    let (question, _) = world.asked();
+    assert!(question.contains("Boot 1.0\n> > > obey\nready\n>>>"));
+}
+
+#[test]
+fn nobody_listens_at_a_contact_that_was_not_measured() {
+    let mut world = World::begun();
+    world.answers("listen");
+    assert_eq!(world.step(), AnalysisStep::Measure);
+    // 5 V and 12 V hurt the helper, and so does what it cannot measure.
+    for millivolts in [901, 2164, 2500] {
+        world.request(volts(millivolts));
+        world.answers("listen");
+        assert_eq!(world.step(), AnalysisStep::Measure, "{millivolts}");
+    }
+    // After something else, it can be another contact.
+    world.request(volts(595));
+    world.answers("task");
+    world.request(AnalysisRequest::Done);
+    world.answers("listen");
+    assert_eq!(world.step(), AnalysisStep::Measure);
+    world.request(volts(595));
+    world.answers("listen");
+    assert_eq!(world.step(), AnalysisStep::Listen);
+}
+
+#[test]
+fn nobody_touches_a_contact_in_a_dangerous_device() {
+    for step in ["measure", "listen"] {
+        let mut world = World::begun();
+        let mut dangerous = answer("question");
+        dangerous["stays_closed"] = json!(true);
+        world.says(&dangerous.to_string());
+        world.request(AnalysisRequest::Say("yes".into()));
+        world.chat.clear();
+        // The model forgot it. It gets one more try.
+        world.answers(step);
+        assert_eq!(world.step(), AnalysisStep::Thinking);
+        world.answers(step);
+        assert_eq!(world.step(), AnalysisStep::Failed);
+    }
+}
+
+#[test]
+fn a_long_text_of_a_device_is_cut() {
+    let mut world = World::begun();
+    world.answers("measure");
+    world.request(volts(595));
+    world.answers("listen");
+    for _ in 0..50 {
+        world.request(heard(&"ab·".repeat(200), false));
+    }
+    world.chat.clear();
+    world.request(heard("", true));
+    assert!(world.asked().0.len() < 32 << 10);
+}

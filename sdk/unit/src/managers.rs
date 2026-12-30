@@ -29,7 +29,7 @@ use crate::{
     unit::Version,
 };
 use direct::{DIRECT, Direct};
-use leading::{Callee, Handover};
+use leading::{Callee, Handover, Promotion};
 use parts::{Parts, What};
 use places::Reach;
 
@@ -206,6 +206,7 @@ pub struct Managers<P: Part> {
     newcomer: String,
     wanted: Option<Wanted>,
     handover: Option<Handover>,
+    promotion: Option<Promotion>,
     /// A person here wants this EvolOS to become the active manager. Until then,
     /// the active one has to answer.
     asked: Option<Duration>,
@@ -223,6 +224,8 @@ pub struct Managers<P: Part> {
     told: Option<Option<UnitInfo>>,
     /// The stick here does not take the list.
     pub cannot_save: bool,
+    /// The stick here does not have the newest [`crate::Follower`] yet, but may get it.
+    pub is_saving: bool,
     acts: Vec<Act<P::Told>>,
 }
 
@@ -241,6 +244,7 @@ impl<P: Part> Managers<P> {
             newcomer: String::new(),
             wanted: None,
             handover: None,
+            promotion: None,
             asked: None,
             searching: false,
             is_asked: false,
@@ -250,6 +254,7 @@ impl<P: Part> Managers<P> {
             looks_done: 0,
             told: None,
             cannot_save: false,
+            is_saving: false,
             acts: Vec::new(),
         }
     }
@@ -697,6 +702,7 @@ impl<P: Part> Managers<P> {
             }
         }
         self.hand_over(part, now);
+        self.answer_promotion(part, now);
         if part.seat_mut().take_challenge() {
             self.looks_done = 0;
             self.due = now;
@@ -737,6 +743,7 @@ impl<P: Part> Managers<P> {
             .chain(permission)
             .chain(self.asked)
             .chain(self.handover.as_ref().map(Handover::until))
+            .chain(self.promotion.as_ref().map(|it| it.until))
             .chain(looks.then_some(self.due.max(now)));
         all.min()
     }

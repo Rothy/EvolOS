@@ -1,18 +1,12 @@
 //! Drivers from the signed list, offered at a device that has none or an older
-//! one. The program around the view looks for them and loads them.
+//! one. The program around Setup looks for them and loads them.
 
 use alloc::{format, string::String, vec::Vec};
-use evolos_elements::{
-    flow::Flow,
-    scene::{Button, Look, Scene as AnyScene},
-};
+use evolos_elements::scene::{Button, Look};
 use evolos_protocol::{Bus, DeviceIds, DriverProblem, ListedDriver};
 
-use crate::{
-    Action, Devices, DriverState, KeptDriver, Origin, drivers::title, state::Question, words::plain,
-};
-
-type Scene<'a> = AnyScene<'a, Action>;
+use super::{DriverState, KeptDriver, Origin, plain, title};
+use crate::{Action, Setup, state::Question};
 
 const LOAD_NEW: &str = "Load new version";
 
@@ -174,43 +168,43 @@ fn why(problem: DriverProblem) -> &'static str {
     }
 }
 
-impl Devices {
+impl Setup {
     /// How the search is, and all drivers that it found.
     pub fn show_listed(&mut self, search: Search, offers: Vec<ListedDriver>) {
-        self.listed.search = search;
-        self.listed.offers = offers;
+        self.drivers.listed.search = search;
+        self.drivers.listed.offers = offers;
         self.check_load_question();
     }
 
     /// Takes the question back if there is nothing to load any more.
-    pub(crate) fn check_load_question(&mut self) {
-        if let Some(Question::LoadDriver(ids)) = self.question
+    pub(super) fn check_load_question(&mut self) {
+        if let Some(&Question::LoadDriver(ids)) = self.question.as_ref()
             && self.loadable(ids).is_none()
         {
-            self.close_dialog();
+            self.question = None;
         }
     }
 
     /// What the list has for a device without a driver or with an older one.
     fn loadable(&self, ids: DeviceIds) -> Option<&ListedDriver> {
         match self.kept_driver(ids) {
-            Some(kept) => self.listed.newer(kept).map(|(_, offer)| offer),
-            None => self.listed.offer(ids),
+            Some(kept) => self.drivers.listed.newer(kept).map(|(_, offer)| offer),
+            None => self.drivers.listed.offer(ids),
         }
     }
 
     /// Whether the list has a driver for these numbers.
     pub fn has_offer(&self, ids: DeviceIds) -> bool {
-        self.listed.offer(ids).is_some()
+        self.drivers.listed.offer(ids).is_some()
     }
 
     /// The driver that the person agreed to load.
     pub fn take_agreed(&mut self) -> Option<ListedDriver> {
-        self.listed.agreed.take()
+        self.drivers.listed.agreed.take()
     }
 
     pub(crate) fn ask_to_load(&mut self, index: usize) {
-        if let Some(device) = self.unused.get(index)
+        if let Some(device) = self.drivers.unused.get(index)
             && let ids = device.ids()
             && self.loadable(ids).is_some_and(|it| !it.needs_newer)
         {
@@ -219,23 +213,20 @@ impl Devices {
     }
 
     pub(crate) fn agree_to_load(&mut self, ids: DeviceIds) {
-        self.listed.agreed = self.loadable(ids).cloned();
-        self.close_dialog();
+        self.drivers.listed.agreed = self.loadable(ids).cloned();
     }
 
-    pub(crate) fn draw_load(&mut self, scene: &mut Scene, wanted: DeviceIds) {
-        let Some(offer) = self.loadable(wanted) else {
-            return;
-        };
+    pub(crate) fn load_question(&self, wanted: DeviceIds) -> Option<LoadQuestion> {
+        let offer = self.loadable(wanted)?;
         let kept = self.kept_driver(wanted);
         let old = kept.and_then(|it| it.origin.as_ref()).map(|it| it.version);
         let is_it = |name: &&str| !name.is_empty();
-        let mut devices = self.unused.iter();
+        let mut devices = self.drivers.unused.iter();
         let device = devices.find(|it| it.ids() == wanted);
         let name = device.map(|it| it.name.as_str()).filter(is_it);
         let (name, ids) = title(name.unwrap_or_default(), wanted);
         let new = offer.version;
-        let (question, text, yes) = match old {
+        let (title, text, yes) = match old {
             Some(old) => (
                 format!("Load version {new} of the driver for {name}?"),
                 format!(
@@ -251,30 +242,27 @@ impl Devices {
                 "Load driver",
             ),
         };
-        let facts = facts(offer, ids, old);
-        let mut scroll = core::mem::take(&mut self.dialog);
-        scene.dialog(&question, &mut scroll, |scene, at| {
-            let mut flow = Flow::new(at);
-            let facts = facts
-                .each_ref()
-                .map(|(name, value)| (*name, value.as_str()));
-            flow.add(|at| scene.facts(at, &facts));
-            flow.add(|at| scene.body(at, &text));
-            flow.add(|at| {
-                let buttons = [
-                    Button::new(Some(Action::Cancel), "Cancel", Look::Outlined),
-                    Button::new(Some(Action::Agree), yes, Look::Strong),
-                ];
-                scene.buttons(at, &buttons)
-            });
-            flow.height()
-        });
-        self.dialog = scroll;
+        Some(LoadQuestion {
+            title,
+            facts: facts(offer, ids, old),
+            text,
+            yes,
+        })
     }
 }
 
+type Facts = [(&'static str, String); 5];
+
+pub(crate) struct LoadQuestion {
+    pub title: String,
+    pub facts: Facts,
+    pub text: String,
+    /// The label of the button.
+    pub yes: &'static str,
+}
+
 /// With the version that the person has, if there is one.
-fn facts(offer: &ListedDriver, ids: String, old: Option<u32>) -> [(&'static str, String); 5] {
+fn facts(offer: &ListedDriver, ids: String, old: Option<u32>) -> Facts {
     let tested = match &offer.tested {
         Some(version) => {
             let version = plain(version);
@@ -306,14 +294,12 @@ fn facts(offer: &ListedDriver, ids: String, old: Option<u32>) -> [(&'static str,
 mod tests {
     use super::*;
     use crate::{
-        DriverState, KeptDriver,
-        tests::{SIZE, actions},
+        Section,
+        drivers::tests::{READER, SIZE, actions},
     };
-    use evolos_actions::Layout;
     use evolos_elements::font::Fonts;
     use evolos_protocol::{Key, TriedDevice, UsbDevice, keys};
 
-    const READER: DeviceIds = DeviceIds::usb(8, 1);
     const SMALL: (i32, i32) = (320, 200);
 
     fn offer(needs_newer: bool) -> ListedDriver {
@@ -330,8 +316,9 @@ mod tests {
     }
 
     /// With a reader and another device.
-    fn with(search: Search, offers: &[ListedDriver]) -> Devices {
-        let mut view = Devices::default();
+    fn with(search: Search, offers: &[ListedDriver]) -> Setup {
+        let mut view = Setup::default();
+        view.open(Section::Hardware);
         for product in [1, 2] {
             view.unused(Some(UsbDevice {
                 place: [1, product as u8].into(),
@@ -346,7 +333,7 @@ mod tests {
         view
     }
 
-    fn begins_with(view: &mut Devices, expected: &[Action]) {
+    fn begins_with(view: &mut Setup, expected: &[Action]) {
         for size in [SIZE, SMALL] {
             let actions = actions(view, size);
             assert!(actions.starts_with(expected), "{size:?} {actions:?}");
@@ -402,7 +389,7 @@ mod tests {
             DriverProblem::NoList,
         ] {
             let text = |search, offers: &[ListedDriver], ids| {
-                with(search, offers).listed.at_device(0, ids).text
+                with(search, offers).drivers.listed.at_device(0, ids).text
             };
             let why = Some(why(problem));
             assert_eq!(text(Search::Failed(problem), &[], READER), why);
@@ -420,23 +407,24 @@ mod tests {
         let mut view = with(Search::Done, &[offer(false)]);
         view.act(Action::LoadDriver(1));
         assert_eq!(view.question, None, "there is none for it");
-        let enter = |view: &mut Devices| {
+        let enter = |view: &mut Setup| {
             let key = Key {
                 usage: keys::ENTER,
                 ..Key::default()
             };
-            view.key(&mut Fonts::new(), key, Layout::Us)
+            view.key(&mut Fonts::new(), key)
                 .into_iter()
                 .for_each(|action| view.act(action));
         };
         view.act(Action::LoadDriver(0));
-        begins_with(&mut view, &[Action::Cancel, Action::Agree]);
+        begins_with(&mut view, &[Action::Agree, Action::Cancel]);
         enter(&mut view);
-        assert_eq!((view.question, view.take_agreed()), (None, None));
+        assert_eq!(view.question, None);
+        assert_eq!(view.take_agreed(), None);
 
         view.act(Action::LoadDriver(0));
-        begins_with(&mut view, &[Action::Cancel, Action::Agree]);
-        view.move_focus(true);
+        begins_with(&mut view, &[Action::Agree, Action::Cancel]);
+        view.move_focus(false);
         enter(&mut view);
         assert_eq!(view.question, None);
         assert_eq!(view.take_agreed(), Some(offer(false)));
@@ -502,7 +490,7 @@ mod tests {
         let remove = Action::RemoveDriver(READER);
         begins_with(&mut view, &[Action::Build(0), remove]);
         assert!(view.remove_driver_text(READER).1.contains("load it again"));
-        let noted = view.kept[0].with_note("Your driver runs.".into());
+        let noted = view.drivers.kept[0].with_note("Your driver runs.".into());
         assert_eq!(noted, "Your driver runs. It is version 2 from EvolOS.");
         view.show_drivers([kept(None)].into(), running.into());
         assert!(
@@ -512,7 +500,7 @@ mod tests {
         );
     }
 
-    fn with_older(search: Search, offers: &[ListedDriver], state: DriverState) -> Devices {
+    fn with_older(search: Search, offers: &[ListedDriver], state: DriverState) -> Setup {
         let mut view = with(search, offers);
         view.show_drivers([kept(Some(1))].into(), [Some(state), None].into());
         view
@@ -565,7 +553,11 @@ mod tests {
     fn the_card_says_how_the_new_version_does() {
         let text = |search| {
             let view = with_older(search, &[offer(false)], DriverState::Running);
-            match view.listed.at_kept(0, &view.kept[0], DriverState::Running) {
+            match view
+                .drivers
+                .listed
+                .at_kept(0, &view.drivers.kept[0], DriverState::Running)
+            {
                 Some(AtKept::Instead(text) | AtKept::Also(text, _)) => text,
                 None => String::new(),
             }
@@ -584,18 +576,19 @@ mod tests {
         let mut view = with_older(Search::Done, &[offer(false)], DriverState::Running);
         for (moves, agreed) in [(false, None), (true, Some(offer(false)))] {
             view.act(Action::LoadDriver(0));
-            begins_with(&mut view, &[Action::Cancel, Action::Agree]);
+            begins_with(&mut view, &[Action::Agree, Action::Cancel]);
             if moves {
-                view.move_focus(true);
+                view.move_focus(false);
             }
             let key = Key {
                 usage: keys::ENTER,
                 ..Key::default()
             };
-            if let Some(action) = view.key(&mut Fonts::new(), key, Layout::Us) {
+            if let Some(action) = view.key(&mut Fonts::new(), key) {
                 view.act(action);
             }
-            assert_eq!((view.question, view.take_agreed()), (None, agreed));
+            assert_eq!(view.question, None);
+            assert_eq!(view.take_agreed(), agreed);
         }
         let facts = facts(&offer(false), "0008:0001".into(), Some(1));
         assert_eq!(facts[1].1, "reader, version 2. You have version 1.");

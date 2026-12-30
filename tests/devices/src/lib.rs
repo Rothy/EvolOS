@@ -134,6 +134,12 @@ impl Handle {
             Ok(next)
         })
     }
+
+    /// # Safety
+    /// None is needed, it only looks like the real one.
+    pub unsafe fn map_constant(&self) -> Result<&'static [u8], api::Error> {
+        unreachable!("no test gives the cell a file")
+    }
 }
 
 impl Drop for Handle {
@@ -378,6 +384,10 @@ impl Machine {
             if let DeviceListRequest::SaveAutomation { data, last } = &request {
                 self.kept.push((data.clone(), *last));
             }
+            if let DeviceListRequest::ConfirmAutomation(number) = request {
+                let confirmed = DeviceListEvent::AutomationConfirmed(number);
+                storage.send(&confirmed).unwrap();
+            }
             if let DeviceListRequest::Firmware { chip, start } = request {
                 let rest = self.file.get(start as usize..).unwrap_or_default();
                 let part = DeviceListEvent::Firmware {
@@ -557,7 +567,11 @@ fn what_automation_keeps_reaches_the_stick_and_comes_back() {
     let count = parts.len();
     for (at, part) in (1..).zip(parts) {
         let (data, last) = (part.into(), at == count);
-        let keep = ControlRequest::Keep { data, last };
+        let keep = ControlRequest::Keep {
+            data,
+            last,
+            at_once: false,
+        };
         machine.control.as_mut().unwrap().send(&keep).unwrap();
     }
     machine.settle();
@@ -565,6 +579,8 @@ fn what_automation_keeps_reaches_the_stick_and_comes_back() {
     assert_eq!(lasts, [false, false, true]);
     let kept: Vec<u8> = machine.kept.drain(..).flat_map(|(data, _)| data).collect();
     assert!(kept.windows(state.len()).any(|part| part == state));
+    let is_kept = ControlEvent::Kept(Ok(()));
+    assert_eq!(core::mem::take(&mut machine.heard), [is_kept]);
 
     machine.control = Some(machine.connect(Service::Control));
     machine.pass(1);

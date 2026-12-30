@@ -29,6 +29,7 @@ const STEP: Duration = Duration::from_millis(250);
 
 pub(crate) struct Pc {
     pub center: Center,
+    pub stick: Stick,
     pub is_on: bool,
     announced: Option<Announcement>,
     /// Others can call it, also if it announces nothing.
@@ -50,6 +51,69 @@ pub(crate) struct Pc {
     saving: Vec<u8>,
     /// Its clock started so much earlier than the one of the home.
     pub ahead: Duration,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) enum StickState {
+    #[default]
+    Works,
+    /// The storage has tried a few times, and still does so now and then.
+    Fails,
+    /// It is slow, and nobody hears anything.
+    Silent,
+}
+
+/// What the storage has for Automation, and what is on the stick.
+#[derive(Default)]
+pub(crate) struct Stick {
+    pub state: StickState,
+    pub written: Vec<u8>,
+    pub writes: usize,
+    parts: Vec<u8>,
+    /// Not on the stick yet.
+    content: Option<Vec<u8>>,
+    has_told: bool,
+    asked: Option<u32>,
+}
+
+impl Stick {
+    fn request(&mut self, request: DeviceListRequest) {
+        match request {
+            DeviceListRequest::SaveAutomation { data, last } => {
+                self.parts.extend(data);
+                if last {
+                    self.content = Some(core::mem::take(&mut self.parts));
+                    self.has_told = false;
+                }
+            }
+            DeviceListRequest::ConfirmAutomation(number) => {
+                assert!(self.parts.is_empty(), "half a record");
+                self.asked = Some(number);
+            }
+            _ => {}
+        }
+    }
+
+    /// What the storage says now.
+    fn work(&mut self) -> (Option<Saving>, Option<u32>) {
+        let mut saving = None;
+        match self.state {
+            StickState::Works => {
+                if let Some(content) = self.content.take() {
+                    self.writes += usize::from(content != self.written);
+                    self.written = content;
+                    saving = Some(Saving::Done);
+                }
+            }
+            StickState::Fails if self.content.is_some() && !self.has_told => {
+                self.has_told = true;
+                saving = Some(Saving::Fails);
+            }
+            StickState::Fails | StickState::Silent => {}
+        }
+        let is_there = self.content.is_none();
+        (saving, self.asked.take_if(|_| is_there))
+    }
 }
 
 pub(crate) type Lie = fn(&mut Vec<u8>);
@@ -102,6 +166,10 @@ fn pc(list: &[u8], record: &[u8], unit_file: &[u8]) -> Pc {
     assert_eq!(center.unit_loaded(unit_file, true), Ok(true));
     Pc {
         center,
+        stick: Stick {
+            written: record.into(),
+            ..Stick::default()
+        },
         is_on: true,
         announced: None,
         listens: false,
@@ -254,8 +322,9 @@ impl Home {
         }
     }
 
-    /// Answers what the storage would.
-    pub fn read_files(&mut self, at: usize) {
+    /// Answers what the storage would. Returns whether it says something about what
+    /// Automation has to remember.
+    pub fn read_files(&mut self, at: usize) -> bool {
         while let Some(request) = self.pcs[at].center.next_save() {
             let (chip, start) = match request {
                 DeviceListRequest::Firmware { chip, start } => (chip, start),
@@ -268,7 +337,10 @@ impl Home {
                     }
                     continue;
                 }
-                _ => continue,
+                request => {
+                    self.pcs[at].stick.request(request);
+                    continue;
+                }
             };
             let file = self.files.get(&chip).map_or(&[][..], Vec::as_slice);
             let rest = file.get(start as usize..).unwrap_or_default();
@@ -277,6 +349,19 @@ impl Home {
             let center = &mut self.pcs[at].center;
             center.firmware(&chip, start, length, data);
         }
+        let Pc { center, stick, .. } = &mut self.pcs[at];
+        let (saving, confirmed) = stick.work();
+        if let Some(saving) = saving {
+            center.automation_saved(saving);
+        }
+        if let Some(number) = confirmed {
+            center.automation_confirmed(number);
+        }
+        let is_new = saving.is_some() || confirmed.is_some();
+        if is_new {
+            self.woken.insert(at);
+        }
+        is_new
     }
 
     /// Cuts everything between the managers.

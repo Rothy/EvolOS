@@ -19,6 +19,7 @@ mod remote;
 mod share;
 mod shelf;
 pub mod turn;
+mod unlock;
 mod upcycling;
 mod view;
 pub mod web;

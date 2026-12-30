@@ -605,9 +605,6 @@ impl Devices {
             Some(Question::Units) => return self.draw_units(scene),
             Some(Question::Allow) => return self.draw_allow(scene),
             Some(Question::Meeting) => return self.draw_meeting(scene),
-            Some(Question::LoadDriver(ids)) => {
-                return self.draw_load(scene, ids);
-            }
             Some(Question::Manager(key)) => return self.draw_manager(scene, key),
             Some(Question::Access) => return self.draw_access_question(scene),
             Some(Question::TakeOver) => return self.draw_take_over(scene),
@@ -629,10 +626,6 @@ impl Devices {
             (Some(Question::RemoveManager(key)), _) => {
                 let (title, text) = self.remove_manager_text(key);
                 (title, text, "Remove")
-            }
-            (Some(Question::RemoveDriver(ids)), _) => {
-                let (title, text) = self.remove_driver_text(ids);
-                (title, text, "Remove driver")
             }
             (Some(Question::EndUse), _) => {
                 let (title, text) = self.end_use_text();

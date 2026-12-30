@@ -7,7 +7,7 @@ use alloc::{
     vec::Vec,
 };
 use evolos_device::MAX_FUNCTIONS;
-use evolos_protocol::{DevicesEvent, MAX_DEVICES};
+use evolos_protocol::{DevicesEvent, MAX_DEVICES, Probed};
 
 /// More would wait for a chat that does not listen.
 const LONG: usize = 64;
@@ -104,6 +104,10 @@ enum Subject {
     Picture(Key),
     Removed(Key),
     Port(u32),
+    /// What the helper measures now, for the request with this number.
+    Voltage(u32),
+    /// How far a board is that gets EvolOS Embedded. The last one says how it ended.
+    Board(u32),
 }
 
 fn subject(event: &DevicesEvent) -> Option<Subject> {
@@ -127,6 +131,11 @@ fn subject(event: &DevicesEvent) -> Option<Subject> {
         DevicesEvent::Picture { device, .. } => Subject::Picture(device.0),
         DevicesEvent::Removed(device) => Subject::Removed(device.0),
         DevicesEvent::Plugged(ref plugged) => Subject::Port(plugged.port),
+        DevicesEvent::Probed {
+            id,
+            probed: Probed::Voltage(_),
+        } => Subject::Voltage(id),
+        DevicesEvent::Installing { id, .. } => Subject::Board(id),
         // Somebody waits for each of the others, or it says what happened.
         _ => return None,
     })
@@ -157,8 +166,10 @@ mod tests {
     use super::*;
     use crate::{device::Device, managers_tests::device, tests::output};
     use alloc::vec;
-    use evolos_device::PublicKey;
-    use evolos_protocol::{FunctionInfo, PcOrder, RemoteQuestion, RemoteWish, Said};
+    use evolos_device::{PublicKey, Voltage};
+    use evolos_protocol::{
+        BoardStep, FunctionInfo, PcOrder, ProbeProblem, RemoteQuestion, RemoteWish, Said,
+    };
 
     /// What the chat gets for one device.
     fn block(key: PublicKey, name: &str, functions: u8) -> Vec<DevicesEvent> {
@@ -256,6 +267,46 @@ mod tests {
         let answers: Vec<_> = (0..1000).map(|id| DevicesEvent::Done { id }).collect();
         queue.extend(answers.clone());
         assert_eq!(all(queue), answers);
+    }
+
+    /// It measures several times each second.
+    #[test]
+    fn the_helper_measures_on_while_the_chat_hangs() {
+        let probed = |id, probed| DevicesEvent::Probed { id, probed };
+        let voltage = |id, mean| {
+            let (low, high) = (mean, mean);
+            probed(id, Probed::Voltage(Voltage { low, mean, high }))
+        };
+        let step = |step| DevicesEvent::Installing { id: 3, step };
+        let heard = |text: &str| {
+            let (text, speed, is_unclear) = (text.into(), 115_200, false);
+            let heard = Probed::Heard {
+                speed,
+                text,
+                is_unclear,
+            };
+            probed(2, heard)
+        };
+        let mut queue = Queue::default();
+        for round in 0..1000 {
+            queue.push(voltage(1, round));
+            queue.push(step(BoardStep::Writing {
+                percent: (round / 10) as u8,
+            }));
+            assert!(queue.events.len() <= 2 * LONG, "{}", queue.events.len());
+        }
+        let last = [
+            probed(1, Probed::Failed(ProbeProblem::Unplugged)),
+            probed(2, Probed::Listening),
+            heard("U-Boot"),
+            heard("2013"),
+            step(BoardStep::Done),
+        ];
+        queue.extend(last.clone());
+        queue.shorten();
+        let mut expected = vec![voltage(1, 999)];
+        expected.extend(last);
+        assert_eq!(all(queue), expected);
     }
 
     /// Somebody in the unit can invent devices without an end.

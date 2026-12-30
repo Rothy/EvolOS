@@ -9,6 +9,9 @@ use evolos_protocol::ChangeProblem;
 const FINISHING: Duration = Duration::from_secs(10);
 /// Until the next one has said that it is active.
 const ANSWER: Duration = Duration::from_secs(10);
+/// So long, the next one waits at most for its own stick. The active one waits for
+/// [`ANSWER`], and has to hear in time.
+const SAVING: Duration = Duration::from_secs(5);
 /// A person at the passive manager waits a little longer than the active one.
 const ASKED: Duration = Duration::from_secs(25);
 /// How often the active manager looks whether another one took over. After a
@@ -21,6 +24,13 @@ pub(super) struct Handover {
     until: Duration,
     /// The other one may be active already.
     is_sent: bool,
+}
+
+/// The active manager wants this one to take its place.
+pub(super) struct Promotion {
+    line: u32,
+    version: Version,
+    pub until: Duration,
 }
 
 /// Which manager to expect at an address.
@@ -119,6 +129,11 @@ impl<P: Part> Managers<P> {
         Ok(())
     }
 
+    /// The next manager may be the active one already, and gets nothing new from here.
+    pub fn may_be_replaced(&self) -> bool {
+        self.handover.as_ref().is_some_and(|it| it.is_sent)
+    }
+
     /// The next step of a handover, or its end.
     pub(super) fn hand_over(&mut self, part: &mut P, now: Duration) {
         if self.asked.take_if(|until| now >= *until).is_some() {
@@ -214,7 +229,38 @@ impl<P: Part> Managers<P> {
     }
 
     /// The active manager wants this one to take its place.
-    pub(super) fn asked_to_lead(
+    pub(super) fn promote(&mut self, line: u32, version: Version, part: &mut P, now: Duration) {
+        let until = now + SAVING;
+        self.promotion = Some(Promotion {
+            line,
+            version,
+            until,
+        });
+        self.answer_promotion(part, now);
+    }
+
+    /// Whether [`Managers::is_saving`] has to be known now.
+    pub fn waits_for_stick(&self) -> bool {
+        self.promotion.is_some()
+    }
+
+    /// After a power cut, this one would be the active one with what its stick has. So it
+    /// first gets there what the last one has confirmed.
+    pub(super) fn answer_promotion(&mut self, part: &mut P, now: Duration) {
+        let waits = self.is_saving && !self.cannot_save;
+        let ready = |it: &mut Promotion| !waits || now >= it.until;
+        let Some(Promotion { line, version, .. }) = self.promotion.take_if(ready) else {
+            return;
+        };
+        let mut lines = self.lines.iter();
+        // Without the line, the other one stays the active manager.
+        if let Some(from) = lines.find(|it| it.id == line).and_then(Line::other) {
+            let answer = self.asked_to_lead(version, from, part, now);
+            self.write(line, &answer);
+        }
+    }
+
+    fn asked_to_lead(
         &mut self,
         version: Version,
         from: PublicKey,

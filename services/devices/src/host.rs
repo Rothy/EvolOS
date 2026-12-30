@@ -5,10 +5,13 @@
 use alloc::{collections::VecDeque, vec::Vec};
 use core::time::Duration;
 use evolos_device::{MAX_NAME, PublicKey};
-use evolos_protocol::{ControlEvent, ControlProblem, DevicesEvent, MAX_WISHES, Question, ThingId};
+use evolos_protocol::{
+    ControlEvent, ControlProblem, DevicesEvent, MAX_WISHES, NotKept, Question, ThingId,
+};
 use evolos_unit::PART;
 
 use crate::{
+    answers::Answers,
     apart::{FromLeader, ON_WAY, ToLeader},
     automation::Results,
     devices::Output,
@@ -25,6 +28,10 @@ pub struct Host {
     /// It has not said yet that the last state has arrived. Another one would wait
     /// behind it, and too many of them end the line.
     is_state_on_way: bool,
+    /// The other one says what becomes of each state.
+    confirms: bool,
+    /// Whole states of this visit.
+    sent: u32,
     /// The numbers of the wishes without an answer.
     open: Vec<u32>,
     /// Events that Automation took, and the other one does not know it yet.
@@ -64,9 +71,12 @@ impl Host {
         if self.visit.is_none() {
             self.visit = Some(visit);
             self.stream = self.stream.wrapping_add(1);
+            let stream = self.stream;
+            results.say(to, &ToLeader::Sensors { stream });
+            results.say(to, &ToLeader::Confirms { stream });
             let begin = ToLeader::Begin {
                 number: visit.number,
-                stream: self.stream,
+                stream,
             };
             results.say(to, &begin);
         }
@@ -81,16 +91,37 @@ impl Host {
         }
     }
 
+    /// There is somebody who can say what becomes of a state.
+    pub fn is_served(&self) -> bool {
+        self.is_served
+    }
+
     /// Whether the other one takes what Automation has to remember now.
     pub fn takes_state(&self) -> bool {
         self.is_served && !self.is_state_on_way
     }
 
-    pub fn send_state(&mut self, to: PublicKey, state: &[u8], results: &mut Results) {
+    /// With `at_once`, a person wrote something in it.
+    pub fn send_state(
+        &mut self,
+        to: PublicKey,
+        state: &[u8],
+        at_once: bool,
+        answers: &mut Answers,
+        results: &mut Results,
+    ) {
         self.is_state_on_way = true;
+        let stream = self.stream;
+        if at_once && self.confirms {
+            results.say(to, &ToLeader::AtOnce { stream });
+        }
         for (data, last) in in_parts(state, PART) {
-            let stream = self.stream;
             results.say(to, &ToLeader::State { stream, data, last });
+        }
+        self.sent += 1;
+        answers.hand_on(self.sent);
+        if !self.confirms {
+            answers.done(self.sent, Err(NotKept::TooOld));
         }
     }
 
@@ -136,7 +167,13 @@ impl Host {
     }
 
     /// A message of the active manager.
-    pub fn receive(&mut self, message: FromLeader, line: u32, now: Duration) -> Vec<Output> {
+    pub fn receive(
+        &mut self,
+        message: FromLeader,
+        line: u32,
+        answers: &mut Answers,
+        now: Duration,
+    ) -> Vec<Output> {
         if self.visit.is_none_or(|visit| visit.line != line) {
             return Vec::new();
         }
@@ -165,6 +202,21 @@ impl Host {
                 self.is_state_on_way = false;
                 Vec::new()
             }
+            FromLeader::Confirms { stream } if stream == self.stream => {
+                self.confirms = true;
+                Vec::new()
+            }
+            FromLeader::Kept {
+                stream,
+                states,
+                result,
+            } if stream == self.stream => {
+                // It cannot know more than what was sent.
+                if states <= self.sent {
+                    answers.done(states, result);
+                }
+                Vec::new()
+            }
             _ => Vec::new(),
         }
     }
@@ -187,7 +239,16 @@ impl Host {
                 thing.measured = thing.measured.map(ago);
                 ControlEvent::Thing(thing)
             }
-            ControlEvent::Gone(_) | ControlEvent::Complete => event,
+            ControlEvent::Sensor(mut sensor) => {
+                // Before this PC started, its clock has no time for that.
+                let ago = |at| now.checked_sub(sent.saturating_sub(at));
+                sensor.measured = sensor.measured.and_then(ago);
+                ControlEvent::Sensor(sensor)
+            }
+            ControlEvent::Gone(_)
+            | ControlEvent::SensorGone(_)
+            | ControlEvent::Bus { .. }
+            | ControlEvent::Complete => event,
             ControlEvent::Waiting { id } if self.open.contains(&id) => event,
             ControlEvent::Switched { id, on } => {
                 self.close(id)?;
@@ -206,6 +267,7 @@ impl Host {
             ControlEvent::Active(false)
             | ControlEvent::Waiting { .. }
             | ControlEvent::State { .. }
+            | ControlEvent::Kept(_)
             | ControlEvent::Away => return None,
         })
     }

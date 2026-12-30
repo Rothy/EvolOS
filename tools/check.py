@@ -14,7 +14,8 @@ from embedded import CHIPS, cargo as firmware, has_compiler  # noqa: E402
 
 HOST = ("actions", "cell", "handbook", "protocol", "random", "release", "saved", "search", "zones", "setup", "kernel", "api", "elements", "views", "script", "view-parts", "driver-files", "made", "catalog", "device", "devices-view", "automation-view", "workshop-view", "analysis-view", "secure", "unit", "embedded", "parts", "recognize", "cable", "fake-device", "ti", "devices-cell", INTERPRETER, *CAMERA, *CELLS)
 VENDORED = ("nr-tensor", "nr-token", "nr-model")
-SCRIPTS = ("upcycling_test.py", "connector2_test.py", "blitz_test.py", "shared_test.py", "release_test.py", "drivers_test.py", "fat32/files_test.py", "qemu/probe_test.py", "qemu/boot_test.py", "qemu/update_test.py")
+BOOT = "qemu/boot_test.py"
+SCRIPTS = ("website_test.py", "upcycling_test.py", "connector2_test.py", "blitz_test.py", "shared_test.py", "release_test.py", "drivers_test.py", "fat32/files_test.py", "qemu/probe_test.py", BOOT, "qemu/update_test.py")
 
 
 def packages(names: tuple[str, ...]) -> list[str]:
@@ -33,7 +34,16 @@ def clippy(target: str, *arguments: str) -> None:
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--model", action="store_true", help="also test the real model, which takes about an hour")
-    with_model = parser.parse_args().model
+    parser.add_argument("--part", choices=("boot", "rest"), help="only the boot test, or everything else")
+    arguments = parser.parse_args()
+    if arguments.part != "boot":
+        check_code(arguments.model)
+    for script in SCRIPTS:
+        if arguments.part is None or (arguments.part == "boot") == (script == BOOT):
+            subprocess.run([sys.executable, str(ROOT / "tests" / script)], check=True)
+
+
+def check_code(with_model: bool) -> None:
     if with_model and not MODEL.exists():
         sys.exit("There is no models/MODEL.GGU. Get one with: python tools/model.py")
     host = host_target()
@@ -57,8 +67,6 @@ def main() -> None:
         # Each of these tests loads the whole model.
         cargo("test", "--locked", "--release", "--target", host, "--lib", *packages(("model",)), "--", "--ignored", "--test-threads=1")
     blitz.check()
-    for script in SCRIPTS:
-        subprocess.run([sys.executable, str(ROOT / "tests" / script)], check=True)
 
 
 if __name__ == "__main__":

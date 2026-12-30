@@ -1,19 +1,27 @@
 //! The code of a real device on a board that exists only in memory. The tests
 //! use it, so they never agree with a wrong copy of its rules.
 
+mod bare;
 mod calling;
 mod firmware;
 
-use std::{cell::RefCell, collections::BTreeMap, rc::Rc, time::Instant};
+use std::{
+    cell::{Cell, RefCell},
+    collections::BTreeMap,
+    rc::Rc,
+    time::{Duration, Instant},
+};
 
 use embedded_hal::i2c::{ErrorKind, ErrorType, I2c, NoAcknowledgeSource, Operation};
 use evolos_device::{
-    Function, Functions, PART, PublicKey, Pull, Reply, Request, Start, VERSION,
+    Ear, Function, Functions, Heard, PART, PublicKey, Pull, Reply, Request, Start, VERSION,
+    Voltage,
     frame::{self, Frame, MAX_FRAME, MAX_PACKED, Receiver},
 };
-use evolos_embedded::{Asker, Board, Entry, Facts, MAX_KEPT, Node, PinUse, SLOTS, Wires};
+use evolos_embedded::{Asker, Board, Entry, Facts, Log, MAX_KEPT, Node, PinUse, SLOTS, Wires};
 use evolos_secure::{Connection, EXTRA, FIRST, accept};
 
+pub use bare::BareBoard;
 pub use calling::Calling;
 pub use firmware::{firmware_file, publisher, signed};
 
@@ -22,9 +30,17 @@ struct World {
     pins: BTreeMap<u8, bool>,
     /// A cable that holds a pin at a level, whatever the chip does.
     forced: BTreeMap<u8, bool>,
+    /// In millivolts, at the pins of a board on the table.
+    voltages: BTreeMap<u8, u16>,
+    /// What a serial port says, and where the device listens.
+    talk: Log<1000>,
+    ear: Option<Ear>,
     has_bus: bool,
+    chip: &'static str,
     firmware: &'static str,
     started: Instant,
+    /// The clock of the device is so much later than the one of the test.
+    ahead: Duration,
     /// In seconds. `None` counts since the start of the test.
     uptime: Option<u32>,
     /// Which of the two places runs, and what the bootloader follows.
@@ -75,7 +91,7 @@ pub struct FakeBoard(Rc<RefCell<World>>, FakeBus);
 /// Two wires with the parts that a test plugs in: [`LIGHT_SENSOR`], [`SCREEN`]
 /// or something that answers without a driver.
 #[derive(Clone, Default)]
-pub struct FakeBus(Rc<RefCell<Vec<u8>>>);
+pub struct FakeBus(Rc<RefCell<Vec<u8>>>, Rc<Cell<Option<u8>>>);
 
 pub const LIGHT_SENSOR: u8 = 0x23;
 pub const SCREEN: u8 = 0x3C;
@@ -91,9 +107,10 @@ impl I2c for FakeBus {
         }
         for step in steps {
             if let Operation::Read(data) = step {
-                // 120 counts of light.
+                // Counts of light.
                 data.fill(0);
-                data.last_mut().into_iter().for_each(|last| *last = 120);
+                let light = self.1.get().unwrap_or(120);
+                data.last_mut().into_iter().for_each(|last| *last = light);
             }
         }
         Ok(())
@@ -107,9 +124,14 @@ impl Default for FakeBoard {
                 slots: [(); SLOTS].map(|()| vec![0xFF; MAX_KEPT]),
                 pins: BTreeMap::new(),
                 forced: BTreeMap::new(),
+                voltages: BTreeMap::new(),
+                talk: Log::new(),
+                ear: None,
                 has_bus: false,
+                chip: "Fake",
                 firmware: "0.7.0",
                 started: Instant::now(),
+                ahead: Duration::ZERO,
                 uptime: None,
                 running: 0,
                 choices: [first_choice(), [0xFF; 32]],
@@ -127,9 +149,42 @@ impl FakeBoard {
         self.0.borrow_mut().forced.insert(pin, high);
     }
 
+    /// Holds a pin at a voltage, in millivolts.
+    pub fn apply(&self, pin: u8, millivolts: u16) {
+        self.0.borrow_mut().voltages.insert(pin, millivolts);
+    }
+
+    /// A serial port on another board. It is lost if the device does not listen.
+    pub fn say(&self, speed: u32, text: &[u8]) {
+        let mut world = self.0.borrow_mut();
+        if let Some(ear) = world.ear {
+            world.talk.speed = Some(ear.speed.unwrap_or(speed));
+            if world.talk.speed == Some(speed) {
+                world.talk.push(text);
+            } else {
+                world.talk.faults += 1;
+            }
+        }
+    }
+
     /// Puts a part on the bus. The device notices it with [`Node::work`].
     pub fn plug(&self, address: u8) {
         self.1.0.borrow_mut().push(address);
+    }
+
+    /// Takes it off the bus again.
+    pub fn unplug(&self, address: u8) {
+        self.1.0.borrow_mut().retain(|one| *one != address);
+    }
+
+    /// What [`LIGHT_SENSOR`] counts, 120 from the start. Six of them are 5 lx.
+    pub fn shine(&self, counts: u8) {
+        self.1.1.set(Some(counts));
+    }
+
+    /// Moves the clock of the device forward.
+    pub fn pass(&self, time: Duration) {
+        self.0.borrow_mut().ahead += time;
     }
 
     /// As if an older firmware ran there.
@@ -138,6 +193,11 @@ impl FakeBoard {
         let running = world.running;
         world.installed[running] = version;
         world.firmware = version;
+    }
+
+    /// From now on, it says that it has this chip.
+    pub fn set_chip(&self, chip: &'static str) {
+        self.0.borrow_mut().chip = chip;
     }
 
     /// How long the device says that it runs.
@@ -154,6 +214,7 @@ impl FakeBoard {
         let before = world.running;
         world.pins.clear();
         world.has_bus = false;
+        world.ear = None;
         world.uptime = None;
         world.running = boot(&mut world.choices);
         if world.running != before {
@@ -207,9 +268,25 @@ impl Board for FakeBoard {
         level.copied().unwrap_or_default()
     }
 
+    fn voltage(&mut self, pin: u8) -> Option<Voltage> {
+        let mean = self.0.borrow().voltages.get(&pin).copied().unwrap_or(0);
+        let (low, high) = (mean, mean);
+        Some(Voltage { low, mean, high })
+    }
+
+    fn listen(&mut self, ear: Option<Ear>) {
+        let mut world = self.0.borrow_mut();
+        world.talk.clear();
+        world.ear = ear;
+    }
+
+    fn heard(&mut self, from: u32) -> Heard {
+        self.0.borrow().talk.heard(from)
+    }
+
     fn facts(&self) -> Facts {
         Facts {
-            chip: "Fake",
+            chip: self.0.borrow().chip,
             firmware: self.0.borrow().firmware,
             id: [1; 6],
             uptime_seconds: self.0.borrow().uptime.unwrap_or(1),
@@ -219,7 +296,8 @@ impl Board for FakeBoard {
     }
 
     fn milliseconds(&self) -> u64 {
-        self.0.borrow().started.elapsed().as_millis() as u64
+        let world = self.0.borrow();
+        (world.started.elapsed() + world.ahead).as_millis() as u64
     }
 
     fn load(&mut self, slot: usize, data: &mut [u8; MAX_KEPT]) -> bool {
@@ -281,6 +359,8 @@ pub struct FakeDevice {
     pub calling: Option<Calling>,
     /// Of which requests the answers get lost.
     pub is_silent: fn(&Request) -> bool,
+    /// What it says in place of its own answer, as if somebody had taken it over.
+    pub claims: fn(&Request) -> Option<Reply>,
     /// Every new firmware crashes on this device.
     pub is_broken: bool,
 }
@@ -296,6 +376,7 @@ impl FakeDevice {
             cable: Receiver::new(),
             calling: None,
             is_silent: |_| false,
+            claims: |_| None,
             is_broken: false,
         };
         let functions = Functions::from_slice(functions).expect("few functions");
@@ -387,6 +468,8 @@ impl FakeDevice {
             // Somebody can be removed while still connected.
             self.node.knows(key).then_some(())?;
             let reply = self.node.answer(Asker::Owner(*key), &request);
+            let claimed = request.content.as_ref().and_then(self.claims);
+            let reply = claimed.unwrap_or(reply);
             if request.content.as_ref().is_some_and(self.is_silent) {
                 continue;
             }

@@ -12,10 +12,9 @@ from automation import allow_control, choose_switch, press_switch, show_things
 from devices import start_paired
 from fake_device import ADDRESS, LIGHT, FakeDevice
 from fake_network import ARP, IPV4, FakeNetwork
-from fat32 import write_image
 from frames import packed
 from qemu import Guest
-from units import finish_first_start, let_in, neighbor, start_unit, to_the_chat
+from units import finish_first_start, let_in, neighbor, second_stick, start_unit, to_the_chat
 
 if TYPE_CHECKING:
     from boot_test import Person
@@ -45,10 +44,7 @@ def use_other_devices(
     guest.expect("[devices] found 1 devices", BOOT_TIMEOUT)
     allow_control(person, device, own)
     guest.expect(READY, REPLY_TIMEOUT)
-    folder = person.shot.parent / "second"
-    folder.mkdir()
-    image = folder / "stick.img"
-    write_image(person.shot.parent / "stick", image)
+    folder, image = second_stick(person)
 
     with neighbor(image, folder, network.neighbor) as second:
         other = type(person)(second, folder)

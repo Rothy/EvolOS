@@ -2,10 +2,11 @@ use super::*;
 use crate::{
     app::tests::*,
     automation::tests::{answers as answers_of_automation, asked, pass, question as thing, texts},
+    unlock::Unlock,
 };
 use evolos_protocol::{
-    Address, DevicesEvent, FromManager, NetworkCard, NetworkStage, NetworkState, UpdateProblem,
-    What, WindowEvent, keys,
+    Address, DevicesEvent, FromManager, KeysEvent, KeysState, NetworkCard, NetworkStage,
+    NetworkState, UpdateProblem, What, WindowEvent, keys,
 };
 use std::{net::Ipv4Addr, string::ToString, vec::Vec};
 
@@ -264,6 +265,24 @@ fn a_restart_is_announced_and_then_happens() {
     app.tick(app.now + Duration::from_secs(5));
     assert_eq!(does(&mut app), [], "once");
     assert!(!all_text(&mut app).contains("restarts this computer"));
+}
+
+/// It covers everything else, and nobody sees another view before it is answered.
+#[test]
+fn a_restart_is_also_announced_above_the_question_for_the_passphrase() {
+    for state in [KeysState::Unknown, KeysState::Locked] {
+        let mut app = connected();
+        app.unlock = Unlock::waiting();
+        app.setup.keys(KeysEvent::State(state));
+        app.tick(app.now);
+        assert!(app.unlock.is_open());
+        restarts(&mut app, 7, "Study", 5);
+        assert_eq!(answers(&mut app), [SEEN]);
+        let text = all_text(&mut app);
+        assert!(text.contains("Study restarts this computer in 5"), "{text}");
+        app.tick(app.now + Duration::from_secs(5));
+        assert_eq!(does(&mut app), [Effect::Manager(ToManager::Restart)]);
+    }
 }
 
 fn slice(effect: &Effect) -> Vec<Effect> {

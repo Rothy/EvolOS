@@ -27,7 +27,9 @@ TARGET = ROOT / "target" / "website"
 SITE = "https://evolos.org"
 CODE = "https://github.com/Rothy/EvolOS"
 WIKI = f"{CODE}/wiki"
-STRANDS = ("computers", "upcycling", "embedded", "device-management", "places", "security")
+MENU = ("computers", "embedded", "upcycling", "features", "security", "docs")
+# These open a list of the pages below them.
+LISTS = ("features",)
 FONTS = ("AtkinsonHyperlegibleNext-Regular.ttf", "AtkinsonHyperlegibleNext-Bold.ttf", "AtkinsonHyperlegibleMono-Regular.ttf")
 STYLES = ("vendor/bootstrap/bootstrap.min.css", "website/style.css")
 SAFETY = "Never open a device with mains voltage inside."
@@ -190,11 +192,17 @@ class Site:
             }
         names = {page["address"]: page["name"] for page in self.pages}
         here = f"/{address}/"
-        menu = "".join(
-            f'<li><a href="/{name}/"{" aria-current=page" if here.startswith(f"/{name}/") else ""}>{names[name]}</a></li>'
-            for name in ("computers", "upcycling", "embedded", "places", "security", "docs")
-        )
-        foot = "".join(f'<li><a href="/{name}/">{names[name]}</a></li>' for name in ("tour", *STRANDS, "status", "answers", "docs"))
+
+        def entry(name: str) -> str:
+            return f'<li><a href="/{name}/"{" aria-current=page" if here.startswith(f"/{name}/") else ""}>{names[name]}</a></li>'
+
+        def below(name: str) -> str:
+            mark = ' class="here"' if here.startswith(f"/{name}/") else ""
+            items = "".join(entry(other) for other in names if other.startswith(f"{name}/"))
+            return f"<li><details><summary{mark}>{names[name]}</summary><ul>{items}</ul></details></li>"
+
+        menu = "".join(below(name) if name in LISTS else entry(name) for name in MENU)
+        foot = "".join(f'<li><a href="/{name}/">{names[name]}</a></li>' for name in names if not name.startswith("docs/"))
         imprint = '<li><a href="/imprint/">Imprint</a></li>' if (HERE / "imprint.md").exists() else ""
         hidden = "" if self.live else '<meta name="robots" content="noindex">'
         values = {
@@ -239,9 +247,10 @@ class Site:
         if page.get("index"):
             items = "".join(
                 f'<li><a href="/{other["address"]}/">{other["name"]}</a><p>{html.escape(other["description"])}</p></li>'
-                for other in self.pages if other["address"].startswith("docs/")
+                for other in self.pages if other["address"].startswith(f"{page['address']}/")
             )
-            return f'<h1>Documentation</h1><ul class="devices">{items}</ul><p>Why things are the way they are is in the <a href="{CODE}/tree/main/docs/adr">decisions</a>.</p>'
+            note = self.body(page["note"], PurePosixPath(".")) if "note" in page else ""
+            return f'<h1>{page["name"]}</h1><ul class="devices">{items}</ul>{note}'
         text = (ROOT / page["source"]).read_text(encoding="utf-8")
         if "part" in page:
             text = part(text, page["part"])

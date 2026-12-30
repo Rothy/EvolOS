@@ -6,7 +6,6 @@ use crate::{
 };
 use evolos_automation_view::Action as ThingChange;
 use evolos_device::{Function, Kind};
-use evolos_devices_view::Action as DeviceChange;
 use evolos_elements::paint::Shape;
 use evolos_protocol::{
     AutomationRequest, DeviceInfo, DevicesState, End, FunctionInfo, Said, Thing, ThingId,
@@ -455,12 +454,14 @@ fn a_way_back_from_long_ago_is_forgotten() {
     make(&mut app, "First");
     app.act(Action::OpenAutomation);
     app.change_thing(ThingChange::ShowDevices);
-    app.change_device(DeviceChange::Build(0));
+    app.act(Action::Open(Section::Hardware));
+    app.change(Change::Build(0));
     app.act(Action::OpenChat);
     make(&mut app, "Second");
+    let second = app.view;
     app.act(Action::Open(Section::Hardware));
-    app.change(Change::Driver(0));
-    for view in [View::Workshop, View::Devices, View::Chat] {
+    app.change(Change::Build(0));
+    for view in [View::Workshop, View::Setup, second] {
         assert_eq!(app.view, view);
         press(&mut app, keys::ESCAPE);
     }

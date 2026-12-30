@@ -3,7 +3,7 @@
 //! writes them and does not read them.
 
 use alloc::vec::Vec;
-use evolos_protocol::{DeviceListRequest, MAX_TEXT, RemoteChoice, Saving};
+use evolos_protocol::{DeviceListRequest, MAX_TEXT, NotKept, RemoteChoice, Saving};
 use evolos_saved::{AUTOMATE, DEVICES, Layout, UNIT};
 use evolos_unit::{Follower, Part, Unreadable};
 
@@ -20,6 +20,13 @@ pub struct OnStick {
     unit: OfUnit,
     /// `Seat::changes` when it was compared last. `None` if it has to be.
     compared: Option<u32>,
+    /// Somebody wants to know when the stick has this one of `Seat::changes`.
+    pub waits_for: Option<u32>,
+    /// The newest one that the storage was asked for, and that it has confirmed.
+    asked: Option<u32>,
+    confirmed: Option<u32>,
+    /// As the storage said last.
+    cannot_keep: bool,
 }
 
 impl Default for OnStick {
@@ -32,6 +39,10 @@ impl Default for OnStick {
             is_automation_loaded: false,
             unit: OfUnit::default(),
             compared: None,
+            waits_for: None,
+            asked: None,
+            confirmed: None,
+            cannot_keep: false,
         }
     }
 }
@@ -41,6 +52,7 @@ impl OnStick {
     pub fn storage_connected(&mut self) {
         self.list.forget();
         self.automation.forget();
+        (self.asked, self.confirmed) = (None, None);
         self.unit.file.forget();
     }
 
@@ -86,7 +98,7 @@ impl OnStick {
             Ok(Some(all)) => self.load_automation(&all, devices),
             Err(error) => Err(error),
         };
-        devices.seat_mut().set_cannot_keep(is_new.is_err());
+        self.set_cannot_keep(is_new.is_err(), devices);
         is_new
     }
 
@@ -113,7 +125,32 @@ impl OnStick {
     /// storage has the content and tries for as long as the stick is there.
     pub fn automation_saved(&mut self, saving: Saving, devices: &mut Devices) {
         let cannot_keep = saving == Saving::Fails || self.automation.content.is_none();
+        self.set_cannot_keep(cannot_keep, devices);
+    }
+
+    fn set_cannot_keep(&mut self, cannot_keep: bool, devices: &mut Devices) {
+        self.cannot_keep = cannot_keep;
+        if cannot_keep {
+            // It may be another stick next time.
+            (self.asked, self.confirmed) = (None, None);
+        }
         devices.seat_mut().set_cannot_keep(cannot_keep);
+    }
+
+    /// The answer to a [`DeviceListRequest::ConfirmAutomation`].
+    pub fn automation_confirmed(&mut self, number: u32) {
+        if Some(number) <= self.asked {
+            self.confirmed = self.confirmed.max(Some(number));
+        }
+    }
+
+    /// Up to which one of `Seat::changes` the stick has what Automation has to remember,
+    /// if anybody knows. An error if the stick takes nothing.
+    pub fn has(&self) -> Result<Option<u32>, NotKept> {
+        match self.cannot_keep {
+            true => Err(NotKept::Stick),
+            false => Ok(self.confirmed),
+        }
     }
 
     /// The list may be different from what is on the stick. Automation needs no
@@ -143,8 +180,23 @@ impl OnStick {
         if let Some((data, last)) = self.automation.next_part() {
             return Some(DeviceListRequest::SaveAutomation { data, last });
         }
+        if let Some(question) = self.next_question(changes) {
+            return Some(question);
+        }
         let (data, last) = self.unit.next_part()?;
         Some(DeviceListRequest::SaveUnit { data, last })
+    }
+
+    /// Asks whether the stick has the newest one, if somebody waits for it. The storage
+    /// has it already, or got it right before this.
+    fn next_question(&mut self, changes: Option<u32>) -> Option<DeviceListRequest> {
+        let is_known = self.automation.content.is_some() && self.compared == changes;
+        let is_new = self.asked < self.waits_for;
+        if !(is_known && is_new) {
+            return None;
+        }
+        self.asked = changes;
+        changes.map(DeviceListRequest::ConfirmAutomation)
     }
 }
 
@@ -402,7 +454,9 @@ mod tests {
                 DeviceListRequest::SaveAutomation { data, last } => {
                     (data, last, &mut other, &mut others)
                 }
-                DeviceListRequest::Firmware { .. } | DeviceListRequest::SaveUnit { .. } => {
+                DeviceListRequest::Firmware { .. }
+                | DeviceListRequest::ConfirmAutomation(_)
+                | DeviceListRequest::SaveUnit { .. } => {
                     panic!("nobody wants it")
                 }
             };
@@ -976,6 +1030,52 @@ mod tests {
             stick.automation_saved(saving, &mut devices);
             assert_eq!(can_keep(&mut devices), expected);
         }
+    }
+
+    #[test]
+    fn the_storage_is_asked_once_somebody_waits_and_only_a_new_answer_counts() {
+        let (mut stick, mut devices) = pc();
+        stick.receive_automation(&[], true, &mut devices).unwrap();
+        devices.seat_mut().keep(b"on".into());
+        let first = devices.seat().changes();
+        assert_eq!(saved_automation(&mut stick, &devices).len(), 1);
+        assert_eq!(stick.next_request(&devices), None, "nobody waits");
+        stick.waits_for = Some(first);
+        let question = Some(DeviceListRequest::ConfirmAutomation(first));
+        assert_eq!(stick.next_request(&devices), question);
+        assert_eq!(stick.next_request(&devices), None, "only once");
+        stick.automation_saved(Saving::Done, &mut devices);
+        assert_eq!(stick.has(), Ok(None), "that can be about an older one");
+        stick.automation_confirmed(first + 1);
+        assert_eq!(stick.has(), Ok(None), "nobody asked for that");
+        stick.automation_confirmed(first);
+        assert_eq!(stick.has(), Ok(Some(first)));
+
+        // There and back is nothing to write, but the storage has to say so.
+        devices.seat_mut().keep(b"off".into());
+        devices.seat_mut().keep(b"on".into());
+        let second = devices.seat().changes();
+        stick.waits_for = Some(second);
+        let question = Some(DeviceListRequest::ConfirmAutomation(second));
+        assert_eq!(stick.next_request(&devices), question);
+        // Then it fails, and works again later.
+        stick.automation_saved(Saving::Fails, &mut devices);
+        assert_eq!(stick.has(), Err(NotKept::Stick));
+        stick.automation_saved(Saving::Done, &mut devices);
+        assert_eq!(stick.has(), Ok(None));
+        assert_eq!(stick.next_request(&devices), question);
+        // The next storage knows nothing of that.
+        stick.storage_connected();
+        stick.automation_confirmed(second);
+        assert_eq!(stick.has(), Ok(None));
+        assert_eq!(
+            stick.next_request(&devices),
+            None,
+            "it says first what it has"
+        );
+        let same = on(None, 0, b"on");
+        stick.receive_automation(&same, true, &mut devices).unwrap();
+        assert_eq!(stick.next_request(&devices), question);
     }
 
     /// The copy of the active manager can come before the own file was read.

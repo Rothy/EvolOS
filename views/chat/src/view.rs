@@ -65,6 +65,13 @@ impl App {
     }
 
     pub(crate) fn draw(&mut self) -> Vec<Item> {
+        if self.unlock.is_open() {
+            let mut items = self.draw_unlock();
+            let mut fonts = core::mem::take(&mut self.fonts);
+            items.extend(self.draw_notice(&mut fonts));
+            self.fonts = fonts;
+            return items;
+        }
         for open in &mut self.open {
             open.content.begin_drawing();
         }
@@ -95,11 +102,7 @@ impl App {
             drawn.items.extend(card.items);
             (drawn.hits, drawn.stops) = (card.hits, card.stops);
         }
-        if self.is_restarting() {
-            let mut scene = self.scene(&mut fonts, whole);
-            self.draw_restart(&mut scene);
-            drawn.items.extend(scene.finish().items);
-        }
+        drawn.items.extend(self.draw_notice(&mut fonts));
         self.fonts = fonts;
         (self.hits, self.stops) = (drawn.hits, drawn.stops);
         self.drawn_question = self.question;
@@ -108,10 +111,25 @@ impl App {
         drawn.items
     }
 
+    /// On top of everything, also of the question for the passphrase: this computer
+    /// restarts in a moment, whatever is open.
+    fn draw_notice(&self, fonts: &mut Fonts) -> Vec<Item> {
+        if !self.is_restarting() {
+            return Vec::new();
+        }
+        let mut scene = self.scene(fonts, Rect::new(0, 0, self.size.0, self.size.1));
+        self.draw_restart(&mut scene);
+        scene.finish().items
+    }
+
     /// The open view, if it is one of EvolOS itself.
     pub(crate) fn draw_system(&mut self, fonts: &mut Fonts, size: (i32, i32)) -> Vec<Item> {
         match self.view {
             View::Setup => {
+                if self.is_at_hardware() {
+                    // Sharing goes on while the list is open.
+                    self.show_drivers();
+                }
                 let known = Known {
                     cells: &self.cells,
                     model: own_model(&self.model, &self.model_name),
@@ -119,11 +137,7 @@ impl App {
                 };
                 self.setup.view(fonts, size, &known)
             }
-            View::Devices => {
-                // Sharing goes on while the list is open.
-                self.show_drivers();
-                self.devices.view(fonts, size)
-            }
+            View::Devices => self.devices.view(fonts, size),
             View::Automation => {
                 self.automation.set_paired(self.paired());
                 self.automation.set_runs(self.runs());

@@ -322,7 +322,7 @@ const SERVICES: &[Manifest] = &[
         // A passphrase usually costs 64 MiB and at most 256, so that guessing
         // is expensive. The cell keeps both.
         memory_limit: 352 * MIB,
-        grants: &[],
+        grants: &[Grant::Random, Grant::Date],
         essential: false,
     },
     Manifest {
@@ -330,7 +330,11 @@ const SERVICES: &[Manifest] = &[
         file: "DEVICES.ELF",
         priority: Priority::Interactive,
         memory_limit: 32 * MIB,
-        grants: &[Grant::Random, Grant::Remote],
+        grants: &[
+            Grant::Random,
+            Grant::DeviceFiles(&["ESP32C3.EFW"]),
+            Grant::Remote,
+        ],
         essential: false,
     },
     Manifest {
@@ -824,10 +828,10 @@ mod tests {
 
     #[test]
     fn the_fetcher_and_the_clock_know_little() {
-        assert_eq!(holders(Grant::Date), ["fetcher", "clock", "web"]);
+        assert_eq!(holders(Grant::Date), ["fetcher", "clock", "keys", "web"]);
         assert_eq!(
             holders(Grant::Random),
-            ["fetcher", "devices", "web", "wifi"]
+            ["fetcher", "keys", "devices", "web", "wifi"]
         );
         let around: [(&str, &[&str]); 3] = [
             (
@@ -885,7 +889,8 @@ mod tests {
     #[test]
     fn only_the_keys_open_the_way_to_the_cloud() {
         let keys = CELLS.iter().find(|cell| cell.name == "keys").unwrap();
-        assert!(keys.grants.is_empty() && !keys.essential);
+        assert_eq!(keys.grants, [Grant::Random, Grant::Date]);
+        assert!(!keys.essential);
         let around: Vec<_> = neighbours("keys").collect();
         assert_eq!(around, ["chat", "storage", "picker", "fetcher", "wifi"]);
         for (service, cells) in [
@@ -908,7 +913,13 @@ mod tests {
         let around: Vec<_> = neighbours("iwx").collect();
         assert_eq!(around, ["network", "wifi"]);
         let readers = holders_of(|grant| matches!(grant, Grant::DeviceFiles(_)));
-        assert_eq!(readers, ["iwx"]);
+        assert_eq!(readers, ["devices", "iwx"]);
+        // Neither can read the files of the other.
+        let iwx = CELLS.iter().find(|cell| cell.name == "iwx").unwrap();
+        assert!(iwx.grants.iter().all(|grant| match grant {
+            Grant::DeviceFiles(names) => names.iter().all(|name| !name.ends_with(".EFW")),
+            _ => true,
+        }));
         for (service, cells) in [
             (Service::Radio, ["iwx", "wifi"]),
             (Service::Wifi, ["chat", "wifi"]),
@@ -932,7 +943,9 @@ mod tests {
     #[test]
     fn the_devices_only_reach_the_home_network_and_what_is_plugged_in() {
         let devices = CELLS.iter().find(|cell| cell.name == "devices").unwrap();
-        assert_eq!(devices.grants, [Grant::Random, Grant::Remote]);
+        // The firmware for new boards is the only file it can read.
+        let firmware = Grant::DeviceFiles(&["ESP32C3.EFW"]);
+        assert_eq!(devices.grants, [Grant::Random, firmware, Grant::Remote]);
         assert!(!devices.essential);
         let around: Vec<_> = neighbours("devices").collect();
         assert_eq!(around, ["chat", "network", "storage", "automate", "usb"]);

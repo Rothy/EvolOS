@@ -3,6 +3,7 @@
 #![cfg_attr(not(test), no_std)]
 
 mod choice;
+mod helper;
 mod kept;
 mod managers;
 mod neighbors;
@@ -14,14 +15,15 @@ mod tests;
 mod update;
 
 pub use choice::Entry;
+pub use helper::{FEWEST_PULSES, Log, TICK_NANOSECONDS, find_speed};
 pub use kept::{MAX_KEPT, SLOTS};
 pub use neighbors::Order;
 
 use embedded_hal::i2c::I2c;
 use evolos_device::{
-    About, Access, Addresses, By, Caution, Function, Functions, Kept, Kind, Name, NetworkProblem,
-    Owner, Owners, PART, Problem, PublicKey, Publisher, Publishers, Pull, Refusal, Reply, Request,
-    Right, Rights, Rules, Start, Task,
+    About, Access, Addresses, By, Caution, Ear, Function, Functions, Heard, Kept, Kind, Name,
+    NetworkProblem, Owner, Owners, PART, Problem, PublicKey, Publisher, Publishers, Pull, Refusal,
+    Reply, Request, Right, Rights, Rules, Start, Task, Voltage,
     frame::{Frame, refusal},
 };
 use evolos_parts::Parts;
@@ -75,6 +77,14 @@ pub trait Board {
     fn bus(&mut self) -> Option<&mut Self::Bus>;
     /// The level at the pin itself, also for an output.
     fn is_high(&self, pin: u8) -> bool;
+    /// Measures at a free pin without driving or pulling it, and leaves it so.
+    /// `None` if the chip cannot do that there.
+    fn voltage(&mut self, pin: u8) -> Option<Voltage>;
+    /// Listens to a serial port at a free pin, from the start, or stops. It
+    /// never sends.
+    fn listen(&mut self, ear: Option<Ear>);
+    /// What was heard, from the character with this number.
+    fn heard(&mut self, from: u32) -> Heard;
     fn facts(&self) -> Facts;
     /// Since the start. Never goes back.
     fn milliseconds(&self) -> u64;
@@ -118,6 +128,8 @@ pub struct Node<B> {
     parts: Parts,
     outputs: Outputs,
     neighbors: Neighbors,
+    /// Where the device listens now.
+    ear: Option<Ear>,
 }
 
 impl<B: Board> Node<B> {
@@ -156,6 +168,7 @@ impl<B: Board> Node<B> {
             parts: Parts::default(),
             outputs: Outputs::default(),
             neighbors: Neighbors::default(),
+            ear: None,
         };
         node.apply();
         node.load_neighbors();
@@ -222,6 +235,9 @@ impl<B: Board> Node<B> {
             Request::Managers => Ok(self.managers()),
             Request::SetManagers(managers) => self.set_managers(asker, managers),
             Request::Lead(number) => self.lead(asker, *number),
+            Request::Voltage(pin) => self.voltage(*pin),
+            Request::Listen(ear) => self.listen(*ear),
+            Request::Heard(from) => self.heard(*from),
         };
         result.unwrap_or_else(Reply::Refused)
     }
@@ -259,7 +275,11 @@ impl<B: Board> Node<B> {
             | Request::Forbid(_)
             | Request::Targets
             | Request::SetTarget(_)
-            | Request::RemoveTarget(_) => Some(Right::Develop),
+            | Request::RemoveTarget(_)
+            // What another device says while it starts can hold passwords.
+            | Request::Voltage(_)
+            | Request::Listen(_)
+            | Request::Heard(_) => Some(Right::Develop),
             // Being a manager is a right of its own.
             Request::SetManagers(_) | Request::Lead(_) if self.is_manager(&key) => None,
             Request::SetManagers(_)
@@ -480,6 +500,11 @@ impl<B: Board> Node<B> {
         // First of all, so that the bus no longer moves its pins.
         self.board.connect(None);
         self.parts = Parts::default();
+        let mut new = functions.iter().flat_map(pins);
+        if self.ear.is_some_and(|ear| new.any(|pin| pin == ear.pin)) {
+            self.board.listen(None);
+            self.ear = None;
+        }
         for pin in self.functions.iter().flat_map(pins) {
             if !functions.iter().flat_map(pins).any(|new| new == pin) {
                 self.board.release(pin);

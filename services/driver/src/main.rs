@@ -11,8 +11,8 @@ use evolos_camera::viewer::{Stream, Viewer, room};
 use evolos_cell::{DeviceMemory, Handle, Memory, Registers, Shared, exit, log, now, sleep, wait};
 use evolos_driver::{Area, Card, Driver, Outside, Port, Rights};
 use evolos_protocol::{
-    CardLink, DeviceIds, FromManager, InputDriver, InputEvent, Link, MAX_TEXT, Service, TrialEvent,
-    UsbEndpoint, UsbEvent, UsbRequest, VERSION,
+    CardLink, DeviceIds, FromManager, InputDriver, InputEvent, Link, MAX_TEXT, PciRange, Service,
+    TrialEvent, UsbEndpoint, UsbEvent, UsbRequest, VERSION,
 };
 
 // The values of a program need 6 MiB at most.
@@ -27,7 +27,7 @@ struct Device {
     service: InputDriver,
     data: Option<Handle>,
     command: Option<Handle>,
-    registers: Option<Registers<'static>>,
+    registers: Option<Lent>,
     /// Of its PCI device.
     ids: DeviceIds,
     dma: Option<Handle>,
@@ -42,6 +42,53 @@ struct Device {
     is_gone: bool,
     /// Only of a driver on trial.
     workshop: Option<Link<TrialEvent, ()>>,
+}
+
+/// The registers of the PCI device.
+struct Lent {
+    place: Place,
+    /// Where they begin in this memory. The program gets nothing around them.
+    start: usize,
+    bytes: usize,
+}
+
+enum Place {
+    Memory(Registers<'static>),
+    Ports(Handle),
+}
+
+impl Lent {
+    fn new(handle: Handle, range: PciRange, start: usize) -> Option<Self> {
+        let bytes = range.bytes as usize;
+        let place = if range.are_ports {
+            Place::Ports(handle)
+        } else {
+            let registers = Registers::map(&handle).ok()?;
+            let end = start.checked_add(bytes)?;
+            (end <= registers.bytes()).then_some(Place::Memory(registers))?
+        };
+        Some(Lent {
+            place,
+            start,
+            bytes,
+        })
+    }
+
+    fn read(&self, offset: usize, bytes: u8) -> u32 {
+        match &self.place {
+            Place::Memory(registers) => read(registers, self.start + offset, bytes),
+            Place::Ports(ports) => ports.port_read(offset as u16, bytes).unwrap_or(u32::MAX),
+        }
+    }
+
+    fn write(&self, offset: usize, bytes: u8, value: u32) {
+        match &self.place {
+            Place::Memory(registers) => write(registers, self.start + offset, bytes, value),
+            Place::Ports(ports) => {
+                let _ = ports.port_write(offset as u16, bytes, value);
+            }
+        }
+    }
 }
 
 fn read(memory: &impl Memory, offset: usize, bytes: u8) -> u32 {
@@ -67,10 +114,16 @@ impl Device {
             match self.service.next_grant() {
                 Some((FromManager::KeyboardData, port)) => self.data = port,
                 Some((FromManager::KeyboardCommand, port)) => self.command = port,
-                Some((FromManager::PciDevice { vendor, device }, Some(memory)))
-                    if self.registers.is_none() =>
-                {
-                    self.registers = Registers::map(&memory).ok();
+                Some((
+                    FromManager::LentDevice {
+                        vendor,
+                        device,
+                        range,
+                        start,
+                    },
+                    Some(handle),
+                )) if self.registers.is_none() => {
+                    self.registers = Lent::new(handle, range, start.into());
                     self.ids = DeviceIds::pci(vendor, device);
                 }
                 Some((FromManager::Dma, authority)) => self.dma = authority,
@@ -151,7 +204,7 @@ impl Device {
     fn rights(&self, provides: &[Service], usb: Option<Vec<UsbEndpoint>>) -> Rights {
         Rights {
             ports: self.data.is_some() && self.command.is_some(),
-            registers: self.registers.as_ref().map(Registers::bytes),
+            registers: self.registers.as_ref().map(|lent| lent.bytes),
             memory: self.dma.is_some(),
             input: provides.contains(&Service::Input),
             network: provides.contains(&Service::Frames),
@@ -225,7 +278,7 @@ impl Outside for Device {
     fn read(&mut self, area: Area, offset: usize, bytes: u8) -> u32 {
         match (area, &self.registers) {
             (Area::Memory(block), _) => read(&self.memory[block], offset, bytes),
-            (Area::Registers, Some(registers)) => read(registers, offset, bytes),
+            (Area::Registers, Some(registers)) => registers.read(offset, bytes),
             (Area::Registers, None) => u32::MAX,
         }
     }
@@ -233,7 +286,7 @@ impl Outside for Device {
     fn write(&mut self, area: Area, offset: usize, bytes: u8, value: u32) {
         match (area, &self.registers) {
             (Area::Memory(block), _) => write(&self.memory[block], offset, bytes, value),
-            (Area::Registers, Some(registers)) => write(registers, offset, bytes, value),
+            (Area::Registers, Some(registers)) => registers.write(offset, bytes, value),
             (Area::Registers, None) => {}
         }
     }

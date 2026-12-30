@@ -14,6 +14,10 @@ A second life for old devices. Each folder says what is inside a device, what is
 | [Raumfeld Connector 2](raumfeld/connector-2/README.md) | EvolOS on it | Ready to try | A person starts it from the stick and says what the two lights do |
 <!-- end -->
 
+## The helper
+
+An ESP32-C3 with EvolOS Embedded is our tool for finding out what the contacts of an old device do. It measures voltages and listens to serial ports. EvolOS makes it from a new board when an analysis needs it. How to connect it: [The helper for old devices](../embedded/README.md#the-helper-for-old-devices).
+
 ## Add a device
 
 The folder is `MAKER/MODEL`, in small letters with `-`.

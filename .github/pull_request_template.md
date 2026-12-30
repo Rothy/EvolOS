@@ -4,7 +4,7 @@
 
 ## How you tested it
 
-- [ ] `python tools/check.py` passes
+- [ ] The tests that this change affects pass on my PC, and I name them here
 - [ ] Tested on a real PC, or it does not matter here
 
 ## Before you open it

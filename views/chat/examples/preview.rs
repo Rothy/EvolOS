@@ -6,18 +6,18 @@ use evolos_actions::{Call, Layout};
 use evolos_automation_view::Action as ThingChange;
 use evolos_chat::app::{Action, App};
 use evolos_device::{Function, Kind, PublicKey, Rights};
-use evolos_devices_view::Action as DeviceChange;
 use evolos_elements::paint::Picture;
 use evolos_protocol::{
     Address, AutomationEvent, CellInfo, CellState, Cloud, Computer, DRIVER_CELLS, DeviceIds,
     DeviceInfo, DeviceKind, DevicesEvent, DevicesState, DiskContent, DiskInfo, End, FromManager,
-    FunctionInfo, Harm, InnerDisk, InstallEvent, Key, KeyFileFault, KeysEvent, KeysState,
-    LibraryEvent, LibraryProblem, ListProblem, ModelEvent, ModelList, ModelOffer, ModelState,
-    ModelsEvent, NetworkCard, NetworkStage, NetworkState, Offers, Paper, PcOrder, Question,
-    RemoteModel, RemoteQuestion, RemoteWish, Safety, Said, Saving, Server, SettingsEvent,
-    SharingEvent, SharingProblem, SignIn, Speed, Step, Tag, Thing, ThingId, ThingKind, TimeEvent,
-    TimeSource, UpdateProblem, UpdateState, UsbDevice, UsbEndpoint, UsbKind, WifiEvent,
-    WifiNetwork, WifiProblem, WifiState, WindowEvent, WorkshopEvent, WorkshopState, keys,
+    FunctionInfo, Harm, InnerDisk, InstallEvent, KeepProblem, Keeping, Key, KeyFileFault,
+    KeysEvent, KeysState, LibraryEvent, LibraryProblem, ListProblem, ModelEvent, ModelList,
+    ModelOffer, ModelState, ModelsEvent, NetworkCard, NetworkStage, NetworkState, Offers, Paper,
+    PcOrder, PciRange, Question, RemoteModel, RemoteQuestion, RemoteWish, Safety, Said, Saving,
+    Server, SettingsEvent, SharingEvent, SharingProblem, SignIn, Speed, Step, Tag, Thing, ThingId,
+    ThingKind, TimeEvent, TimeSource, UpdateProblem, UpdateState, UsbDevice, UsbEndpoint, UsbKind,
+    WifiEvent, WifiNetwork, WifiProblem, WifiState, WindowEvent, WorkshopEvent, WorkshopState,
+    keys,
 };
 use evolos_setup::{Action as Change, Section};
 use evolos_workshop_view::Action as WorkshopChange;
@@ -40,9 +40,11 @@ Devices: can reach all memory: this PC has no Intel VT-d, or it is off in the fi
 
 No driver yet
 Sound: Intel, 8086:a348, class 040300, revision 10, subsystem 1462:7b98, PCI 00:1f.3
-Webcam: HD Pro Webcam C920, 046d:082d, class 0e0100 0e0200 010100, USB 1-3.2
+Wi-Fi card: Intel, 8086:3166, class 028000, revision 99, PCI 02:00.0
+Card reader: 0bda:0129, class ff0000, USB 1-5
 
 With a driver
+Webcam: HD Pro Webcam C920, 046d:082d, class 0e0100 0e0200 010100, USB 1-3.2
 NVMe disk: Samsung, 144d:a808, class 010802, revision 00, subsystem 144d:a801, PCI 01:00.0
 USB controller: Intel, 8086:a36d, class 0c0330, revision 10, PCI 00:14.0, driver usb
 Input device: USB Keyboard, 046d:c31c, class 030101, USB 1-4, used as keyboard
@@ -450,6 +452,29 @@ fn other_models(all: &mut Pictures) {
     all.lower_end("others", OLD);
 }
 
+/// What a PC with keys asks before everything else.
+fn unlock(all: &mut Pictures) {
+    let state = |all: &mut Pictures, state| {
+        all.app.setup.keys(KeysEvent::State(state));
+        all.app.tick(Duration::ZERO);
+    };
+    state(all, KeysState::Locked);
+    for size in [WIDE, USUAL, SMALL, TINY] {
+        all.save(&format!("unlock-{}", size.0), size);
+    }
+    all.type_text("correct horse");
+    all.save("unlock-typed", USUAL);
+    all.app.window(WindowEvent::Key(Key {
+        usage: keys::ENTER,
+        ..Key::default()
+    }));
+    all.save("unlock-opening", USUAL);
+    all.app.setup.keys(KeysEvent::WrongPassphrase);
+    state(all, KeysState::Locked);
+    all.save("unlock-wrong", USUAL);
+    all.save("unlock-wrong-small", SMALL);
+}
+
 fn cloud_models(all: &mut Pictures) {
     let state = |all: &mut Pictures, state, name: &str| {
         all.app.setup.keys(KeysEvent::State(state));
@@ -574,6 +599,23 @@ fn devices(all: &mut Pictures) {
         vendor: 0x046D,
         product: 0x082D,
         name: "HD Pro Webcam C920".into(),
+        classes: vec![0x0E_0100, 0x0E_0200, 0x01_0100],
+        ..UsbDevice::default()
+    })));
+    all.app.manager(FromManager::Unused(Some(UsbDevice {
+        place: vec![1, 5],
+        vendor: 0x0BDA,
+        product: 0x0129,
+        name: "Card reader".into(),
+        ..UsbDevice::default()
+    })));
+    all.app.manager(FromManager::Unused(Some(UsbDevice {
+        place: vec![0, 2, 0],
+        vendor: 0x8086,
+        product: 0x3166,
+        name: "Wi-Fi card".into(),
+        classes: vec![0x02_8000],
+        pci: Some(PciRange::default()),
         ..UsbDevice::default()
     })));
     all.app.manager(FromManager::AllUnused);
@@ -608,6 +650,33 @@ fn devices(all: &mut Pictures) {
     all.app.installer(InstallEvent::Done);
     all.save("installed", OLD);
     all.save("installed-small", SMALL);
+}
+
+fn keep_password(all: &mut Pictures) {
+    let tell = |all: &mut Pictures, keeping, state| {
+        all.app.setup.keys(KeysEvent::Keeping(keeping));
+        all.app.setup.keys(KeysEvent::State(state));
+    };
+    all.section(Section::Network, "keep-before", USUAL);
+    all.app.change(Change::Cancel);
+    tell(all, Keeping::Waiting, KeysState::NoFile);
+    for (name, size) in [
+        ("keep-new", USUAL),
+        ("keep-new-small", SMALL),
+        ("keep-new-tiny", TINY),
+    ] {
+        all.save(name, size);
+    }
+    all.type_text("not a real one");
+    all.save("keep-typed", USUAL);
+    tell(all, Keeping::Waiting, KeysState::Locked);
+    all.save("keep-locked", OLD);
+    all.save("keep-locked-small", SMALL);
+    tell(all, Keeping::Failed(KeepProblem::Disk), KeysState::Open);
+    all.save("keep-failed", OLD);
+    tell(all, Keeping::Saved, KeysState::Open);
+    all.save("keep-saved", USUAL);
+    tell(all, Keeping::Nothing, KeysState::Unknown);
 }
 
 fn wifi(all: &mut Pictures) {
@@ -691,6 +760,7 @@ fn wifi(all: &mut Pictures) {
         ip: Ipv4Addr::new(192, 168, 1, 77),
         ..address
     });
+    keep_password(all);
     all.app.setup.network = vec![online.clone(), wireless];
     all.save("wifi-and-cable", OLD);
     let unplugged = NetworkState {
@@ -925,12 +995,15 @@ fn chat(all: &mut Pictures) {
 
 fn main() {
     let folder = PathBuf::from(std::env::args().nth(1).expect("a folder"));
-    let app = App::new();
+    let app = App::at_start();
     let mut all = Pictures {
         app,
         folder,
         chat: 0,
     };
+    start(&mut all.app);
+    unlock(&mut all);
+    all.app = App::new();
     start(&mut all.app);
     first_start(&mut all);
     zones(&mut all);
@@ -1010,9 +1083,9 @@ fn workshop(all: &mut Pictures) {
     all.app.manager(FromManager::Unused(Some(device.clone())));
     all.app.manager(FromManager::Unused(Some(other.clone())));
     all.app.manager(FromManager::AllUnused);
-    all.enter("show devices");
+    all.enter("show hardware");
     all.save("workshop-devices", USUAL);
-    all.app.change_device(DeviceChange::Build(0));
+    all.app.change(Change::Build(0));
     let state = |step| {
         WorkshopEvent::State(WorkshopState {
             step,
@@ -1108,22 +1181,21 @@ round: a card is there";
     all.save("drivers-crashed", USUAL);
     all.save("drivers-crashed-small", SMALL);
     all.save("drivers-crashed-tiny", TINY);
-    all.app
-        .change_device(DeviceChange::RemoveDriver(device.ids()));
+    all.app.change(Change::RemoveDriver(device.ids()));
     all.save("drivers-remove", USUAL);
-    all.app.change_device(DeviceChange::Cancel);
+    all.app.change(Change::Cancel);
     all.app.manager(FromManager::Unused(None));
     all.app.manager(FromManager::AllUnused);
     all.save("drivers-unplugged", USUAL);
     all.app.setup.act(Change::UseThisPc);
-    all.app.change_device(DeviceChange::Close);
+    all.app.change(Change::Close);
 }
 
 fn share_driver(all: &mut Pictures, ids: DeviceIds) {
     let before = core::mem::replace(&mut all.app.setup.network, vec![network()]);
     all.app.sharing_connected();
     all.save("drivers-kept", USUAL);
-    all.app.change_device(DeviceChange::ShareDriver(ids));
+    all.app.change(Change::ShareDriver(ids));
     for size in SIZES.into_iter().chain([TINY]) {
         all.save(&format!("share-driver-{}", size.0), size);
     }

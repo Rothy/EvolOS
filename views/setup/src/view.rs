@@ -17,12 +17,7 @@ use evolos_elements::{
 };
 use evolos_protocol::CellInfo;
 
-use crate::{
-    Action, Field, Section, Setup,
-    hardware::{self, OwnDriver, Undriven},
-    map::draw_map,
-    network,
-};
+use crate::{Action, Section, Setup, hardware, map::draw_map, network};
 
 pub(crate) const TITLE_TEXT: &str = "EvolOS Setup";
 const CANNOT_SAVE: &str =
@@ -105,11 +100,19 @@ impl Setup {
             self.scroll.by(self.cloud_at - self.scroll.area.y);
             items = self.draw(fonts, whole, known);
         }
-        if take(&mut self.wifi.seeks_field) {
-            let field = Action::Write(Field::WifiPassword);
+        if let Some(field) = self.wifi.seeks_field.take() {
+            let field = Action::Write(field);
             let stop = self.stops.iter().find(|stop| stop.action == field);
             if let Some(&stop) = stop {
                 self.show(&stop);
+                items = self.draw(fonts, whole, known);
+            }
+        }
+        if let Some(Action::LookForDriver(index)) = self.focus {
+            // Whoever looked for a driver and found one can load it at once.
+            let load = Action::LoadDriver(index);
+            if self.stops.iter().any(|stop| stop.action == load) {
+                self.focus = Some(load);
                 items = self.draw(fonts, whole, known);
             }
         }
@@ -369,20 +372,10 @@ impl Setup {
     pub(crate) fn missing_drivers(&self) -> Option<usize> {
         let mut sections = hardware::sections(self.hardware.as_deref()?);
         let missing = sections.find(|(heading, _)| *heading == hardware::MISSING);
-        let works = |detail| {
-            let own = self.undriven_at(detail).and_then(|(_, it)| it.own_driver);
-            own == Some(OwnDriver::Runs)
-        };
+        let works = |detail| self.runs_at(detail) == Some(true);
         Some(missing.map_or(0, |(_, lines)| {
             lines.filter(|(_, detail)| !works(detail)).count()
         }))
-    }
-
-    /// The device that this line of the report is about.
-    pub(crate) fn undriven_at(&self, detail: &str) -> Option<(usize, &Undriven)> {
-        let place = detail.rsplit(", ").next()?;
-        let mut all = self.undriven.iter().enumerate();
-        all.find(|(_, device)| device.port == place)
     }
 }
 

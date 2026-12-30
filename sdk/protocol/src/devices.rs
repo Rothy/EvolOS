@@ -9,7 +9,7 @@ use alloc::{boxed::Box, string::String, vec::Vec};
 use core::{net::SocketAddr, time::Duration};
 use evolos_device::{
     Access, Caution, Function, NetworkProblem, NetworkStatus, Part, PublicKey, Refusal, Right,
-    Rights, Start, Value,
+    Rights, Start, Value, Voltage,
 };
 use serde::{Deserialize, Serialize};
 
@@ -50,6 +50,8 @@ pub enum DeviceListEvent {
         last: bool,
     },
     SavingAutomation(Saving),
+    /// The answer to [`DeviceListRequest::ConfirmAutomation`] with this number.
+    AutomationConfirmed(u32),
     /// The same as `Automation`, for what [`DeviceListRequest::SaveUnit`] saved. Comes
     /// after it.
     Unit {
@@ -77,6 +79,11 @@ pub enum DeviceListRequest {
         data: Vec<u8>,
         last: bool,
     },
+    /// Wants an [`DeviceListEvent::AutomationConfirmed`] once the stick has what
+    /// `SaveAutomation` brought last, or something that came after it. It comes late if
+    /// the stick fails before, and never if there is nothing to wait for. The next number
+    /// takes the place of the last one.
+    ConfirmAutomation(u32),
     /// What only this computer keeps about its unit, such as what the managers may
     /// do here. It has a file of its own for the same reason.
     SaveUnit {
@@ -337,10 +344,33 @@ pub enum DevicesRequest {
         number: u32,
         agreed: bool,
     },
+    /// Uses the device at this port as the helper, until
+    /// [`DevicesRequest::StopProbe`] or another one. The answers are
+    /// [`DevicesEvent::Probed`]. It only measures and listens.
+    Probe {
+        id: u32,
+        port: u32,
+        probe: Probe,
+    },
+    StopProbe,
+    /// Puts EvolOS Embedded on the board at this port and replaces what is on
+    /// it. A person agreed to that. The answers are
+    /// [`DevicesEvent::Installing`]. It cannot be stopped, because a board with
+    /// half of it does not work.
+    Install {
+        id: u32,
+        port: u32,
+    },
     /// Automation runs on this EvolOS of the unit from now on, and the devices
     /// stay where they are. Only a person may cause it, and only on the active
     /// manager. See docs/adr/0056-automation-beside-devices.md
     RunAutomation(PublicKey),
+    /// Throws away what Automation has to remember, because another version wrote it and
+    /// this one cannot read it. Ask the person first, and tell them that it may be from a
+    /// newer EvolOS. Only a person may cause it. Does something only while there is such
+    /// a state, on the EvolOS with the devices, and if Automation runs there too.
+    /// Automation then hears of an empty [`crate::ControlEvent::State`].
+    StartAutomationOver,
     /// What the managers of the unit may do at this computer from now on, see
     /// docs/adr/0073-operate-another-evolos.md. A person here chose it. Whoever
     /// closes the question chose never. Without a unit, nothing happens. The answer
@@ -367,6 +397,73 @@ pub enum DevicesRequest {
         number: u32,
         answer: RemoteAnswer,
     },
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum BoardStep {
+    Writing {
+        percent: u8,
+    },
+    /// All of it is there, and the board starts.
+    Starting,
+    /// The end. What is there now comes as [`DevicesEvent::Plugged`].
+    Done,
+    /// The end.
+    Failed(BoardProblem),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum BoardProblem {
+    /// This EvolOS has no firmware for this chip, or the file is damaged.
+    NoFile,
+    /// The board has the same version already, or a newer one.
+    NotNewer,
+    /// Its chip is another one, is locked or has too little memory.
+    Unfit,
+    /// Somebody else uses the port, or nothing is there.
+    Busy,
+    Silent,
+    Unplugged,
+    /// The chip did not take a piece. The board does not work until somebody
+    /// installs it again.
+    Stopped,
+}
+
+/// What the helper does on a board that nobody knows yet, see
+/// docs/adr/0071-one-helper-for-old-devices.md.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Probe {
+    Voltage,
+    /// To a serial port. The helper finds its speed.
+    Listen,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Probed {
+    /// Comes again and again, so a person sees what a contact does.
+    Voltage(Voltage),
+    /// From now on, it hears what the board says.
+    Listening,
+    /// What came since the last one, without anything but letters.
+    Heard {
+        speed: u32,
+        text: String,
+        /// Some of it was no letter at this speed.
+        is_unclear: bool,
+    },
+    /// The end.
+    Failed(ProbeProblem),
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum ProbeProblem {
+    Unplugged,
+    Silent,
+    /// Its firmware cannot do this yet.
+    TooOld,
+    Refused(Refusal),
+    /// Somebody else uses the port, or there is no device.
+    Busy,
 }
 
 /// One device may use one output of another one.
@@ -575,6 +672,17 @@ pub enum DevicesEvent {
     /// A person has to decide this. There is one at a time, and `None` means that
     /// nobody waits for an answer any more.
     Question(Option<Question>),
+    /// What the helper found out for the [`DevicesRequest::Probe`] with this
+    /// number.
+    Probed {
+        id: u32,
+        probed: Probed,
+    },
+    /// How far the [`DevicesRequest::Install`] with this number is.
+    Installing {
+        id: u32,
+        step: BoardStep,
+    },
     /// What the managers of the unit may do at this computer. As long as there is a
     /// unit, it follows each [`DevicesEvent::Unit`], and it comes after every
     /// [`DevicesRequest::AllowRemote`]. After a start, it waits until the stick has

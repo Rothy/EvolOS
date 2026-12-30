@@ -3,55 +3,55 @@
 use alloc::{format, vec::Vec};
 use core::mem;
 use evolos_elements::{
-    flow::At,
-    scene::{Button, Look, Scene as AnyScene},
+    flow::{At, Flow},
+    scene::{Button, Look},
+    style::RAISED_MORE,
 };
 use evolos_protocol::UsbDevice;
 
-use crate::{
-    Action, Devices,
-    drivers::{DriverState, title},
-    listed::AtKept,
-    plugged::draw_card,
-};
+use super::{DriverState, Scene, listed::AtKept, title};
+use crate::{Action, Setup};
 
-const CAMERA: &str = "This camera is off until you open it.";
+const CAMERA: &str = "EvolOS has a driver for it. The camera is off until you open it. If no picture \
+                      comes, build your own driver.";
 
-type Scene<'a> = AnyScene<'a, Action>;
-
-impl Devices {
-    /// `None` comes before the first one, [`Devices::all_arrived`] after the last.
+impl Setup {
+    /// `None` comes before the first one, [`Setup::all_arrived`] after the last.
     pub fn unused(&mut self, device: Option<UsbDevice>) {
         match device {
-            Some(device) => self.arriving.push(device),
-            None => self.arriving.clear(),
+            Some(device) => self.drivers.arriving.push(device),
+            None => self.drivers.arriving.clear(),
         }
     }
 
     pub fn all_arrived(&mut self) {
-        self.unused = mem::take(&mut self.arriving);
-        self.states.clear();
+        let arrived = mem::take(&mut self.drivers.arriving);
+        if self.drivers.unused != arrived {
+            self.drivers.unused = arrived;
+            self.forget_numbers();
+        }
+        self.drivers.states.clear();
     }
 
     pub fn all_unused(&self) -> &[UsbDevice] {
-        &self.unused
+        &self.drivers.unused
     }
 
     /// The device that [`Action::Build`] means.
     pub fn without_driver(&self, index: usize) -> Option<&UsbDevice> {
-        self.unused.get(index)
+        self.drivers.unused.get(index)
     }
 
     /// The cameras that EvolOS can open, by itself or with a driver of the person.
     pub fn cameras(&self) -> impl Iterator<Item = &UsbDevice> {
-        let all = self.unused.iter().enumerate();
+        let all = self.drivers.unused.iter().enumerate();
         let mine = all.filter(|(index, _)| self.can_open(*index));
         mine.map(|(_, device)| device)
     }
 
     fn can_open(&self, index: usize) -> bool {
-        let device = &self.unused[index];
-        match self.states.get(index).copied().flatten() {
+        let device = &self.drivers.unused[index];
+        match self.drivers.states.get(index).copied().flatten() {
             None => device.is_camera(),
             Some(DriverState::Running) => {
                 let kept = self.kept_driver(device.ids());
@@ -63,7 +63,11 @@ impl Devices {
 
     /// Where this device is now, because it can come back at another place.
     pub fn place_of(&self, wanted: &UsbDevice) -> Option<&[u8]> {
-        let mut same = self.unused.iter().filter(|it| it.ids() == wanted.ids());
+        let mut same = self
+            .drivers
+            .unused
+            .iter()
+            .filter(|it| it.ids() == wanted.ids());
         let first = same.clone().next();
         let same = same.find(|it| it.place == wanted.place).or(first)?;
         Some(&same.place)
@@ -71,19 +75,42 @@ impl Devices {
 
     /// The device that the workshop has.
     pub fn in_workshop(&mut self, device: Option<UsbDevice>) {
-        self.in_workshop = device;
+        self.drivers.in_workshop = device;
     }
 
-    pub(crate) fn draw_unused(&self, scene: &mut Scene, at: At, index: usize) -> i32 {
-        let device = &self.unused[index];
+    /// Whether the driver of the person runs at this place of the report. `None`
+    /// if there is no such device.
+    pub(crate) fn runs_at(&self, detail: &str) -> Option<bool> {
+        let port = detail.rsplit(", ").next()?;
+        let mut all = self.drivers.unused.iter();
+        let index = all.position(|device| device.port() == port)?;
+        let state = self.drivers.states.get(index).copied().flatten();
+        Some(state == Some(DriverState::Running))
+    }
+
+    /// All devices without a driver of EvolOS, and the cameras. They are one list,
+    /// because each says itself how it is connected and whether it has a driver.
+    /// One that was just plugged in is among the first.
+    pub(crate) fn draw_all_unused(&self, scene: &mut Scene, flow: &mut Flow) {
+        for is_built_in in [false, true] {
+            for (index, device) in self.drivers.unused.iter().enumerate() {
+                if device.pci.is_some() == is_built_in {
+                    flow.near(|at| self.draw_unused(scene, at, index));
+                }
+            }
+        }
+    }
+
+    fn draw_unused(&self, scene: &mut Scene, at: At, index: usize) -> i32 {
+        let device = &self.drivers.unused[index];
         let numbers = device.ids();
         let (title, ids) = title(&device.name, numbers);
         let is_there = |it: &UsbDevice| it.ids() == numbers;
-        let is_begun = self.in_workshop.as_ref().is_some_and(is_there);
-        let state = self.states.get(index).copied().flatten();
+        let is_begun = self.drivers.in_workshop.as_ref().is_some_and(is_there);
+        let state = self.drivers.states.get(index).copied().flatten();
         let kept = self.kept_driver(numbers);
         let kept = kept.filter(|_| state.is_some());
-        let listed = self.listed.at_device(index, numbers);
+        let listed = self.drivers.listed.at_device(index, numbers);
         let text = match state {
             Some(state) => state.text(),
             None if let Some(text) = listed.text => text,
@@ -97,7 +124,7 @@ impl Devices {
             _ => "Build a driver",
         };
         let newer = kept.zip(state);
-        let newer = newer.and_then(|(kept, state)| self.listed.at_kept(index, kept, state));
+        let newer = newer.and_then(|(kept, state)| self.drivers.listed.at_kept(index, kept, state));
         let mut buttons = Vec::new();
         if self.can_open(index) {
             let open = Some(Action::OpenCamera(index));
@@ -108,10 +135,10 @@ impl Devices {
             let start = Some(Action::StartAgain(index));
             buttons.push(Button::new(start, "Start again", Look::Outlined));
         }
-        if is_begun || state.is_some() || !self.can_open(index) {
-            let build = Some(Action::Build(index));
-            buttons.push(Button::new(build, label, Look::Outlined));
-        }
+        // Also for a camera, because nobody knows before whether its picture comes.
+        let build = Some(Action::Build(index));
+        buttons.push(Button::new(build, label, Look::Outlined));
+        let ids = format!("{ids}, {}", device.port());
         let mut text = format!("{ids}. {text}");
         if let Some(kept) = kept {
             buttons.extend(kept.share_and_remove());
@@ -124,6 +151,6 @@ impl Devices {
                 None => kept.with_note(text),
             };
         }
-        draw_card(scene, at, &title, &text, &buttons)
+        scene.tile(at, RAISED_MORE, &title, &text, &buttons)
     }
 }

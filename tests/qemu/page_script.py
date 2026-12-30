@@ -64,6 +64,7 @@ def allow_scripts(guest: Guest, person: Person, network: FakeNetwork) -> None:
 def find_scripts(guest: Guest, person: Person, network: FakeNetwork) -> None:
     guest.expect("[storage] found 1 views", BOOT_TIMEOUT)
     guest.expect("[clock] time from the network", BOOT_TIMEOUT)
+    person.wait_for_chat()
     person.click(*EVOLOS)
     person.wait("the menu", lambda now: now.shows_menu())
     person.look()

@@ -224,8 +224,8 @@ impl App {
         }
     }
 
-    /// Whether it is in the network again after a restart, with nobody here. EvolOS
-    /// saves no password of a Wi-Fi, and the keys that can have one are closed then.
+    /// Whether it is in the network again after a restart, with nobody here. The
+    /// passwords of Wi-Fi are with the keys, and these are closed then.
     fn comes_back(&self) -> bool {
         let lines = self.setup.network.iter();
         let mut in_use = lines.filter(|line| line.address.is_some());

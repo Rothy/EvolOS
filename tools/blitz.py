@@ -21,6 +21,7 @@ from urllib.request import Request, urlopen
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import std_cell  # noqa: E402
+import turn  # noqa: E402
 from build import ROOT, find_cargo, host_target  # noqa: E402
 
 PAGE = ROOT / "views" / "page"
@@ -120,7 +121,7 @@ def for_cell() -> dict[str, str]:
 
 def cargo(*arguments: str, variables: dict[str, str]) -> None:
     print("cargo", *arguments, flush=True)
-    subprocess.run([find_cargo(), *arguments], cwd=PAGE, env=variables, check=True)
+    turn.run([find_cargo(), *arguments], cwd=PAGE, env=variables, check=True)
 
 
 def digest(files: list[Path]) -> dict[str, str]:

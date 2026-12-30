@@ -16,7 +16,7 @@ use evolos_protocol::{
     Announcement, ConnectionEvent, Contact, ControlEvent, ControlRequest, DeviceConnectionRequest,
     DeviceListRequest, DeviceProblem, DevicesEvent, DevicesRequest, FIRST_ACCEPTED, JoinProblem,
     Joining, MAX_WISHES, ManagerInfo, PcState, Saving, ThingId, UNIT_PORT, UnitConnectionEvent,
-    UnitConnectionRequest, UnitInfo,
+    UnitConnectionRequest, UnitInfo, WifiName, move_devices,
 };
 use evolos_unit::{Follower, Part};
 
@@ -838,8 +838,27 @@ fn a_passive_manager_changes_nothing() {
         },
     );
     let problem = DeviceProblem::Passive;
-    let failed = DevicesEvent::Failed { id: 5, problem };
-    assert!(home.pcs[1].events.contains(&failed));
+    let failed = |id| DevicesEvent::Failed {
+        id,
+        problem: problem.clone(),
+    };
+    assert!(home.pcs[1].events.contains(&failed(5)));
+    let network = WifiName("Garage".into());
+    home.ask(
+        1,
+        DevicesRequest::SetWifi {
+            id: 6,
+            place: None,
+            network: Some(network.clone()),
+        },
+    );
+    for request in move_devices(7, &network, &[device; 30]) {
+        home.ask(1, request);
+    }
+    for id in [6, 7] {
+        let events = home.pcs[1].events.iter();
+        assert_eq!(events.filter(|event| **event == failed(id)).count(), 1);
+    }
     home.pass(20);
     assert_eq!(home.pcs[1].center.devices.save(), before);
     assert_eq!(home.pcs[1].announced, None, "nobody can call it");

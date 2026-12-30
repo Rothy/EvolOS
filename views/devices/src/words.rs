@@ -82,6 +82,16 @@ pub fn explain(problem: &DeviceProblem) -> String {
         DeviceProblem::SameDevice => "Choose two different devices.".into(),
         DeviceProblem::AlreadyIntroduced => "The device uses this output already.".into(),
         DeviceProblem::NameTaken => "Something on this device has this name already.".into(),
+        DeviceProblem::NoRule => "This cannot be the name of a Wi-Fi or of a group.".into(),
+        DeviceProblem::TooManyRules => {
+            "There is no room for another Wi-Fi. Remove the one of another group first.".into()
+        }
+        DeviceProblem::NothingToMove => {
+            "The groups or their Wi-Fi changed, so no device was moved. Look at them again.".into()
+        }
+        DeviceProblem::OtherMove => {
+            "Other devices are moving to another Wi-Fi. Wait for them, or stop it first.".into()
+        }
         DeviceProblem::UnknownIntroduction => {
             "The devices do not know each other any more.".into()
         }

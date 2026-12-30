@@ -580,6 +580,10 @@ impl Devices {
             DevicesEvent::Met(_) => {}
             // The chat shows a hint.
             DevicesEvent::KeepsWifi(_) => {}
+            // No page shows it yet.
+            DevicesEvent::WifiRules { .. }
+            | DevicesEvent::DeviceWifi(_)
+            | DevicesEvent::Moving(_) => {}
             DevicesEvent::Remote {
                 choice,
                 was_asked,

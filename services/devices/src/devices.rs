@@ -17,8 +17,10 @@ use crate::{
         leading::{Lead, short_name},
     },
     introducing::{Introducing, not_introduced},
+    moving,
     saved::SavedList,
     updating::Updating,
+    wifi_rules,
 };
 
 /// The connection proves the key before anything arrives here.
@@ -491,7 +493,9 @@ impl Devices {
                 | DevicesRequest::Describe { id, .. }
                 | DevicesRequest::Setup { id, .. }
                 | DevicesRequest::Update { id, .. }
-                | DevicesRequest::EndIntroduction { id, .. } => failed(id, DeviceProblem::Passive),
+                | DevicesRequest::EndIntroduction { id, .. }
+                | DevicesRequest::SetWifi { id, .. }
+                | DevicesRequest::Move { id, last: true, .. } => failed(id, DeviceProblem::Passive),
                 DevicesRequest::Introduce { id, .. } => {
                     let answer = not_introduced(id, None, DeviceProblem::Passive);
                     Vec::from([Output::Chat(answer)])
@@ -613,6 +617,11 @@ impl Devices {
             | DevicesRequest::Probe { .. }
             | DevicesRequest::StopProbe
             | DevicesRequest::Install { .. } => Vec::new(),
+            DevicesRequest::SetWifi { id, place, network } => {
+                wifi_rules::set(id, place.as_ref(), network.as_ref())
+            }
+            DevicesRequest::Move { id, last, .. } => moving::begin(id, last),
+            DevicesRequest::StopMoving => Vec::new(),
             DevicesRequest::Updates { device, updates } => {
                 self.choose_updates(device, updates);
                 self.with(device, |_| shown())

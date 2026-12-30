@@ -14,9 +14,9 @@ use evolos_device::{
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    Met, PairWifi, PcOrder, PcSays, PcState, RemoteAnswer, RemoteAway, RemoteChoice,
-    RemoteQuestion, RemoteRefusal, RemoteSession, RemoteSide, Saving, Tag, ThingId, UpdateRequest,
-    Visit, What,
+    DeviceWifi, Met, Moving, PairWifi, PcOrder, PcSays, PcState, RemoteAnswer, RemoteAway,
+    RemoteChoice, RemoteQuestion, RemoteRefusal, RemoteSession, RemoteSide, Saving, Tag, ThingId,
+    UpdateRequest, Visit, What, WifiName, WifiRule,
 };
 
 /// Many homes and offices have hundreds.
@@ -444,6 +444,36 @@ pub enum DevicesRequest {
         /// As in [`DevicesRequest::Pair`].
         met: u32,
     },
+    /// Which Wi-Fi the devices of a group should use, or all without a place. Without a
+    /// network, this rule goes. It moves nothing and needs no password. Only a person may
+    /// cause this and the next two. The answer is [`DevicesEvent::Done`], or
+    /// [`DevicesEvent::Failed`] with [`DeviceProblem::Passive`],
+    /// [`DeviceProblem::NoRule`] or [`DeviceProblem::TooManyRules`].
+    SetWifi {
+        id: u32,
+        place: Option<Tag>,
+        network: Option<WifiName>,
+    },
+    /// A person saw exactly these devices and agreed that they move to this Wi-Fi. No other
+    /// one moves, and of these only those whose rule still names this network when their
+    /// turn comes. A person let devices have the network before, see
+    /// [`crate::KeysRequest::LetDevices`].
+    ///
+    /// A long list comes in parts with the same `id`, see [`crate::move_devices`]. Another
+    /// `id` or a new channel begins anew. After the last part, the answer is
+    /// [`DevicesEvent::Done`]: it begins, and [`DevicesEvent::Moving`] says how far it is.
+    /// Or [`DevicesEvent::Failed`] with [`DeviceProblem::Passive`],
+    /// [`DeviceProblem::NothingToMove`] or [`DeviceProblem::OtherMove`]. During a move to
+    /// the same network, these devices join it.
+    Move {
+        id: u32,
+        network: WifiName,
+        /// At most [`crate::MOVED_PER_MESSAGE`].
+        devices: Vec<PublicKey>,
+        last: bool,
+    },
+    /// Tells no other device to move. Without a move, nothing happens.
+    StopMoving,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -810,6 +840,23 @@ pub enum DevicesEvent {
     },
     /// What the device at a port says about itself. The chat shows a card for it.
     Met(Box<Met>),
+    /// All rules for the Wi-Fi of devices, at most [`crate::MAX_WIFI_RULES`], in parts of at
+    /// most [`crate::WIFI_RULES_PER_MESSAGE`]. After each start of the chat, they come behind
+    /// all devices, then a [`DevicesEvent::DeviceWifi`] for each device, and then a
+    /// [`DevicesEvent::Moving`] if there was a move. Each of them comes again after every
+    /// change. The rules come also if there are none.
+    WifiRules {
+        /// Forgets all rules before.
+        first: bool,
+        rules: Vec<WifiRule>,
+        last: bool,
+    },
+    /// Does not come again with each [`DevicesEvent::Device`], so keep it until
+    /// [`DevicesEvent::Removed`].
+    DeviceWifi(DeviceWifi),
+    /// How far a [`DevicesRequest::Move`] is, or how the last one ended. A new cell knows
+    /// nothing of the one before, so none comes.
+    Moving(Moving),
 }
 
 /// Names in one [`DevicesEvent::Overruled`].
@@ -1105,6 +1152,14 @@ pub enum DeviceProblem {
     AlreadyIntroduced,
     /// A function of the first device, or something that it uses, has this name.
     NameTaken,
+    /// It cannot be the name of a Wi-Fi, or the place cannot be a tag.
+    NoRule,
+    /// There are [`crate::MAX_WIFI_RULES`] already.
+    TooManyRules,
+    /// None of these devices should be in this Wi-Fi any more.
+    NothingToMove,
+    /// Devices move to another Wi-Fi right now.
+    OtherMove,
 }
 
 /// The first firmware that says that it joined another Wi-Fi only if it did.

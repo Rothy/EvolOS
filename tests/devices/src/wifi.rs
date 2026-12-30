@@ -284,12 +284,19 @@ fn one_yes_gives_a_thermometer_its_wifi_and_its_name() {
     assert!(!machine.saved.is_empty());
     machine.assert_secret();
 
-    // It is paired, so nobody asks for it again.
+    // It says once more what it is, and now EvolOS knows it.
     machine.wait(60);
-    assert_eq!(machine.mets().len(), 1);
+    assert_eq!(machine.mets().len(), 2);
+    assert_eq!(machine.met().known, Some(key));
     machine.chat = Some(machine.connect(Service::Devices));
     machine.pass(1);
-    assert_eq!(machine.mets().len(), 1);
+    assert_eq!(machine.mets().len(), 3);
+    assert_eq!(machine.met().known, Some(key));
+    assert_eq!(
+        machine.desk().asked.len(),
+        2,
+        "and it gets nothing by itself"
+    );
 }
 
 #[test]

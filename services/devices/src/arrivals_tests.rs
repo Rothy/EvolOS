@@ -337,14 +337,31 @@ fn it_waits_for_the_port_and_gives_way() {
     // What it said stays when somebody uses the port later.
     assert_eq!(desk.arrivals.give_way(PORT), None);
     assert_eq!(desk.arrivals.show_all(&desk.devices).len(), 1);
-    desk.arrivals.paired(PORT);
-    desk.pass(60);
-    assert_eq!(desk.arrivals.show_all(&desk.devices), []);
-    assert_eq!(desk.chat.len(), 1, "it is paired, so nobody asks again");
     desk.arrivals.unplugged(PORT);
     desk.plug_in();
     desk.pass(10);
     assert_eq!(desk.chat.len(), 2);
+}
+
+/// It can need another Wi-Fi right away, because EvolOS does not reach it in this one.
+#[test]
+fn a_device_that_was_paired_says_where_it_is_now() {
+    let (mut desk, first) = Desk::met(with_parts(&[THERMOMETER]));
+    let key = desk.cable.device.key();
+    desk.devices.add(key, "Attic", &[]).unwrap();
+    desk.cable.device.over_cable(Request::Join(access()));
+    let own = ["fe80::1".parse().unwrap()];
+    let own = evolos_device::Addresses::from_slice(&own).unwrap();
+    desk.cable.device.node.network_connected(&own, -50);
+    desk.arrivals.forget(PORT);
+    assert_eq!(desk.arrivals.show_all(&desk.devices), []);
+    desk.pass(10);
+    let met = desk.last();
+    assert_eq!(met.known, Some(key));
+    assert!(met.number > first.number);
+    assert!(matches!(met.network.link, Link::Connected { .. }));
+    assert!(desk.rejoin(met.number).is_ok());
+    assert_eq!(desk.chat.len(), 2, "it says it once");
 }
 
 #[test]

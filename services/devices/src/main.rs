@@ -498,7 +498,7 @@ impl Cell {
             match result.and_then(|paired| self.center.agreed(&agreed, &paired)) {
                 Ok((effects, device)) => {
                     log!("paired a device");
-                    self.arrivals.paired(port);
+                    self.arrivals.forget(port);
                     self.follow(effects);
                     self.events.push(DevicesEvent::Paired { id, device });
                 }

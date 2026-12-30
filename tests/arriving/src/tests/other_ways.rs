@@ -50,6 +50,25 @@ fn without_a_file_the_wifi_is_typed_once() {
     home.wait_for("Name of the Wi-Fi", 10);
 }
 
+/// The first network keeps devices apart, as one for guests does.
+#[test]
+fn a_device_that_is_not_reached_gets_another_wifi() {
+    let mut home = unlocked();
+    let sensor = home.add(Sensor::thermometer(0));
+    home.sensors[sensor].is_apart = true;
+    home.plug(0, sensor);
+    home.wait_for("Use this device?", 10);
+    home.click("Use it");
+    home.wait_for("but this computer does not reach it there", 120);
+    assert_joined(&home, sensor, NAME, PASSWORD);
+    home.click("Another Wi-Fi");
+    home.click("A Wi-Fi that is not here");
+    home.sensors[sensor].is_apart = false;
+    type_wifi(&mut home, OTHER, TYPED);
+    home.wait_for("Thermometer is in your Wi-Fi again.", 90);
+    assert_joined(&home, sensor, OTHER, TYPED);
+}
+
 /// The person chooses a network that is not in the file, and types it wrong once.
 #[test]
 fn only_a_password_that_works_gets_into_the_file() {

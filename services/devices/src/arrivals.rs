@@ -33,7 +33,7 @@ struct Arrival {
 
 #[derive(Default)]
 enum Talk {
-    /// There is nobody to talk to, it did not answer, or it is paired by now.
+    /// There is nobody to talk to, or it did not answer.
     #[default]
     None,
     Due,
@@ -98,17 +98,11 @@ impl Arrivals {
         Some(close)
     }
 
-    /// Another device than the one of the talk is there.
+    /// Another device than the one of the talk is there, or it was paired and says other
+    /// things about itself now. The chat needs those for another Wi-Fi.
     pub fn forget(&mut self, port: u32) {
         if let Some(arrival) = self.all.get_mut(&port) {
             arrival.talk = Talk::Due;
-        }
-    }
-
-    /// It is in the list now, and nobody is asked again until it is plugged in anew.
-    pub fn paired(&mut self, port: u32) {
-        if let Some(arrival) = self.all.get_mut(&port) {
-            arrival.talk = Talk::None;
         }
     }
 

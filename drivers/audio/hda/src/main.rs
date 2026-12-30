@@ -242,8 +242,14 @@ impl Output {
         if now() >= self.felt + FEEL {
             self.feel_plugs();
         }
+        let (time, looked, gaps) = (now(), self.player.looked(), self.player.gaps());
         self.player
-            .go_on(&mut self.controller, now(), self.filled, self.goes_on, read);
+            .go_on(&mut self.controller, time, self.filled, self.goes_on, read);
+        if self.player.gaps() > gaps {
+            // A short pause means that the sound came late, and not this driver.
+            let pause = time.saturating_sub(looked).as_millis();
+            log!("{}: a gap after a pause of {pause} ms", self.device);
+        }
         if !self.goes_on && self.player.is_over() {
             self.player.stop(&mut self.controller);
         }

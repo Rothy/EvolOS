@@ -183,6 +183,11 @@ impl Player {
         self.taken - self.written.saturating_sub(self.played).min(self.taken)
     }
 
+    /// When the driver last followed the device.
+    pub fn looked(&self) -> Duration {
+        self.looked
+    }
+
     /// Everything that was written is over.
     pub fn is_over(&self) -> bool {
         self.played >= self.written + BEHIND

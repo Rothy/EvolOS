@@ -2,13 +2,14 @@
 
 import array
 import math
+import re
 import time
 import wave
 from pathlib import Path
 
 from fat32 import write_image
 from qemu import Guest
-from sound import GAP, RATE, SoundCard
+from sound import RATE, TRIES, SoundCard
 
 SAMPLES = Path(__file__).parents[2] / "services" / "player" / "samples"
 SECONDS = 8
@@ -16,6 +17,8 @@ SECONDS = 8
 TONES = [400 + 100 * second for second in range(SECONDS)]
 WINDOW = RATE // 20
 LOUD = 1000
+# The driver looks every 5 ms and keeps 80 ms ahead, of which QEMU takes up to 42 at once.
+LONG_PAUSE = 30
 
 
 class MusicStick(SoundCard):
@@ -83,6 +86,17 @@ def wait_for_tones(card: SoundCard, start: int, wanted: list[int], timeout: floa
     raise AssertionError(f"only {heard} of {wanted}")
 
 
+def was_busy(log: str) -> bool:
+    """Whether nobody let the driver run for a while. If it ran and had nothing
+    to play, EvolOS itself was too slow."""
+    pauses = [int(pause) for pause in re.findall(r"a gap after a pause of (\d+) ms", log)]
+    assert "a program was late with its sound" not in log, "the player was too slow"
+    assert all(pause >= LONG_PAUSE for pause in pauses), f"the sound came late, pauses of {pauses} ms"
+    if pauses:
+        print(f"The driver had to wait for {pauses} ms.")
+    return bool(pauses)
+
+
 def play_music(guest: Guest, person, card: MusicStick) -> None:
     from boot_test import BOOT_TIMEOUT, REPLY_TIMEOUT
 
@@ -92,12 +106,18 @@ def play_music(guest: Guest, person, card: MusicStick) -> None:
     person.ask("show my music")
     person.wait("the music", lambda now: now != chat)
     person.look()
-    log = len(guest.output)
     person.press("down")
-    guest.key("ret")
-    # One after the other, up to the damaged one.
-    wait_for_tones(card, 0, TONES * 4, 4 * SECONDS + REPLY_TIMEOUT)
-    guest.expect("Failed(Unknown)", REPLY_TIMEOUT, log)
+    for _ in range(TRIES):
+        log = len(guest.output)
+        before = len(card.heard()[0])
+        guest.key("ret")
+        # One after the other, up to the damaged one.
+        wait_for_tones(card, before, TONES * 4, 4 * SECONDS + REPLY_TIMEOUT)
+        guest.expect("Failed(Unknown)", REPLY_TIMEOUT, log)
+        if not was_busy(guest.output[log:]):
+            break
+    else:
+        raise AssertionError("there was a gap each time")
     person.look()
 
     # The sentences work in the chat too.
@@ -119,6 +139,6 @@ def play_music(guest: Guest, person, card: MusicStick) -> None:
     log = len(guest.output)
     guest.do("device_del second")
     guest.expect("Failed(Unreadable)", REPLY_TIMEOUT, log)
-    assert GAP not in guest.output, "EvolOS counted a gap"
+    was_busy(guest.output)
     person.look()
     person.shut_down()

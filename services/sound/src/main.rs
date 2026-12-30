@@ -22,6 +22,8 @@ const BYTES: u64 = (SOUND_FRAMES * FRAME) as u64;
 struct Program {
     link: Link<SoundEvent, SoundRequest>,
     source: Source<Registers<'static>>,
+    /// How many times it was late, as the log has it.
+    late: u32,
 }
 
 /// The first output that has a driver. Others come with the mixes of ADR 0074.
@@ -94,6 +96,7 @@ impl Cell {
                 Service::Sound => self.programs.push(Program {
                     link: Link::new(channel),
                     source: Source::default(),
+                    late: 0,
                 }),
                 _ => {}
             }
@@ -196,6 +199,11 @@ impl Cell {
         for program in &mut self.programs {
             if let Some(news) = program.source.news(self.mixer.heard()) {
                 let _ = program.link.send(&news);
+            }
+            let late = program.source.late();
+            if late > program.late {
+                program.late = late;
+                log!("a program was late with its sound, {late} times so far");
             }
         }
     }

@@ -33,7 +33,7 @@ class SlowLine:
     """Carries so many bytes in a second, and each frame is on its way for a while.
     Nothing gets lost."""
 
-    def __init__(self, rate: int, delay: float):
+    def __init__(self, rate: float, delay: float):
         self.rate, self.delay = rate, delay
         self.is_free = time.monotonic()
         self.frames: queue.Queue[tuple[float, FakeNetwork, bytes]] = queue.Queue()
@@ -42,6 +42,13 @@ class SlowLine:
     def take(self, to: "FakeNetwork", frame: bytes) -> None:
         self.is_free = max(self.is_free, time.monotonic()) + len(frame) / self.rate
         self.frames.put((self.is_free + self.delay, to, frame))
+
+    def be_fast(self) -> float:
+        """Whatever comes now arrives at once, but behind what is still on its way. Returns
+        when the last of that arrives."""
+        last = self.is_free + self.delay
+        self.rate, self.delay = float("inf"), 0.0
+        return last
 
     def _carry(self) -> None:
         while True:
@@ -148,8 +155,10 @@ class FakeNetwork:
             one.slow = SlowLine(rate, delay)
 
     def be_fast(self) -> None:
-        for one in (self, *self.neighbors):
-            one.slow = None
+        """Returns after everything that was still on its way has arrived."""
+        lines = [one.slow for one in (self, *self.neighbors) if one.slow]
+        last = max((line.be_fast() for line in lines), default=0.0)
+        time.sleep(max(0.0, last - time.monotonic()))
 
     def cut(self) -> None:
         """No guest reaches a neighbor any more. The router and the internet stay, so nobody

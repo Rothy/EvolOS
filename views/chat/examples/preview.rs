@@ -9,16 +9,16 @@ use evolos_device::{Function, Kind, PublicKey, Rights};
 use evolos_elements::paint::Picture;
 use evolos_protocol::{
     Address, AutomationEvent, CellInfo, CellState, Cloud, Computer, DRIVER_CELLS, DeviceIds,
-    DeviceInfo, DeviceKind, DevicesEvent, DevicesState, DiskContent, DiskInfo, End, FromManager,
-    FunctionInfo, Harm, InnerDisk, InstallEvent, KeepProblem, Keeping, Key, KeyFileFault,
-    KeysEvent, KeysState, LibraryEvent, LibraryProblem, Limit, ListProblem, MixerState, ModelEvent,
-    ModelList, ModelOffer, ModelState, ModelsEvent, NetworkCard, NetworkStage, NetworkState,
-    Offers, OwnFile, OwnFilesEvent, Paper, PcOrder, PciRange, PlayerProblem, PlayerState, Playing,
-    Question, RemoteModel, RemoteQuestion, RemoteWish, Safety, Said, Saving, Sensor, Server,
-    SettingsEvent, SharingEvent, SharingProblem, Side, SignIn, Speed, Step, Tag, Thing, ThingId,
-    ThingKind, TimeEvent, TimeSource, UpdateProblem, UpdateState, UsbDevice, UsbEndpoint, UsbKind,
-    Use, Watched, WifiEvent, WifiNetwork, WifiProblem, WifiState, WindowEvent, WorkshopEvent,
-    WorkshopState, keys,
+    DeviceInfo, DeviceKind, DevicesEvent, DevicesState, DiskContent, DiskInfo, End, ForDevices,
+    FromManager, FunctionInfo, Harm, InnerDisk, InstallEvent, KeepProblem, Keeping, Key,
+    KeyFileFault, KeysEvent, KeysState, LibraryEvent, LibraryProblem, Limit, ListProblem,
+    MixerState, ModelEvent, ModelList, ModelOffer, ModelState, ModelsEvent, NetworkCard,
+    NetworkStage, NetworkState, Offers, OwnFile, OwnFilesEvent, Paper, PcOrder, PciRange,
+    PlayerProblem, PlayerState, Playing, Question, RemoteModel, RemoteQuestion, RemoteWish, Safety,
+    Said, Saving, Sensor, Server, SettingsEvent, SharingEvent, SharingProblem, Side, SignIn, Speed,
+    Step, Tag, Thing, ThingId, ThingKind, TimeEvent, TimeSource, UpdateProblem, UpdateState,
+    UsbDevice, UsbEndpoint, UsbKind, Use, Watched, WifiEvent, WifiNetwork, WifiProblem, WifiState,
+    WindowEvent, WorkshopEvent, WorkshopState, keys,
 };
 use evolos_setup::{Action as Change, Section};
 use evolos_workshop_view::Action as WorkshopChange;
@@ -748,6 +748,7 @@ fn wifi(all: &mut Pictures) {
         name: "Lighthouse".into(),
         signal: -48,
         safety: Safety::Wpa3,
+        for_devices: ForDevices::OnlyWpa3,
     };
     tell(all, joined);
     let card = online.card.map(wireless);

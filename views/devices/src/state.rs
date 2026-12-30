@@ -554,6 +554,8 @@ impl Devices {
             DevicesEvent::Away { .. } => {}
             // The analysis shows it.
             DevicesEvent::Probed { .. } | DevicesEvent::Installing { .. } => {}
+            // A card in the chat is to show it, which is not built yet.
+            DevicesEvent::Met(_) => {}
             DevicesEvent::Remote {
                 choice,
                 was_asked,

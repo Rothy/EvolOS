@@ -159,7 +159,9 @@ impl Ports {
                     found.go_on(port, &bytes, now, &mut told);
                 }
             }
-            SerialEvent::Written { .. } => {}
+            // The second one matters only for a password that EvolOS knows, and pairing
+            // does not ask for one yet.
+            SerialEvent::Written { .. } | SerialEvent::BesideInput { .. } => {}
         }
         told
     }

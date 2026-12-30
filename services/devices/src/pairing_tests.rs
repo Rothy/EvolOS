@@ -6,7 +6,9 @@ use evolos_device::{
     Access, Addresses, Name, NetworkProblem, Password, PublicKey, Publisher, Reply, Request, Rights,
 };
 use evolos_fake_device::{FakeDevice, publisher, random};
-use evolos_protocol::{MAX_SERIAL, PairingProblem, PairingStep, SerialEvent, SerialRequest};
+use evolos_protocol::{
+    MAX_SERIAL, PairWifi, PairingProblem, PairingStep, SerialEvent, SerialRequest,
+};
 
 use crate::{
     Center, Effect,
@@ -195,6 +197,29 @@ fn it_takes_the_firmware_of_this_evolos_and_forgets_nobody() {
     let (result, _) = pair(&mut cable, wanted(access("a long password")), ME);
     assert!(result.is_ok());
     assert_eq!(publishers(&mut cable), [10, 11, 12, 13].map(publisher));
+}
+
+#[test]
+fn nothing_happens_for_what_nobody_was_shown() {
+    let name = || Some("Balcony".into());
+    let ask = |name, wifi, met| Wanted::new(1, PORT, name, wifi, met).map(|it| it.access);
+    let typed = access("a long password").unwrap();
+    assert_eq!(ask(name(), PairWifi::Keep, None), Ok(None));
+    let wifi = PairWifi::Typed(typed.clone());
+    assert_eq!(ask(name(), wifi.clone(), None), Ok(Some(typed)));
+    for (name, wifi, met, problem) in [
+        (name(), wifi, Some(1), PairingProblem::Changed),
+        (None, PairWifi::Keep, Some(1), PairingProblem::Changed),
+        (None, PairWifi::Keep, None, PairingProblem::Name),
+        (
+            name(),
+            PairWifi::Known("Home".into()),
+            None,
+            PairingProblem::NoPassword,
+        ),
+    ] {
+        assert_eq!(ask(name, wifi, met), Err(problem));
+    }
 }
 
 #[test]

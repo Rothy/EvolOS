@@ -14,8 +14,9 @@ use evolos_device::{
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    PcOrder, PcSays, PcState, RemoteAnswer, RemoteAway, RemoteChoice, RemoteQuestion,
-    RemoteRefusal, RemoteSession, RemoteSide, Saving, Tag, ThingId, UpdateRequest, Visit, What,
+    Met, PairWifi, PcOrder, PcSays, PcState, RemoteAnswer, RemoteAway, RemoteChoice,
+    RemoteQuestion, RemoteRefusal, RemoteSession, RemoteSide, Saving, Tag, ThingId, UpdateRequest,
+    Visit, What,
 };
 
 /// Many homes and offices have hundreds.
@@ -271,12 +272,19 @@ pub enum DevicesRequest {
     },
     /// Pairs the device at this port, which EvolOS found to be
     /// [`PluggedState::Embedded`]. A device that is paired already keeps its
-    /// place in the list. Without `access`, it stays in its Wi-Fi.
+    /// place in the list. The answers are [`DevicesEvent::Pairing`] and, at the end,
+    /// [`DevicesEvent::Paired`] or [`DevicesEvent::NotPaired`].
     Pair {
         id: u32,
         port: u32,
-        name: String,
-        access: Option<Access>,
+        /// `None`: EvolOS gives it one that is free, by what it measures.
+        name: Option<String>,
+        wifi: PairWifi,
+        /// The [`Met::number`] that the person saw and agreed to. If it is not the
+        /// newest one, nothing happens but [`PairingProblem::Changed`]. Its functions are
+        /// accepted with it, but only if none steers and the device reports the same ones
+        /// later. Without a number, a person accepts them on the page of the device.
+        met: Option<u32>,
     },
     /// Ends the pairing that runs, wherever it is.
     StopPairing,
@@ -426,6 +434,16 @@ pub enum DevicesRequest {
     /// [`RemoteSide::Shown`], because nobody at this computer stopped it. Without a
     /// session, nothing happens.
     CloseFromAfar,
+    /// Gives the device of [`Met::known`] a Wi-Fi over the cable. It keeps its name, its
+    /// addresses and its owners, because nothing proves that it is this device. The
+    /// answers are those of [`DevicesRequest::Pair`].
+    Rejoin {
+        id: u32,
+        port: u32,
+        wifi: PairWifi,
+        /// As in [`DevicesRequest::Pair`].
+        met: u32,
+    },
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -577,6 +595,14 @@ pub enum PairingProblem {
     Full,
     /// Only the active manager of the unit does this.
     Passive,
+    /// The cell `keys` did not give the password. A person has to open the file or to
+    /// type the password, and then to let devices have it again.
+    NoPassword,
+    /// See [`Met::beside_input`]. Only for [`PairWifi::Known`].
+    BesideInput,
+    /// The person agreed to something that is not true any more. If the port is still
+    /// there, its new [`DevicesEvent::Met`] came right before.
+    Changed,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -775,6 +801,8 @@ pub enum DevicesEvent {
         visits: Vec<Visit>,
         last: bool,
     },
+    /// What the device at a port says about itself. The chat shows a card for it.
+    Met(Box<Met>),
 }
 
 /// Names in one [`DevicesEvent::Overruled`].

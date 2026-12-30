@@ -7,8 +7,8 @@ use evolos_device::{
 use evolos_elements::font::Fonts;
 use evolos_protocol::{
     DeviceDetails, DeviceInfo, DeviceKind, DeviceProblem, DeviceSetup, DevicesEvent,
-    DevicesRequest, FIRST_RIGHTS, FunctionInfo, Harm, Key, Offers, PairingProblem, PairingStep,
-    PartInfo, Plugged, PluggedState, Said, keys, read_tags, tags_text,
+    DevicesRequest, FIRST_RIGHTS, FunctionInfo, Harm, Key, Offers, PairWifi, PairingProblem,
+    PairingStep, PartInfo, Plugged, PluggedState, Said, keys, read_tags, tags_text,
 };
 
 use crate::{Action, Choose, Devices, Field, Show, Sort, explain, state::Question};
@@ -515,8 +515,9 @@ fn a_device_at_usb_is_paired_and_opened() {
         DevicesRequest::Pair {
             id,
             port: 3,
-            name,
-            access: Some(_),
+            name: Some(name),
+            wifi: PairWifi::Typed(_),
+            met: None,
         },
     ] = &effects[..]
     else {
@@ -562,7 +563,10 @@ fn whoever_cancels_ends_the_pairing() {
     let effects = view.take_effects();
     assert!(matches!(
         effects[..],
-        [DevicesRequest::Pair { access: None, .. }]
+        [DevicesRequest::Pair {
+            wifi: PairWifi::Keep,
+            ..
+        }]
     ));
     view.act(Action::Cancel);
     assert_eq!(view.take_effects(), [DevicesRequest::StopPairing]);

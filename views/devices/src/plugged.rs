@@ -14,7 +14,7 @@ use evolos_elements::{
     style::RAISED,
 };
 use evolos_protocol::{
-    DevicesEvent, DevicesRequest, PairingProblem, PairingStep, Plugged, PluggedState,
+    DevicesEvent, DevicesRequest, PairWifi, PairingProblem, PairingStep, Plugged, PluggedState,
 };
 
 use crate::{
@@ -70,18 +70,20 @@ impl Devices {
             ));
         }
         let is_without = self.draft.network.text().is_empty() && self.draft.password.is_blank();
-        let access = if is_without {
-            None
+        let wifi = if is_without {
+            PairWifi::Keep
         } else {
-            Some(access(&self.draft)?)
+            PairWifi::Typed(access(&self.draft)?)
         };
         let id = self.next_number();
         self.draft.saving = Some(id);
         self.effects.push(DevicesRequest::Pair {
             id,
             port,
-            name,
-            access,
+            name: Some(name),
+            wifi,
+            // A person looks at the functions on its page.
+            met: None,
         });
         Ok(())
     }
@@ -162,6 +164,15 @@ fn not_paired(problem: &PairingProblem) -> String {
         PairingProblem::Full => "There is no room for another device.".into(),
         PairingProblem::Passive => {
             "This EvolOS keeps a copy for its unit. Pair the device on the active manager.".into()
+        }
+        PairingProblem::NoPassword => {
+            "EvolOS does not know the password of this Wi-Fi. Open your keys, or type it.".into()
+        }
+        PairingProblem::BesideInput => {
+            "Plug the device into a port of its own. Then EvolOS can give it your Wi-Fi.".into()
+        }
+        PairingProblem::Changed => {
+            "Something about the device is different now. Look at it again.".into()
         }
     }
 }

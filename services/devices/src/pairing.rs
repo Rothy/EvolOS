@@ -14,7 +14,9 @@ use evolos_device::{
     Refusal, Reply, Request, Rights,
     frame::{self, MAX_FRAME, Receiver},
 };
-use evolos_protocol::{MAX_SERIAL, PairingProblem, PairingStep, SerialEvent, SerialRequest};
+use evolos_protocol::{
+    MAX_SERIAL, PairWifi, PairingProblem, PairingStep, SerialEvent, SerialRequest,
+};
 
 /// The speed of the port, in bits a second.
 const SPEED: u32 = 115_200;
@@ -36,6 +38,33 @@ pub struct Wanted {
     pub name: String,
     /// Without it, the device keeps the Wi-Fi that it has.
     pub access: Option<Access>,
+}
+
+impl Wanted {
+    /// Refuses everything that nobody can have asked for: EvolOS has shown no card for a
+    /// device yet, and asks the cell `keys` for no password.
+    pub fn new(
+        id: u32,
+        port: u32,
+        name: Option<String>,
+        wifi: PairWifi,
+        met: Option<u32>,
+    ) -> Result<Wanted, PairingProblem> {
+        if met.is_some() {
+            return Err(PairingProblem::Changed);
+        }
+        let access = match wifi {
+            PairWifi::Keep => None,
+            PairWifi::Known(_) => return Err(PairingProblem::NoPassword),
+            PairWifi::Typed(access) => Some(access),
+        };
+        Ok(Wanted {
+            id,
+            port,
+            name: name.ok_or(PairingProblem::Name)?,
+            access,
+        })
+    }
 }
 
 /// What the device said about itself at the end.

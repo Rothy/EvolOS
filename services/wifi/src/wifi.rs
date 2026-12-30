@@ -8,9 +8,9 @@ use alloc::{
 };
 use core::time::Duration;
 use evolos_protocol::{
-    FrameJoin, MAX_NETWORK_NAME, MAX_NETWORKS, MAX_WIFI_PASSWORD, NETWORKS_PER_MESSAGE, RadioEvent,
-    RadioRequest, Safety, WifiEvent, WifiKey, WifiKeysEvent, WifiKeysRequest, WifiLogin,
-    WifiNetwork, WifiProblem, WifiRequest, WifiState,
+    ForDevices, FrameJoin, MAX_NETWORK_NAME, MAX_NETWORKS, MAX_WIFI_PASSWORD, NETWORKS_PER_MESSAGE,
+    RadioEvent, RadioRequest, Safety, WifiEvent, WifiKey, WifiKeysEvent, WifiKeysRequest,
+    WifiLogin, WifiNetwork, WifiProblem, WifiRequest, WifiState,
 };
 use zeroize::Zeroizing;
 
@@ -580,6 +580,8 @@ impl Wifi {
                 name: joined.name.clone(),
                 signal: joined.signal,
                 safety: joined.safety,
+                // Nobody looks at the access points for it yet.
+                for_devices: ForDevices::Unheard,
             };
         }
         if let Some(attempt) = &self.attempt {

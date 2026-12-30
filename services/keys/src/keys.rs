@@ -3,9 +3,10 @@ pub mod tests;
 
 use alloc::{string::String, vec::Vec};
 use evolos_protocol::{
-    Cloud, CloudEvent, CloudPlace, CloudRequest, FetchProblem, KeyFileEvent, KeyFileFault,
-    KeyFileRequest, KeysEvent, KeysRequest, KeysState, ListProblem, MAX_KEY_FILE, ModelList,
-    PostEvent, PostRequest, RemoteModel, Server, WifiKeysEvent, WifiKeysRequest, WifiLogin,
+    Cloud, CloudEvent, CloudPlace, CloudRequest, DeviceWifiEvent, DeviceWifiRequest, FetchProblem,
+    KeyFileEvent, KeyFileFault, KeyFileRequest, KeysEvent, KeysRequest, KeysState, ListProblem,
+    MAX_KEY_FILE, ModelList, PostEvent, PostRequest, RemoteModel, Server, WifiKeysEvent,
+    WifiKeysRequest, WifiLogin,
 };
 use zeroize::Zeroizing;
 
@@ -29,6 +30,9 @@ pub enum Input {
     FetcherLost,
     WifiConnected,
     Wifi(WifiKeysRequest),
+    /// What the cell `devices` was given before does not count any more.
+    DevicesConnected,
+    Devices(DeviceWifiRequest),
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -38,6 +42,7 @@ pub enum Output {
     Fetcher(PostRequest<CloudPlace>),
     Wifi(WifiKeysEvent),
     Storage(KeyFileRequest),
+    Devices(DeviceWifiEvent),
 }
 
 /// What the fetcher works on. A question goes first.
@@ -116,6 +121,7 @@ impl<M: Memory> Keys<M> {
             Input::Chat(KeysRequest::Create(passphrase)) => {
                 self.create(&Zeroizing::new(passphrase));
             }
+            Input::Chat(KeysRequest::LetDevices { id, .. }) => self.let_devices(id),
             Input::StorageConnected => {
                 self.parts.clear();
                 self.saving.storage_lost();
@@ -149,6 +155,8 @@ impl<M: Memory> Keys<M> {
                 let request = KeyFileRequest::ForRestart(login);
                 self.outputs.push(Output::Storage(request));
             }
+            Input::DevicesConnected => {}
+            Input::Devices(request) => self.hand(&request),
         }
         self.look();
         core::mem::take(&mut self.outputs)

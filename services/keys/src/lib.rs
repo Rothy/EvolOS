@@ -6,6 +6,7 @@
 extern crate alloc;
 
 mod entries;
+mod handing;
 pub mod kdbx;
 mod keys;
 mod list;

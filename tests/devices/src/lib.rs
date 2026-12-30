@@ -38,6 +38,7 @@ mod cell;
 #[path = "../../../sdk/protocol/src/link.rs"]
 mod link;
 mod session;
+mod wifi;
 
 #[macro_export]
 macro_rules! main {

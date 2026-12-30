@@ -16,10 +16,11 @@ use evolos_devices::{
 };
 use evolos_protocol::{
     BoardProblem, BoardStep, ConnectionEvent, Contact, ControlEvent, ControlRequest,
-    DeviceConnectionRequest, DeviceListEvent, DeviceListRequest, DevicesEvent, DevicesRequest,
-    FromManager, Joining, Link, MANAGER, PairingProblem, PluggedState, Probe, ProbeProblem, Probed,
-    ROUND, RemoteSide, SerialEvent, SerialRequest, Service, SessionEvent, SessionRequest,
-    TimeEvent, TimeRequest, ToManager, UnitConnectionEvent, UnitConnectionRequest, VERSION,
+    DeviceConnectionRequest, DeviceListEvent, DeviceListRequest, DeviceWifiEvent,
+    DeviceWifiRequest, DevicesEvent, DevicesRequest, FromManager, Joining, Link, MANAGER,
+    PairingProblem, PluggedState, Probe, ProbeProblem, Probed, ROUND, RemoteSide, SerialEvent,
+    SerialRequest, Service, SessionEvent, SessionRequest, TimeEvent, TimeRequest, ToManager,
+    UnitConnectionEvent, UnitConnectionRequest, VERSION,
 };
 
 evolos_cell::main!(main, heap: 24 << 20);
@@ -52,6 +53,8 @@ struct Cell {
     control_behind: Option<Duration>,
     /// The clock on the wall, for who was here when.
     clock: Option<Link<TimeRequest, TimeEvent>>,
+    /// Where the passwords of Wi-Fi networks are. Nothing asks for one yet.
+    keys: Option<Link<DeviceWifiRequest, DeviceWifiEvent>>,
     /// To the cell `remote`, while a manager sees this screen.
     shown: ToSmall,
     /// To a view that shows another computer.
@@ -91,12 +94,14 @@ fn main() {
         control: None,
         control_behind: None,
         clock: None,
+        keys: None,
         shown: ToSmall::default(),
         looker: ToSmall::default(),
     };
     loop {
         cell.serve_manager();
         cell.serve_clock();
+        cell.serve_keys();
         cell.serve_storage();
         cell.serve_ports();
         cell.serve_chat();
@@ -189,6 +194,7 @@ impl Cell {
                     self.tell(told);
                 }
                 Service::Time => self.clock = Some(Link::new(channel)),
+                Service::DeviceWifi => self.keys = Some(Link::new(channel)),
                 Service::Session(side) => {
                     self.small(side).waits = Some(Link::new(channel));
                     let effects = self.center.session_connected(side, now());
@@ -207,6 +213,17 @@ impl Cell {
                 }
                 // What it said last stays true.
                 Some(Err(_)) => self.clock = None,
+                _ => break,
+            }
+        }
+    }
+
+    /// An answer without a question means nothing.
+    fn serve_keys(&mut self) {
+        for _ in 0..ROUND {
+            match self.keys.as_mut().map(Link::receive) {
+                Some(Ok(Some(_))) => {}
+                Some(Err(_)) => self.keys = None,
                 _ => break,
             }
         }
@@ -602,13 +619,17 @@ impl Cell {
                 id,
                 port,
                 name,
-                access,
-            } => self.pair(Wanted {
-                id,
-                port,
-                name,
-                access,
-            }),
+                wifi,
+                met,
+            } => match Wanted::new(id, port, name, wifi, met) {
+                Ok(wanted) => self.pair(wanted),
+                Err(problem) => self.events.push(DevicesEvent::NotPaired { id, problem }),
+            },
+            // Nobody was shown a device that could join again.
+            DevicesRequest::Rejoin { id, .. } => {
+                let problem = PairingProblem::Changed;
+                self.events.push(DevicesEvent::NotPaired { id, problem });
+            }
             DevicesRequest::StopPairing => self.stop_pairing(),
             DevicesRequest::Probe { id, port, probe } => self.probe(id, port, probe),
             DevicesRequest::StopProbe => self.stop_probing(),
@@ -814,6 +835,7 @@ impl Cell {
         handles.extend(self.storage.as_ref().map(Link::handle));
         handles.extend(self.driver.as_ref().map(Link::handle));
         handles.extend(self.clock.as_ref().map(Link::handle));
+        handles.extend(self.keys.as_ref().map(Link::handle));
         handles.extend(self.shown.all().chain(self.looker.all()).map(Link::handle));
         handles.extend(self.chat.as_ref().filter(|_| !is_telling).map(Link::handle));
         let hears = self.center.hears_control();
@@ -848,7 +870,8 @@ fn port_of(event: &SerialEvent) -> u32 {
         | SerialEvent::Opened { port }
         | SerialEvent::Refused { port }
         | SerialEvent::Data { port, .. }
-        | SerialEvent::Written { port } => port,
+        | SerialEvent::Written { port }
+        | SerialEvent::BesideInput { port } => port,
     }
 }
 

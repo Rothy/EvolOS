@@ -57,4 +57,12 @@ pub enum SerialEvent {
     Written {
         port: u32,
     },
+    /// A keyboard or a mouse is at the same port of this PC, for example in the same
+    /// device or behind the same hub. It comes as soon as the driver knows it, before
+    /// anything that is typed there, and after the [`SerialEvent::Found`] of the port. It
+    /// stays true until the port is gone, also without the keyboard, and comes again with
+    /// a new channel.
+    BesideInput {
+        port: u32,
+    },
 }

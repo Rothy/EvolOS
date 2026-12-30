@@ -5,8 +5,8 @@ use crate::{
     unlock::Unlock,
 };
 use evolos_protocol::{
-    Address, DevicesEvent, FromManager, KeysEvent, KeysState, NetworkCard, NetworkStage,
-    NetworkState, SettingsEvent, UpdateProblem, What, WindowEvent, keys,
+    Address, DevicesEvent, ForDevices, FromManager, KeysEvent, KeysState, NetworkCard,
+    NetworkStage, NetworkState, SettingsEvent, UpdateProblem, What, WindowEvent, keys,
 };
 use std::{net::Ipv4Addr, string::ToString, vec::Vec};
 
@@ -556,6 +556,7 @@ fn it_says_when_it_cannot_come_back_by_itself() {
                 name: "Home".into(),
                 signal: -50,
                 safety,
+                for_devices: ForDevices::Fits,
             },
             looking: false,
         });
@@ -606,6 +607,7 @@ fn a_cable_into_another_network_does_not_bring_it_back() {
                 name: "Guests".into(),
                 signal: -50,
                 safety: Safety::Open,
+                for_devices: ForDevices::Fits,
             },
             looking: false,
         });
@@ -625,6 +627,7 @@ fn it_comes_back_only_while_somebody_can_keep_the_password() {
             name: "Home".into(),
             signal: -50,
             safety: Safety::Wpa2,
+            for_devices: ForDevices::Fits,
         },
         looking: false,
     });

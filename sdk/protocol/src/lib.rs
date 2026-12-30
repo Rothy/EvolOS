@@ -12,6 +12,7 @@ mod blocks;
 mod camera;
 mod cloud;
 mod control;
+mod device_wifi;
 mod devices;
 mod disks;
 mod driver;
@@ -24,6 +25,7 @@ mod internet;
 pub mod keys;
 mod library;
 mod link;
+mod meeting;
 mod model_files;
 mod models;
 mod own_files;
@@ -77,6 +79,7 @@ pub use control::{
     ControlEvent, ControlProblem, ControlRequest, DeviceSensor, DeviceThing, MAX_WISHES, NotKept,
     OLDEST_STATE_FORM, STATE_FORM, ThingId, ThingKind,
 };
+pub use device_wifi::{DeviceWifiEvent, DeviceWifiRequest, KnownWifi, PairWifi};
 pub use devices::{
     Board, BoardProblem, BoardStep, ChangeProblem, Changing, Contact, DeviceDetails, DeviceInfo,
     DeviceKind, DeviceListEvent, DeviceListRequest, DeviceProblem, DeviceSetup, DevicesEvent,
@@ -102,6 +105,7 @@ pub use library::{
     MAX_OFFERS, ModelOffer, ModelState, is_offer_id,
 };
 pub use link::{Link, ROUND};
+pub use meeting::{MAX_MEASURED, Measured, Met};
 pub use model_files::{
     ModelFileEvent, ModelFileRequest, ModelFilesEvent, ModelFilesRequest, RunningModel,
     StartProblem, StickModel,
@@ -168,14 +172,14 @@ pub use web::{
     MAX_CONTENT, MAX_CONTENT_KIND, MAX_COOKIES, MAX_KIND, WebEvent, WebRequest, is_in_site, is_site,
 };
 pub use wifi::{
-    MAX_NETWORKS, MAX_WIFI_PASSWORD, NETWORKS_PER_MESSAGE, Safety, WifiEvent, WifiKey,
+    ForDevices, MAX_NETWORKS, MAX_WIFI_PASSWORD, NETWORKS_PER_MESSAGE, Safety, WifiEvent, WifiKey,
     WifiKeysEvent, WifiKeysRequest, WifiLogin, WifiNetwork, WifiProblem, WifiRequest, WifiState,
 };
 pub use workshop::{
     MAX_SOURCE, MAX_WORDS, Paper, Step, TrialEvent, WorkshopEvent, WorkshopRequest, WorkshopState,
 };
 
-pub const VERSION: u32 = 8;
+pub const VERSION: u32 = 9;
 
 /// Handle of the channel to the manager in every cell. All other rights arrive
 /// through it, each with a message that says what it is.
@@ -371,6 +375,10 @@ pub enum Service {
     /// manager may use mouse and keyboard as well. So only the manager of the cells
     /// decides which of both a session is.
     Operate,
+    /// The cell `devices` sends [`DeviceWifiRequest`], the cell `keys` answers with
+    /// [`DeviceWifiEvent`]. Nobody else has this channel, because it carries the
+    /// passwords of Wi-Fi networks that a person let devices have.
+    DeviceWifi,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

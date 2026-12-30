@@ -462,6 +462,7 @@ impl Devices {
             // Belongs to what is plugged in, see `Ports`.
             DevicesRequest::Look { .. }
             | DevicesRequest::Pair { .. }
+            | DevicesRequest::Rejoin { .. }
             | DevicesRequest::StopPairing
             // Needs random numbers, see `Center`.
             | DevicesRequest::StartUnit(_)

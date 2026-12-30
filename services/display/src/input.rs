@@ -18,7 +18,8 @@ struct Source {
     buttons: u8,
     keyboard: bool,
     mouse: bool,
-    /// Where it was, if it says places and not steps.
+    /// Where it is, if it says places and not steps. The pointer can be somewhere else,
+    /// because somebody far away moves it too.
     place: Option<(u32, u32)>,
 }
 
@@ -74,7 +75,10 @@ impl Input {
     /// How far a mouse goes with this, wherever the pointer is. `None`: it is no movement.
     pub fn way(&mut self, id: SourceId, event: InputEvent) -> Option<(i32, i32)> {
         match event {
-            InputEvent::Move { x, y } => Some((steps(x), steps(y))),
+            InputEvent::Move { x, y } => {
+                self.sources.entry(id).or_default().place = None;
+                Some((steps(x), steps(y)))
+            }
             InputEvent::Position { x, y } => {
                 let place = self.place(x, y);
                 let last = &mut self.sources.entry(id).or_default().place;
@@ -185,6 +189,7 @@ impl Input {
                 let bit = 1u8.checked_shl(button.into()).unwrap_or(0);
                 if pressed {
                     source.buttons |= bit;
+                    (self.x, self.y) = source.place.unwrap_or((self.x, self.y));
                 } else {
                     source.buttons &= !bit;
                     self.free_released();

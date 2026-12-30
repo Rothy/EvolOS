@@ -1,6 +1,7 @@
 //! Somebody far away uses mouse and keyboard here, together with the people here.
 
 use super::*;
+use evolos_protocol::POSITION_MAX;
 
 fn at(ms: u64) -> Duration {
     Duration::from_millis(ms)
@@ -418,6 +419,33 @@ fn a_mouse_that_trembles_does_not_end_the_click() {
     assert_eq!(desk.remote.hand_here, [true]);
     assert_eq!(desk.window.clicks.len(), 1);
     assert_eq!(desk.window.button, None);
+}
+
+/// A tablet and a touch screen say where they are, and not how far they went. What somebody
+/// touches there is what they mean, wherever the pointer of the other one is.
+#[test]
+fn a_touch_here_counts_where_it_is() {
+    let place = |x: u32, y: u32| {
+        let part = |value: u32, size| (value * u32::from(POSITION_MAX)).div_ceil(size - 1) as u16;
+        InputEvent::Position {
+            x: part(x, WIDTH),
+            y: part(y, HEIGHT),
+        }
+    };
+    let mut desk = Desk::new();
+    let mut expected = Vec::new();
+    // The first one ever, close to it, and exactly there again.
+    for (x, y) in [(20, 20), (24, 22), (24, 22)] {
+        desk.far(pointer(100, 50, true));
+        desk.real(MOUSE, place(x, y));
+        desk.real(MOUSE, button(true));
+        desk.real(MOUSE, button(false));
+        desk.settle();
+        desk.wait(at(2000));
+        desk.far(pointer(100, 50, false));
+        expected.push((Who::Here, (x, y), (x, y)));
+        assert_eq!(desk.window.clicks, expected);
+    }
 }
 
 #[test]

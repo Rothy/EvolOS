@@ -6,7 +6,7 @@ use evolos_cell::{Handle, Registers, api::Rights, log, sync::Mutex, wait};
 use evolos_player::{Deck, File, Gone, Parts};
 use evolos_protocol::{
     FromManager, Link, MANAGER, OpenFileEvent, OpenFileRequest, PIECE, PlayerRequest, PlayerState,
-    ROUND, SOUND_FRAMES, Service, SoundEvent, SoundRequest, ToManager, VERSION,
+    Playing, ROUND, SOUND_FRAMES, Service, SoundEvent, SoundRequest, ToManager, VERSION,
 };
 use std::{collections::VecDeque, sync::Arc, time::Duration};
 
@@ -109,6 +109,7 @@ struct Cell {
     storage: Arc<Mutex<Storage>>,
     deck: Deck<Registers<'static>>,
     told: Option<PlayerState>,
+    logged: Option<(u32, Playing)>,
 }
 
 fn play() {
@@ -119,6 +120,7 @@ fn play() {
         storage: Arc::new(Mutex::new(Storage::default())),
         deck: Deck::default(),
         told: None,
+        logged: None,
     };
     loop {
         cell.serve_manager();
@@ -240,6 +242,16 @@ impl Cell {
         if is_news && let Some(chat) = &mut self.chat {
             let _ = chat.send(&state);
             self.told = Some(state);
+        }
+        let now = self
+            .told
+            .as_ref()
+            .and_then(|told| Some((told.file?, told.playing)));
+        if self.logged != now {
+            self.logged = now;
+            if let Some((file, playing)) = now {
+                log!("file {file}: {playing:?}");
+            }
         }
         self.sound.take_if(|sound| sound.flush().is_err());
         self.chat.take_if(|chat| chat.flush().is_err());

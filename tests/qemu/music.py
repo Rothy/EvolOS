@@ -1,0 +1,124 @@
+"""A second stick with music, whose sound is recorded."""
+
+import array
+import math
+import time
+import wave
+from pathlib import Path
+
+from fat32 import write_image
+from qemu import Guest
+from sound import GAP, RATE, SoundCard
+
+SAMPLES = Path(__file__).parents[2] / "services" / "player" / "samples"
+SECONDS = 8
+# The left side plays another tone each second, see make.py beside the samples.
+TONES = [400 + 100 * second for second in range(SECONDS)]
+WINDOW = RATE // 20
+LOUD = 1000
+
+
+class MusicStick(SoundCard):
+    def __init__(self):
+        super().__init__()
+        folder = Path(self.folder.name)
+        music = folder / "music" / "Test music"
+        music.mkdir(parents=True)
+        for number, kind in enumerate(("mp3", "flac", "ogg"), 1):
+            data = (SAMPLES / f"steps.{kind}").read_bytes()
+            (music / f"{number} steps.{kind}").write_bytes(data)
+        write_wave(music / "4 steps.wav")
+        (music / "5 broken.mp3").write_bytes(b"This is no sound. " * 4000)
+        self.image = folder / "music.img"
+        write_image(folder / "music", self.image)
+
+    def devices(self) -> tuple[str, ...]:
+        return (
+            *super().devices(),
+            "-drive", f"if=none,format=raw,id=music,file={self.image.as_posix()}",
+            "-device", "usb-storage,id=second,drive=music",
+        )
+
+
+def write_wave(path: Path) -> None:
+    """The same tones at a rate that EvolOS has to change."""
+    rate = 22_050
+    frames = array.array("h")
+    for tone in TONES:
+        for place in range(rate):
+            fade = min(1, place / rate * 100, (1 - place / rate) * 100)
+            left = 0.5 * fade * math.sin(2 * math.pi * tone * place / rate)
+            right = 0.1 * math.sin(2 * math.pi * 2000 * place / rate)
+            frames.extend((round(left * 32767), round(right * 32767)))
+    with wave.open(str(path), "wb") as file:
+        file.setparams((2, 2, rate, 0, "NONE", ""))
+        file.writeframes(frames.tobytes())
+
+
+def tones(left: array.array) -> list[int]:
+    """The tones in their order. QEMU may lose short pieces if this PC is busy."""
+    heard: list[int] = []
+    before = 0
+    for start in range(0, len(left) - WINDOW, WINDOW):
+        part = left[start : start + WINDOW]
+        crossings = sum((one < 0) != (other < 0) for one, other in zip(part, part[1:]))
+        tone = round(crossings * RATE / (2 * WINDOW) / 100) * 100
+        # Between two tones, a part has a little of both.
+        if tone == before and max(part) > LOUD and heard[-1:] != [tone]:
+            heard.append(tone)
+        before = tone
+    return heard
+
+
+def wait_for_tones(card: SoundCard, start: int, wanted: list[int], timeout: float) -> int:
+    """Returns how much was recorded by then."""
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        left, _ = card.heard()
+        heard = tones(left[start:])
+        assert heard == wanted[: len(heard)], f"{heard} instead of {wanted}"
+        if heard == wanted:
+            return len(left)
+        time.sleep(1)
+    raise AssertionError(f"only {heard} of {wanted}")
+
+
+def play_music(guest: Guest, person, card: MusicStick) -> None:
+    from boot_test import BOOT_TIMEOUT, REPLY_TIMEOUT
+
+    guest.expect("[hda] sound 8086:293e: codec", BOOT_TIMEOUT)
+    person.finish_setup()
+    chat = person.look()
+    person.ask("show my music")
+    person.wait("the music", lambda now: now != chat and not now.shows_chat())
+    person.look()
+    log = len(guest.output)
+    person.press("down")
+    guest.key("ret")
+    # One after the other, up to the damaged one.
+    wait_for_tones(card, 0, TONES * 4, 4 * SECONDS + REPLY_TIMEOUT)
+    guest.expect("Failed(Unknown)", REPLY_TIMEOUT, log)
+    person.look()
+
+    # The sentences work in the chat too.
+    guest.key("esc")
+    person.wait_for_chat()
+    log = len(guest.output)
+    guest.type("play 1 steps\n")
+    guest.expect(": Plays", REPLY_TIMEOUT, log)
+    guest.type("pause\n")
+    guest.expect(": Pauses", REPLY_TIMEOUT, log)
+    guest.type("jump to 0:06\n")
+    person.look()
+    before = len(card.heard()[0])
+    log = len(guest.output)
+    guest.type("go on\n")
+    guest.expect(": Plays", REPLY_TIMEOUT, log)
+    wait_for_tones(card, before, [*TONES[6:], *TONES[:2]], SECONDS + REPLY_TIMEOUT)
+
+    log = len(guest.output)
+    guest.do("device_del second")
+    guest.expect("Failed(Unreadable)", REPLY_TIMEOUT, log)
+    assert GAP not in guest.output, "EvolOS counted a gap"
+    person.look()
+    person.shut_down()

@@ -25,7 +25,7 @@ fn long_names(name: &str, short: &[u8; 11]) -> Vec<[u8; 32]> {
         let part = String::from_utf16(part).unwrap();
         let mut entry = long_name_of_windows(&part, short);
         let is_last = index + 1 == count;
-        entry[0] = index as u8 + 1 | if is_last { 0x40 } else { 0 };
+        entry[0] = (index as u8 + 1) | if is_last { 0x40 } else { 0 };
         entry
     });
     let mut parts: Vec<_> = parts.collect();

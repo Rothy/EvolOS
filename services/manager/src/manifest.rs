@@ -1098,7 +1098,8 @@ mod tests {
         assert_eq!(
             neighbours("storage").collect::<Vec<_>>(),
             [
-                "chat", "library", "keys", "model", "devices", "analysis", "install", "nvme", "usb"
+                "chat", "library", "keys", "model", "devices", "analysis", "player", "install",
+                "nvme", "usb"
             ]
         );
         assert_eq!(neighbours("nvme").collect::<Vec<_>>(), ["storage"]);

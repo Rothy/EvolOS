@@ -8,8 +8,22 @@ use std::vec;
 use super::*;
 use crate::{app::tests::*, share::tests::shows};
 
+/// Plays the first of two songs behind the chat.
+pub(crate) fn play_music(app: &mut App) {
+    show_music(app);
+    app.change_music(Change::Open(2));
+    app.player(state(2, 5000));
+    app.change_music(Change::Close);
+    app.take_effects();
+}
+
 fn with_music() -> App {
     let mut app = started();
+    show_music(&mut app);
+    app
+}
+
+fn show_music(app: &mut App) {
     app.own_files_connected();
     app.player_connected();
     app.setup.sound_connected();
@@ -19,7 +33,7 @@ fn with_music() -> App {
         ..MixerState::default()
     });
     app.take_effects();
-    write(&mut app, "play music\n");
+    write(app, "play music\n");
     assert_eq!(app.view, View::Music);
     let [Effect::OwnFiles(OwnFilesRequest::Find(_))] = &app.take_effects()[..] else {
         panic!("it looks for music");
@@ -34,7 +48,6 @@ fn with_music() -> App {
         }));
     }
     app.own_files(OwnFilesEvent::End { is_all: true });
-    app
 }
 
 fn playing() -> App {

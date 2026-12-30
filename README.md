@@ -71,6 +71,7 @@ This is how everything should work here: each task starts with no rights and get
 | Driver for NVMe disks: shows size and partitions | Works on a real PC with a Samsung disk (`144d:a804`) |
 | [Installing on an NVMe disk](docs/usb-stick.md#install-evolos-on-a-disk) after a clear yes, starting without the stick, and [updates](docs/adr/0049-updates.md) from GitHub | Works on a real PC, power cuts and going back tested in QEMU |
 | [Sound that is built into the PC](docs/adr/0074-sound.md), with a volume and a melody to try it | Works in QEMU, where a test looks for gaps in what was played. Ready to try on a real PC |
+| [Music from a stick](docs/adr/0074-sound.md#the-player): MP3, FLAC, Ogg Vorbis and WAV, with one bar for what plays | Works in QEMU. Ready to try on a real PC |
 | Settings that stay on the stick, even after a power cut | Works on a real PC, power cuts tested in QEMU |
 | List of your hardware and its drivers, in the chat and as a file on the stick | Works on a real PC |
 | Stronger AI models in the home network, such as Ollama: found, approved by you, and the PC carries on without them | Found from a real PC, answers tested in QEMU, also with a real Ollama |

@@ -168,7 +168,7 @@ pub fn sentence(call: Call, is_named: bool) -> String {
 pub(crate) mod tests {
     use super::*;
     use crate::app::tests::{enter, started};
-    use crate::drivers::tests::plug;
+    use crate::{app::Effect, drivers::tests::plug, music::tests::play_music};
     use evolos_protocol::{Address, NetworkStage, TimeEvent, TimeSource};
     use evolos_setup::Section;
     use evolos_zones::named;
@@ -289,8 +289,17 @@ pub(crate) mod tests {
                     ..Default::default()
                 };
                 plug(&mut app, &[camera]);
+                if topic.name == "music" {
+                    play_music(&mut app);
+                }
                 enter(&mut app, text);
-                let is_understood = if actions::is_wish_for_view(text) {
+                let is_about_music = app
+                    .take_effects()
+                    .iter()
+                    .any(|effect| matches!(effect, Effect::OwnFiles(_) | Effect::Player(_)));
+                let is_understood = if is_about_music {
+                    true
+                } else if actions::is_wish_for_view(text) {
                     !app.shelf.catalog().find(text).is_empty()
                 } else if actions::is_wish_for_change(text) {
                     true

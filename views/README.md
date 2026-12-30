@@ -2,7 +2,7 @@
 
 A view is what you see for a task. It arranges [elements](../elements/README.md), in the one style of the computer, and connects them to [abilities](../abilities).
 
-[`chat`](chat) is the first view and the home of EvolOS. [`setup`](setup) is EvolOS Setup, where you set the keyboard, the time zone, the language model and the network, and see your hardware. It opens at the first start and through the gear at the top right. [`devices`](devices) is the list of your devices, with a page for each of them. [`automation`](automation) is one list of all their outputs and contacts, sorted by room. [`workshop`](workshop) leads from a USB device without a driver to a program for it. All of these run in the cell of the chat. You can change them like every other part.
+[`chat`](chat) is the first view and the home of EvolOS. [`setup`](setup) is EvolOS Setup, where you set the keyboard, the time zone, the language model and the network, and see your hardware. It opens at the first start and through the gear at the top right. [`devices`](devices) is the list of your devices, with a page for each of them. [`automation`](automation) is one list of all their outputs and contacts, sorted by room. [`player`](player) is the music on a stick, with one bar for what plays. [`workshop`](workshop) leads from a USB device without a driver to a program for it. All of these run in the cell of the chat. You can change them like every other part.
 
 | You want to change | Place |
 |---|---|
@@ -18,6 +18,8 @@ A view is what you see for a task. It arranges [elements](../elements/README.md)
 | How the chat shows what another cell draws | [`chat/src/hosted.rs`](chat/src/hosted.rs) |
 | What the page of a device shows | [`devices/src/view.rs`](devices/src/view.rs), about devices that work together [`devices/src/together/view.rs`](devices/src/together/view.rs) |
 | What the list of things shows | [`automation/src/view.rs`](automation/src/view.rs) |
+| What the list of the music and its bar show | [`player/src/view.rs`](player/src/view.rs) |
+| Which sentences about music need no model | [`player/src/wish.rs`](player/src/wish.rs) |
 | The question before Automation switches something | [`chat/src/automation.rs`](chat/src/automation.rs) |
 | How a web page looks | [`page`](page/README.md) |
 | Which ready-made views there are, or a new one | [`catalog`](catalog/README.md) |

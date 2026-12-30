@@ -63,11 +63,11 @@ impl Hands {
         })
     }
 
-    /// From the display. If the line is slow, only the newest number leaves, and no reason
-    /// gets lost.
+    /// From the display. If the line is slow, only the newest number leaves, with the first
+    /// reason, as in the display.
     pub fn took(&mut self, count: u32, missed: Option<Missed>) {
         let before = self.took.and_then(|(_, missed)| missed);
-        self.took = Some((count, missed.or(before)));
+        self.took = Some((count, before.or(missed)));
     }
 
     pub fn hand_there(&mut self, is_there: bool) {

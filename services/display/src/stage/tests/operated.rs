@@ -606,12 +606,43 @@ fn a_window_that_hangs_gets_a_limited_row_and_no_half_click() {
     assert_eq!(desk.window.clicks, []);
 }
 
+/// A text that goes on after a hole is worse than one that ends.
+#[test]
+fn after_a_key_that_found_no_room_no_other_one_counts_until_all_is_done() {
+    let mut desk = Desk::new();
+    // One waits for the window, and the others here.
+    let most = 1 + 256;
+    for number in 0..most + 3 {
+        desk.hand(letter(keys::A + (number % 20) as u8));
+    }
+    while !desk.remote.far.borrow().says.is_empty() {
+        desk.round();
+    }
+    for _ in 0..most / 2 {
+        desk.answer(None);
+    }
+    // There is room again.
+    desk.hand(letter(keys::Z));
+    desk.hand(letter(keys::ENTER));
+    desk.settle();
+    let typed: Vec<u8> = desk.window.keys.iter().map(|(_, usage)| *usage).collect();
+    let expected = (0..most).map(|number| keys::A + (number % 20) as u8);
+    assert!(typed.into_iter().eq(expected));
+    let last = desk.remote.took.last();
+    assert_eq!(last, Some(&(desk.sent, Some(Missed::Key))));
+    // And now all is done.
+    desk.far(letter(keys::Z));
+    assert_eq!(desk.window.keys.last(), Some(&(Who::Far, keys::Z)));
+    assert_eq!(desk.remote.took.last(), Some(&(desk.sent, None)));
+}
+
 #[test]
 fn whoever_operates_a_window_that_is_gone_hears_what_was_missed() {
     let click = Some(Missed::Click);
     let cases: [(&[Hand], Option<Missed>); 4] = [
         (&[pointer(5, 5, false), pointer(5, 5, true)], click),
-        (&[pointer(5, 5, true), letter(keys::A)], Some(Missed::Key)),
+        // Both are missing, but the letter was for where the click leads.
+        (&[pointer(5, 5, true), letter(keys::A)], click),
         (&[pointer(5, 5, false), Hand::Wheel(1)], None),
         (&[letter(keys::A), pointer(5, 5, false)], Some(Missed::Key)),
     ];

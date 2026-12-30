@@ -3,6 +3,9 @@
 //!
 //! The window gets one after the other and answers each one. So a person here who takes
 //! over, or who ends it, has at most one of them still before them.
+//!
+//! No letter arrives here after a click or a key that did nothing: the view far away holds
+//! them back until it has the answer. So nothing here has to know what a letter was for.
 
 use alloc::collections::VecDeque;
 use core::time::Duration;
@@ -19,10 +22,11 @@ const RECENT: Duration = Duration::from_secs(2);
 /// Everything up to this number is done, and why one of them did nothing.
 pub type Answer = (u32, Option<Missed>);
 
-/// The newest number, and no reason gets lost.
+/// The newest number and the first reason. What came after that one was made for what it
+/// would have done, so it is what the person has to do again.
 pub fn join(before: Option<Answer>, (count, missed): Answer) -> Answer {
     let before = before.and_then(|(_, missed)| missed);
-    (count, missed.or(before))
+    (count, before.or(missed))
 }
 
 /// The button far away, by what has arrived.
@@ -65,6 +69,9 @@ pub struct Far {
     /// The window heard that it was let go. Before the next press, it has to hear that it
     /// was up, also if that was dropped on the way.
     is_let_go: bool,
+    /// A key did not fit into the row. A text with a hole is worse than one that ends, so no
+    /// other one gets in until the window has done everything.
+    loses_keys: bool,
     /// The last number that the window got.
     last: u32,
     /// When the last one came that was not dropped for a hand here.
@@ -137,6 +144,13 @@ impl Far {
         }
         if does_nothing {
             return self.drop((count, None));
+        }
+        if let Hand::Key(_) = hand {
+            let is_done = self.row.is_empty() && self.given.is_empty();
+            self.loses_keys = is_full || self.loses_keys && !is_done;
+            if self.loses_keys {
+                return self.drop((count, missed));
+            }
         }
         if is_full {
             // Its end could be what gets lost here.
@@ -310,6 +324,7 @@ impl Far {
         self.given.iter_mut().for_each(|answer| *answer = None);
         self.answer = None;
         self.came = None;
+        self.loses_keys = false;
         self.button = Button::Up;
     }
 }

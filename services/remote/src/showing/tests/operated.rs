@@ -203,21 +203,28 @@ fn answers_go_before_the_picture() {
     // Nobody confirms anything, so at some time there is no room for tiles any more.
     other.heard();
     let took = |count, missed| ShowEvent::Took { count, missed };
-    for (count, missed) in [(1, None), (2, Some(Missed::Key)), (3, None)] {
+    // What was refused after the click was for what it would have done.
+    let all = [
+        (1, None),
+        (2, Some(Missed::Click)),
+        (3, Some(Missed::Key)),
+        (4, None),
+    ];
+    for (count, missed) in all {
         other.showing.show(took(count, missed), other.now);
     }
     other.showing.show(ShowEvent::HandHere(true), other.now);
     let expected = [
         ToLooker::HandThere(true),
-        ToLooker::Missed(Missed::Key),
-        ToLooker::Took(3),
+        ToLooker::Missed(Missed::Click),
+        ToLooker::Took(4),
     ];
     assert_eq!(other.heard(), expected);
     // Only what is new.
     other.showing.show(ShowEvent::HandHere(false), other.now);
     other.showing.show(ShowEvent::HandHere(true), other.now);
-    other.showing.show(took(4, None), other.now);
-    assert_eq!(other.heard(), [ToLooker::Took(4)]);
+    other.showing.show(took(5, None), other.now);
+    assert_eq!(other.heard(), [ToLooker::Took(5)]);
 }
 
 #[test]

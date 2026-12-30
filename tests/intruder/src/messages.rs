@@ -5,10 +5,12 @@ use core::time::Duration;
 use evolos_cell::api::MAX_MESSAGE;
 use evolos_device::{PublicKey, Rights};
 use evolos_protocol::{
-    AutomationEvent, AutomationRequest, Choice, ControlEvent, ControlProblem, ControlRequest,
-    DeviceThing, DevicesEvent, DevicesRequest, DevicesState, FromManager, Harm, MAX_TEXT, PcOrder,
-    Question, RemoteAnswer, RemoteChoice, RemoteSecret, RemoteSide, Seed, Service, SessionEvent,
-    SessionRequest, SessionStart, Thing, ThingId, ThingKind, ToManager, VERSION, What,
+    Area, AutomationEvent, AutomationRequest, Choice, ControlEvent, ControlProblem, ControlRequest,
+    DeviceThing, DevicesEvent, DevicesRequest, DevicesState, FIRST_ACCEPTED, FromManager, Harm,
+    MAX_TEXT, PassedEvent, PassedRequest, PcOrder, Question, RemoteAnswer, RemoteAway,
+    RemoteChoice, RemoteEnd, RemoteSecret, RemoteSession, RemoteSide, Scene, Seed, Service,
+    SessionEvent, SessionRequest, SessionStart, ShowEvent, Thing, ThingId, ThingKind, ToManager,
+    UnitConnectionRequest, VERSION, What, WindowRequest,
 };
 use serde::Serialize;
 
@@ -125,7 +127,6 @@ pub fn foreign() -> Vec<Vec<u8>> {
             seed: Seed([7; 32]),
             what: What::Operate,
         })),
-        encode(&SessionEvent::Works),
         encode(&ControlEvent::Active(true)),
         encode(&ControlEvent::Complete),
         encode(&AutomationRequest::Switch {
@@ -134,6 +135,7 @@ pub fn foreign() -> Vec<Vec<u8>> {
             on: true,
         }),
     ];
+    all.extend(about_a_session());
     all.extend((0..8).map(agreement));
     // The numbers are easy to guess, so only the channel says who answers.
     all.extend((0..8).map(|number| {
@@ -142,6 +144,64 @@ pub fn foreign() -> Vec<Vec<u8>> {
             answer: RemoteAnswer::Yes,
         })
     }));
+    all
+}
+
+/// Would show this screen to somebody, hide that somebody sees it, or end it.
+fn about_a_session() -> Vec<Vec<u8>> {
+    let whole = Area {
+        x: 0,
+        y: 0,
+        width: u32::MAX,
+        height: u32::MAX,
+    };
+    let scene = Scene {
+        number: u64::MAX,
+        asks: false,
+    };
+    let version = VERSION;
+    let mut all = vec![
+        encode(&SessionRequest::End(RemoteEnd::Closed)),
+        encode(&SessionEvent::Works),
+        encode(&SessionEvent::Ended(RemoteEnd::StoppedThere)),
+        encode(&SessionEvent::Ended(RemoteEnd::Replaced(long()))),
+        encode(&SessionEvent::TooLarge),
+        encode(&ShowEvent::Screen {
+            width: u32::MAX,
+            height: u32::MAX,
+        }),
+        encode(&ShowEvent::Drawn { area: whole, scene }),
+        encode(&ShowEvent::Pointer { x: 0, y: 0 }),
+        encode(&ShowEvent::TooLarge),
+        encode(&WindowRequest::Scene(scene)),
+        encode(&UnitConnectionRequest::Pass { id: FIRST_ACCEPTED }),
+        encode(&PassedRequest::Send(vec![7; MAX_TEXT])),
+        encode(&PassedEvent::Data(vec![7; MAX_TEXT])),
+        encode(&FromManager::RemoteStopped),
+        encode(&DevicesEvent::Session(RemoteSession {
+            with: "intruder".into(),
+            what: What::See,
+            layout: "us".into(),
+            end: Some(RemoteEnd::Closed),
+        })),
+        encode(&DevicesEvent::Away {
+            id: 7,
+            state: RemoteAway::Open(What::Operate),
+        }),
+        encode(&DevicesEvent::Visits {
+            visits: Vec::new(),
+            last: true,
+        }),
+    ];
+    for service in [
+        Service::Show,
+        Service::Session(RemoteSide::Shown),
+        Service::Session(RemoteSide::Looker),
+        Service::PassedLine(RemoteSide::Shown),
+        Service::PassedLine(RemoteSide::Looker),
+    ] {
+        all.push(encode(&FromManager::Connect { service, version }));
+    }
     all
 }
 

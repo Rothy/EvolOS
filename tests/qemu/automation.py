@@ -178,6 +178,7 @@ def resist_intruder(guest: Guest, person: Person, device: FakeDevice, own: str) 
     guest.expect(": on purpose", REPLY_TIMEOUT, attack)
     guest.expect("start automate\n", REPLY_TIMEOUT, attack)
     assert guest.output.count("start devices\n") == 1
+    assert "[display] shows this screen" not in guest.output, "nobody asked for it"
 
     log = len(guest.output)
     person.ask(f"turn on the {LIGHT}")

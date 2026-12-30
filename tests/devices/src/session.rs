@@ -6,6 +6,11 @@ use evolos_fake_device::random;
 
 use super::*;
 
+/// What the cell in the place of Automation sends in the test with QEMU.
+#[allow(dead_code)]
+#[path = "../../intruder/src/messages.rs"]
+mod intruder;
+
 type Units = Link<UnitConnectionEvent, UnitConnectionRequest>;
 type Small = Link<SessionEvent, SessionRequest>;
 type Events = Vec<(usize, UnitConnectionEvent)>;
@@ -380,6 +385,36 @@ fn a_stop_in_the_chat_reaches_the_small_cell() {
         assert!(small.receive().is_err(), "nobody needs it any more");
         end
     });
+}
+
+/// It has the channel of Automation, and says there what others may say on theirs.
+#[test]
+fn an_intruder_can_neither_begin_nor_end_a_session() {
+    let mut both = Both::new();
+    both.ask(always());
+    both.orders.clear();
+    let attack = |both: &mut Both| {
+        let control: Link<ControlRequest, ControlEvent> = both.machine.connect(Service::Control);
+        let mut random = intruder::Random::new();
+        let nonsense = intruder::nonsense(&mut random);
+        let messages = nonsense.into_iter().chain(intruder::foreign());
+        for message in messages.filter(|it| it.len() <= api::MAX_MESSAGE) {
+            // It may close the channel, and then nothing arrives any more.
+            let _ = control.handle().offer(&message, &mut None);
+            both.settle();
+        }
+    };
+    attack(&mut both);
+    assert!(both.orders.is_empty() && both.ends().is_empty());
+    both.peer_asks(see(both.here));
+    let mut small = both.small(RemoteSide::Shown);
+    assert!(matches!(next(&mut small), Some(SessionRequest::Start(_))));
+    small.send(&SessionEvent::Works).unwrap();
+    both.settle();
+    attack(&mut both);
+    assert_eq!(both.ends(), [None], "it goes on");
+    assert_eq!(both.orders, [ToManager::OpenRemote]);
+    assert_eq!(next(&mut small), None);
 }
 
 #[test]

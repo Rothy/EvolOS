@@ -124,10 +124,19 @@ impl<P: Points, C: Points> Canvas<P, C> {
 
     /// The only way to a copy. First the sign is on the screen, and then the first
     /// point is in the copy. `make` gets the number of points, and only the first time.
-    /// `None` if it has no memory for them, and then nothing stays.
-    pub fn share(&mut self, make: impl FnOnce(usize) -> Option<C>) -> Option<&C> {
+    /// `None` if it has no memory for them, and then nothing stays. `is_operated`: not
+    /// only seen.
+    pub fn share(
+        &mut self,
+        is_operated: bool,
+        make: impl FnOnce(usize) -> Option<C>,
+    ) -> Option<&C> {
         let (width, height) = (self.screen.width, self.screen.height);
-        let sign = Sign { width, height };
+        let sign = Sign {
+            width,
+            height,
+            is_operated,
+        };
         self.sign = Some(sign);
         self.repaint_all(sign);
         if self.copy.is_none() {

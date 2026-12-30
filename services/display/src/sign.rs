@@ -24,6 +24,24 @@ const EYE: [&[u8; 22]; 12] = [
     b"     XXXX    XXXX     ",
     b"        XXXXXX        ",
 ];
+const HAND: [&[u8; 22]; 16] = [
+    b"       XX             ",
+    b"      X  X            ",
+    b"      X  X            ",
+    b"      X  X            ",
+    b"      X  XXX          ",
+    b"      X  X  XXX       ",
+    b"      X  X  X  XX     ",
+    b"   XX X        X X    ",
+    b"  X  XX          X    ",
+    b"  X   X          X    ",
+    b"   X             X    ",
+    b"    X            X    ",
+    b"    X           X     ",
+    b"     X          X     ",
+    b"      X        X      ",
+    b"      XXXXXXXXXX      ",
+];
 const CROSS: [&[u8; 12]; 12] = [
     b"XX        XX",
     b"XXX      XXX",
@@ -44,6 +62,8 @@ const CROSS: [&[u8; 12]; 12] = [
 pub struct Sign {
     pub width: u32,
     pub height: u32,
+    /// Somebody may use mouse and keyboard too, so it shows a hand and not an eye.
+    pub is_operated: bool,
 }
 
 impl Sign {
@@ -58,9 +78,20 @@ impl Sign {
         }
     }
 
+    /// Whether a click here is one on the tab.
+    pub fn is_on_tab(self, x: u32, y: u32) -> bool {
+        let point = Area {
+            x,
+            y,
+            width: 1,
+            height: 1,
+        };
+        !self.tab().intersection(point).is_empty()
+    }
+
     /// Everything that it covers.
     pub fn areas(self) -> [Area; 5] {
-        let Sign { width, height } = self;
+        let Sign { width, height, .. } = self;
         let area = |x, y, width, height| Area {
             x,
             y,
@@ -93,7 +124,11 @@ impl Sign {
         let Area {
             x: left, y: top, ..
         } = self.tab();
-        draw_shape(&EYE, [INK; 2], (left + 10, top + 7), x, y, line);
+        if self.is_operated {
+            draw_shape(&HAND, [INK; 2], (left + 10, top + 6), x, y, line);
+        } else {
+            draw_shape(&EYE, [INK; 2], (left + 10, top + 7), x, y, line);
+        }
         draw_shape(&CROSS, [INK; 2], (left + 46, top + 7), x, y, line);
     }
 }
@@ -105,6 +140,7 @@ mod tests {
     const SIGN: Sign = Sign {
         width: 200,
         height: 100,
+        is_operated: false,
     };
 
     fn drawn(sign: Sign) -> Vec<u32> {
@@ -154,10 +190,31 @@ mod tests {
     fn the_smallest_screen_is_no_problem() {
         for (width, height) in [(1, 1), (30, 2), (69, 5)] {
             assert!(
-                drawn(Sign { width, height })
-                    .iter()
-                    .all(|&point| point != 0)
+                drawn(Sign {
+                    width,
+                    height,
+                    is_operated: true
+                })
+                .iter()
+                .all(|&point| point != 0)
             );
+        }
+    }
+
+    #[test]
+    fn it_shows_a_hand_to_whoever_is_operated() {
+        let is_operated = true;
+        let hand = Sign {
+            is_operated,
+            ..SIGN
+        };
+        let (eye, hand) = (drawn(SIGN), drawn(hand));
+        assert_ne!(eye, hand);
+        // The way out is the same.
+        let tab = SIGN.tab();
+        for (at, (eye, hand)) in (0..).zip(eye.iter().zip(&hand)) {
+            let is_eye = SIGN.is_on_tab(at % 200, at / 200) && at % 200 < tab.x + 34;
+            assert!(is_eye || eye == hand, "{at}");
         }
     }
 }

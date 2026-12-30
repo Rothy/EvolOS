@@ -351,6 +351,11 @@ impl Display {
             return;
         };
         stage.show_pointer();
+        // The viewer can turn out to be gone only now, and then a button has to go up.
+        self.tell_far();
+        let Some(stage) = self.stage() else {
+            return;
+        };
         let (pointer, devices) = (stage.input().pointer_event(), stage.input().devices());
         let has_pointer = stage.input().pointer().is_some() || self.told_pointer.is_some();
         if self.told_devices != Some(devices) {

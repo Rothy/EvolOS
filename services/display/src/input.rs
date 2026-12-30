@@ -18,6 +18,8 @@ struct Source {
     buttons: u8,
     keyboard: bool,
     mouse: bool,
+    /// Where it was, if it says places and not steps.
+    place: Option<(u32, u32)>,
 }
 
 /// What a driver is called here. Its keys go up when it ends.
@@ -32,6 +34,8 @@ pub struct Input {
     repeat: Option<(SourceId, u8, Duration)>,
     x: u32,
     y: u32,
+    /// Somebody has a pointer here from another computer.
+    is_operated: bool,
     /// The buttons that are down now were not meant for the window.
     is_taken: bool,
 }
@@ -47,9 +51,45 @@ impl Input {
         }
     }
 
-    /// Place of the pointer, or `None` while there is no mouse.
+    /// Place of the pointer, or `None` while nobody has a mouse, neither here nor far away.
     pub fn pointer(&self) -> Option<(u32, u32)> {
-        self.has_mouse().then_some((self.x, self.y))
+        let has_pointer = self.has_mouse() || self.is_operated;
+        has_pointer.then_some((self.x, self.y))
+    }
+
+    pub fn set_operated(&mut self, is_operated: bool) {
+        self.is_operated = is_operated;
+    }
+
+    /// The nearest place on the screen.
+    pub fn on_screen(&self, x: u32, y: u32) -> (u32, u32) {
+        (x.min(self.width - 1), y.min(self.height - 1))
+    }
+
+    /// Somebody far away moves the same pointer.
+    pub fn go_to(&mut self, x: u32, y: u32) {
+        (self.x, self.y) = self.on_screen(x, y);
+    }
+
+    /// How far a mouse goes with this, wherever the pointer is. `None`: it is no movement.
+    pub fn way(&mut self, id: SourceId, event: InputEvent) -> Option<(i32, i32)> {
+        match event {
+            InputEvent::Move { x, y } => Some((steps(x), steps(y))),
+            InputEvent::Position { x, y } => {
+                let place = self.place(x, y);
+                let last = &mut self.sources.entry(id).or_default().place;
+                let (x, y) = last.replace(place).unwrap_or(place);
+                Some((place.0 as i32 - x as i32, place.1 as i32 - y as i32))
+            }
+            _ => None,
+        }
+    }
+
+    fn place(&self, x: u16, y: u16) -> (u32, u32) {
+        let place = |value: u16, size: u32| {
+            u32::from(value.min(POSITION_MAX)) * (size - 1) / u32::from(POSITION_MAX)
+        };
+        (place(x, self.width), place(y, self.height))
     }
 
     fn has_mouse(&self) -> bool {
@@ -78,6 +118,11 @@ impl Input {
 
     fn is_button_down(&self) -> bool {
         self.sources.values().any(|source| source.buttons & 1 != 0)
+    }
+
+    /// Whether any button of a mouse here is down, whatever it is for.
+    pub fn has_button_down(&self) -> bool {
+        self.sources.values().any(|source| source.buttons != 0)
     }
 
     /// What is held now has done its work. The window never sees the button, and no
@@ -134,11 +179,7 @@ impl Input {
             }
             InputEvent::Position { x, y } => {
                 source.mouse = true;
-                let place = |value: u16, size: u32| {
-                    u32::from(value.min(POSITION_MAX)) * (size - 1) / u32::from(POSITION_MAX)
-                };
-                self.x = place(x, self.width);
-                self.y = place(y, self.height);
+                (self.x, self.y) = self.place(x, y);
             }
             InputEvent::Button { button, pressed } => {
                 let bit = 1u8.checked_shl(button.into()).unwrap_or(0);
@@ -205,10 +246,14 @@ fn happens_once(usage: u8) -> bool {
     matches!(usage, keys::ENTER | keys::KEYPAD_ENTER | keys::SPACE)
 }
 
-fn moved(place: u32, steps: i16, size: u32) -> u32 {
+fn steps(steps: i16) -> i32 {
     let steps = i32::from(steps);
     let fast = (steps.abs() - FAST).max(0) * steps.signum();
-    (place as i32 + steps + fast).clamp(0, size as i32 - 1) as u32
+    steps + fast
+}
+
+fn moved(place: u32, by: i16, size: u32) -> u32 {
+    (place as i32 + steps(by)).clamp(0, size as i32 - 1) as u32
 }
 
 #[cfg(test)]
@@ -377,5 +422,41 @@ mod tests {
             input.event(1, InputEvent::Position { x, y }, NOW);
             assert_eq!(input.pointer(), Some(place));
         }
+    }
+
+    #[test]
+    fn whoever_operates_it_has_a_pointer_without_a_mouse() {
+        let mut input = Input::new(800, 600);
+        assert_eq!(input.pointer(), None);
+        input.set_operated(true);
+        assert_eq!(input.pointer(), Some((400, 300)));
+        input.go_to(u32::MAX, 7);
+        assert_eq!(input.pointer(), Some((799, 7)));
+        let devices = WindowEvent::Devices {
+            keyboard: false,
+            mouse: false,
+        };
+        assert_eq!(input.devices(), devices, "that is about real ones");
+        input.set_operated(false);
+        assert_eq!(input.pointer(), None);
+    }
+
+    /// Two mice, and somebody far away who moves the pointer meanwhile.
+    #[test]
+    fn a_mouse_that_says_places_moves_from_its_own_last_one() {
+        let mut input = Input::new(801, 601);
+        let position = |x| InputEvent::Position { x, y: 0 };
+        assert_eq!(input.way(1, position(0)), Some((0, 0)), "it is only there");
+        input.go_to(700, 500);
+        assert_eq!(input.way(2, position(POSITION_MAX)), Some((0, 0)));
+        assert_eq!(input.way(1, position(POSITION_MAX)), Some((800, 0)));
+        assert_eq!(input.way(1, position(0)), Some((-800, 0)));
+        let step = InputEvent::Move { x: 7, y: -3 };
+        assert_eq!(input.way(1, step), Some((8, -3)), "a fast one goes further");
+        let button = InputEvent::Button {
+            button: 0,
+            pressed: true,
+        };
+        assert_eq!(input.way(1, button), None);
     }
 }

@@ -44,11 +44,11 @@ impl super::Points for Paper {
     }
 
     fn write(&mut self, start: usize, line: &[u32]) {
-        if self.is_copy {
+        if self.is_copy && self.world.is_checked.get() {
             assert!(self.world.shows_sign(), "a copy before the sign");
         }
         self.points.borrow_mut()[start..start + line.len()].copy_from_slice(line);
-        if !self.is_copy && !self.world.shows_sign() {
+        if !self.is_copy && self.world.is_checked.get() && !self.world.shows_sign() {
             assert!(self.world.is_copy_empty(), "a copy without the sign");
         }
     }
@@ -62,6 +62,8 @@ struct World {
     copy: Rc<RefCell<Option<Points>>>,
     copies: Rc<Cell<usize>>,
     has_memory: Rc<Cell<bool>>,
+    /// Looking at the whole screen after each line takes long.
+    is_checked: Rc<Cell<bool>>,
 }
 
 impl World {
@@ -73,6 +75,7 @@ impl World {
             copy: Rc::default(),
             copies: Rc::default(),
             has_memory: Rc::new(Cell::new(true)),
+            is_checked: Rc::new(Cell::new(true)),
         }
     }
 
@@ -87,11 +90,19 @@ impl World {
 
     /// Frame and tab as they have to be. The pointer may be above them.
     fn shows_sign(&self) -> bool {
+        self.shows(false) || self.shows(true)
+    }
+
+    fn shows(&self, is_operated: bool) -> bool {
         let pixels = self.pixels.borrow();
-        let (width, height) = (WIDTH, HEIGHT);
+        let expected = Sign {
+            width: WIDTH,
+            height: HEIGHT,
+            is_operated,
+        };
         (0..HEIGHT).all(|y| {
             let mut sign = [0; WIDTH as usize];
-            Sign { width, height }.draw(0, y, &mut sign);
+            expected.draw(0, y, &mut sign);
             let line = &pixels[(y * SCREEN.stride) as usize..];
             let mut points = sign.iter().zip(line);
             points.all(|(sign, point)| *sign == 0 || sign == point || is_of_pointer(*point))
@@ -133,6 +144,8 @@ struct Far {
     /// What the display kept because nobody read.
     waiting: VecDeque<ShowEvent>,
     most_waiting: usize,
+    /// What it says, and the display has not read.
+    says: VecDeque<ShowRequest>,
 }
 
 struct Fake {
@@ -198,9 +211,10 @@ impl Viewer for Fake {
     }
 
     fn receive(&mut self) -> Result<Option<ShowRequest>, Error> {
-        match self.far.borrow().has_ended {
-            true => Err(Error::Closed),
-            false => Ok(None),
+        let mut far = self.far.borrow_mut();
+        match (far.says.pop_front(), far.has_ended) {
+            (None, true) => Err(Error::Closed),
+            (request, _) => Ok(request),
         }
     }
 }
@@ -209,27 +223,40 @@ impl Viewer for Fake {
 struct Remote {
     far: Rc<RefCell<Far>>,
     copy: Rc<RefCell<Option<Points>>>,
+    what: What,
     picture: Vec<u32>,
     scene: Scene,
     pointer: Option<(u32, u32)>,
     heard: usize,
+    /// The answers, and whether somebody here goes first.
+    took: Vec<(u32, Option<Missed>)>,
+    hand_here: Vec<bool>,
 }
 
 impl Remote {
     fn begin(stage: &mut TestStage, world: &World) -> Remote {
+        Remote::new(stage, world, What::See)
+    }
+
+    fn new(stage: &mut TestStage, world: &World, what: What) -> Remote {
         let far = Rc::new(RefCell::new(Far::default()));
         let fake = Fake {
             world: world.clone(),
             far: far.clone(),
         };
-        assert_eq!(stage.begin(fake, What::See), world.has_memory.get());
+        let has_memory = world.has_memory.get();
+        assert_eq!(stage.begin(fake, what), has_memory);
+        assert!(!has_memory || world.shows(what == What::Operate));
         Remote {
             far,
             copy: world.copy.clone(),
+            what,
             picture: Vec::new(),
             scene: Scene::default(),
             pointer: None,
             heard: 0,
+            took: Vec::new(),
+            hand_here: Vec::new(),
         }
     }
 
@@ -260,8 +287,13 @@ impl Remote {
                 }
                 ShowEvent::Pointer { x, y } => self.pointer = Some((x, y)),
                 ShowEvent::TooLarge => panic!("there is memory"),
-                ShowEvent::Took { .. } | ShowEvent::HandHere(_) => {
-                    panic!("nobody operates it")
+                ShowEvent::Took { count, missed } => {
+                    assert!(self.what == What::Operate, "nobody operates it");
+                    self.took.push((count, missed));
+                }
+                ShowEvent::HandHere(is_here) => {
+                    assert!(self.what == What::Operate, "nobody operates it");
+                    self.hand_here.push(is_here);
                 }
             }
         }
@@ -330,6 +362,8 @@ fn press_the_way_out(stage: &mut TestStage) -> Vec<Done> {
     );
     stage.event(KEYBOARD, key(keys::ESCAPE, true), NOW)
 }
+
+mod operated;
 
 #[test]
 fn the_sign_is_there_before_the_copy_and_goes_after_it() {

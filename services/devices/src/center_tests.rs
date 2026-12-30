@@ -532,8 +532,13 @@ fn sensors() -> Function {
 
 /// With a light sensor and a screen on its bus, and its page open.
 fn with_open_page() -> (Home, PublicKey) {
+    with_firmware("0.9.1")
+}
+
+fn with_firmware(version: &'static str) -> (Home, PublicKey) {
     let mut home = Home::new(1);
     let thing = &mut home.things[0].device;
+    thing.board.set_firmware(version);
     let functions = Functions::from_slice(&[output("light", PIN), sensors()]).unwrap();
     thing.over_cable(Request::Describe(functions));
     thing.board.plug(LIGHT_SENSOR);
@@ -669,4 +674,28 @@ fn another_network_reaches_the_device() {
     assert_eq!(home.things[0].device.node.network().1, Some(access));
     let shown = format!("{:?}", home.events);
     assert!(!shown.contains("a long password"));
+}
+
+#[test]
+fn old_firmware_gets_no_other_network() {
+    for version in ["0.8.0", "0.9.0", "mine"] {
+        let (mut home, device) = with_firmware(version);
+        let before = home.things[0].device.node.network();
+        let access = Access {
+            name: "home".try_into().unwrap(),
+            password: Password("a long password".try_into().unwrap()),
+        };
+        home.chat(DevicesRequest::Setup {
+            id: 7,
+            device,
+            setup: DeviceSetup::Join(access),
+        });
+        home.seconds(3);
+        assert_eq!(
+            home.problem(),
+            Some(DeviceProblem::OldFirmware),
+            "{version}"
+        );
+        assert_eq!(home.things[0].device.node.network(), before, "{version}");
+    }
 }

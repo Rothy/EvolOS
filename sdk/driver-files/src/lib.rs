@@ -103,7 +103,8 @@ impl SharedDriver {
         let sources = self.sources()?;
         // Another program than this one was tried, so nothing is taken out.
         let is_open = program == clean(&program);
-        if self.device.vendor == 0 || program.is_empty() || !is_open {
+        let is_known = is_version(&self.device.evolos);
+        if self.device.vendor == 0 || program.is_empty() || !is_open || !is_known {
             return Err(SharingProblem::Driver);
         }
         if program.len() > MAX_SOURCE || sources.len() > LONGEST_SOURCES {
@@ -192,9 +193,16 @@ impl SharedDriver {
              - **Result:** {result}",
             self.device_name(),
             self.id(),
-            env!("CARGO_PKG_VERSION"),
+            self.device.evolos,
         )
     }
+}
+
+/// Such as 0.8.0, as `tools/shared.py` expects it.
+fn is_version(text: &str) -> bool {
+    let is_number =
+        |it: &str| (1..=5).contains(&it.len()) && it.bytes().all(|it| it.is_ascii_digit());
+    text.split('.').count() == 3 && text.split('.').all(is_number)
 }
 
 /// Nobody can agree to letters that nobody sees.

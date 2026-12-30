@@ -31,7 +31,7 @@ For maintainers. A PC takes a new version only with the signature of a key it kn
 
 Shared drivers are not part of a version. EvolOS loads them from a signed list when a person asks for it, see [ADR 0054](adr/0054-drivers-from-a-signed-list.md). Your key for versions signs the list too, but a signature counts only for one of both.
 
-1. Merge the drivers into [`drivers/usb`](../drivers/usb). A changed program needs a higher `version` in its `driver.toml`, and EvolOS then offers it to people who have the old one.
+1. Merge the drivers into `drivers/usb` or `drivers/pci`. Read one for PCI with special care: without VT-d, a wrong address [reaches all memory](adr/0069-drivers-for-pci-without-vt-d.md#what-nothing-can-check). A changed program needs a higher `version` in its `driver.toml`, and EvolOS then offers it to people who have the old one.
 2. Raise `number` under `[drivers]` in [`release.toml`](../release.toml) and commit it.
 3. Sign and upload the list and the programs:
 

@@ -814,7 +814,14 @@ fn main() {
     view.act(Action::Details(0));
     save(&mut view, &folder, "16-connection", usual);
     view.act(Action::AskNetwork);
-    save(&mut view, &folder, "17-network", usual);
+    save(&mut view, &folder, "17-network-old", usual);
+    let mut newer = info(1, "Workshop", Some(4), true, Rights::ALL);
+    newer.firmware = "0.9.1".into();
+    let mut other = Devices::default();
+    device(&mut other, newer, at_the_workshop());
+    other.act(Action::Open(PublicKey([1; 32])));
+    other.act(Action::AskNetwork);
+    save(&mut other, &folder, "17-network", usual);
     view.act(Action::AskName);
     save(&mut view, &folder, "18-name", usual);
     view.act(Action::Cancel);

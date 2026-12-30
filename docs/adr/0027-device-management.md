@@ -213,7 +213,7 @@ With the right to develop, a person can change on the page what is connected, th
 
 - **What is connected** is one description for the whole device. Changing a part of it replaces all of it, and the outputs go to their state after a start. The dialog says so.
 - What is written stays in the dialog until the device has taken it, so a refused pin can be corrected.
-- **The Wi-Fi password** goes only to the device, over the encrypted connection. No cell saves it and no message of the device contains it. The device goes back to the old Wi-Fi if the new one does not work. EvolOS cannot know whether it reaches the device in the new one, so the dialog warns of that.
+- **The Wi-Fi password** goes only to the device, over the encrypted connection. No cell saves it and no message of the device contains it. The device goes back to the old Wi-Fi if the new one does not work. EvolOS cannot know whether it reaches the device in the new one, so the dialog warns of that. It needs firmware 0.9.1: an older one can take its old connection for the new one, and then keeps a Wi-Fi that does not work. This happened once on a real ESP32-C3 with 0.8.0. EvolOS refuses the change there.
 - The name in EvolOS can be changed without this right, because it is only here. With it, the device gets the same name.
 
 ### Together with other devices

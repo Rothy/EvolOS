@@ -13,6 +13,7 @@ import os
 import re
 import shutil
 import sys
+import time
 import urllib.error
 import urllib.request
 from pathlib import Path
@@ -23,6 +24,8 @@ SERVICE = "https://api.apizone.eu"
 VERSION = "2026-10-10"
 PROFILE = "hero-wide@1"
 LARGEST = 4 * 1024 * 1024
+# The service takes 30 orders a minute from us.
+PAUSE = 2
 
 
 def place(picture: bytes, store: Path = STORE) -> Path:
@@ -45,7 +48,7 @@ def make(picture: bytes, key: str, secret: str, store: Path = STORE, service: st
         f"{service}/images/derivatives?api-version={VERSION}",
         json.dumps({"content": base64.b64encode(picture).decode(), "profile": PROFILE, "formats": ["webp"]}).encode(),
         {
-            "Authorization": "Basic " + base64.b64encode(f"{key}|website:{secret}".encode()).decode(),
+            "Authorization": "Basic " + base64.b64encode(f"{key}:{secret}".encode()).decode(),
             "Content-Type": "application/json",
             "Idempotency-Key": f"website-{os.urandom(16).hex()}",
         },
@@ -87,6 +90,7 @@ def main() -> None:
             continue
         try:
             print(f"{file.name}: {make(picture, key, secret)} versions", flush=True)
+            time.sleep(PAUSE)
         except urllib.error.HTTPError as error:
             code = re.search(r'"code"\s*:\s*"(\w+)"', error.read().decode(errors="replace"))
             sys.exit(f"{file.name}: the service answered {error.code} {code[1] if code else ''}")

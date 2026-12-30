@@ -1082,6 +1082,7 @@ def build_inside(
     person.ask("show hardware")
     person.wait("EvolOS Setup", Picture.shows_setup)
     person.press("right")
+    person.press("tab")  # Past "Look for a driver"
     person.press("ret")  # Build a driver
     log = guest.expect("[workshop] Question\n", REPLY_TIMEOUT, log)
     person.look()

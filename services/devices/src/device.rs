@@ -18,7 +18,7 @@ use evolos_device::{
 use evolos_protocol::{
     DeviceDetails, DeviceInfo, DeviceKind, DeviceProblem, DeviceSetup, DevicesEvent, FIRST_RIGHTS,
     FunctionInfo, MAX_SAID, MAX_TAGS, Offers, PartInfo, Said, Standing, Tag, ThingId, Update,
-    Updates, add_tag,
+    Updates, add_tag, can_change_wifi,
 };
 
 use crate::{pairing::places, saved::SavedDevice};
@@ -777,6 +777,9 @@ impl Device {
                 return match setup {
                     DeviceSetup::Rename(name) if !is_name(name) => {
                         Err(DeviceProblem::Refused(Refusal::Name))
+                    }
+                    DeviceSetup::Join(_) if !can_change_wifi(&self.firmware) => {
+                        Err(DeviceProblem::OldFirmware)
                     }
                     _ => Ok(()),
                 };

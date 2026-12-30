@@ -14,7 +14,7 @@ use evolos_manager::{
     offer::trusted,
 };
 use evolos_protocol::{
-    DriverNews, DriverProblem, DriverWish, FromManager, MAX_SOURCE, UpdateOrder,
+    DriverNews, DriverProblem, DriverWish, FromManager, MAX_SOURCE, UpdateOrder, UsbDevice,
 };
 use evolos_release::{MAX_LIST, MAX_PROGRAM};
 
@@ -85,9 +85,7 @@ impl Manager {
         if data.is_ok() {
             self.tell_updates(UpdateOrder::DriverTaken);
         }
-        // The list has only drivers for USB.
-        let devices = self.report.unused().filter(|device| device.pci.is_none());
-        let devices = devices.map(|device| (device.vendor, device.product));
+        let devices = self.report.unused().map(UsbDevice::ids);
         let answer = data.as_deref().map_err(|problem| *problem);
         for news in self.listed.offer.fetched(answer, &trusted(), devices) {
             let program = match (&news, answer) {

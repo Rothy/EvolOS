@@ -1,4 +1,4 @@
-"""Several programs want to build at the same time. Only one at a time may, also after one was killed."""
+"""Several programs want to build at the same time. Only a few may, the oldest first, also after one was killed."""
 
 import os
 import subprocess
@@ -7,31 +7,105 @@ import tempfile
 import time
 from pathlib import Path
 
-TURN = Path(__file__).resolve().parent.parent / "tools" / "turn.py"
+TOOLS = Path(__file__).resolve().parent.parent / "tools"
+sys.path.insert(0, str(TOOLS))
+
+from turn import PLACES  # noqa: E402
+
+TURN = TOOLS / "turn.py"
 # Notes when it begins and ends.
-WORK = "import sys,time; f=open(sys.argv[1],'a'); f.write('begin\\n'); f.flush(); time.sleep(0.3); f.write('end\\n')"
+WORK = """import sys, time
+for word in ("begin", "end"):
+    with open(sys.argv[1], "a") as notes:
+        notes.write(f"{word} {sys.argv[2]}\\n")
+    time.sleep(float(sys.argv[3]) if word == "begin" else 0)
+"""
+
+
+def clean(home: Path) -> dict[str, str]:
+    kept = {name: value for name, value in os.environ.items() if name not in ("CI", "EVOLOS_TURN")}
+    return kept | {"CARGO_HOME": str(home)}
 
 
 def start(home: Path, *command: str) -> subprocess.Popen:
-    clean = {name: value for name, value in os.environ.items() if name not in ("CI", "EVOLOS_TURN")}
     return subprocess.Popen(
-        [sys.executable, str(TURN), *command], env=clean | {"CARGO_HOME": str(home)},
+        [sys.executable, str(TURN), *command], env=clean(home),
         stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
     )
 
 
-def one_after_the_other(home: Path) -> None:
-    notes = home / "notes"
-    programs = [start(home, sys.executable, "-c", WORK, str(notes)) for _ in range(4)]
-    outputs = [program.communicate(timeout=30)[0] for program in programs]
+def work(home: Path, name: str, seconds: float) -> subprocess.Popen:
+    return start(home, sys.executable, "-c", WORK, str(home / "notes"), name, str(seconds))
+
+
+def wait_for(what: str, is_there) -> None:
+    end = time.monotonic() + 30
+    while not is_there():
+        assert time.monotonic() < end, what
+        time.sleep(0.02)
+
+
+def notes(home: Path) -> list[str]:
+    file = home / "notes"
+    return file.read_text().splitlines() if file.exists() else []
+
+
+def tickets(home: Path) -> int:
+    folder = home / "evolos-turn"
+    return len(list(folder.iterdir())) if folder.exists() else 0
+
+
+def finish(*programs: subprocess.Popen) -> list[str]:
+    outputs = [program.communicate(timeout=60)[0] for program in programs]
     assert all(program.returncode == 0 for program in programs), outputs
-    assert notes.read_text().split() == ["begin", "end"] * 4, notes.read_text()
+    return outputs
+
+
+def only_a_few_at_once(home: Path) -> None:
+    outputs = finish(*[work(home, str(number), 0.4) for number in range(6)])
+    now = most = 0
+    for note in notes(home):
+        now += 1 if note.startswith("begin") else -1
+        most = max(most, now)
+    assert most == len(PLACES) and len(notes(home)) == 12, notes(home)
     assert any("Waits for its turn" in output for output in outputs), outputs
 
 
+def the_oldest_is_next(home: Path) -> None:
+    first = [work(home, f"first{number}", 6) for number in range(len(PLACES))]
+    wait_for("all places are taken", lambda: len(notes(home)) == len(PLACES))
+    waiting = []
+    for number in range(4):
+        waiting.append(work(home, str(number), 0.6))
+        wait_for("it waits", lambda: tickets(home) == number + 1)
+    finish(*first, *waiting)
+    order = [note.split()[1] for note in notes(home) if note.startswith("begin") and "first" not in note]
+    # Two begin at almost the same moment.
+    assert {*order[:2]} == {"0", "1"} and {*order[2:]} == {"2", "3"}, order
+    assert tickets(home) == 0
+
+
+def one_that_was_ended_holds_up_nobody(home: Path) -> None:
+    first = [work(home, f"first{number}", 4) for number in range(len(PLACES))]
+    wait_for("all places are taken", lambda: len(notes(home)) == len(PLACES))
+    killed = work(home, "killed", 0)
+    wait_for("it waits", lambda: tickets(home) == 1)
+    killed.kill()
+    killed.communicate(timeout=30)
+    # The work of the first two goes on without them, but their turn is over.
+    for program in first:
+        program.kill()
+    begin = time.monotonic()
+    finish(work(home, "next", 0))
+    assert "begin next" in notes(home) and "begin killed" not in notes(home), notes(home)
+    assert time.monotonic() - begin < 20
+    for program in first:
+        program.communicate(timeout=30)
+
+
 def inside_of_a_turn(home: Path) -> None:
-    program = start(home, sys.executable, str(TURN), sys.executable, "-c", "print('inside')")
-    assert "inside" in program.communicate(timeout=30)[0]
+    [output] = finish(start(home, sys.executable, str(TURN), sys.executable, "-c", "print('inside')"))
+    assert "inside" in output
 
 
 def says_how_it_ended(home: Path) -> None:
@@ -40,20 +114,24 @@ def says_how_it_ended(home: Path) -> None:
     assert program.returncode == 7
 
 
-def after_a_kill(home: Path) -> None:
-    ready = home / "ready"
-    code = "import sys,time; open(sys.argv[1],'w').close(); time.sleep(3)"
-    killed = start(home, sys.executable, "-c", code, str(ready))
-    while not ready.exists():
-        time.sleep(0.05)
-    killed.kill()
-    program = start(home, sys.executable, "-c", "print('next')")
-    assert "next" in program.communicate(timeout=30)[0]
-    killed.communicate(timeout=30)
+def one_at_a_time_in_a_copy(home: Path) -> None:
+    code = f"""import sys; from pathlib import Path; sys.path.insert(0, {str(TOOLS)!r})
+import turn
+copy = Path({str(home)!r})
+turn.run([sys.executable, "-c", {WORK!r}, str(copy / "notes"), sys.argv[1], "0.4"], copy=copy, check=True)"""
+    programs = [subprocess.Popen(
+        [sys.executable, "-c", code, str(number)], env=clean(home), stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT, text=True,
+    ) for number in range(3)]
+    finish(*programs)
+    assert [note.split()[0] for note in notes(home)] == ["begin", "end"] * 3, notes(home)
 
 
 if __name__ == "__main__":
-    for test in (one_after_the_other, inside_of_a_turn, says_how_it_ended, after_a_kill):
+    for test in (
+        only_a_few_at_once, the_oldest_is_next, one_that_was_ended_holds_up_nobody,
+        inside_of_a_turn, says_how_it_ended, one_at_a_time_in_a_copy,
+    ):
         with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as folder:
             test(Path(folder))
         print(f"OK: {test.__name__.replace('_', ' ')}.", flush=True)

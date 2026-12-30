@@ -15,7 +15,9 @@
 //! ```
 //!
 //! Each `driver` begins an entry, and `untested` stands where nobody confirmed
-//! it. Unknown lines mean nothing to this version.
+//! it. A device inside the PC has `pci` instead of `usb`, and its driver also has
+//! the right `device-memory`. Unknown lines mean nothing to this version, so a
+//! driver for something that it does not know leaves the others alone.
 //!
 //! [`List`]: crate::List
 
@@ -51,6 +53,7 @@ pub struct DriverEntry {
     pub interface: u32,
     /// Vendor and product of each device it is for.
     pub usb: Vec<(u16, u16)>,
+    pub pci: Vec<(u16, u16)>,
     pub rights: Vec<String>,
     /// The version of EvolOS that a person used it with, and it worked.
     pub tested: Option<String>,
@@ -90,10 +93,13 @@ impl DriverList {
         }
         let drivers: Option<Vec<_>> = parts.into_iter().map(Part::end).collect();
         let drivers = drivers?;
-        let mut known = BTreeSet::new();
-        let mut devices = drivers.iter().flat_map(|driver| &driver.usb);
-        if !devices.all(|device| known.insert(*device)) {
-            return None;
+        let devices: [fn(&DriverEntry) -> &Vec<_>; 2] = [|it| &it.usb, |it| &it.pci];
+        for of_bus in devices {
+            let mut known = BTreeSet::new();
+            let mut devices = drivers.iter().flat_map(of_bus);
+            if !devices.all(|device| known.insert(*device)) {
+                return None;
+            }
         }
         Some(DriverList {
             number: number?,
@@ -102,9 +108,14 @@ impl DriverList {
         })
     }
 
-    pub fn for_device(&self, device: (u16, u16)) -> Option<&DriverEntry> {
+    pub fn for_usb(&self, device: (u16, u16)) -> Option<&DriverEntry> {
         let mut all = self.drivers.iter();
         all.find(|driver| driver.usb.contains(&device))
+    }
+
+    pub fn for_pci(&self, device: (u16, u16)) -> Option<&DriverEntry> {
+        let mut all = self.drivers.iter();
+        all.find(|driver| driver.pci.contains(&device))
     }
 
     pub fn named(&self, name: &str, version: u32) -> Option<&DriverEntry> {
@@ -116,7 +127,13 @@ impl DriverList {
 impl DriverEntry {
     /// Whether this EvolOS has all it needs and may give it all it wants.
     pub fn is_usable(&self) -> bool {
-        self.interface <= INTERFACE && self.rights == ["device"]
+        let rights: &[&str] = match (self.usb.is_empty(), self.pci.is_empty()) {
+            (false, true) => &["device"],
+            // Such a device writes its answers into memory.
+            (true, false) => &["device", "device-memory"],
+            _ => return false,
+        };
+        self.interface <= INTERFACE && self.rights == rights
     }
 
     pub fn file(&self) -> String {
@@ -135,16 +152,18 @@ struct Part {
     version: Option<u32>,
     interface: Option<u32>,
     usb: Vec<(u16, u16)>,
+    pci: Vec<(u16, u16)>,
     rights: Option<Vec<String>>,
     tested: Option<Option<String>>,
     file: Option<(u32, Sum)>,
 }
 
 impl Part {
-    const KEYS: [&str; 7] = [
+    const KEYS: [&str; 8] = [
         "version",
         "interface",
         "usb",
+        "pci",
         "rights",
         "tested",
         "untested",
@@ -158,6 +177,10 @@ impl Part {
             "interface" => self.interface.replace(positive(value)?).is_none(),
             "usb" => {
                 self.usb.push(device(value)?);
+                true
+            }
+            "pci" => {
+                self.pci.push(device(value)?);
                 true
             }
             "rights" => {
@@ -178,14 +201,12 @@ impl Part {
 
     fn end(self) -> Option<DriverEntry> {
         let (bytes, sum) = self.file?;
-        if self.usb.is_empty() {
-            return None;
-        }
         Some(DriverEntry {
             name: self.name,
             version: self.version?,
             interface: self.interface?,
             usb: self.usb,
+            pci: self.pci,
             rights: self.rights?,
             tested: self.tested?,
             bytes,
@@ -246,13 +267,13 @@ mod tests {
         let entries = [entry("reader", "08e6:4433"), entry("lamp", "08e6:0001")];
         let list = DriverList::read(&text(&entries)).unwrap();
         assert_eq!((list.number, &*list.publisher), (3, "EvolOS"));
-        let reader = list.for_device((0x08E6, 0x4433)).unwrap();
+        let reader = list.for_usb((0x08E6, 0x4433)).unwrap();
         assert_eq!(reader.name, "reader");
         assert_eq!(reader.tested.as_deref(), Some("0.1.0"));
         assert_eq!(reader.file(), "reader-2.js");
         assert!(reader.is_usable() && reader.fits(PROGRAM));
         assert!(!reader.fits(b"no()") && !reader.fits(b"go();"));
-        assert_eq!(list.for_device((0x08E6, 2)), None);
+        assert_eq!(list.for_usb((0x08E6, 2)), None);
         assert_eq!(list.named("reader", 2), Some(reader));
         assert_eq!(list.named("reader", 1), None);
         assert_eq!(DriverList::read(&text(&[])).unwrap().drivers, []);
@@ -262,8 +283,44 @@ mod tests {
     fn a_driver_can_serve_several_devices() {
         let list = text(&[entry("reader", "08e6:4433\nusb 08e6:4434")]);
         let list = DriverList::read(&list).unwrap();
-        let both = [0x4433, 0x4434].map(|product| list.for_device((0x08E6, product)));
+        let both = [0x4433, 0x4434].map(|product| list.for_usb((0x08E6, product)));
         assert!(both[0].is_some() && both[0] == both[1]);
+    }
+
+    /// An entry for a device inside the PC.
+    fn card(name: &str, device: &str) -> String {
+        let entry = entry(name, device).replace("usb ", "pci ");
+        entry.replace("rights device", "rights device device-memory")
+    }
+
+    #[test]
+    fn a_driver_for_a_device_inside_the_pc_has_a_bus_of_its_own() {
+        let same = "10ec:8139";
+        let list = text(&[card("network-card", same), entry("adapter", same)]);
+        let list = DriverList::read(&list).unwrap();
+        let ids = (0x10EC, 0x8139);
+        assert_eq!(list.for_pci(ids).unwrap().name, "network-card");
+        assert_eq!(list.for_usb(ids).unwrap().name, "adapter");
+        assert!(list.drivers.iter().all(DriverEntry::is_usable));
+        assert_eq!(list.for_pci((0x10EC, 0x8168)), None);
+
+        let twice = text(&[card("one", same), card("two", same)]);
+        assert_eq!(DriverList::read(&twice), None);
+    }
+
+    #[test]
+    fn a_driver_gets_only_the_rights_of_its_bus() {
+        let device = "10ec:8139";
+        let reads_memory =
+            entry("one", device).replace("rights device", "rights device device-memory");
+        let without_memory = card("two", device).replace(" device-memory", "");
+        let both = card("three", device).replace("pci ", "usb 10ec:0001\npci ");
+        let nothing = entry("four", device).replace("usb ", "firewire ");
+        for wrong in [reads_memory, without_memory, both, nothing] {
+            let list = DriverList::read(&text(&[wrong, entry("lamp", "08e6:0001")])).unwrap();
+            let usable: Vec<_> = list.drivers.iter().map(DriverEntry::is_usable).collect();
+            assert_eq!(usable, [false, true], "{list:?}");
+        }
     }
 
     #[test]
@@ -304,7 +361,7 @@ mod tests {
             ("version 2\n", "version 2\nversion 3\n"),
             ("version 2", "version 0.2"),
             ("interface 1\n", ""),
-            ("usb 08e6:4433\n", ""),
+            ("usb 08e6:4433", "pci 08E6:4433"),
             ("usb 08e6:4433", "usb 08E6:4433"),
             ("usb 08e6:4433", "usb 0000:4433"),
             ("usb 08e6:4433", "usb 8e6:4433"),

@@ -28,6 +28,8 @@ pub(crate) struct Sensors {
     changing: Option<u32>,
     /// What was said about this one is not saved.
     not_saved: Option<u32>,
+    /// The values of this device are at the top, because a person has just plugged it in.
+    first: Option<[u8; 16]>,
 }
 
 /// All values of one device.
@@ -88,9 +90,22 @@ impl Sensors {
             .map(|(_, sensor)| sensor)
     }
 
+    /// With their numbers.
+    pub fn all(&self) -> impl Iterator<Item = (u32, &Sensor)> {
+        self.all.values().map(|(number, sensor)| (*number, sensor))
+    }
+
+    pub fn show_first(&mut self, owner: [u8; 16]) {
+        self.first = Some(owner);
+    }
+
+    pub fn show_none_first(&mut self) {
+        self.first = None;
+    }
+
     /// Those that a person wants to hear of.
     pub fn watched(&self) -> impl Iterator<Item = (u32, &Sensor)> {
-        let all = self.all.values().map(|(number, sensor)| (*number, sensor));
+        let all = self.all();
         all.filter(|(_, sensor)| sensor.limit.is_some() && !sensor.is_quiet)
     }
 
@@ -103,6 +118,9 @@ impl Sensors {
             room: sensor.room.as_deref().map(texts),
             ..sensor
         };
+        if sensor.what_for.is_some() {
+            self.first.take_if(|owner| *owner == sensor.id.owner);
+        }
         if let Some((number, known)) = self.all.get_mut(&sensor.id) {
             // It was saved after all, or somebody else said something.
             if known.what_for != sensor.what_for {
@@ -152,7 +170,11 @@ impl Sensors {
                 .chain(group.others.iter().copied());
             words.is_empty() || all.any(|one| words.iter().all(|word| fits(one, word)))
         });
-        groups.sort_by_key(Group::rank);
+        groups.sort_by_key(|group| {
+            let owner = group.one().map(|sensor| sensor.id.owner);
+            let is_first = self.first.is_some() && owner == self.first;
+            (!is_first, group.rank())
+        });
         groups
     }
 

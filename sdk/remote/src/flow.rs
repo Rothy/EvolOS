@@ -110,6 +110,11 @@ impl Flow {
         self.pictures
     }
 
+    /// The number of the last picture that has left. 0: none has.
+    pub fn last_picture(&self) -> u32 {
+        self.pictures
+    }
+
     /// The person has this picture, and so none of the older ones any more.
     pub fn shown(&mut self, number: u32) -> Result<(), Error> {
         let on_its_way = self.pictures.wrapping_sub(self.shown);

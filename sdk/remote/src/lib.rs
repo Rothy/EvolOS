@@ -8,6 +8,7 @@
 extern crate alloc;
 
 mod flow;
+mod moved;
 mod session;
 mod talk;
 mod tiles;
@@ -15,7 +16,7 @@ mod tiles;
 pub use evolos_secure::{Error, Random};
 pub use session::{Message, Session};
 pub use talk::{
-    ALIVE, CAME, Heard, MAX_HEIGHT, MAX_RECORD, MAX_TILE, MAX_WIDTH, SILENCE, TILE, Talk, ToLooker,
-    ToShown,
+    ALIVE, CAME, HELD, Heard, MAX_HEIGHT, MAX_RECORD, MAX_TILE, MAX_WIDTH, MOST_WAITING, SEEN,
+    SEEN_CARD, SILENCE, SLOW, TILE, Talk, ToLooker, ToShown,
 };
 pub use tiles::{Grid, News, Point, Receiver, Screen, Sender, Step};

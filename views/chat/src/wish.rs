@@ -290,7 +290,7 @@ pub(crate) mod tests {
                     ..Default::default()
                 };
                 plug(&mut app, &[camera]);
-                if text.contains("the screen of") {
+                if text.contains("the screen of") || text.starts_with("operate ") {
                     // Somebody has to know which computer that is.
                     app.device(crate::afar::tests::unit());
                 }

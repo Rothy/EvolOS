@@ -29,6 +29,36 @@ mod tests {
     use evolos_protocol::{Paper, Step};
     use std::collections::BTreeSet;
 
+    /// A new step has to get a place here, and then the test below misses it in the list.
+    fn after(step: Option<Step>) -> Option<Step> {
+        Some(match step {
+            None => Step::Empty,
+            Some(Step::Empty) => Step::Guessing,
+            Some(Step::Guessing) => Step::Question,
+            Some(Step::Question) => Step::Impossible,
+            Some(Step::Impossible) => Step::Finding,
+            Some(Step::Finding) => Step::Loading,
+            Some(Step::Loading) => Step::Describing,
+            Some(Step::Describing) => Step::Checking,
+            Some(Step::Checking) => Step::Writing,
+            Some(Step::Writing) => Step::Reviewing,
+            Some(Step::Reviewing) => Step::Trying,
+            Some(Step::Trying) => Step::Runs,
+            Some(Step::Runs) => Step::Stuck,
+            Some(Step::Stuck) => Step::Works,
+            Some(Step::Works) => return None,
+        })
+    }
+
+    #[test]
+    fn the_list_has_every_step() {
+        let mut all = Vec::new();
+        while let Some(step) = after(all.last().copied()) {
+            all.push(step);
+        }
+        assert_eq!(all, STEPS);
+    }
+
     #[test]
     fn only_a_page_that_needs_a_person_has_a_question() {
         let mut keys = BTreeSet::new();

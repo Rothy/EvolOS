@@ -2,10 +2,10 @@
 //! the person really has in front of them. It knows no session, so it goes on with the
 //! last picture after the end of one.
 
-use alloc::{collections::VecDeque, vec::Vec};
+use alloc::{collections::VecDeque, rc::Rc, vec::Vec};
 use core::time::Duration;
 use evolos_elements::{fit::surround, style::GROUND};
-use evolos_protocol::{Area, FromView, MAX_VIEW, ToView};
+use evolos_protocol::{Area, FromView, MAX_VIEW, Scene, ToView};
 use evolos_remote_sdk::Screen;
 
 use crate::{
@@ -17,6 +17,9 @@ const ENGINE: &str = concat!("EvolOS screen ", env!("CARGO_PKG_VERSION"));
 /// After a new size, the word about the last picture can still arrive, or it never
 /// comes. Until then, it could be taken for the word about the next one.
 const LATE: Duration = Duration::from_millis(50);
+
+/// What a person can point at: a part of the other screen, with the size of that one.
+type Sight = (Rc<Part>, (usize, usize));
 
 /// Whether the program with the window has the memory.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -37,7 +40,7 @@ pub struct Viewer {
     /// The last [`FromView::RealSize`].
     told: Option<Option<bool>>,
     /// What the memory shows. `None`: everything has to be drawn again.
-    part: Option<Part>,
+    part: Option<Rc<Part>>,
     corner: (usize, usize),
     /// The tiles that are newer than the memory.
     changed: Vec<bool>,
@@ -49,6 +52,15 @@ pub struct Viewer {
     /// the person.
     drawn: u32,
     seen: u32,
+    drawn_scene: Scene,
+    /// The picture that is in front of the person now, with its scene.
+    front: Option<(u32, Scene)>,
+    /// What the memory shows, and what the person really sees. Both are nothing after a new
+    /// size.
+    drawn_sight: Option<Sight>,
+    sight: Option<Sight>,
+    /// The pointer there is that of the person here, who has one already.
+    is_led: bool,
     says: VecDeque<FromView>,
 }
 
@@ -67,6 +79,11 @@ impl Default for Viewer {
             followed: None,
             drawn: 0,
             seen: 0,
+            drawn_scene: Scene::default(),
+            front: None,
+            drawn_sight: None,
+            sight: None,
+            is_led: false,
             says: VecDeque::from([FromView::Engine(ENGINE.into())]),
         }
     }
@@ -79,6 +96,7 @@ impl Viewer {
             ToView::Size { width, height } => {
                 self.size = (width.min(MAX_VIEW) as usize, height.min(MAX_VIEW) as usize);
                 self.part = None;
+                (self.drawn_sight, self.sight) = (None, None);
                 if self.memory == Memory::Busy {
                     self.memory = Memory::Late(None);
                 }
@@ -86,6 +104,8 @@ impl Viewer {
             ToView::Shown => {
                 if self.memory != Memory::Free && self.is_visible {
                     self.seen = self.drawn;
+                    self.front = Some((self.drawn, self.drawn_scene));
+                    self.sight.clone_from(&self.drawn_sight);
                 }
                 self.memory = Memory::Free;
             }
@@ -93,6 +113,9 @@ impl Viewer {
                 // What was drawn before has to be seen anew.
                 if is_visible && !self.is_visible {
                     self.part = None;
+                }
+                if !is_visible {
+                    self.front = None;
                 }
                 self.is_visible = is_visible;
             }
@@ -116,7 +139,7 @@ impl Viewer {
     fn go_to(&mut self, corner: (usize, usize)) {
         if self.corner != corner {
             self.corner = corner;
-            if let Some(Part::Real { .. }) = self.part {
+            if let Some(Part::Real { .. }) = self.part.as_deref() {
                 self.part = None;
             }
         }
@@ -142,6 +165,10 @@ impl Viewer {
             return;
         };
         self.followed = Some(point);
+        // The person here moves it, and the part follows that already.
+        if self.is_led {
+            return;
+        }
         let point = (point.0.into(), point.1.into());
         let size = screen.grid().size();
         self.go_to(corner_around(self.corner, point, size, self.size));
@@ -186,11 +213,11 @@ impl Viewer {
         let mut news = Vec::new();
         let is_new = self.part.is_none();
         let part = self.part.get_or_insert_with(|| {
-            if is_real == Some(false) {
+            Rc::new(if is_real == Some(false) {
                 Part::whole(size, self.size)
             } else {
                 Part::real(size, self.size, self.corner)
-            }
+            })
         });
         if is_new {
             surround(part.area(), window, width, GROUND);
@@ -208,7 +235,8 @@ impl Viewer {
                 news.push(part.reached(screen.grid().tile(place)));
             }
         }
-        let place = screen.pointer().and_then(|it| part.place(it, size));
+        let pointer = screen.pointer().filter(|_| !self.is_led);
+        let place = pointer.and_then(|it| part.place(it, size));
         if self.pointer != place {
             let places = [self.pointer, place].into_iter().flatten();
             news.extend(places.map(|place| pointer::area(place).intersection(part.area())));
@@ -218,6 +246,7 @@ impl Viewer {
         let Some(all) = news.iter().copied().reduce(Area::union) else {
             // Nothing of it is in the window, so the person has the newest picture.
             self.seen = screen.number();
+            self.front = Some((self.seen, screen.scene()));
             return;
         };
         if !is_new {
@@ -228,8 +257,9 @@ impl Viewer {
         if let Some(place) = place {
             pointer::draw(place, window, width, part.area());
         }
+        self.drawn_sight = Some((part.clone(), size));
         self.memory = Memory::Busy;
-        self.drawn = screen.number();
+        (self.drawn, self.drawn_scene) = (screen.number(), screen.scene());
         self.says.push_back(FromView::Drawn {
             width: width as u32,
             height: height as u32,
@@ -240,6 +270,40 @@ impl Viewer {
     /// The number of the last picture that was in front of the person.
     pub fn seen(&self) -> u32 {
         self.seen
+    }
+
+    /// The picture that is in front of the person now, with its scene. `None` as soon as
+    /// something covers the view.
+    pub fn front(&self) -> Option<(u32, Scene)> {
+        self.front
+    }
+
+    /// Whether anybody sees the view.
+    pub fn is_visible(&self) -> bool {
+        self.is_visible
+    }
+
+    /// The point of the other screen that the person sees at this place of the window, not
+    /// the one that comes with the next picture. The second value is `false` if there is
+    /// none, and the point is the nearest one. `None` after a new size.
+    pub fn there(&self, place: (i32, i32)) -> Option<((u32, u32), bool)> {
+        let (part, screen) = self.sight.as_ref()?;
+        Some(part.there(place, *screen))
+    }
+
+    /// Whether the person here moves the pointer there. Then it is not drawn a second time,
+    /// and the part does not follow it, or both would chase each other.
+    pub fn lead(&mut self, is_led: bool) {
+        self.is_led = is_led;
+    }
+
+    pub fn is_led(&self) -> bool {
+        self.is_led
+    }
+
+    /// Something else for the program with the window.
+    pub fn say(&mut self, message: FromView) {
+        self.says.push_back(message);
     }
 
     /// How long [`Viewer::draw`] has to wait, if nothing else happens.

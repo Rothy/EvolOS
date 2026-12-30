@@ -44,6 +44,8 @@ pub(crate) struct Remote {
     told: Option<PcState>,
     update: UpdateState,
     wifi: WifiState,
+    /// Somebody wanted to answer from another computer.
+    pub needs_a_hand: bool,
     /// The storage can keep the password of a Wi-Fi for a restart from far away.
     pub keeps_wifi: bool,
 }
@@ -137,14 +139,11 @@ impl App {
             return;
         }
         self.remote.question = None;
+        self.remote.needs_a_hand = false;
         self.close_card(Question::Remote);
         let Some(question) = question else {
             return;
         };
-        if question.wish == RemoteWish::Session(What::Operate) {
-            // Nobody could do it here yet.
-            return self.tell_manager(question.number, RemoteAnswer::No);
-        }
         self.tell_manager(question.number, RemoteAnswer::Seen);
         self.remote.question = Some(question);
     }
@@ -245,7 +244,7 @@ impl App {
     /// through them to the storage first. Each start asks again before it joins an open
     /// network. Nobody knows here which network the managers are in, so a cable helps
     /// only if it leads into the one of the Wi-Fi.
-    fn comes_back(&self) -> bool {
+    pub(crate) fn comes_back(&self) -> bool {
         let lines = self.setup.network.iter();
         let in_use = lines.filter(|line| line.address.is_some());
         let is_wireless = |line: &&NetworkState| line.card.is_some_and(|card| card.wireless);
@@ -279,17 +278,27 @@ impl App {
                 (RemoteWish::Order(PcOrder::Install), _) => {
                     (format!("May {from} install a new version here?"), LOADS)
                 }
-                (RemoteWish::Session(_), "") => (
+                (RemoteWish::Session(What::Operate), "") => (
+                    "May the EvolOS that started the unit operate this computer?".into(),
+                    OPERATES,
+                ),
+                (RemoteWish::Session(What::Operate), _) => {
+                    (format!("May {from} operate this computer?"), OPERATES)
+                }
+                (RemoteWish::Session(What::See), "") => (
                     "May the EvolOS that started the unit see this screen?".into(),
                     SEES,
                 ),
-                (RemoteWish::Session(_), _) => (format!("May {from} see this screen?"), SEES),
+                (RemoteWish::Session(What::See), _) => {
+                    (format!("May {from} see this screen?"), SEES)
+                }
                 (_, "") => (
                     "May the EvolOS that started the unit restart this computer?".into(),
                     NOT_SAVED,
                 ),
                 _ => (format!("May {from} restart this computer?"), NOT_SAVED),
             };
+            let needs_a_hand = self.remote.needs_a_hand;
             let has_end = question.seconds.is_some();
             let yes = match question.wish {
                 RemoteWish::Session(_) => "Yes, this time",
@@ -304,6 +313,9 @@ impl App {
                 flow.add(|at| scene.body(at, text));
                 if has_end {
                     flow.add(|at| scene.note(at, "If nobody answers, this counts as no."));
+                }
+                if needs_a_hand {
+                    flow.add(|at| scene.alert(at, Tone::Warning, "", ONLY_HERE));
                 }
                 flow.add(|at| scene.buttons(at, &buttons));
                 flow.height()
@@ -348,6 +360,9 @@ impl App {
 const LOADS: &str = "You can go on working while it loads.";
 const SEES: &str = "It sees everything that you see here, until you stop it. Agree only if you expect \
                     this.";
+const OPERATES: &str = "It sees this screen and can do everything that you can do here. Agree \
+                        only if you expect this.";
+const ONLY_HERE: &str = "Only somebody who sits at this computer can agree to this.";
 const NOT_SAVED: &str = "What is not saved gets lost.";
 
 /// Two lines with the same one lead into the same network.

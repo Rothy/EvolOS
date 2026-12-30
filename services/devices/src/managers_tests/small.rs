@@ -93,7 +93,7 @@ impl Home {
 
     pub(super) fn for_remote(&mut self, at: usize, what: ForRemote) {
         match what {
-            ForRemote::Open => {
+            ForRemote::Open(_) => {
                 self.end_remote(at);
                 self.pcs[at].small.remote = Some(Small::default());
                 self.channel(at, Shown);

@@ -156,6 +156,16 @@ impl Devices {
                             Another EvolOS can join later and keep a copy.";
                 flow.add(|at| scene.note(at, text));
             }
+            if self.unit.is_some() && self.is_operated() {
+                let text = if is_passive {
+                    "If you leave the unit, nobody can operate this computer from elsewhere until \
+                     somebody here lets it join again."
+                } else {
+                    "If you end the unit, nobody can operate this computer from elsewhere until \
+                     somebody here starts a unit again."
+                };
+                flow.add(|at| scene.alert(at, Tone::Warning, "", text));
+            }
             flow.add(|at| self.draw_unit_buttons(scene, at, draft.saving.is_some()));
             flow.height()
         });

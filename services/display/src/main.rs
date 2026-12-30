@@ -18,8 +18,8 @@ use evolos_display::{
     stage::{Done, Stage, Viewer},
 };
 use evolos_protocol::{
-    FromManager, InputEvent, Link, MANAGER, ROUND, Screen, Service, ShowEvent, ToManager, VERSION,
-    WindowEvent, WindowRequest,
+    FromManager, Hand, InputEvent, Link, MANAGER, ROUND, Screen, Service, ShowEvent, ShowRequest,
+    ToManager, VERSION, What, WindowEvent, WindowRequest,
 };
 
 evolos_cell::main!(main, heap: 2 << 20);
@@ -52,8 +52,11 @@ fn picture(points: usize) -> Result<Copy, Error> {
     Ok(Copy { points, memory })
 }
 
-/// The cell `remote`. It says nothing here.
-struct Remote(Link<ShowEvent, ()>);
+/// The cell `remote`.
+struct Remote {
+    link: Link<ShowEvent, ShowRequest>,
+    what: What,
+}
 
 impl Viewer for Remote {
     type Copy = Copy;
@@ -68,31 +71,33 @@ impl Viewer for Remote {
         let (width, height) = (screen.width, screen.height);
         let memory = copy.memory.duplicate(Rights::ALL)?;
         let event = ShowEvent::Screen { width, height };
-        self.0.give(&event, memory, Rights::READ)
+        self.link.give(&event, memory, Rights::READ)
     }
 
     fn send(&mut self, event: &ShowEvent) -> Result<(), Error> {
-        self.0.send(event)
+        self.link.send(event)
     }
 
     fn flush(&mut self) -> Result<(), Error> {
-        self.0.flush()
+        self.link.flush()
     }
 
     fn is_behind(&self) -> bool {
-        self.0.is_behind()
+        self.link.is_behind()
     }
 
-    fn is_there(&mut self) -> bool {
+    fn receive(&mut self) -> Result<Option<ShowRequest>, Error> {
+        if self.what == What::Operate {
+            let message = self.link.receive()?;
+            return Ok(message.map(|(request, _)| request));
+        }
         // Whatever it says is dropped, without a line in the log for each.
         for _ in 0..ROUND {
-            match self.0.handle().receive() {
-                Ok(Some(_)) => {}
-                Ok(None) => break,
-                Err(_) => return false,
+            if self.link.handle().receive()?.is_none() {
+                break;
             }
         }
-        true
+        Ok(None)
     }
 }
 
@@ -158,9 +163,11 @@ impl Display {
         handles.extend(self.sources.iter().map(|(_, link)| link.handle()));
         handles.extend(self.window.as_ref().map(Link::handle));
         let viewer = stage.and_then(Stage::viewer);
-        handles.extend(viewer.map(|viewer| viewer.0.handle()));
+        handles.extend(viewer.map(|viewer| viewer.link.handle()));
         let repeat = stage.and_then(|stage| stage.input().next_repeat());
-        let mut limit = repeat.map(|due| due.saturating_sub(now()));
+        let far = stage.and_then(|stage| stage.rest(now()));
+        let repeat = repeat.map(|due| due.saturating_sub(now()));
+        let mut limit = [repeat, far].into_iter().flatten().min();
         let is_behind = stage.is_some_and(Stage::is_behind);
         if is_behind || self.window.as_ref().is_some_and(Link::is_behind) {
             let soon = Duration::from_millis(10);
@@ -192,7 +199,8 @@ impl Display {
                         self.next_source += 1;
                     }
                     Service::Window => self.open_window(channel),
-                    Service::Show => self.begin(channel),
+                    Service::Show => self.begin(channel, What::See),
+                    Service::Operate => self.begin(channel, What::Operate),
                     _ => {}
                 },
                 (FromManager::Check(number), _) => {
@@ -205,9 +213,10 @@ impl Display {
     }
 
     fn open_window(&mut self, channel: Handle) {
-        let Some(shown) = &self.shown else {
+        let Some(shown) = &mut self.shown else {
             return;
         };
+        shown.stage.window_is_gone();
         let mut window = Window::new(channel);
         let Screen { width, height, .. } = shown.stage.screen();
         let surface = WindowEvent::Surface { width, height };
@@ -220,12 +229,14 @@ impl Display {
         self.told_devices = None;
     }
 
-    /// Another EvolOS of the unit may see this screen from now on.
-    fn begin(&mut self, channel: Handle) {
+    /// Another EvolOS of the unit may see this screen from now on, or operate this computer
+    /// as well.
+    fn begin(&mut self, channel: Handle, what: What) {
         let Some(shown) = &mut self.shown else {
             return;
         };
-        if shown.stage.begin(Remote(Link::new(channel))) {
+        let link = Link::new(channel);
+        if shown.stage.begin(Remote { link, what }, what) {
             log!("shows this screen to others");
         } else {
             log!("cannot show this screen to others");
@@ -233,10 +244,21 @@ impl Display {
     }
 
     fn serve_viewer(&mut self) {
-        let Some(Shown { stage, .. }) = &mut self.shown else {
+        let Some(stage) = self.stage() else {
             return;
         };
-        stage.serve_viewer();
+        stage.serve_viewer(now());
+    }
+
+    /// What somebody did far away. It comes before everything that a person here does,
+    /// because a button that was held far away has to be up before one here goes down.
+    /// While the window is behind, all of it waits in the stage and nothing gets lost.
+    fn tell_far(&mut self) {
+        while self.window.as_ref().is_some_and(|it| !it.is_behind())
+            && let Some(event) = self.stage().and_then(|stage| stage.next_far(now()))
+        {
+            self.tell(event);
+        }
     }
 
     /// Whatever ended it: a person here, the cell `remote`, or a message to it that
@@ -264,6 +286,7 @@ impl Display {
     }
 
     fn pass_on(&mut self, done: Done) {
+        self.tell_far();
         match done {
             Done::Window(event) => self.tell(event),
             Done::Stopped => {
@@ -307,20 +330,32 @@ impl Display {
                 stage.next_scene(scene);
                 true
             }
+            Ok(Some((WindowRequest::Took { count, missed }, _))) => {
+                stage.took(count, missed);
+                true
+            }
             Ok(None) => true,
             Err(_) => false,
         };
         if !open {
+            stage.window_is_gone();
             self.window = None;
         }
     }
 
-    /// Tells only the last state, however often it changed.
+    /// Tells only the last state, however often it changed. By now the window may have
+    /// answered, so the next thing from far away goes first.
     fn show_state(&mut self) {
+        self.tell_far();
         let Some(stage) = self.stage() else {
             return;
         };
         stage.show_pointer();
+        // The viewer can turn out to be gone only now, and then a button has to go up.
+        self.tell_far();
+        let Some(stage) = self.stage() else {
+            return;
+        };
         let (pointer, devices) = (stage.input().pointer_event(), stage.input().devices());
         let has_pointer = stage.input().pointer().is_some() || self.told_pointer.is_some();
         if self.told_devices != Some(devices) {
@@ -340,10 +375,26 @@ impl Display {
         if window.is_behind() {
             return;
         }
-        match (window.send(&event), event) {
-            (Err(_), _) => self.window = None,
-            (Ok(()), WindowEvent::Pointer { .. }) => self.told_pointer = Some(event),
-            (Ok(()), WindowEvent::Devices { .. }) => self.told_devices = Some(event),
+        if window.send(&event).is_err() {
+            self.window = None;
+            if let Some(stage) = self.stage() {
+                stage.window_is_gone();
+            }
+            return;
+        }
+        match event {
+            WindowEvent::Pointer { .. } => self.told_pointer = Some(event),
+            WindowEvent::Devices { .. } => self.told_devices = Some(event),
+            // The pointer is there now, and no button here is down. Said as an ordinary
+            // event, that would end the click of the person far away.
+            WindowEvent::Far {
+                hand: Hand::Pointer { .. },
+                ..
+            } => self.told_pointer = self.stage().map(|stage| stage.input().pointer_event()),
+            // The window learns anew what the mouse here does.
+            WindowEvent::Far {
+                hand: Hand::LetGo, ..
+            } => self.told_pointer = None,
             _ => {}
         }
     }

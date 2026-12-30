@@ -3,7 +3,7 @@
 
 use super::{Setup, zone_action};
 use crate::{Action, Field, Section, keyboard};
-use evolos_actions::{Call, RemoteComputer};
+use evolos_actions::{Call, Layout, RemoteComputer};
 use evolos_elements::{
     editor::{Edit, Editor},
     flow::{Stop, is_at_end, next_stop},
@@ -80,7 +80,8 @@ impl Setup {
         }
     }
 
-    pub fn key(&mut self, fonts: &mut Fonts, key: Key) -> Option<Action> {
+    /// `layout` is the one of the keyboard that the key is on.
+    pub fn key(&mut self, fonts: &mut Fonts, key: Key, layout: Layout) -> Option<Action> {
         self.awaits_models = false;
         let field = match self.focus {
             Some(Action::Write(field)) => Some(field),
@@ -126,7 +127,7 @@ impl Setup {
                     }
                 };
             }
-            _ if self.question.is_none() => self.write(fonts, key),
+            _ if self.question.is_none() => self.write(fonts, key, layout),
             _ => {}
         }
         None
@@ -145,8 +146,8 @@ impl Setup {
         Some(action)
     }
 
-    fn write(&mut self, fonts: &mut Fonts, key: Key) {
-        let Some(edit) = keyboard::edit(self.layout, key) else {
+    fn write(&mut self, fonts: &mut Fonts, key: Key, layout: Layout) {
+        let Some(edit) = keyboard::edit(layout, key) else {
             return;
         };
         let field = match (self.focus, self.section) {
@@ -199,7 +200,6 @@ mod tests {
     use super::*;
     use crate::Effect;
     use alloc::vec;
-    use evolos_actions::Layout;
     use evolos_protocol::{Saving, SettingsEvent, SettingsRequest};
     use evolos_zones::ZONES;
 
@@ -312,6 +312,21 @@ mod tests {
             value: "german".into(),
         };
         assert_eq!(screen.setup.take_effects(), [Effect::Settings(set)]);
+    }
+
+    /// Whoever operates this computer from another one writes on their own keys.
+    #[test]
+    fn letters_are_those_on_the_keys_of_whoever_writes() {
+        let mut screen = Screen::new();
+        let y = Key {
+            usage: keys::A + 24,
+            ..Key::default()
+        };
+        for layout in [Layout::Us, Layout::German] {
+            screen.setup.key(&mut screen.fonts, y, layout);
+        }
+        assert_eq!(screen.setup.layout, Layout::Us);
+        assert_eq!(screen.setup.trial.text(), "yz");
     }
 
     #[test]

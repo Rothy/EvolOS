@@ -131,7 +131,7 @@ impl Question {
 }
 
 pub struct Here {
-    /// Who sees this screen.
+    /// Who sees this screen or operates this computer.
     pub shown: Shown,
     version: String,
     /// What the chat said last. `None` if it cannot be true any more.
@@ -313,7 +313,7 @@ impl Here {
         [asks].into_iter().chain(self.show(now)).collect()
     }
 
-    /// A manager wants to see this screen.
+    /// A manager wants to see this screen, or to use this computer with mouse and keyboard.
     fn wants_session(&mut self, wanted: Wanted, rules: &Rules, now: Duration) -> Vec<Step> {
         let id = wanted.id;
         let mut steps = Vec::from([Step::Log(format!(
@@ -327,8 +327,6 @@ impl Here {
         });
         let has_other_card = self.open.is_some() && old.is_none();
         let allowed = match rules.allows(wanted.from, wanted.what) {
-            // This EvolOS cannot be used from elsewhere yet.
-            _ if wanted.what == What::Operate => Err(RemoteRefusal::TooOld),
             None => Err(RemoteRefusal::NotNow),
             Some(Choice::Never) => Err(RemoteRefusal::Never),
             _ if has_other_card => Err(RemoteRefusal::NotNow),

@@ -20,6 +20,7 @@ A view is what you see for a task. It arranges [elements](../elements/README.md)
 | What the page of another computer shows | [`devices/src/computer.rs`](devices/src/computer.rs), and what others may do here [`devices/src/access.rs`](devices/src/access.rs) |
 | The question and the notice when another computer wants something | [`chat/src/remote.rs`](chat/src/remote.rs) |
 | The view of another computer's screen | [`chat/src/afar.rs`](chat/src/afar.rs) |
+| Whether a click from another computer still counts here | [`chat/src/hands.rs`](chat/src/hands.rs), and what a button is about in `marks.rs` of each view |
 | The bar and the card when another computer sees this screen | [`chat/src/shown.rs`](chat/src/shown.rs) |
 | What counts as another question for somebody who sees this screen from elsewhere | [`chat/src/scene.rs`](chat/src/scene.rs), and `question.rs` in each view |
 | What the list of things shows | [`automation/src/view.rs`](automation/src/view.rs) |

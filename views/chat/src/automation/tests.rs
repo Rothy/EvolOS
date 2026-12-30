@@ -23,7 +23,7 @@ pub(super) fn id(name: &str) -> ThingId {
     }
 }
 
-pub(super) fn thing(name: &str) -> Thing {
+pub(crate) fn thing(name: &str) -> Thing {
     Thing {
         measured: None,
         id: id(name),

@@ -44,24 +44,53 @@ mod tests {
     use evolos_protocol::DevicesEvent;
     use std::{collections::BTreeSet, time::Duration};
 
+    /// A new question has to get a place here, so that the test below knows it.
+    fn after(question: Option<Question>) -> Option<Question> {
+        let key = PublicKey([1; 32]);
+        Some(match question {
+            None => Question::Folders,
+            Some(Question::Folders) => Question::Tags,
+            Some(Question::Tags) => Question::MoreTags,
+            Some(Question::MoreTags) => Question::Switch(0, true),
+            Some(Question::Switch(..)) => Question::Remove,
+            Some(Question::Remove) => Question::Name,
+            Some(Question::Name) => Question::Network,
+            Some(Question::Network) => Question::Unit,
+            Some(Question::Unit) => Question::Units,
+            Some(Question::Units) => Question::Allow,
+            Some(Question::Allow) => Question::Meeting,
+            Some(Question::Meeting) => Question::RemoveManager(key),
+            Some(Question::RemoveManager(_)) => Question::Manager(key),
+            Some(Question::Manager(_)) => Question::Access,
+            Some(Question::Access) => Question::TakeOver,
+            Some(Question::TakeOver) => Question::Changing,
+            Some(Question::Changing) => Question::RunThere(key),
+            Some(Question::RunThere(_)) => Question::Function(None),
+            Some(Question::Function(_)) => Question::Use,
+            Some(Question::Use) => Question::EndUse,
+            Some(Question::EndUse) => Question::Pair(1),
+            Some(Question::Pair(_)) => Question::Visits,
+            Some(Question::Visits) => return None,
+        })
+    }
+
     #[test]
     fn each_question_has_its_own_number() {
         let key = |number| PublicKey([number; 32]);
         let mut view = Devices::default();
         assert_eq!(view.question_key(), None);
-        let questions = [
-            Question::Tags,
-            Question::Switch(0, true),
+        // Each kind once, and some of them about something else, too.
+        let mut questions = vec![
             Question::Switch(0, false),
             Question::Switch(1, true),
-            Question::RemoveManager(key(1)),
             Question::RemoveManager(key(2)),
-            Question::Manager(key(1)),
-            Question::Access,
-            Question::Function(None),
             Question::Function(Some(0)),
-            Question::Pair(1),
         ];
+        let mut last = None;
+        while let Some(question) = after(last) {
+            questions.push(question);
+            last = Some(question);
+        }
         let mut keys = BTreeSet::new();
         for question in questions {
             view.question = Some(question);

@@ -15,7 +15,7 @@ use evolos_elements::{
 };
 use evolos_protocol::{Area, FromView, Key, MAX_TEXT, MAX_VIEW, ToView, ViewKind, keys, parts};
 
-use crate::kept::one_line;
+use crate::{app::input::NOWHERE, kept::one_line};
 use elements::Elements;
 pub use places::Order;
 pub(crate) use places::Places;
@@ -210,6 +210,7 @@ impl Hosted {
                 | FromView::Alive(_)
                 | FromView::Drawn { .. }
                 | FromView::RealSize(_)
+                | FromView::Hands(_)
         );
         if self.kind == ViewKind::Remote && !is_fine {
             return None;
@@ -394,11 +395,16 @@ impl Hosted {
     /// Whether the view gets this key. It says so if it has no use for it.
     pub fn key(&mut self, key: Key, letter: Option<char>) -> bool {
         if key.usage == keys::ESCAPE && self.is_silent() || self.kind == ViewKind::Remote {
-            // Nobody operates another computer from here yet.
+            // See [`Hosted::key_there`].
             return false;
         }
         self.tell(ToView::Key { key, letter });
         true
+    }
+
+    /// For the computer whose screen it shows. That one knows the letters by itself.
+    pub fn key_there(&mut self, key: Key) {
+        self.tell(ToView::Key { key, letter: None });
     }
 
     pub fn step(&mut self, forward: bool) -> bool {
@@ -414,6 +420,10 @@ impl Hosted {
     pub fn point(&mut self, (x, y): (i32, i32), pressed: bool) -> bool {
         let is_inside = self.area.contains((x, y));
         let was_held = self.is_held;
+        if self.kind == ViewKind::Remote && was_held && !pressed && (x, y) == NOWHERE {
+            // A place outside of it would be the end of a movement there.
+            self.leave();
+        }
         self.is_held = pressed && (is_inside || was_held);
         let place = (is_inside || was_held).then_some((x - self.area.x, y - self.area.y));
         if place.is_some() || self.pointer.is_some() {

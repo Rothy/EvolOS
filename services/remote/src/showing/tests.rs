@@ -16,10 +16,14 @@ fn at(ms: u64) -> Duration {
 }
 
 fn start(secret: u8, seed: u8) -> SessionRequest {
+    start_to(What::See, secret, seed)
+}
+
+fn start_to(what: What, secret: u8, seed: u8) -> SessionRequest {
     SessionRequest::Start(SessionStart {
         secret: RemoteSecret([secret; 32]),
         seed: Seed([seed; 32]),
-        what: What::See,
+        what,
     })
 }
 
@@ -43,6 +47,9 @@ fn ended(end: RemoteEnd) -> Option<SessionEvent> {
     Some(SessionEvent::Ended(end))
 }
 
+mod operated;
+mod together;
+
 struct World {
     showing: Showing,
     looking: Looking,
@@ -59,18 +66,22 @@ struct World {
 
 impl World {
     fn new() -> World {
+        World::with(What::See)
+    }
+
+    fn with(what: What) -> World {
         let mut showing = Showing::new(random);
         assert_eq!(showing.next(at(0), |_, _| ()), Next::Nothing);
-        showing.request(start(7, 1), at(0));
+        showing.request(start_to(what, 7, 1), at(0));
         assert_eq!(showing.next_event(false, at(0)), None, "there is no copy");
         assert!(!showing.can_hear());
         showing.show(screen(), at(0));
         assert_eq!(showing.next_event(false, at(0)), Some(SessionEvent::Works));
         let mut looking = Looking::new(random);
         let (width, height) = (WIDTH as u32, HEIGHT as u32);
-        looking.take(ToView::Size { width, height });
-        looking.take(ToView::Visible(true));
-        looking.request(start(7, 2), at(0));
+        looking.take(ToView::Size { width, height }, at(0));
+        looking.take(ToView::Visible(true), at(0));
+        looking.request(start_to(what, 7, 2), at(0));
         World {
             showing,
             looking,
@@ -151,7 +162,7 @@ impl World {
         self.looking.draw(&mut self.window, self.now);
         while let Some(message) = self.looking.viewer.next_message() {
             if let FromView::Drawn { .. } = message {
-                self.looking.take(ToView::Shown);
+                self.looking.take(ToView::Shown, self.now);
             }
         }
         while let Some(bytes) = self.looking.next_bytes(self.now) {
@@ -205,12 +216,12 @@ fn the_window_shows_the_other_screen_whatever_happens() {
                 6 | 7 => world.hear(),
                 8 => {
                     let is_visible = world.below(3) > 0;
-                    world.looking.take(ToView::Visible(is_visible));
+                    world.looking.take(ToView::Visible(is_visible), world.now);
                 }
                 _ => world.now += at(world.dice % 200),
             }
         }
-        world.looking.take(ToView::Visible(true));
+        world.looking.take(ToView::Visible(true), world.now);
         world.calm_down();
         assert!(world.window == world.copy, "{round}");
     }
@@ -244,7 +255,7 @@ fn nobody_who_looks_away_gets_pictures() {
     world.tell(whole());
     world.calm_down();
     let (seen, _) = world.showing.sent();
-    world.looking.take(ToView::Visible(false));
+    world.looking.take(ToView::Visible(false), world.now);
     let before = world.window.clone();
     for _ in 0..50 {
         world.draw();
@@ -252,7 +263,7 @@ fn nobody_who_looks_away_gets_pictures() {
     }
     assert_eq!(world.showing.sent().0, seen + 2);
     assert!(world.window == before);
-    world.looking.take(ToView::Visible(true));
+    world.looking.take(ToView::Visible(true), world.now);
     world.calm_down();
     assert!(world.window == world.copy);
 }

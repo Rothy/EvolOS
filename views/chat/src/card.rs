@@ -55,6 +55,9 @@ impl App {
     }
 
     pub(crate) fn card_is_drawn(&mut self) {
+        if self.only_looks() {
+            return;
+        }
         if let Seen::No = self.card_seen {
             self.card_seen = Seen::Drawn;
         }
@@ -83,6 +86,7 @@ impl App {
             self.question,
             Some(Question::Automation | Question::Group | Question::Remote | Question::Stopped)
         );
-        has_to_be_read && !is_known
+        // For somebody at another computer, that one counts the time.
+        has_to_be_read && !is_known && !self.is_from_afar()
     }
 }

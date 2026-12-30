@@ -13,7 +13,7 @@ use evolos_protocol::{
 };
 use std::{format, time::Duration, vec};
 
-const GARDEN: u32 = 7;
+pub(crate) const GARDEN: u32 = 7;
 const ELSEWHERE: PublicKey = PublicKey([9; 32]);
 
 fn id_on(device: &PublicKey, name: &str) -> ThingId {
@@ -69,7 +69,7 @@ fn hall() -> Vec<FunctionInfo> {
     ]
 }
 
-fn told_group(app: &mut App, members: &[&str]) {
+pub(crate) fn told_group(app: &mut App, members: &[&str]) {
     let members = members.iter().map(|name| Member::Thing(id_on(&HALL, name)));
     let known = KnownGroup {
         number: GARDEN,
@@ -86,7 +86,7 @@ fn told_group(app: &mut App, members: &[&str]) {
     }
 }
 
-fn with(members: &[&str]) -> App {
+pub(crate) fn with(members: &[&str]) -> App {
     let mut app = started();
     app.tick(Duration::from_secs(100));
     told_device(&mut app, HALL, "Box in the hall", &hall());
@@ -117,7 +117,7 @@ fn all_are(app: &mut App, on: bool) {
 }
 
 /// What leaves for Automation, as number, name and direction.
-fn wishes(app: &mut App) -> Vec<(u32, String, bool)> {
+pub(crate) fn wishes(app: &mut App) -> Vec<(u32, String, bool)> {
     let wishes = app.take_effects().into_iter().filter_map(|effect| {
         let Effect::Automation(AutomationRequest::Switch { id, thing, on }) = effect else {
             return None;

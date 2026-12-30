@@ -24,6 +24,22 @@ const EYE: [&[u8; 22]; 12] = [
     b"     XXXX    XXXX     ",
     b"        XXXXXX        ",
 ];
+const HAND: [&[u8; 22]; 14] = [
+    b"        XX            ",
+    b"        XX            ",
+    b"        XX            ",
+    b"        XX            ",
+    b"        XX XX         ",
+    b"        XX XX XX      ",
+    b"    XX  XX XX XX XX   ",
+    b"    XXX XXXXXXXXXXX   ",
+    b"     XXXXXXXXXXXXXX   ",
+    b"      XXXXXXXXXXXXX   ",
+    b"       XXXXXXXXXXXX   ",
+    b"       XXXXXXXXXXX    ",
+    b"        XXXXXXXXXX    ",
+    b"        XXXXXXXXX     ",
+];
 const CROSS: [&[u8; 12]; 12] = [
     b"XX        XX",
     b"XXX      XXX",
@@ -58,6 +74,17 @@ impl Sign {
         }
     }
 
+    /// Whether a click here is one on the tab.
+    pub fn is_on_tab(self, x: u32, y: u32) -> bool {
+        let point = Area {
+            x,
+            y,
+            width: 1,
+            height: 1,
+        };
+        !self.tab().intersection(point).is_empty()
+    }
+
     /// Everything that it covers.
     pub fn areas(self) -> [Area; 5] {
         let Sign { width, height } = self;
@@ -76,8 +103,9 @@ impl Sign {
         ]
     }
 
-    /// Draws what of it lies in this piece of a line.
-    pub fn draw(self, x: u32, y: u32, line: &mut [u32]) {
+    /// Draws what of it lies in this piece of a line. If somebody may use mouse and keyboard
+    /// too, it shows a hand and not an eye.
+    pub fn draw(self, is_operated: bool, x: u32, y: u32, line: &mut [u32]) {
         let piece = Area {
             x,
             y,
@@ -93,7 +121,11 @@ impl Sign {
         let Area {
             x: left, y: top, ..
         } = self.tab();
-        draw_shape(&EYE, [INK; 2], (left + 10, top + 7), x, y, line);
+        if is_operated {
+            draw_shape(&HAND, [INK; 2], (left + 10, top + 7), x, y, line);
+        } else {
+            draw_shape(&EYE, [INK; 2], (left + 10, top + 7), x, y, line);
+        }
         draw_shape(&CROSS, [INK; 2], (left + 46, top + 7), x, y, line);
     }
 }
@@ -107,10 +139,10 @@ mod tests {
         height: 100,
     };
 
-    fn drawn(sign: Sign) -> Vec<u32> {
+    fn drawn(sign: Sign, is_operated: bool) -> Vec<u32> {
         let mut points = vec![0; (sign.width * sign.height) as usize];
         for (y, line) in (0..).zip(points.chunks_mut(sign.width as usize)) {
-            sign.draw(0, y, line);
+            sign.draw(is_operated, 0, y, line);
         }
         points
     }
@@ -127,7 +159,7 @@ mod tests {
 
     #[test]
     fn it_covers_its_areas_and_nothing_else() {
-        let points = drawn(SIGN);
+        let points = drawn(SIGN, false);
         for (index, point) in (0..).zip(&points) {
             let (x, y) = (index % SIGN.width, index / SIGN.width);
             let is_covered = SIGN.areas().iter().any(|&area| is_inside(area, x, y));
@@ -139,11 +171,11 @@ mod tests {
 
     #[test]
     fn it_looks_the_same_in_pieces() {
-        let whole = drawn(SIGN);
+        let whole = drawn(SIGN, false);
         for y in 0..SIGN.height {
             for (x, width) in [(0, 3), (3, 130), (133, 17), (150, 50)] {
                 let mut line = vec![0; width];
-                SIGN.draw(x, y, &mut line);
+                SIGN.draw(false, x, y, &mut line);
                 let start = (y * SIGN.width + x) as usize;
                 assert_eq!(line, whole[start..start + width], "{x} {y}");
             }
@@ -153,11 +185,20 @@ mod tests {
     #[test]
     fn the_smallest_screen_is_no_problem() {
         for (width, height) in [(1, 1), (30, 2), (69, 5)] {
-            assert!(
-                drawn(Sign { width, height })
-                    .iter()
-                    .all(|&point| point != 0)
-            );
+            let points = drawn(Sign { width, height }, true);
+            assert!(points.iter().all(|&point| point != 0));
+        }
+    }
+
+    #[test]
+    fn it_shows_a_hand_to_whoever_is_operated() {
+        let (eye, hand) = (drawn(SIGN, false), drawn(SIGN, true));
+        assert_ne!(eye, hand);
+        // The way out is the same.
+        let tab = SIGN.tab();
+        for (at, (eye, hand)) in (0..).zip(eye.iter().zip(&hand)) {
+            let is_eye = SIGN.is_on_tab(at % 200, at / 200) && at % 200 < tab.x + 34;
+            assert!(is_eye || eye == hand, "{at}");
         }
     }
 }

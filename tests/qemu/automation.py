@@ -158,7 +158,8 @@ def say_harmless(person: Person) -> None:
 
 
 def resist_intruder(guest: Guest, person: Person, device: FakeDevice, own: str) -> None:
-    for step in ("connected for Control", "connected for Automation", "flooded devices with"):
+    steps = ("connected for Control", "connected for Automation", "flooded devices with", "asked ")
+    for step in steps:
         guest.expect(f"[automate] intruder: {step}", BOOT_TIMEOUT)
     person.wait_for_chat()
     chat = person.look()

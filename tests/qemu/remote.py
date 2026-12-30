@@ -130,7 +130,8 @@ def open_page(person: Person, steps: int, failed: str) -> None:
 
 
 def select_restart(person: Person) -> None:
-    for _ in ["See the screen", "Look for a new version and install it", "Restart"]:
+    install = "Look for a new version and install it"
+    for _ in ["Operate", "See the screen", install, "Restart"]:
         person.press("tab")
 
 

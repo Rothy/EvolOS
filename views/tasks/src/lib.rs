@@ -4,6 +4,7 @@
 
 extern crate alloc;
 
+mod marks;
 mod state;
 #[cfg(test)]
 mod tests;

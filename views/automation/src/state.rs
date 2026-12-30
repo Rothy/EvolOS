@@ -672,6 +672,11 @@ impl Automation {
         None
     }
 
+    /// The person has seen what the focus is on now, also if a switch has turned below it.
+    pub fn knows_focus(&mut self) {
+        self.meant = self.focus;
+    }
+
     /// Keeps the focus at the same thing if its switch is another one now. Returns
     /// whether it changed.
     pub(crate) fn settle_focus(&mut self) -> bool {

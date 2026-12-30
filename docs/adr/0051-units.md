@@ -81,7 +81,7 @@ The maintainer decided on 2026-12-29 (translated): "Activating the management on
 
 **A computer that is only operated** gets the name of the unit and the keys of its managers, and nothing else: no list of devices and no key for them. It can have devices of its own. A unit has room for 250.
 
-**Only the first part of this is built.** Every manager sees how another computer of the unit is, updates it and restarts it, see [ADR 0073](0073-operate-another-evolos.md). The devices are still changed only by the active manager, and whoever joins becomes a passive manager.
+**Only the first part of this is built.** Every manager sees how another computer of the unit is, updates it, restarts it and operates it, see [ADR 0073](0073-operate-another-evolos.md). The devices are still changed only by the active manager, and whoever joins becomes a passive manager.
 
 ### Two ways to change
 

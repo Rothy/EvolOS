@@ -1203,7 +1203,7 @@ mod tests {
         let is_for_a_session = |service| {
             matches!(
                 service,
-                Service::PassedLine(_) | Service::Session(_) | Service::Show
+                Service::PassedLine(_) | Service::Session(_) | Service::Show | Service::Operate
             )
         };
         let mut all = CONNECTIONS.iter();

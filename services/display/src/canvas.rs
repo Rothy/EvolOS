@@ -66,6 +66,8 @@ pub struct Canvas<P, C> {
     pointer: Option<(u32, u32)>,
     /// Only while it is there does anything get into the copy.
     sign: Option<Sign>,
+    /// Whoever looks may also use mouse and keyboard, and the sign says so.
+    is_operated: bool,
     /// Memory that was mapped once comes back only with the end of this cell. So the
     /// first one stays for all who look later, and is empty in between.
     copy: Option<C>,
@@ -80,6 +82,7 @@ impl<P: Points, C: Points> Canvas<P, C> {
             line: vec![BACKGROUND; screen.width as usize],
             pointer: None,
             sign: None,
+            is_operated: false,
             copy: None,
         };
         for y in 0..screen.height {
@@ -124,10 +127,16 @@ impl<P: Points, C: Points> Canvas<P, C> {
 
     /// The only way to a copy. First the sign is on the screen, and then the first
     /// point is in the copy. `make` gets the number of points, and only the first time.
-    /// `None` if it has no memory for them, and then nothing stays.
-    pub fn share(&mut self, make: impl FnOnce(usize) -> Option<C>) -> Option<&C> {
+    /// `None` if it has no memory for them, and then nothing stays. `is_operated`: not
+    /// only seen.
+    pub fn share(
+        &mut self,
+        is_operated: bool,
+        make: impl FnOnce(usize) -> Option<C>,
+    ) -> Option<&C> {
         let (width, height) = (self.screen.width, self.screen.height);
         let sign = Sign { width, height };
+        self.is_operated = is_operated;
         self.sign = Some(sign);
         self.repaint_all(sign);
         if self.copy.is_none() {
@@ -195,7 +204,7 @@ impl<P: Points, C: Points> Canvas<P, C> {
             let line = &mut self.line[..area.width as usize];
             self.window.read(start, line);
             if let Some(sign) = self.sign {
-                sign.draw(area.x, y, line);
+                sign.draw(self.is_operated, area.x, y, line);
             }
             if let Some(pointer) = self.pointer {
                 draw_pointer(pointer, area.x, y, line);

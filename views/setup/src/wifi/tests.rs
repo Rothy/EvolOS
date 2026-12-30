@@ -90,6 +90,19 @@ fn a_password_leads_into_a_network() {
     assert_eq!(screen.caused(), [Effect::Wifi(WifiRequest::Leave)]);
 }
 
+/// It goes at once, so whoever is far away reads it beside the button.
+#[test]
+fn whoever_operates_this_computer_reads_what_disconnecting_does() {
+    let text = "Without a cable, nobody can do that from elsewhere.";
+    let mut screen = with(nearby());
+    screen.is_operated = true;
+    assert!(!screen.text().contains(text), "there is nothing to leave");
+    screen.setup.wifi(joined("Harbour"));
+    assert!(screen.text().contains(text));
+    screen.is_operated = false;
+    assert!(!screen.text().contains(text));
+}
+
 #[test]
 fn the_field_is_in_view_on_a_small_screen() {
     for size in [(800, 600), (320, 200)] {
@@ -112,7 +125,8 @@ fn a_fast_person_writes_into_the_field() {
         usage: keys::SPACE,
         ..Key::default()
     };
-    assert_eq!(screen.setup.key(&mut screen.fonts, space), None);
+    let layout = screen.setup.layout;
+    assert_eq!(screen.setup.key(&mut screen.fonts, space, layout), None);
     assert_eq!(screen.setup.wifi.password.text(), " ");
 }
 

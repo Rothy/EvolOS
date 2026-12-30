@@ -132,6 +132,30 @@ impl Part {
         }
     }
 
+    /// The point of the other screen that the person sees at this place of the window. If
+    /// there is none, it is the nearest one, and the second value is `false`.
+    pub fn there(&self, (x, y): (i32, i32), screen: (usize, usize)) -> ((u32, u32), bool) {
+        let along = |place: i32, first: u32, count: u32| {
+            let last = i64::from(count) - 1;
+            let place = i64::from(place) - i64::from(first);
+            let is_inside = (0..=last).contains(&place);
+            (place.clamp(0, last.max(0)) as usize, is_inside)
+        };
+        let area = self.area();
+        let (column, is_in_width) = along(x, area.x, area.width);
+        let (row, is_in_height) = along(y, area.y, area.height);
+        let (x, y) = match self {
+            // The middle of the point, because it stands for several.
+            Part::Whole(_) => (
+                (2 * column + 1) * screen.0 / (2 * area.width.max(1) as usize),
+                (2 * row + 1) * screen.1 / (2 * area.height.max(1) as usize),
+            ),
+            Part::Real { corner, .. } => (corner.0 + column, corner.1 + row),
+        };
+        let place = (x.min(screen.0 - 1) as u32, y.min(screen.1 - 1) as u32);
+        (place, is_in_width && is_in_height)
+    }
+
     /// Draws what is in this part of the window.
     pub fn draw(&self, screen: &Screen, window: &mut [u32], width: usize, clip: Area) {
         match self {
@@ -216,6 +240,35 @@ mod tests {
                     assert!(x + room.0.min(1920) <= 1920 && y + room.1.min(1080) <= 1080);
                 }
             }
+        }
+    }
+
+    #[test]
+    fn each_place_of_the_window_is_one_of_the_other_screen() {
+        // In real size, it is exactly this one.
+        let part = Part::real(SCREEN, (800, 600), (300, 200));
+        assert_eq!(part.there((5, 7), SCREEN), ((305, 207), true));
+        assert_eq!(part.there((-1, 600), SCREEN), ((300, 799), false));
+        // Made smaller, a point stands for several, and the pointer there is at most one
+        // point away from here.
+        for window in [(960, 1000), (1913, 1080), (77, 50)] {
+            let part = Part::whole(SCREEN, window);
+            let area = part.area();
+            for x in (area.x..area.right()).step_by(7) {
+                let y = area.y + x % area.height;
+                let (there, is_inside) = part.there((x as i32, y as i32), SCREEN);
+                assert!(is_inside);
+                let there = (there.0 as u16, there.1 as u16);
+                let back = part.place(there, SCREEN).unwrap();
+                let is_near = back.0.abs_diff(x) <= 1 && back.1.abs_diff(y) <= 1;
+                assert!(is_near, "{window:?} {x} {y} {back:?}");
+            }
+        }
+        // Around it is nothing.
+        let part = Part::whole((300, 200), (960, 1000));
+        let beside = [(0, 0), (i32::MAX, i32::MAX), (i32::MIN, 500)];
+        for (at, there) in beside.into_iter().zip([(0, 0), (299, 199), (0, 100)]) {
+            assert_eq!(part.there(at, (300, 200)), (there, false));
         }
     }
 

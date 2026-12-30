@@ -239,6 +239,27 @@ fn much_more_than_fits_into_memory_arrives_whole() {
     assert!(shown.hear() == long(100_000));
 }
 
+/// A click or a key is a few bytes. It leaves at once, also while the other side has not
+/// confirmed the one before.
+#[test]
+fn a_few_bytes_never_wait_for_more() {
+    let (mut pair, shown, looker) = Pair::session();
+    pair.wait(200);
+    for (who, small) in [(LOOKER, looker), (SHOWN, shown)] {
+        for word in [b"click 1", b"click 2", b"click 3"] {
+            small.say(word);
+            let now = pair.home.now;
+            let network = pair.home.one(who);
+            pair.passed[usize::from(who) - 1].serve(network, now);
+            network.poll(now);
+            let mut frames = network.frames().into_iter();
+            let has_left = frames.any(|frame| frame.windows(word.len()).any(|it| it == word));
+            // Nobody gets this frame, so nobody confirms it.
+            assert!(has_left, "{who}: {word:?}");
+        }
+    }
+}
+
 /// It stops the one that sends, not the memory here.
 #[test]
 fn a_cell_that_reads_nothing_slows_the_other_side_down() {

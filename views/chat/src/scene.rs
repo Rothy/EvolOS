@@ -2,12 +2,19 @@
 //! screen from another computer answers only what is still there.
 //! docs/adr/0073-operate-another-evolos.md
 
-use alloc::string::String;
+use alloc::{collections::VecDeque, string::String};
 use evolos_elements::paint::Rect;
 use evolos_protocol::Scene;
-use evolos_setup::key_of;
+use evolos_setup::{Mark, key_of};
 
-use crate::app::{Action, App, Question, View};
+use crate::{
+    app::{Action, App, Question, View},
+    hands::{Spot, Spots},
+};
+
+/// Somebody at another computer can still see a picture from a moment ago, also while a
+/// list moves.
+const MOST_TOLD: usize = 256;
 
 /// Everything that makes it another scene. It never depends on the time.
 #[derive(Debug, PartialEq, Eq)]
@@ -28,28 +35,91 @@ struct Outline {
     dialog: Option<u64>,
 }
 
+/// A scene that the display knows, for whoever operates this computer from another one.
+struct Told {
+    number: u64,
+    outline: u64,
+    focus: Option<Mark>,
+    spots: Spots,
+}
+
 #[derive(Default)]
 pub(crate) struct Seen {
     outline: Option<Outline>,
     number: u64,
+    /// The newest one is at the end. Empty while nobody operates this computer.
+    told: VecDeque<Told>,
+}
+
+impl Seen {
+    fn find(&self, number: u64) -> Option<&Told> {
+        self.told.iter().rev().find(|told| told.number == number)
+    }
+
+    /// What a person saw at this place in the scene with this number.
+    pub fn spot(&self, number: u64, place: (i32, i32)) -> Option<Spot> {
+        Some(self.find(number)?.spots.at(place))
+    }
+
+    /// What was open in it, and what Enter would have pressed.
+    pub fn told(&self, number: u64) -> Option<(u64, Option<Mark>)> {
+        let told = self.find(number)?;
+        Some((told.outline, told.focus))
+    }
 }
 
 impl App {
     /// What the last picture asks. Belongs right after [`App::view`].
     pub fn scene_now(&mut self) -> Scene {
         let outline = self.outline();
-        if self.scene_seen.outline.as_ref() != Some(&outline) {
+        let is_new = self.scene_seen.outline.as_ref() != Some(&outline);
+        if is_new {
+            // What is chosen in it at first, a person saw together with it.
+            self.has_chosen();
+        }
+        let marks = self
+            .is_operated()
+            .then(|| (self.focus_mark(), self.spots()));
+        let last = self.scene_seen.told.back();
+        let has_moved = marks.as_ref().is_some_and(|(focus, spots)| {
+            last.is_none_or(|last| last.focus != *focus || last.spots != *spots)
+        });
+        if is_new || has_moved {
             // The time comes first, so a chat that starts again repeats none.
             let now = self.now.as_millis().try_into().unwrap_or(u64::MAX - 1);
             let first = self.scene_seen.outline.is_none();
             let last = if first { now } else { self.scene_seen.number };
             self.scene_seen.number = last.saturating_add(u64::from(!first)).max(1);
+            if let Some((focus, spots)) = marks {
+                self.tell_scene(key_of(&outline), focus, spots);
+            }
             self.scene_seen.outline = Some(outline);
+        }
+        if !self.is_operated() {
+            self.scene_seen.told.clear();
         }
         Scene {
             number: self.scene_seen.number,
             asks: self.asks(),
         }
+    }
+
+    fn tell_scene(&mut self, outline: u64, focus: Option<Mark>, spots: Spots) {
+        let seen = &mut self.scene_seen;
+        if seen.told.len() == MOST_TOLD {
+            seen.told.pop_front();
+        }
+        seen.told.push_back(Told {
+            number: seen.number,
+            outline,
+            focus,
+            spots,
+        });
+    }
+
+    /// Which view, dialog and question are open now, as a number.
+    pub(crate) fn outline_now(&self) -> u64 {
+        key_of(&self.outline())
     }
 
     fn outline(&self) -> Outline {
@@ -84,7 +154,7 @@ impl App {
     }
 
     /// The same card can be about something else.
-    fn content_of(&self, question: Question) -> u64 {
+    pub(crate) fn content_of(&self, question: Question) -> u64 {
         match question {
             Question::Power | Question::NewChat | Question::Call(_) => 0,
             Question::Remote => self.number_of_manager().map_or(0, Into::into),
@@ -92,7 +162,7 @@ impl App {
             Question::Group => self.key_of_group(),
             Question::Sites => key_of(&self.web.asked.as_ref().map(|asked| asked.words())),
             Question::Share | Question::SignIn => self.sharing.question_key(),
-            Question::Stopped => 0,
+            Question::Stopped => key_of(&self.shown_to.stopped()),
         }
     }
 

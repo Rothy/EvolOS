@@ -6,11 +6,11 @@ use evolos_cell::api::MAX_MESSAGE;
 use evolos_device::{PublicKey, Rights};
 use evolos_protocol::{
     Area, AutomationEvent, AutomationRequest, Choice, ControlEvent, ControlProblem, ControlRequest,
-    DeviceThing, DevicesEvent, DevicesRequest, DevicesState, FIRST_ACCEPTED, FromManager, Harm,
-    MAX_TEXT, PassedEvent, PassedRequest, PcOrder, Question, RemoteAnswer, RemoteAway,
-    RemoteChoice, RemoteEnd, RemoteSecret, RemoteSession, RemoteSide, Scene, Seed, Service,
-    SessionEvent, SessionRequest, SessionStart, ShowEvent, Thing, ThingId, ThingKind, ToManager,
-    UnitConnectionRequest, VERSION, What, WindowRequest,
+    DeviceThing, DevicesEvent, DevicesRequest, DevicesState, FIRST_ACCEPTED, FromManager, Hand,
+    Harm, Key, MAX_TEXT, Missed, PassedEvent, PassedRequest, PcOrder, Question, RemoteAnswer,
+    RemoteAway, RemoteChoice, RemoteEnd, RemoteSecret, RemoteSession, RemoteSide, Scene, Seed,
+    Service, SessionEvent, SessionRequest, SessionStart, ShowEvent, ShowRequest, Thing, ThingId,
+    ThingKind, ToManager, UnitConnectionRequest, VERSION, What, WindowEvent, WindowRequest, keys,
 };
 use serde::Serialize;
 
@@ -124,6 +124,7 @@ pub fn foreign() -> Vec<Vec<u8>> {
         encode(&DevicesRequest::CloseRemote(RemoteSide::Shown)),
         encode(&DevicesRequest::CloseRemote(RemoteSide::Looker)),
         encode(&DevicesRequest::ReadVisits),
+        encode(&DevicesRequest::CloseFromAfar),
         encode(&SessionRequest::Start(SessionStart {
             secret: RemoteSecret([7; 32]),
             seed: Seed([7; 32]),
@@ -161,6 +162,10 @@ fn about_a_session() -> Vec<Vec<u8>> {
         number: u64::MAX,
         asks: false,
     };
+    let enter = Hand::Key(Key {
+        usage: keys::ENTER,
+        ..Key::default()
+    });
     let version = VERSION;
     let mut all = vec![
         encode(&SessionRequest::End(RemoteEnd::Closed)),
@@ -175,7 +180,28 @@ fn about_a_session() -> Vec<Vec<u8>> {
         encode(&ShowEvent::Drawn { area: whole, scene }),
         encode(&ShowEvent::Pointer { x: 0, y: 0 }),
         encode(&ShowEvent::TooLarge),
+        encode(&ShowEvent::HandHere(true)),
+        encode(&ShowEvent::Took {
+            count: 1,
+            missed: Some(Missed::HandThere),
+        }),
+        encode(&ShowRequest::Hand {
+            count: 1,
+            scene: 1,
+            moved: false,
+            hand: enter,
+        }),
+        encode(&WindowEvent::Far {
+            count: 1,
+            scene: 1,
+            moved: false,
+            hand: enter,
+        }),
         encode(&WindowRequest::Scene(scene)),
+        encode(&WindowRequest::Took {
+            count: u32::MAX,
+            missed: None,
+        }),
         encode(&UnitConnectionRequest::Pass { id: FIRST_ACCEPTED }),
         encode(&PassedRequest::Send(vec![7; MAX_TEXT])),
         encode(&PassedEvent::Data(vec![7; MAX_TEXT])),
@@ -197,6 +223,7 @@ fn about_a_session() -> Vec<Vec<u8>> {
     ];
     for service in [
         Service::Show,
+        Service::Operate,
         Service::Session(RemoteSide::Shown),
         Service::Session(RemoteSide::Looker),
         Service::PassedLine(RemoteSide::Shown),

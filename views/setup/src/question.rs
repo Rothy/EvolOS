@@ -40,21 +40,46 @@ impl Setup {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use evolos_protocol::{DeviceIds, DiskContent, DiskInfo};
     use std::{collections::BTreeSet, time::Duration};
+
+    /// A new question has to get a place here, so that the test below knows it.
+    fn after(question: Option<&Question>) -> Option<Question> {
+        Some(match question {
+            None => Question::Load("small".into()),
+            Some(Question::Load(_)) => Question::UseModel(0),
+            Some(Question::UseModel(_)) => Question::Install(DiskInfo {
+                number: 1,
+                name: "Disk".into(),
+                bytes: 1 << 30,
+                content: DiskContent::Empty,
+                about: String::new(),
+                is_start: false,
+                inside: None,
+            }),
+            Some(Question::Install(_)) => Question::CopyKeys(1),
+            Some(Question::CopyKeys(_)) => Question::OpenNetwork("Cafe".into()),
+            Some(Question::OpenNetwork(_)) => Question::RemoveDriver(DeviceIds::default()),
+            Some(Question::RemoveDriver(_)) => Question::LoadDriver(DeviceIds::default()),
+            Some(Question::LoadDriver(_)) => return None,
+        })
+    }
 
     #[test]
     fn each_question_has_its_own_number() {
         let mut setup = Setup::default();
         assert_eq!(setup.question_key(), None);
-        let questions = [
-            Question::Load("small".into()),
+        // Each kind once, and some of them about something else, too.
+        let mut questions = vec![
             Question::Load("large".into()),
-            Question::UseModel(0),
             Question::UseModel(1),
-            Question::CopyKeys(1),
             Question::CopyKeys(2),
-            Question::OpenNetwork("Cafe".into()),
         ];
+        let mut last = None;
+        while let Some(question) = after(last.as_ref()) {
+            questions.push(question.clone());
+            last = Some(question);
+        }
         let mut keys = BTreeSet::new();
         for question in questions {
             setup.question = Some(question);

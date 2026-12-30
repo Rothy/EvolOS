@@ -13,6 +13,7 @@ pub mod keyboard;
 mod keys;
 mod library;
 pub mod map;
+mod marks;
 pub mod models;
 pub mod network;
 mod other_keys;
@@ -27,7 +28,9 @@ mod view;
 mod wifi;
 
 pub use drivers::{DriverState, KeptDriver, Origin, listed::Search};
+pub use marks::{Mark, Marked};
 pub use question::key_of;
+pub use sections::LOSES_NETWORK;
 pub use sharing::{Consent, Consents, Part};
 pub use state::{LONGEST_PASSPHRASE, Setup};
 pub use view::{Known, OwnModel, layout_name};

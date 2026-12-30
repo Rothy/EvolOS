@@ -96,7 +96,7 @@ def see_another_computer(guest: Guest, person: Person, network: FakeNetwork) -> 
 def ask_there(person: Person, kitchen: Person) -> None:
     """Enter can be meant for something else, so alone it says no."""
     log = len(kitchen.guest.output)
-    press(person, "tab", "ret")
+    press(person, "tab", "tab", "ret")  # The button after "Operate"
     asked = kitchen.guest.expect(ASKED, REPLY_TIMEOUT, log)
     kitchen.look()
     kitchen.press("ret")

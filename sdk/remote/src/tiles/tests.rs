@@ -78,10 +78,10 @@ impl Display {
         }
     }
 
-    fn tell(&mut self, sender: &mut Sender) {
+    fn tell(&mut self, sender: &mut Sender, now: Duration) {
         if let Some(area) = self.unsaid.take() {
             let (number, asks) = (self.scene, false);
-            sender.drawn(area, Scene { number, asks });
+            sender.drawn(area, Scene { number, asks }, now);
         }
     }
 }
@@ -235,7 +235,7 @@ impl World {
 
     /// Nobody draws any more, and everything arrives.
     fn calm_down(&mut self) {
-        self.display.tell(&mut self.sender);
+        self.display.tell(&mut self.sender, self.now);
         for _ in 0..100_000 {
             let has_more = self.send(false);
             self.look(usize::MAX);
@@ -278,7 +278,7 @@ fn a_calm_screen_is_the_same_on_both_sides() {
                     world.display.draw();
                 }
                 if dice.one_in(pace[1]) {
-                    world.display.tell(&mut world.sender);
+                    world.display.tell(&mut world.sender, world.now);
                 }
                 if dice.one_in(3) {
                     let place = (dice.below(300) as u32, dice.below(300) as u32);
@@ -336,7 +336,7 @@ fn little_leaves_as_long_as_nobody_confirms_anything() {
     for step in 0..2000 {
         if step % 10 == 0 {
             fill_with_noise(&mut world.display);
-            world.display.tell(&mut world.sender);
+            world.display.tell(&mut world.sender, world.now);
             world.sender.pointer(step, step);
         }
         world.now += Duration::from_millis(25);
@@ -353,7 +353,7 @@ fn two_pictures_leave_as_long_as_nobody_sees_them() {
     let mut world = World::new(2, 300, 200, false);
     for _ in 0..500 {
         world.display.draw();
-        world.display.tell(&mut world.sender);
+        world.display.tell(&mut world.sender, world.now);
         world.now += Duration::from_millis(10);
         while world.send(false) {}
         world.look(usize::MAX);
@@ -376,7 +376,7 @@ fn a_slow_line_brings_fewer_pictures_and_no_end() {
         world.now += STEP;
         if world.now.as_millis().is_multiple_of(100) {
             fill_with_noise(&mut world.display);
-            world.display.tell(&mut world.sender);
+            world.display.tell(&mut world.sender, world.now);
             drawn += 1;
         }
         while world.send(false) {}
@@ -420,7 +420,7 @@ fn what_did_not_change_is_not_sent_again() {
         number: all,
         asks: false,
     };
-    world.sender.drawn(whole, scene);
+    world.sender.drawn(whole, scene, world.now);
     world.calm_down();
     assert_eq!(world.shown.sent(), sent, "not even a picture");
     // A new scene is a picture without a tile, also with an area outside.
@@ -429,7 +429,7 @@ fn what_did_not_change_is_not_sent_again() {
         ..scene
     };
     let outside = Area { x: 640, ..whole };
-    world.sender.drawn(outside, scene);
+    world.sender.drawn(outside, scene, world.now);
     world.calm_down();
     assert_eq!(world.pictures, 2);
     assert_eq!(world.receiver.screen().unwrap().scene(), scene);
@@ -672,4 +672,213 @@ fn a_tile_that_cannot_be_packed_still_arrives() {
         let unpacked = miniz_oxide::inflate::decompress_to_vec(&packed);
         assert_eq!(unpacked.unwrap(), points);
     }
+}
+
+/// A screen of a few tiles, and somebody far away who points at it. Nobody reads what
+/// leaves, so it leaves only as far as there is room.
+struct Pointed {
+    sender: Sender,
+    points: Vec<u32>,
+    now: Duration,
+    scene: u64,
+}
+
+const SIDE: usize = 3 * TILE;
+
+impl Pointed {
+    /// It was calm for long, everything has left, and the pointer has rested in the middle.
+    fn new() -> Pointed {
+        let side = SIDE as u32;
+        let mut test = Pointed {
+            sender: Sender::new(Grid::new(side, side).unwrap()),
+            points: vec![0; SIDE * SIDE],
+            now: Duration::ZERO,
+            scene: 0,
+        };
+        test.draw(1);
+        test.leave();
+        test.wait(5000);
+        test.sender.point(90, 90, test.now);
+        test.wait(1000);
+        test
+    }
+
+    fn wait(&mut self, ms: u64) {
+        self.now += Duration::from_millis(ms);
+    }
+
+    /// The middle has this color from now on. The area is that of the whole screen, as if
+    /// several were joined.
+    fn draw(&mut self, color: u32) {
+        for y in TILE..2 * TILE {
+            self.points[y * SIDE + TILE..][..TILE].fill(color);
+        }
+        self.scene += 1;
+        self.tell();
+    }
+
+    fn tell(&mut self) {
+        let whole = Area {
+            x: 0,
+            y: 0,
+            width: SIDE as u32,
+            height: SIDE as u32,
+        };
+        let (number, asks) = (self.scene, false);
+        let scene = Scene { number, asks };
+        self.sender.drawn(whole, scene, self.now);
+        self.watch();
+    }
+
+    fn watch(&mut self) {
+        let points = &self.points;
+        self.sender.watch(|start, line: &mut [u32]| {
+            line.copy_from_slice(&points[start..][..line.len()]);
+        });
+    }
+
+    /// Everything leaves, and somebody sees it. Returns the number of the last picture.
+    fn leave(&mut self) -> u32 {
+        let points = &self.points;
+        loop {
+            let copy = |start: usize, line: &mut [u32]| {
+                line.copy_from_slice(&points[start..][..line.len()]);
+            };
+            match self.sender.next(self.now, copy) {
+                Step::Say(ToLooker::Picture { number, .. }) => {
+                    let shown = ToShown::Shown(number);
+                    self.sender.hear(&shown, self.now).unwrap();
+                }
+                Step::Nothing => return self.sender.flow.last_picture(),
+                _ => {}
+            }
+        }
+    }
+
+    fn has_moved(&self, picture: u32) -> bool {
+        self.sender.has_moved(90, 90, picture)
+    }
+}
+
+#[test]
+fn a_list_that_moves_below_a_calm_pointer_is_noticed() {
+    let mut test = Pointed::new();
+    // Areas that are joined say nothing about what is new.
+    test.tell();
+    assert!(!test.has_moved(1));
+    test.draw(2);
+    assert!(test.has_moved(1), "also before it leaves");
+    test.wait(50);
+    test.draw(3);
+    test.wait(2000);
+    assert_eq!(test.leave(), 2);
+    assert!(test.has_moved(1) && !test.has_moved(2));
+    assert!(!test.sender.has_moved(5, 5, 1), "it is calm there");
+    assert!(!test.sender.has_moved(u32::MAX, u32::MAX, 1));
+}
+
+/// A tile waits here for seconds, and still counts from the moment when it changed.
+#[test]
+fn a_slow_line_does_not_hide_when_something_changed() {
+    let mut test = Pointed::new();
+    test.draw(2);
+    test.wait(900);
+    // It moves again. Without the first time, it would look calm.
+    test.sender.point(91, 90, test.now);
+    test.wait(400);
+    test.leave();
+    test.wait(500);
+    test.sender.point(90, 90, test.now);
+    test.wait(400);
+    test.draw(3);
+    assert!(test.has_moved(2), "calm since 2.2 seconds");
+
+    // A pointer that comes to a tile that changed a moment ago.
+    let mut test = Pointed::new();
+    test.sender.point(5, 5, test.now);
+    test.draw(2);
+    test.wait(100);
+    test.sender.point(90, 90, test.now);
+    test.watch();
+    test.wait(500);
+    test.draw(3);
+    assert!(!test.has_moved(1), "600 ms are not calm");
+}
+
+#[test]
+fn a_video_a_button_that_changes_its_color_and_a_quick_click_are_no_surprise() {
+    let mut test = Pointed::new();
+    let mut seen = 1;
+    // A video that runs since a while, and a clock with a new second each second.
+    for (time, count) in [(40, 100), (990, 10)] {
+        for color in 1..count {
+            test.draw(color * 7);
+            if color > 1 {
+                assert!(!test.has_moved(seen), "{time} {color}");
+            }
+            seen = test.leave();
+            test.wait(time);
+        }
+    }
+    let mut test = Pointed::new();
+    test.sender.point(95, 90, test.now);
+    test.wait(299);
+    test.draw(2);
+    assert!(!test.has_moved(1), "the pointer did it");
+}
+
+#[test]
+fn what_is_drawn_while_the_tile_leaves_counts_as_well() {
+    let mut test = Pointed::new();
+    test.tell();
+    // The next area is not here yet, but its points are.
+    let middle = TILE * SIDE + TILE;
+    test.points[middle..middle + TILE].fill(77);
+    test.leave();
+    assert!(test.has_moved(1) && !test.has_moved(2));
+    test.scene += 1;
+    test.tell();
+    assert!(!test.has_moved(2), "once");
+}
+
+#[test]
+fn the_scenes_of_the_last_pictures_are_known() {
+    let mut test = Pointed::new();
+    for color in 2..=400 {
+        test.draw(color);
+        assert_eq!(test.leave(), color);
+        let number = |picture| test.sender.scene_of(picture).number;
+        assert_eq!(number(color), u64::from(color));
+        assert_eq!(number(0), 0);
+        assert_eq!(
+            number(color.saturating_sub(200)),
+            color.saturating_sub(200).into()
+        );
+    }
+    assert_eq!(test.sender.scene_of(9).number, 0, "too old");
+    assert!(test.sender.has_sent(0) && test.sender.has_sent(400));
+    assert!(!test.sender.has_sent(401) && !test.sender.has_sent(5_000_000));
+}
+
+/// On a slow line, a dialog can open while a picture leaves. Whoever sees half of it and
+/// clicks means nothing that anybody could name.
+#[test]
+fn a_picture_with_parts_of_two_scenes_belongs_to_none() {
+    let mut test = Pointed::new();
+    test.draw(2);
+    let step = |test: &mut Pointed| {
+        let points = &test.points;
+        test.sender.next(test.now, |start, line: &mut [u32]| {
+            line.copy_from_slice(&points[start..][..line.len()]);
+        })
+    };
+    while !matches!(step(&mut test), Step::Say(ToLooker::Tile { .. })) {}
+    test.draw(3);
+    while !matches!(step(&mut test), Step::Say(ToLooker::Picture { .. })) {}
+    assert_eq!(test.sender.flow.last_picture(), 2);
+    assert_eq!(test.sender.scene_of(2).number, 0);
+    // The next one is whole again.
+    assert_eq!(test.leave(), 3);
+    assert_eq!(test.sender.scene_of(3).number, 3);
+    assert_eq!(test.sender.scene_of(1).number, 1);
 }

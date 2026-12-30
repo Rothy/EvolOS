@@ -9,14 +9,14 @@ use core::time::Duration;
 use evolos_cell::{Handle, Registers, api::Error, log, now, sleep, wait};
 use evolos_protocol::{
     FromManager, Link, MANAGER, MAX_TEXT, PassedEvent, PassedRequest, ROUND, RemoteEnd, RemoteSide,
-    Service, SessionEvent, SessionRequest, ShowEvent, ToManager, VERSION,
+    Service, SessionEvent, SessionRequest, ShowEvent, ShowRequest, ToManager, VERSION,
 };
 use evolos_random::{fill, use_seed};
 use evolos_remote::{Next, Showing};
 
 type Devices = Link<SessionEvent, SessionRequest>;
 type Line = Link<PassedRequest, PassedEvent>;
-type Display = Link<(), ShowEvent>;
+type Display = Link<ShowRequest, ShowEvent>;
 
 evolos_cell::main!(main, heap: 8 << 20);
 
@@ -46,7 +46,7 @@ fn connect() -> Cell {
                 match service {
                     Service::Session(RemoteSide::Shown) => devices = Some(channel),
                     Service::PassedLine(RemoteSide::Shown) => line = Some(channel),
-                    Service::Show => display = Some(channel),
+                    Service::Show | Service::Operate => display = Some(channel),
                     _ => {}
                 }
             }
@@ -77,6 +77,16 @@ fn wait_for_the_end() -> ! {
     }
 }
 
+/// Reads points of the copy, from the one with this number on.
+fn points_of(copy: Option<Registers<'static>>) -> impl FnMut(usize, &mut [u32]) {
+    move |start, line| {
+        let Some(copy) = &copy else { return };
+        for (index, point) in line.iter_mut().enumerate() {
+            *point = copy.read(4 * (start + index));
+        }
+    }
+}
+
 impl Cell {
     /// Fails only if `devices` is gone.
     fn round(&mut self) -> Result<(), Error> {
@@ -91,6 +101,7 @@ impl Cell {
             self.showing.request(request, now());
         }
         self.look_at_line();
+        self.pass_on();
         let has_more = self.send();
         while let Some(event) = self.showing.next_event(self.line.is_behind(), now()) {
             self.devices.send(&event)?;
@@ -98,7 +109,8 @@ impl Cell {
         if self.showing.is_over() {
             return self.devices.flush();
         }
-        let is_behind = self.line.is_behind() || self.devices.is_behind();
+        let is_behind =
+            self.line.is_behind() || self.devices.is_behind() || self.display.is_behind();
         let limit = if has_more {
             Some(Duration::ZERO)
         } else if is_behind {
@@ -111,8 +123,8 @@ impl Cell {
             self.display.handle(),
             self.line.handle(),
         ];
-        // What it says before a session waits in the channel, and must not wake this up.
-        let count = if self.showing.can_hear() { 3 } else { 2 };
+        // What waits in the channel must not wake this up.
+        let count = if self.can_read_line() { 3 } else { 2 };
         match wait(&handles[..count], limit) {
             Ok(_) | Err(Error::TimedOut) => self.devices.flush(),
             Err(error) => Err(error),
@@ -140,7 +152,19 @@ impl Cell {
         }
     }
 
+    /// Not before a session. And while the display does not read, what the person far away
+    /// does waits in the network and does not pile up here.
+    fn can_read_line(&self) -> bool {
+        self.showing.can_hear() && !self.display.is_behind()
+    }
+
     fn look_at_line(&mut self) {
+        if self.can_read_line() {
+            self.read_line();
+        }
+    }
+
+    fn read_line(&mut self) {
         for _ in 0..ROUND {
             if !self.showing.can_hear() {
                 break;
@@ -153,9 +177,24 @@ impl Cell {
         }
     }
 
+    /// What the person far away does, as long as the display reads. The rest waits in
+    /// [`Showing`].
+    fn pass_on(&mut self) {
+        let mut sent = self.display.flush();
+        while sent.is_ok()
+            && !self.display.is_behind()
+            && let Some(request) = self.showing.next_request(now(), points_of(self.copy))
+        {
+            sent = self.display.send(&request);
+        }
+        if sent.is_err() {
+            wait_for_the_end();
+        }
+    }
+
     /// The last thing that the other computer said can still be in the channel.
     fn lose_line(&mut self) {
-        self.look_at_line();
+        self.read_line();
         self.showing.line_is_gone(now());
     }
 
@@ -165,18 +204,11 @@ impl Cell {
             self.lose_line();
             return false;
         }
-        let copy = self.copy;
-        let read = |start: usize, line: &mut [u32]| {
-            let Some(copy) = &copy else { return };
-            for (index, point) in line.iter_mut().enumerate() {
-                *point = copy.read(4 * (start + index));
-            }
-        };
         for _ in 0..TILES {
             if self.line.is_behind() {
                 return false;
             }
-            match self.showing.next(now(), read) {
+            match self.showing.next(now(), points_of(self.copy)) {
                 Next::Bytes(bytes) => {
                     let mut pieces = bytes.chunks(MAX_TEXT);
                     let send = |piece: &[u8]| self.line.send(&PassedRequest::Send(piece.into()));

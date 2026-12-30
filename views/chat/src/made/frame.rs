@@ -64,10 +64,15 @@ impl App {
         origin: Origin,
     ) -> Drawn<Action> {
         let (menus, is_covered) = (self.menus(whole), self.is_covered());
+        // Else its cell would hear that a picture is on the screen that nobody has seen.
+        let only_looks = self.only_looks();
         let places = self.places();
         let open = self.open.last_mut().filter(|_| !is_covered);
         let (of_view, notice, card) = open.map_or((Vec::new(), None, None), |open| {
-            let of_view = open.content.view(places.view);
+            let of_view = match only_looks {
+                true => Vec::new(),
+                false => open.content.view(places.view),
+            };
             (of_view, open.notice(), open.card())
         });
 
@@ -99,21 +104,43 @@ impl App {
             );
         }
         self.draw_line(&mut scene, &places);
-        if self.has_header() {
-            self.draw_title(&mut scene, whole, origin);
-        }
+        let trouble = self.trouble_there();
+        let is_said =
+            self.has_header() && self.draw_title(&mut scene, whole, origin, trouble.as_deref());
         if let Some((views, cells)) = menus {
             self.draw_menu(&mut scene, views);
             self.draw_panel(&mut scene, cells);
         }
         let mut drawn = scene.finish();
         items.append(&mut drawn.items);
+        if let Some(text) = trouble.filter(|_| !is_said) {
+            // It takes no click away from what is below it. A very low view has no room
+            // for a sentence.
+            let is_low = places.view.height < 2 * HEADER;
+            let mut note = self.scene(fonts, if is_low { whole } else { places.view });
+            note.toast(Tone::Warning, &text, None);
+            items.append(&mut note.finish().items);
+        }
         Drawn { items, ..drawn }
     }
 
+    /// Why mouse and keyboard do nothing on another computer right now.
+    fn trouble_there(&self) -> Option<String> {
+        let open = self.open.last()?;
+        let look = open.look.as_ref()?;
+        look.trouble_for(open.content.has_picture())
+    }
+
     /// The header stays above every view. Below the title are the news, or where
-    /// the view comes from.
-    fn draw_title(&self, scene: &mut Scene, whole: Rect, origin: Origin) {
+    /// the view comes from. Trouble on another computer goes before them, if there is
+    /// room for all of it. The answer is whether it stands there.
+    fn draw_title(
+        &self,
+        scene: &mut Scene,
+        whole: Rect,
+        origin: Origin,
+        trouble: Option<&str>,
+    ) -> bool {
         let (is_roomy, is_narrow) = (whole.width >= ROOMY, whole.width < NARROW);
         let y = (HEADER - BUTTON) / 2;
         let header = Rect::new(0, 0, whole.width, HEADER);
@@ -154,14 +181,20 @@ impl App {
             right -= BESIDE;
         }
 
+        let trouble = trouble.filter(|text| {
+            let shown = scene.shortened(SMALL, Face::Regular, text, right - left);
+            shown == **text
+        });
+        let (line, color) = trouble.map_or((&line[..], color), |text| (text, AMBER));
         let y = (HEADER - BODY.1 - SMALL.1) / 2;
         for (y, size, face, color, text) in [
-            (y, BODY, Face::Bold, TEXT, &title),
-            (y + BODY.1, SMALL, Face::Regular, color, &line),
+            (y, BODY, Face::Bold, TEXT, &title[..]),
+            (y + BODY.1, SMALL, Face::Regular, color, line),
         ] {
             let text = scene.shortened(size, face, text, right - left);
             scene.text((left, y), size, face, color, &text);
         }
+        trouble.is_some()
     }
 
     fn head(&self, origin: Origin, width: i32) -> Head {
@@ -233,7 +266,7 @@ impl App {
             });
             return Head {
                 title,
-                line: line.into(),
+                line,
                 color,
                 buttons: real.into_iter().chain([full]).collect(),
             };

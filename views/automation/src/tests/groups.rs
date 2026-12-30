@@ -20,7 +20,7 @@ fn from(owner: u8, name: &str) -> ThingId {
     }
 }
 
-fn output(owner: u8, name: &str, room: &str, on: Option<bool>) -> Thing {
+pub(crate) fn output(owner: u8, name: &str, room: &str, on: Option<bool>) -> Thing {
     Thing {
         id: from(owner, name),
         from: format!("Board {owner}"),
@@ -29,7 +29,7 @@ fn output(owner: u8, name: &str, room: &str, on: Option<bool>) -> Thing {
 }
 
 /// On is closed, as with a magnet at a window.
-fn window(owner: u8, room: &str, on: Option<bool>) -> Thing {
+pub(crate) fn window(owner: u8, room: &str, on: Option<bool>) -> Thing {
     Thing {
         kind: ThingKind::Contact,
         may_switch: false,
@@ -44,7 +44,11 @@ fn contact(owner: u8, room: &str, on: Option<bool>) -> Thing {
     one
 }
 
-fn group(name: &str, members: impl IntoIterator<Item = Member>, tells: Option<Tells>) -> Group {
+pub(crate) fn group(
+    name: &str,
+    members: impl IntoIterator<Item = Member>,
+    tells: Option<Tells>,
+) -> Group {
     let mut members: Vec<Member> = members.into_iter().collect();
     members.sort();
     Group {
@@ -55,7 +59,7 @@ fn group(name: &str, members: impl IntoIterator<Item = Member>, tells: Option<Te
     }
 }
 
-fn tell(view: &mut Automation, number: u32, group: &Group, watched: Watched) {
+pub(crate) fn tell(view: &mut Automation, number: u32, group: &Group, watched: Watched) {
     let known = KnownGroup {
         number,
         group: group.clone(),
@@ -66,13 +70,13 @@ fn tell(view: &mut Automation, number: u32, group: &Group, watched: Watched) {
     }
 }
 
-fn members<'a>(things: impl IntoIterator<Item = &'a Thing>) -> Vec<Member> {
+pub(crate) fn members<'a>(things: impl IntoIterator<Item = &'a Thing>) -> Vec<Member> {
     let ids = things.into_iter().map(|one| one.id.clone());
     ids.map(Member::Thing).collect()
 }
 
 /// A home with these things, all of them in group 7.
-fn home(things: &[Thing], tells: Option<Tells>, watched: Watched) -> Automation {
+pub(crate) fn home(things: &[Thing], tells: Option<Tells>, watched: Watched) -> Automation {
     let mut view = with(things.iter().cloned());
     view.tick(NOW);
     let group = group("Windows, Downstairs", members(things), tells);
@@ -89,7 +93,7 @@ fn steps(view: &mut Automation) -> Vec<GroupStep> {
     steps.collect()
 }
 
-fn step(view: &mut Automation, step: GroupStep) {
+pub(crate) fn step(view: &mut Automation, step: GroupStep) {
     view.act(Action::Group(step));
 }
 

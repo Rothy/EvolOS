@@ -10,7 +10,7 @@ mod apart_tests;
 mod card_tests;
 mod group;
 #[cfg(test)]
-mod group_tests;
+pub(crate) mod group_tests;
 #[cfg(test)]
 mod heap_tests;
 #[cfg(test)]

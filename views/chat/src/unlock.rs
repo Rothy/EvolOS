@@ -14,7 +14,7 @@ use evolos_elements::{
     style::{GROUND, MARGIN},
 };
 use evolos_protocol::{CellState, Key, KeysState, WindowEvent, keys};
-use evolos_setup::{LONGEST_PASSPHRASE, Setup, keyboard, layout_name};
+use evolos_setup::{LONGEST_PASSPHRASE, Mark, Setup, key_of, keyboard, layout_name};
 
 use crate::app::App;
 
@@ -61,6 +61,8 @@ pub(crate) struct Unlock {
 /// What the view shows of the rest of EvolOS.
 struct Known {
     layout: Layout,
+    /// Of whoever operates this computer from another one.
+    far: Option<Layout>,
     can_try: bool,
     is_opening: bool,
     problem: &'static str,
@@ -130,7 +132,38 @@ impl Unlock {
         self.pressed.take().filter(|&it| self.hover == Some(it))
     }
 
-    fn key(&mut self, fonts: &mut Fonts, key: Key, setup: &mut Setup) -> Option<Action> {
+    /// What is where, for somebody who sees this from another computer.
+    pub(crate) fn marks(&self, layout: Layout) -> Vec<(Rect, Mark)> {
+        let all = self.hits.iter();
+        all.map(|&(area, action)| (area, self.mark(action, layout)))
+            .collect()
+    }
+
+    pub(crate) fn focus_mark(&self, layout: Layout) -> Mark {
+        self.mark(self.focus, layout)
+    }
+
+    /// Whether a space belongs to the passphrase.
+    pub(crate) fn writes(&self) -> bool {
+        self.focus == Action::Write
+    }
+
+    fn mark(&self, action: Action, layout: Layout) -> Mark {
+        let about = match action {
+            Action::Write | Action::Open | Action::Continue => 0,
+            // It switches to the other one.
+            Action::SwitchKeyboard => key_of(&layout),
+        };
+        Mark::new(&action, about)
+    }
+
+    fn key(
+        &mut self,
+        fonts: &mut Fonts,
+        key: Key,
+        setup: &mut Setup,
+        layout: Layout,
+    ) -> Option<Action> {
         let is_in_field = self.focus == Action::Write;
         match key.usage {
             keys::ESCAPE => self.passphrase.clear(),
@@ -147,7 +180,7 @@ impl Unlock {
                 return Some(self.focus);
             }
             _ => {
-                let edit = keyboard::edit(setup.layout, key)?;
+                let edit = keyboard::edit(layout, key)?;
                 if !setup.keys.is_opening && (is_in_field || matches!(edit, Edit::Insert(_))) {
                     self.focus = Action::Write;
                     self.passphrase.edit(fonts, edit);
@@ -217,7 +250,15 @@ impl Unlock {
                 "You can also open them later, in Setup under Language model.",
             )
         });
-        let label = format!("Keyboard: {}", layout_name(known.layout));
+        let mut label = format!("Keyboard: {}", layout_name(known.layout));
+        if let Some(far) = known.far {
+            let text = format!(
+                "Whoever operates this computer from elsewhere writes with their own keyboard: {}.",
+                layout_name(far)
+            );
+            flow.apart(|at| scene.note(at, &text));
+            label = format!("Keyboard at this computer: {}", layout_name(known.layout));
+        }
         let switch = Button::new(Some(Action::SwitchKeyboard), &label, Look::Outlined);
         flow.apart(|at| scene.buttons(at, &[switch]));
         flow.height()
@@ -257,10 +298,13 @@ impl App {
         if !self.unlock.is_open() || !matches!(event, Key(_) | Pointer { .. } | Wheel(_)) {
             return false;
         }
+        let layout = self.layout();
         let action = match event {
             // A passphrase that comes too early must not end up in the chat.
             _ if self.unlock.phase == Phase::Waiting => None,
-            Key(key) => self.unlock.key(&mut self.fonts, key, &mut self.setup),
+            Key(key) => self
+                .unlock
+                .key(&mut self.fonts, key, &mut self.setup, layout),
             Pointer { x, y, pressed } => {
                 let place = (x as i32, y as i32);
                 self.unlock.point(&mut self.fonts, place, pressed)
@@ -300,11 +344,12 @@ impl App {
         let began = self.unlock.began.unwrap_or(self.now);
         let known = Known {
             layout: self.setup.layout,
+            far: self.layout_of_far(),
             can_try: keys.can_try(),
             is_opening: keys.is_opening,
-            problem: match (keys.is_wrong, self.keyboard) {
+            problem: match (keys.is_wrong, self.can_write()) {
                 (true, _) => "That passphrase does not open your keys. Try again.",
-                (_, Some(false)) => "Connect a USB keyboard to write.",
+                (_, false) => "Connect a USB keyboard to write.",
                 _ => "",
             },
             is_slow: self.now.saturating_sub(began) >= QUIET,

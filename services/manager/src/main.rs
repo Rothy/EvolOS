@@ -562,7 +562,9 @@ impl Manager {
                 ToManager::Update(_) => grants.contains(&Grant::Updates),
                 ToManager::Alive(_) => CELLS[index].essential,
                 ToManager::RestartFromAfar => may_restart(grants),
-                ToManager::OpenRemote | ToManager::CloseRemote => grants.contains(&Grant::Remote),
+                ToManager::OpenRemote(_) | ToManager::CloseRemote => {
+                    grants.contains(&Grant::Remote)
+                }
                 ToManager::StopRemote => grants.contains(&Grant::Screen),
                 _ => grants.contains(&Grant::Control),
             };
@@ -625,7 +627,7 @@ impl Manager {
                         self.run_model(next);
                     }
                 }
-                ToManager::OpenRemote => self.open_remote(),
+                ToManager::OpenRemote(what) => self.open_remote(what),
                 ToManager::CloseRemote => self.close_remote(),
                 ToManager::StopRemote => self.stop_remote(),
             }

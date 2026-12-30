@@ -451,6 +451,7 @@ mod tests {
                 cells: &[],
                 model: OwnModel::Missing,
                 has_keyboard: true,
+                is_operated: false,
             };
             let items = setup.view(&mut Fonts::new(), (1366, 768), &known);
             assert_eq!(format!("{items:?}").contains("stays dark"), is_before);

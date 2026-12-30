@@ -165,6 +165,8 @@ pub enum Action {
     Cancel,
     /// Shows the screen of the computer whose page is open. The program does it.
     SeeScreen,
+    /// The same, with mouse and keyboard.
+    Operate,
     /// Shows everybody who was at this computer, and not only the last ones.
     AllVisits,
 }
@@ -266,6 +268,9 @@ pub struct Devices {
     pub(crate) joining: Option<Joining>,
     pub(crate) access: Access,
     pub(crate) visits: Visits,
+    /// Somebody wanted to answer the open question from another computer, but only a
+    /// person at this one can.
+    pub(crate) needs_a_hand: bool,
     pub(crate) clock: Clock,
     /// Other computers of the unit whose page was open.
     pub(crate) computers: Vec<Computer>,
@@ -332,6 +337,7 @@ impl Default for Devices {
             joining: None,
             access: Access::default(),
             visits: Visits::default(),
+            needs_a_hand: false,
             clock: Clock::default(),
             computers: Vec::new(),
             changing: Changing::Waiting,
@@ -826,7 +832,7 @@ impl Devices {
             Action::LeaveUnit => return self.leave_unit(),
             Action::AskManager(key) => return self.ask_manager(key),
             Action::Order(order) => return self.order_computer(order),
-            Action::SeeScreen => return,
+            Action::SeeScreen | Action::Operate => return,
             Action::AllVisits => return self.ask(Question::Visits),
             Action::AskAccess => return self.ask_access(),
             Action::Allowed(what, choice) => return self.select_access(what, choice),
@@ -889,6 +895,7 @@ impl Devices {
             | Action::AskManager(_)
             | Action::Order(_)
             | Action::SeeScreen
+            | Action::Operate
             | Action::AllVisits
             | Action::AskAccess
             | Action::Allowed(..)
@@ -1009,6 +1016,7 @@ impl Devices {
         self.question = Some(question);
         self.dialog = Scroll::default();
         self.focus = Some(Action::Cancel);
+        self.needs_a_hand = false;
     }
 
     /// A person pressed the button for exactly this, so it is agreed.

@@ -27,6 +27,7 @@ mod library;
 mod link;
 mod model_files;
 mod models;
+mod nets;
 mod own_files;
 mod player;
 mod purpose;
@@ -113,6 +114,11 @@ pub use model_files::{
 pub use models::{
     ConnectionEvent, ConnectionRequest, DeviceConnectionRequest, MAX_CHOSEN, MAX_MODEL_NAME,
     MODEL_PORTS, ModelsEvent, ModelsRequest, RemoteModel, SMALL_MODEL, Server, billions,
+};
+pub use nets::{
+    EVERY_DAY, FIRST_NET, Joins, KnownPlan, LONGEST, LastRun, MAX_JOINED, MAX_NET_NAME, MAX_NETS,
+    MAX_PLANS, MINUTES_OF_DAY, Net, NetDevice, Plan, PlanDoes, PlanStart, PlanState, Senseless,
+    Target, WEEKEND, WORKDAYS,
 };
 pub use own_files::{
     MAX_ENDING, MAX_ENDINGS, MAX_FILE_NAME, MAX_FOLDER_NAME, MAX_OWN_FILES, OpenFileEvent,

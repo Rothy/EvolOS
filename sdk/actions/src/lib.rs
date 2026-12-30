@@ -12,6 +12,7 @@ mod about;
 mod camera;
 mod computer;
 mod devices;
+mod plan;
 mod view;
 mod wish;
 
@@ -21,6 +22,7 @@ pub use computer::RemoteComputer;
 pub use devices::{
     DEVICE_ACTIONS, DeviceFunction, FunctionName, about_devices, is_written_in, wanted_state,
 };
+pub use plan::{PlanWish, StartWish};
 pub use view::{Step, VIEW_ACTIONS, about_view, view_change, view_steps};
 pub use wish::{is_wish_for_change, is_wish_for_view};
 

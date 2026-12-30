@@ -5,7 +5,9 @@ use alloc::{string::String, vec::Vec};
 use core::time::Duration;
 use serde::{Deserialize, Serialize};
 
-use crate::{ControlProblem, Harm, MAX_DEVICES, Sensor, ThingId, ThingKind, Use};
+use crate::{
+    ControlProblem, Harm, KnownPlan, MAX_DEVICES, NetDevice, Plan, Sensor, ThingId, ThingKind, Use,
+};
 
 /// Whoever receives more ignores them.
 pub const MAX_THINGS: usize = MAX_DEVICES * evolos_device::MAX_FUNCTIONS;
@@ -17,7 +19,11 @@ pub const MAX_SENSORS: usize = MAX_DEVICES * evolos_device::MAX_PARTS;
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum AutomationRequest {
     /// A person or an order in the chat wants this.
-    Switch { id: u32, thing: ThingId, on: bool },
+    Switch {
+        id: u32,
+        thing: ThingId,
+        on: bool,
+    },
     /// A person said what this sensor is for. `None` ends its automation, and the
     /// question is there again.
     Choose {
@@ -29,7 +35,10 @@ pub enum AutomationRequest {
     /// of it.
     Prove(ThingId),
     /// Whether a person wants to hear of this sensor by itself.
-    Quiet { sensor: ThingId, is_quiet: bool },
+    Quiet {
+        sensor: ThingId,
+        is_quiet: bool,
+    },
     /// A person made a group, or changed the one with this number. The parts of a
     /// [`crate::Group`], see [`crate::in_parts`]. The answer to the last one is as for
     /// `Choose`.
@@ -40,7 +49,40 @@ pub enum AutomationRequest {
         last: bool,
     },
     /// Its members stay. The answer is as for `Choose`.
-    RemoveGroup { id: u32, number: u32 },
+    RemoveGroup {
+        id: u32,
+        number: u32,
+    },
+    /// A person made a net, or changed the one with this number. As for `SaveGroup`, with
+    /// the parts of a [`crate::Net`].
+    SaveNet {
+        id: u32,
+        number: Option<u32>,
+        data: Vec<u8>,
+        last: bool,
+    },
+    /// Its plans go with it. The last net stays, so for that one the answer is a no.
+    RemoveNet {
+        id: u32,
+        number: u32,
+    },
+    /// A person agreed to this plan, or changed the one with this number. The answer is as
+    /// for `Choose`.
+    SavePlan {
+        id: u32,
+        number: Option<u32>,
+        plan: Plan,
+    },
+    RemovePlan {
+        id: u32,
+        number: u32,
+    },
+    /// A person wants to see now what the plan does, whatever time it is. Nothing answers
+    /// it, but the plan has a new last run. A plan that a person stopped does it too.
+    TryPlan(u32),
+    /// The IANA name of the time zone that a person chose, such as `Europe/Berlin`. Sent
+    /// first on each channel and after every change. Automation remembers it.
+    Zone(String),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -85,6 +127,21 @@ pub enum AutomationEvent {
         last: bool,
     },
     GroupGone(u32),
+    /// As `Group`, with the parts of a number and its [`crate::Net`]. There is always at
+    /// least one net.
+    Net {
+        data: Vec<u8>,
+        last: bool,
+    },
+    /// Its plans are gone as well, and each of them comes as `PlanGone` before that.
+    NetGone(u32),
+    /// Sent for each plan at the beginning, and after every change. Its net is there
+    /// before.
+    Plan(KnownPlan),
+    PlanGone(u32),
+    /// Sent for each device at the beginning, and after every change.
+    NetDevice(NetDevice),
+    NetDeviceGone([u8; 16]),
 }
 
 /// Whether the things of device management can be used.

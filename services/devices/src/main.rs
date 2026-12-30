@@ -929,6 +929,8 @@ fn note_control(event: &ControlEvent, is_through: bool) {
         | ControlEvent::Sensor(_)
         | ControlEvent::SensorGone(_)
         | ControlEvent::Bus { .. }
+        | ControlEvent::Device(_)
+        | ControlEvent::DeviceGone(_)
         | ControlEvent::State { .. }
         | ControlEvent::Kept(_)
         | ControlEvent::Away => {}

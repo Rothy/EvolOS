@@ -277,7 +277,7 @@ impl App {
         if self.leads_back(key) || self.goes_there(key) {
             return;
         }
-        if self.question.is_none() && self.key_of_line(key) {
+        if self.key_of_menu(key) || self.question.is_none() && self.key_of_line(key) {
             return;
         }
         if self.is_around_view() {
@@ -450,7 +450,7 @@ impl App {
     }
 }
 
-fn is_in_menu(action: Action) -> bool {
+pub(super) fn is_in_menu(action: Action) -> bool {
     matches!(
         action,
         Action::OpenKept(_)

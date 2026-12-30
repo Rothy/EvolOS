@@ -174,6 +174,27 @@ fn press_with_control(app: &mut App, usage: u8) {
 }
 
 #[test]
+fn the_key_for_the_menu_belongs_to_the_computer_that_is_operated() {
+    let (mut app, _) = operating(KITCHEN);
+    press(&mut app, keys::MENU);
+    let keys: Vec<_> = sent(&mut app).iter().map(|key| key.usage).collect();
+    assert_eq!((keys, app.shown), (vec![keys::MENU], None));
+}
+
+#[test]
+fn whoever_only_looks_opens_the_menu_here() {
+    let (mut app, id) = looking();
+    press(&mut app, keys::MENU);
+    assert!(app.shown.is_some());
+    assert_eq!(sent(&mut app), []);
+    press(&mut app, keys::MENU);
+    assert_eq!(
+        (app.shown, app.view),
+        (None, View::Made(Origin::Remote(id)))
+    );
+}
+
+#[test]
 fn the_cell_of_the_view_comes_before_the_session() {
     let mut app = page_of(KITCHEN);
     let id = calls(&mut app);

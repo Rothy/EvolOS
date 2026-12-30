@@ -802,8 +802,8 @@ fn the_keys_of_the_test_in_qemu_lead_through_it() {
     home.press(0, &[TAB, ENTER]);
     home.assert_logged(0, OPERATE);
     home.pass(1);
-    let (left, top, _, bottom) = home.pink_button(1).expect("the card there");
-    home.click_there(0, (left - 40, u32::midpoint(top, bottom)));
+    let (_, top, right, bottom) = home.pink_button(1).expect("the card there");
+    home.click_there(0, (right + 50, u32::midpoint(top, bottom)));
     assert_eq!(home.all[1].restarts_from_afar, 1);
     home.switch_off(1);
     home.pass(1);

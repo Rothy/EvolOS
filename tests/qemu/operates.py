@@ -210,8 +210,8 @@ def restart(person: Person, kitchen: Person) -> str:
     shut_down = pink_button(kitchen.look())
     assert shut_down is not None
     # The one that restarts is beside it.
-    left, top, _, bottom = shut_down
-    click(person, (left - 40, (top + bottom) // 2))
+    _, top, right, bottom = shut_down
+    click(person, (right + 50, (top + bottom) // 2))
     kitchen.guest.wait_for_end("guest-reset", REPLY_TIMEOUT)
     person.guest.expect(OVER, REPLY_TIMEOUT, log)
     person.look()

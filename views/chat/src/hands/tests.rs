@@ -631,8 +631,11 @@ fn enter_needs_the_focus_that_the_person_chose() {
     let mut app = operated();
     app.act(Action::Power);
     let mut scene = seen(&mut app);
-    assert_eq!(press_far(&mut app, scene, keys::TAB), None);
+    for _ in 0..2 {
+        assert_eq!(press_far(&mut app, scene, keys::TAB), None);
+    }
     let chosen = app.focus;
+    assert_eq!(chosen, Some(Action::Run(Call::Restart)));
     app.focus = Some(Action::Run(Call::ShutDown));
     assert_ne!(app.focus, chosen);
     app.take_effects();
@@ -652,7 +655,10 @@ fn a_key_that_chooses_nothing_does_not_take_over_a_focus_that_has_moved() {
         let mut app = operated();
         app.act(Action::Power);
         let mut scene = seen(&mut app);
-        assert_eq!(press_far(&mut app, scene, keys::TAB), None);
+        for _ in 0..2 {
+            assert_eq!(press_far(&mut app, scene, keys::TAB), None);
+        }
+        assert_eq!(app.focus, Some(Action::Run(Call::Restart)));
         scene = seen(&mut app);
         app.focus = Some(Action::Run(Call::ShutDown));
         for usage in [keys::PAGE_DOWN, keys::A, keys::HOME] {
@@ -839,6 +845,30 @@ fn whoever_operates_this_computer_hears_what_ends_the_way_to_it() {
         operates(&mut app, "us", Some(RemoteEnd::Closed));
         let shown = all_text(&mut app);
         assert!(all.iter().all(|text| !shown.contains(text)), "{shown}");
+    }
+}
+
+/// Somebody can come or go at the moment in which a person here wants to click. Where one
+/// button was, there must not be another one that does the opposite.
+#[test]
+fn no_button_changes_places_when_somebody_comes_or_goes() {
+    let shut_down = Action::Run(Call::ShutDown);
+    let restart = Action::Run(Call::Restart);
+    for (question, actions) in [
+        (Question::Power, vec![shut_down, restart, Action::Cancel]),
+        (
+            Question::Call(Call::ShutDown),
+            vec![shut_down, Action::Cancel],
+        ),
+    ] {
+        let mut app = operated();
+        app.question = Some(question);
+        let while_operated: Vec<_> = actions.iter().map(|it| place_of(&mut app, *it).0).collect();
+        operates(&mut app, "us", Some(RemoteEnd::Closed));
+        for (action, before) in actions.iter().zip(while_operated) {
+            let now = place_of(&mut app, *action).0;
+            assert!(now.abs_diff(before) <= 10, "{action:?}: {before} {now}");
+        }
     }
 }
 

@@ -180,8 +180,9 @@ impl App {
         };
         if !warnings.is_empty() {
             let facts: Vec<_> = facts.iter().map(|(name, it)| (*name, &it[..])).collect();
-            let buttons = buttons.into_iter().rev();
+            // In the same order as without a warning, because that can come at any time.
             let buttons: Vec<_> = buttons
+                .into_iter()
                 .map(|(action, label, look)| Button::new(Some(action), label, look))
                 .collect();
             let mut scroll = core::mem::take(&mut self.sharing.scroll);

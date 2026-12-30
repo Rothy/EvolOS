@@ -48,6 +48,8 @@ struct Pc {
     chat: Vec<DevicesEvent>,
     log: Vec<String>,
     restarts: usize,
+    /// What the chat says when it is asked how this computer is. `None`: it hangs.
+    says: Option<PcState>,
 }
 
 impl Pc {
@@ -63,6 +65,7 @@ impl Pc {
             chat: Vec::new(),
             log: Vec::new(),
             restarts: 0,
+            says: Some(state()),
         };
         pc.connect_chat();
         pc.ask(DevicesRequest::StartUnit("Home".into()));
@@ -94,6 +97,11 @@ impl Pc {
     fn follow(&mut self, effects: Vec<Effect>) {
         for effect in effects {
             match effect {
+                Effect::Chat(DevicesEvent::AskState) => {
+                    if let Some(state) = self.says.clone() {
+                        self.ask(DevicesRequest::MyState(state));
+                    }
+                }
                 Effect::Chat(event) => self.chat.push(event),
                 Effect::Log(line) => self.log.push(line),
                 Effect::Restart => self.restarts += 1,
@@ -174,23 +182,28 @@ impl Pc {
 
     fn look(&mut self) -> (RemoteChoice, Vec<u8>) {
         self.asked(9, KITCHEN, Call::Look);
-        match &self.answers()[..] {
-            [
-                (
-                    9,
-                    Answer::Here {
-                        level: LEVEL,
-                        version,
-                        choice,
-                        state,
-                    },
-                ),
-            ] => {
+        let mut looks = self.looks();
+        let (id, choice, state) = looks.pop().expect("it is answered at once");
+        assert_eq!((id, looks.len()), (9, 0));
+        (choice, state)
+    }
+
+    /// What managers were told about this computer, and nothing else.
+    fn looks(&mut self) -> Vec<(u32, RemoteChoice, Vec<u8>)> {
+        let answers = self.answers().into_iter();
+        let looks = answers.map(|(id, answer)| match answer {
+            Answer::Here {
+                level: LEVEL,
+                version,
+                choice,
+                state,
+            } => {
                 assert_eq!(version, "0.8.0");
-                (*choice, state.clone())
+                (id, choice, state)
             }
             other => panic!("{other:?}"),
-        }
+        });
+        looks.collect()
     }
 
     fn remote(&mut self) -> Vec<(RemoteChoice, bool)> {
@@ -234,19 +247,88 @@ fn whatever_was_chosen_a_manager_sees_how_the_computer_is() {
             if !has_chat {
                 pc.lose_chat();
             }
-            let choice = RemoteChoice::new(Choice::Never, operate);
-            // Its chat has said nothing yet.
-            assert_eq!(pc.look(), (choice, vec![]));
-            pc.ask(DevicesRequest::MyState(state()));
             pc.wait(5000);
-            let (_, bytes) = pc.look();
+            let (choice, bytes) = pc.look();
+            assert_eq!(choice, RemoteChoice::new(Choice::Never, operate));
             let seconds = 1005;
             let expected = PcState { seconds, ..state() };
-            assert_eq!(PcState::read(&bytes), Some(expected));
+            // Only the chat knows how the computer is.
+            assert_eq!(PcState::read(&bytes), has_chat.then_some(expected));
             assert_eq!(pc.chat(), [], "it disturbs nobody");
             assert_eq!(pc.log(), [] as [&str; 0]);
         }
     }
+}
+
+/// This is why a manager looks: something is wrong there, and what the chat said
+/// before is not true any more.
+#[test]
+fn a_chat_that_hangs_does_not_say_that_all_is_well() {
+    let mut pc = Pc::new(Choice::Always);
+    pc.ask(DevicesRequest::MyState(state()));
+    assert_ne!(pc.look().1, []);
+    pc.says = None;
+    let choice = RemoteChoice::new(Choice::Never, Choice::Always);
+    pc.asked(1, KITCHEN, Call::Look);
+    pc.wait(1000);
+    pc.asked(2, ATTIC, Call::Look);
+    pc.wait(3999);
+    assert_eq!(pc.looks(), [], "it can be busy for a moment");
+    pc.wait(1);
+    let nothing = |id| (id, choice, vec![]);
+    assert_eq!(pc.looks(), [nothing(1), nothing(2)]);
+    // Nobody waits for it again.
+    pc.wait(10_000);
+    assert_eq!(pc.look(), (choice, vec![]));
+    // It would not hand on this one. The other one does not need it.
+    pc.ordered(3, PcOrder::Install);
+    assert_eq!(pc.answers(), [(3, refused(RemoteRefusal::NotNow))]);
+    pc.ordered(4, PcOrder::Restart);
+    assert_eq!(pc.answers(), [(4, Answer::Done)]);
+}
+
+#[test]
+fn a_chat_that_was_only_slow_counts_again() {
+    let mut pc = Pc::new(Choice::Always);
+    pc.says = None;
+    let has_state = |pc: &mut Pc| -> Vec<(u32, bool)> {
+        let looks = pc.looks().into_iter();
+        looks
+            .map(|(id, _, state)| (id, !state.is_empty()))
+            .collect()
+    };
+    pc.asked(1, KITCHEN, Call::Look);
+    pc.asked(2, ATTIC, Call::Look);
+    // Nobody waits for the second one any more.
+    pc.act(Act::Gone { id: 2 });
+    pc.wait(4000);
+    pc.ask(DevicesRequest::MyState(state()));
+    assert_eq!(has_state(&mut pc), [(1, true)]);
+    pc.wait(10_000);
+    pc.asked(3, KITCHEN, Call::Look);
+    pc.wait(5000);
+    assert_eq!(has_state(&mut pc), [(3, false)]);
+    // It goes on and finds what it was asked.
+    pc.says = Some(state());
+    pc.ask(DevicesRequest::MyState(state()));
+    pc.asked(4, KITCHEN, Call::Look);
+    assert_eq!(has_state(&mut pc), [(4, true)]);
+    pc.ordered(5, PcOrder::Install);
+    assert_eq!(pc.answers(), [(5, Answer::Done)]);
+    // It ends while somebody waits. The next one has not said anything yet.
+    pc.says = None;
+    for connects in [false, true] {
+        pc.asked(6, KITCHEN, Call::Look);
+        pc.lose_chat();
+        if connects {
+            pc.connect_chat();
+        }
+        pc.wait(0);
+        assert_eq!(has_state(&mut pc), [(6, false)]);
+        pc.connect_chat();
+    }
+    pc.asked(7, KITCHEN, Call::Look);
+    assert_eq!(pc.looks(), [], "this one can say it");
 }
 
 #[test]

@@ -14,6 +14,9 @@ use crate::{devices::Devices, stick::OnStick};
 
 /// How long a question stays. The one that asks waits a little longer.
 const CARD: Duration = Duration::from_secs(60);
+/// Until the chat has said how this computer is. The one that asks waits for eight
+/// seconds.
+const TELLS: Duration = Duration::from_secs(5);
 /// Until the chat has said that it shows the notice before a restart.
 const SEEN: Duration = Duration::from_secs(5);
 /// How long the chat shows it.
@@ -77,8 +80,14 @@ enum Kind {
 #[derive(Default)]
 pub struct Here {
     version: String,
+    /// What the chat said last. `None` if it cannot be true any more.
     state: Option<PcState>,
     has_chat: bool,
+    /// Until then, the chat has to say how this computer is. It stays here after
+    /// that, so nobody waits again for a chat that hangs.
+    tells_until: Option<Duration>,
+    /// The calls that wait for it.
+    looks: Vec<u32>,
     /// The last [`Open::number`].
     count: u32,
     open: Option<Open>,
@@ -94,6 +103,7 @@ impl Here {
 
     pub fn set_state(&mut self, state: PcState) {
         self.state = Some(state);
+        self.tells_until = None;
     }
 
     /// The chat needs to hear once more what a person chose.
@@ -122,6 +132,8 @@ impl Here {
     /// A restart that only this chat knew about is open again.
     pub fn chat_lost(&mut self, now: Duration) {
         self.has_chat = false;
+        self.state = None;
+        self.tells_until = None;
         if let Some(open) = &mut self.open
             && let Kind::Restart { is_seen } = &mut open.kind
             && core::mem::take(is_seen)
@@ -175,13 +187,15 @@ impl Here {
         now: Duration,
     ) -> Vec<Step> {
         let order = match call {
-            Call::Look => return Vec::from([Step::Answer(id, self.look(rules, now))]),
+            Call::Look => return self.look(id, rules, now),
             Call::Order(order) => order,
         };
         let mut steps = Vec::from([Step::Log(format!("remote: a manager wants {order:?}"))]);
         let cannot = match order {
             // Only the chat can hand it on.
-            PcOrder::Install => !self.has_chat,
+            PcOrder::Install => {
+                !self.has_chat || self.tells_until.is_some_and(|until| now >= until)
+            }
             PcOrder::Restart => rules.is_changing,
         };
         let is_busy = self.open.is_some() || cannot;
@@ -200,8 +214,34 @@ impl Here {
         steps
     }
 
-    /// It is answered in any case, so a manager sees what is allowed.
-    fn look(&self, rules: &Rules, now: Duration) -> Answer {
+    /// It is answered in any case, so a manager sees what is allowed. But first the
+    /// chat has to say how this computer is: one that hangs cannot take back what it
+    /// has said before.
+    fn look(&mut self, id: u32, rules: &Rules, now: Duration) -> Vec<Step> {
+        self.looks.push(id);
+        let mut steps = Vec::new();
+        if self.has_chat {
+            self.tells_until.get_or_insert(now + TELLS);
+            steps.push(Step::Chat(DevicesEvent::AskState));
+        }
+        steps.extend(self.answer_looks(rules, now));
+        steps
+    }
+
+    fn answer_looks(&mut self, rules: &Rules, now: Duration) -> Vec<Step> {
+        if let Some(until) = self.tells_until {
+            if now < until {
+                return Vec::new();
+            }
+            self.state = None;
+        }
+        let looks = core::mem::take(&mut self.looks).into_iter();
+        looks
+            .map(|id| Step::Answer(id, self.says(rules, now)))
+            .collect()
+    }
+
+    fn says(&self, rules: &Rules, now: Duration) -> Answer {
         let state = self.state.clone().map(|state| PcState {
             // All cells have the same clock.
             seconds: now.as_secs().try_into().unwrap_or(u32::MAX),
@@ -244,6 +284,7 @@ impl Here {
 
     /// Whoever asked does not wait any more.
     pub fn gone(&mut self, id: u32) -> Vec<Step> {
+        self.looks.retain(|look| *look != id);
         let is_it =
             |open: &mut Open| matches!(open.kind, Kind::Question { id: of, .. } if of == id);
         let gone = self.open.take_if(is_it);
@@ -304,6 +345,12 @@ impl Here {
 
     /// Does what is due.
     pub fn go_on(&mut self, rules: &Rules, now: Duration) -> Vec<Step> {
+        let mut steps = self.answer_looks(rules, now);
+        steps.extend(self.go_on_with_open(rules, now));
+        steps
+    }
+
+    fn go_on_with_open(&mut self, rules: &Rules, now: Duration) -> Vec<Step> {
         let Some(open) = &self.open else {
             return Vec::new();
         };
@@ -325,7 +372,10 @@ impl Here {
     }
 
     pub fn deadline(&self) -> Option<Duration> {
-        self.open.as_ref().map(|open| open.until)
+        let open = self.open.as_ref().map(|open| open.until);
+        let is_asked = !self.looks.is_empty();
+        let looks = is_asked.then(|| self.tells_until.unwrap_or_default());
+        open.into_iter().chain(looks).min()
     }
 }
 

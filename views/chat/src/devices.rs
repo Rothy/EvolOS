@@ -51,6 +51,7 @@ impl App {
             DevicesEvent::RemoteQuestion(question) => {
                 return self.ask_for_manager(question.clone());
             }
+            DevicesEvent::AskState => return self.tell_state_again(),
             DevicesEvent::Update(request) => return self.update_for_manager(*request),
             DevicesEvent::Restart {
                 number,

@@ -53,7 +53,7 @@ How it works in the code:
 
 - [`managers`](../../sdk/unit/src/managers) in `sdk/unit` makes the calls. All managers share with the unit where each of them can be reached. A manager that has just started, while the active one is off, knows no address until another one calls it. Its page says "Not reached yet" until then.
 - [`here.rs`](../../services/devices/src/remote/here.rs) in the cell `devices` decides what is allowed at this computer, and [`there.rs`](../../services/devices/src/remote/there.rs) asks others. An open page asks every ten seconds.
-- The chat tells `devices` how its computer is, shows the question and the ten seconds, and installs a new version. So installing needs a chat that works. A restart does not: if the chat has not shown it after five seconds, `devices` restarts the computer.
+- The chat tells `devices` how its computer is, shows the question and the ten seconds, and installs a new version. Each time a manager looks, `devices` asks the chat first. If it says nothing for five seconds, the page says that its chat may hang and does not repeat what was true before. So installing needs a chat that works. A restart does not: if the chat has not shown it after five seconds, `devices` restarts the computer.
 - Both computers need this version. For an older one, the page says that it needs a newer version.
 
 ### What is tested

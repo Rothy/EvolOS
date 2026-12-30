@@ -503,6 +503,29 @@ fn a_computer_whose_chat_hangs_restarts_too() {
     home.assert_logged(1, line);
 }
 
+/// It has said that all is well, and then it hangs.
+#[test]
+fn a_page_does_not_repeat_what_a_chat_said_before_it_hung() {
+    let mut home = Home::together(2);
+    home.open_page(0, 3);
+    home.assert_sees(0, "All parts work.");
+    home.all[1].hangs = true;
+    home.pass(16);
+    let silent = "Version 0.6.0. This computer does not say how it is.";
+    home.assert_sees(0, silent);
+    // The page is opened after that.
+    home.press(0, &[ESCAPE, ESCAPE]);
+    home.write(0, "show unit\n");
+    home.press(0, &[BACK, BACK, BACK, ENTER]);
+    home.pass(1);
+    home.assert_sees(0, silent);
+    home.press(0, &TO_RESTART);
+    home.press(0, &[ENTER]);
+    home.assert_logged(0, "remote: Restart was accepted");
+    home.pass(6);
+    assert_eq!(home.all[1].restarts, 1);
+}
+
 #[test]
 fn never_means_never_also_for_a_page_that_is_open() {
     let mut home = Home::together(3);

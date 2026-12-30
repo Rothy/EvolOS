@@ -49,6 +49,7 @@ impl Home {
         center.set_version(format!("0.8.{at}"));
         let effects = center.chat_connected(now);
         self.follow(at, effects);
+        self.pcs[at].says = Some(state(at));
         self.ask(at, DevicesRequest::MyState(state(at)));
     }
 
@@ -238,6 +239,11 @@ fn never_asks_nobody_and_still_shows_how_it_is() {
 #[test]
 fn a_computer_whose_chat_hangs_restarts_with_always_and_not_with_ask() {
     let mut home = home(3, Choice::Always);
+    assert!(home.look(2, 1).unwrap().state.is_some());
+    home.pcs[1].says = None;
+    home.pass(2);
+    let says = home.look(2, 1).unwrap();
+    assert_eq!((&*says.version, says.state), ("0.8.1", None));
     home.order(2, 1, RESTART);
     assert_eq!(home.results(2), [Ok(())]);
     home.pass(4);

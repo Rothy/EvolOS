@@ -13,7 +13,7 @@ use evolos_fake_device::{FakeDevice, Place};
 use evolos_protocol::{
     Announcement, ConnectionEvent, Contact, ControlEvent, ControlRequest, DeviceConnectionRequest,
     DeviceListRequest, DeviceProblem, DevicesEvent, DevicesRequest, FIRST_ACCEPTED, JoinProblem,
-    Joining, MAX_WISHES, ManagerInfo, Saving, ThingId, UNIT_PORT, UnitConnectionEvent,
+    Joining, MAX_WISHES, ManagerInfo, PcState, Saving, ThingId, UNIT_PORT, UnitConnectionEvent,
     UnitConnectionRequest, UnitInfo,
 };
 use evolos_unit::{Follower, Part};
@@ -40,6 +40,9 @@ pub(crate) struct Pc {
     /// For the log.
     pub notes: Vec<&'static str>,
     pub log: Vec<String>,
+    /// What its chat says when it is asked how this computer is. `None`: it hangs, or
+    /// there is none.
+    pub says: Option<PcState>,
     /// How often it wanted to restart itself without its chat.
     pub restarts: usize,
     /// What its `UNIT.DAT` has, and what is still on the way there.
@@ -107,6 +110,7 @@ fn pc(list: &[u8], record: &[u8], unit_file: &[u8]) -> Pc {
         events: Vec::new(),
         notes: Vec::new(),
         log: Vec::new(),
+        says: None,
         restarts: 0,
         unit_file: unit_file.into(),
         saving: Vec::new(),
@@ -176,6 +180,11 @@ impl Home {
         }
         while let Some((at, effect)) = self.waiting.pop_front() {
             match effect {
+                Effect::Chat(DevicesEvent::AskState) => {
+                    if let Some(state) = self.pcs[at].says.clone() {
+                        self.ask(at, DevicesRequest::MyState(state));
+                    }
+                }
                 Effect::Chat(event) => self.pcs[at].events.push(event),
                 Effect::Note(note) => self.pcs[at].notes.push(note),
                 Effect::Log(line) => self.pcs[at].log.push(line),

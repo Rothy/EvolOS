@@ -347,8 +347,8 @@ pub enum DevicesRequest {
     /// is [`DevicesEvent::Remote`].
     AllowRemote(RemoteChoice),
     /// How this computer is. From the chat of each computer, right after it is
-    /// connected and after each change. The time since the start is no change: the
-    /// service counts it on by itself.
+    /// connected, after each change and after a [`DevicesEvent::AskState`]. The time
+    /// since the start is no change: the service counts it on by itself.
     MyState(PcState),
     /// The page of this other computer is open. Asks it now and every ten seconds,
     /// until `None` comes. Each answer is a [`DevicesEvent::Pc`]. A new service has
@@ -619,6 +619,10 @@ pub enum DevicesEvent {
         order: PcOrder,
         result: Result<(), RemoteRefusal>,
     },
+    /// A manager wants to know how this computer is. The chat answers at once with
+    /// [`DevicesRequest::MyState`], also if nothing has changed: a chat that hangs
+    /// cannot say so, and what it said before is not true any more.
+    AskState,
 }
 
 /// Names in one [`DevicesEvent::Overruled`].

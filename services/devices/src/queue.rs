@@ -92,6 +92,7 @@ enum Subject {
     Unit,
     Question,
     Choice,
+    State,
     RemoteQuestion,
     Update,
     Restart,
@@ -111,6 +112,7 @@ fn subject(event: &DevicesEvent) -> Option<Subject> {
         DevicesEvent::Unit(_) => Subject::Unit,
         DevicesEvent::Question(_) => Subject::Question,
         DevicesEvent::Remote { .. } => Subject::Choice,
+        DevicesEvent::AskState => Subject::State,
         DevicesEvent::RemoteQuestion(_) => Subject::RemoteQuestion,
         DevicesEvent::Update(_) => Subject::Update,
         DevicesEvent::Restart { .. } => Subject::Restart,
@@ -212,6 +214,7 @@ mod tests {
             queue.push(DevicesEvent::Unit(None));
             queue.push(question(round as u32));
             queue.push(DevicesEvent::RemoteQuestion(None));
+            queue.push(DevicesEvent::AskState);
             assert!(queue.events.len() <= 2 * LONG, "{}", queue.events.len());
         }
         queue.shorten();
@@ -223,7 +226,11 @@ mod tests {
                 (round % 3) as u8,
             ));
         }
-        expected.extend([DevicesEvent::Unit(None), DevicesEvent::RemoteQuestion(None)]);
+        expected.extend([
+            DevicesEvent::Unit(None),
+            DevicesEvent::RemoteQuestion(None),
+            DevicesEvent::AskState,
+        ]);
         assert_eq!(all(queue), expected);
     }
 

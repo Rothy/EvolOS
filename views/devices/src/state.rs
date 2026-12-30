@@ -563,6 +563,7 @@ impl Devices {
             // The chat asks it, and does what a manager wants here.
             DevicesEvent::Question(_)
             | DevicesEvent::RemoteQuestion(_)
+            | DevicesEvent::AskState
             | DevicesEvent::Update(_)
             | DevicesEvent::Restart { .. } => {}
             DevicesEvent::Remote {

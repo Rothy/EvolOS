@@ -191,7 +191,7 @@ impl App {
         })
     }
 
-    /// After each connection and each change.
+    /// After each connection, each change and each question for it.
     pub(crate) fn tell_state(&mut self) {
         if !self.remote.is_connected {
             return;
@@ -203,6 +203,11 @@ impl App {
             self.effects
                 .push(Effect::Devices(DevicesRequest::MyState(state)));
         }
+    }
+
+    /// Also if nothing has changed, because it shows that the chat does not hang.
+    pub(crate) fn tell_state_again(&mut self) {
+        self.remote.told = None;
     }
 
     fn own_state(&self) -> PcState {

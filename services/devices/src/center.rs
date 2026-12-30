@@ -457,7 +457,7 @@ impl Center {
             }
             DevicesRequest::MyState(state) => {
                 self.here.set_state(state);
-                Vec::new()
+                self.go_on_remote(now)
             }
             DevicesRequest::WatchPc(key) => {
                 self.there.watch(key, now);

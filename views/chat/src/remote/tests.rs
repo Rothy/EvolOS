@@ -297,6 +297,18 @@ fn nothing_stops_an_announced_restart() {
     assert_eq!(does(&mut app), slice(&restart));
 }
 
+/// Whoever asks wants to know that the chat still works.
+#[test]
+fn each_question_how_it_is_gets_an_answer() {
+    let mut app = connected();
+    assert_eq!(states(&mut app), [], "it was said already");
+    for _ in 0..2 {
+        app.device(DevicesEvent::AskState);
+        assert_eq!(states(&mut app).len(), 1);
+        assert_eq!(states(&mut app), []);
+    }
+}
+
 #[test]
 fn a_new_version_is_installed_as_the_button_here_does() {
     let available = || UpdateState::Available {

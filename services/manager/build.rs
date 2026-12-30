@@ -43,6 +43,7 @@ enum Provides {
     Blocks,
     Serial,
     Radio,
+    Speakers,
 }
 
 #[derive(Deserialize)]

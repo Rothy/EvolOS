@@ -12,7 +12,7 @@ drivers/<function>/<driver or chip family>/
   REPORT.md       what a person saw who tried it, if it was shared from EvolOS
 ```
 
-Functions are `disk`, `input`, `net` and `usb` today. Drivers from the workshop are in `usb` or `pci`, by the bus of their device. Others such as `graphics` and `audio` start with their first driver. Vendor and device ids are data and not folders, see [ADR 0005](../docs/adr/0005-folders-by-function.md).
+Functions are `audio`, `disk`, `input`, `net` and `usb` today. Drivers from the workshop are in `usb` or `pci`, by the bus of their device. Others such as `graphics` start with their first driver. Vendor and device ids are data and not folders, see [ADR 0005](../docs/adr/0005-folders-by-function.md).
 
 ## Add a driver
 
@@ -86,7 +86,7 @@ After the merge, the maintainer puts a driver for USB into the [signed list of d
 name = "usb"                            # of the cell and of the program
 memory_mib = 16                         # the most it can use
 rights = ["device", "device-memory"]    # device-memory for devices that read and write memory
-provides = ["input", "blocks"]          # input, frames, blocks, serial or radio
+provides = ["input", "blocks"]          # input, frames, blocks, serial, radio or speakers
 
 [[match]]
 bus = "pci"

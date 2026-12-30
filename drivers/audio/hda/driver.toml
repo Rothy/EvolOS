@@ -1,0 +1,9 @@
+name = "hda"
+memory_mib = 8
+rights = ["device", "device-memory"]
+provides = ["speakers"]
+
+[[match]]
+bus = "pci"
+class = "040300"
+status = "untested"

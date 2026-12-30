@@ -28,11 +28,11 @@ use evolos_elements::paint::{Item, Picture, Rect, damage};
 use evolos_protocol::{
     AnalysisEvent, AnalysisRequest, Area, AutomationEvent, AutomationRequest, DevicesEvent,
     DevicesRequest, DriverNews, FetchEvent, FetchRequest, FromManager, InstallEvent, KeysEvent,
-    KeysRequest, LibraryEvent, LibraryRequest, Link, MANAGER, ModelEvent, ModelRequest,
-    ModelsEvent, ModelsRequest, NetworkRequest, NetworkState, ROUND, Service, SettingsEvent,
-    SettingsRequest, SharingEvent, SharingRequest, TimeEvent, TimeRequest, ToManager,
-    UpdateRequest, UpdateState, VERSION, ViewsEvent, ViewsRequest, WifiEvent, WifiRequest,
-    WindowEvent, WindowRequest, WorkshopEvent, WorkshopRequest,
+    KeysRequest, LibraryEvent, LibraryRequest, Link, MANAGER, MixerRequest, MixerState, ModelEvent,
+    ModelRequest, ModelsEvent, ModelsRequest, NetworkRequest, NetworkState, ROUND, Service,
+    SettingsEvent, SettingsRequest, SharingEvent, SharingRequest, TimeEvent, TimeRequest,
+    ToManager, UpdateRequest, UpdateState, VERSION, ViewsEvent, ViewsRequest, WifiEvent,
+    WifiRequest, WindowEvent, WindowRequest, WorkshopEvent, WorkshopRequest,
 };
 use evolos_setup::Effect as Request;
 
@@ -56,6 +56,7 @@ type Automation = Link<AutomationRequest, AutomationEvent>;
 type Workshop = Link<WorkshopRequest, WorkshopEvent>;
 type Analysis = Link<AnalysisRequest, AnalysisEvent>;
 type Updates = Link<UpdateRequest, UpdateState>;
+type Sound = Link<MixerRequest, MixerState>;
 type Installer = Link<(), InstallEvent>;
 
 struct Window {
@@ -92,6 +93,7 @@ struct Chat {
     workshop: Option<Workshop>,
     analysis: Option<Analysis>,
     updates: Option<Updates>,
+    sound: Option<Sound>,
     installer: Option<Installer>,
     cells: Cells,
 }
@@ -120,6 +122,7 @@ fn main() {
         workshop: None,
         analysis: None,
         updates: None,
+        sound: None,
         installer: None,
         cells: Cells::default(),
     };
@@ -145,6 +148,7 @@ fn main() {
         chat.serve_workshop();
         chat.serve_analysis();
         chat.serve_updates();
+        chat.serve_sound();
         chat.serve_installer();
         chat.cells.serve(&mut chat.app);
         chat.apply_effects();
@@ -194,6 +198,7 @@ impl Chat {
         handles.extend(self.workshop.as_ref().map(Link::handle));
         handles.extend(self.analysis.as_ref().map(Link::handle));
         handles.extend(self.updates.as_ref().map(Link::handle));
+        handles.extend(self.sound.as_ref().map(Link::handle));
         handles.extend(self.installer.as_ref().map(Link::handle));
         handles.extend(self.cells.handles(&self.app));
         let behind = self.manager.is_behind()
@@ -213,6 +218,7 @@ impl Chat {
             || self.workshop.as_ref().is_some_and(Link::is_behind)
             || self.analysis.as_ref().is_some_and(Link::is_behind)
             || self.updates.as_ref().is_some_and(Link::is_behind)
+            || self.sound.as_ref().is_some_and(Link::is_behind)
             || self.installer.as_ref().is_some_and(Link::is_behind)
             || self.cells.is_behind();
         let limit = if behind {
@@ -317,6 +323,10 @@ impl Chat {
                     Service::Updates => {
                         self.updates = Some(Link::new(channel));
                         self.app.updates_connected();
+                    }
+                    Service::Mixer => {
+                        self.sound = Some(Link::new(channel));
+                        self.app.setup.sound_connected();
                     }
                     Service::Install => {
                         self.installer = Some(Link::new(channel));
@@ -619,6 +629,22 @@ impl Chat {
         }
     }
 
+    fn serve_sound(&mut self) {
+        for _ in 0..ROUND {
+            let Some(sound) = &mut self.sound else {
+                return;
+            };
+            match sound.flush().and_then(|()| sound.receive()) {
+                Ok(Some((state, _))) => self.app.setup.sound(state),
+                Ok(None) => return,
+                Err(_) => {
+                    self.sound = None;
+                    self.app.setup.sound_lost();
+                }
+            }
+        }
+    }
+
     fn serve_installer(&mut self) {
         for _ in 0..ROUND {
             let Some(installer) = &mut self.installer else {
@@ -702,6 +728,13 @@ impl Chat {
                     if !matches!(sent, Some(Ok(()))) {
                         self.updates = None;
                         self.app.updates_lost();
+                    }
+                }
+                Effect::Setup(Request::Sound(request)) => {
+                    let sent = self.sound.as_mut().map(|sound| sound.send(&request));
+                    if !matches!(sent, Some(Ok(()))) {
+                        self.sound = None;
+                        self.app.setup.sound_lost();
                     }
                 }
                 Effect::Setup(Request::Install(disk)) => {

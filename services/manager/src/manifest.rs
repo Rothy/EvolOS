@@ -90,6 +90,7 @@ impl Match {
         match self {
             Match::PciClass(0x0C_0330) => "USB controllers",
             Match::PciClass(0x01_0802) => "NVMe disks",
+            Match::PciClass(0x04_0300) => "built-in sound",
             Match::PciClass(_) => "devices of one class",
             Match::Virtio(1) => "virtual network card",
             Match::Virtio(_) => "virtual device",
@@ -201,6 +202,7 @@ impl Driver {
             Service::Blocks => "storage",
             Service::Serial => "devices",
             Service::Radio => "wifi",
+            Service::Speakers => "sound",
             _ => "display",
         };
         Connection {
@@ -390,6 +392,15 @@ const SERVICES: &[Manifest] = &[
         grants: &[Grant::Random],
         essential: false,
     },
+    // It hears everything that plays, so it reaches nothing else.
+    Manifest {
+        name: "sound",
+        file: "SOUND.ELF",
+        priority: Priority::Driver,
+        memory_limit: 8 * MIB,
+        grants: &[],
+        essential: false,
+    },
     // The picture and one that arrives, with the packets of the camera.
     Manifest {
         name: "camera",
@@ -477,7 +488,22 @@ pub const VIEWS: usize = INSTALLER - VIEW_CELLS.len();
 pub const CAMERA: usize = VIEWS - 1;
 pub const STORAGE: usize = 7;
 /// The driver of the disks inside the PC.
-pub const INNER_DISKS: usize = SERVICES.len();
+pub const INNER_DISKS: usize = SERVICES.len() + {
+    let mut index = 0;
+    while !is_same(DRIVERS[index].cell.name, "nvme") {
+        index += 1;
+    }
+    index
+};
+
+const fn is_same(one: &str, other: &str) -> bool {
+    let (one, other) = (one.as_bytes(), other.as_bytes());
+    let mut index = 0;
+    while index < one.len() && index < other.len() && one[index] == other[index] {
+        index += 1;
+    }
+    index == one.len() && index == other.len()
+}
 
 #[derive(Clone, Copy)]
 pub struct Connection {
@@ -684,6 +710,10 @@ const BETWEEN_SERVICES: &[Connection] = &[
         service: Service::WifiKeys,
     },
     Connection {
+        cells: ["chat", "sound"],
+        service: Service::Mixer,
+    },
+    Connection {
         cells: ["install", "chat"],
         service: Service::Install,
     },
@@ -776,7 +806,7 @@ mod tests {
     fn dangerous_rights_stay_where_they_belong() {
         assert_eq!(
             holders(Grant::Dma),
-            ["nvme", "e1000e", "igc", "iwx", "virtnet", "usb"]
+            ["hda", "nvme", "e1000e", "igc", "iwx", "virtnet", "usb"]
         );
         assert_eq!(
             holders_of(|grant| matches!(grant, Grant::Device(_))),
@@ -821,7 +851,7 @@ mod tests {
             [
                 "display", "picker", "network", "fetcher", "storage", "clock", "library",
                 "sharing", "keys", "devices", "automate", "workshop", "analysis", "updates", "web",
-                "wifi", "install"
+                "wifi", "sound", "install"
             ]
         );
     }
@@ -929,6 +959,15 @@ mod tests {
             assert_eq!(all.next().unwrap().cells, cells);
             assert!(all.next().is_none());
         }
+    }
+
+    /// It hears calls and music, so it could tell nobody.
+    #[test]
+    fn the_sound_holds_no_rights_at_all() {
+        let sound = CELLS.iter().find(|cell| cell.name == "sound").unwrap();
+        assert!(sound.grants.is_empty() && !sound.essential);
+        assert_eq!(neighbours("sound").collect::<Vec<_>>(), ["chat", "hda"]);
+        assert_eq!(neighbours("hda").collect::<Vec<_>>(), ["sound"]);
     }
 
     #[test]
@@ -1110,6 +1149,10 @@ mod tests {
         );
         let disk = device(0x144D, 0xA804, 0x01_0802);
         assert_eq!(name_of_driver(disk), Some("nvme"));
+        assert_eq!(
+            name_of_driver(device(0x8086, 0xA2F0, 0x04_0300)),
+            Some("hda")
+        );
         assert_eq!(name_of_driver(device(0x8086, 0xA282, 0x01_0601)), None);
         for id in [0x10D3, 0x15B8, 0x15BE] {
             assert_eq!(
@@ -1142,7 +1185,7 @@ mod tests {
         assert_eq!(unneeded[7..11], DRIVER_CELLS);
         assert_eq!(
             unneeded[11..],
-            ["nvme", "e1000e", "igc", "iwx", "virtnet", "usb"]
+            ["hda", "nvme", "e1000e", "igc", "iwx", "virtnet", "usb"]
         );
         let waits_for_a_person =
             |cell: &Manifest| cell.is_for_a_person() || VIEW_CELLS.contains(&cell.name);

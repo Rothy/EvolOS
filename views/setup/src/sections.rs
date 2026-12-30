@@ -72,6 +72,7 @@ impl Setup {
                 self.draw_address(scene, &mut flow);
             }
             Section::Hardware => self.draw_hardware(scene, &mut flow),
+            Section::Sound => self.draw_sound(scene, &mut flow),
             Section::Sharing => self.draw_sharing(scene, &mut flow),
             Section::Place => self.draw_place(scene, &mut flow),
             Section::Updates => self.draw_updates(scene, &mut flow),

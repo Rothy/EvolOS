@@ -5,3 +5,4 @@ extern crate alloc;
 
 pub mod compose;
 pub mod input;
+pub mod sign;

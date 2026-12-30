@@ -39,16 +39,29 @@ pub fn pointer_area((x, y): (u32, u32)) -> Area {
 
 /// Draws the part of the pointer that lies in this piece of a line.
 pub fn draw_pointer(place: (u32, u32), x: u32, y: u32, line: &mut [u32]) {
-    let Some(shape) = y
+    draw_shape(&POINTER, [EDGE, INSIDE], place, x, y, line);
+}
+
+/// Draws the part of a shape that lies in this piece of a line. The first color is for
+/// each X, the second one for each dot.
+pub fn draw_shape<const WIDTH: usize>(
+    shape: &[&[u8; WIDTH]],
+    colors: [u32; 2],
+    place: (u32, u32),
+    x: u32,
+    y: u32,
+    line: &mut [u32],
+) {
+    let Some(row) = y
         .checked_sub(place.1)
-        .and_then(|row| POINTER.get(row as usize))
+        .and_then(|row| shape.get(row as usize))
     else {
         return;
     };
-    for (column, &kind) in (place.0..).zip(*shape) {
+    for (column, &kind) in (place.0..).zip(*row) {
         let color = match kind {
-            b'X' => EDGE,
-            b'.' => INSIDE,
+            b'X' => colors[0],
+            b'.' => colors[1],
             _ => continue,
         };
         if let Some(index) = column.checked_sub(x)

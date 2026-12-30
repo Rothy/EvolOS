@@ -9,8 +9,8 @@ use crate::{
 use evolos_actions::Call;
 use evolos_elements::flow::Scroll;
 use evolos_protocol::{
-    Addressing, FetchRequest, KeysRequest, KeysState, LibraryRequest, ModelList, ModelOffer,
-    ModelState, NetworkRequest, TimeRequest, UpdateRequest, WifiKey, WifiRequest,
+    Addressing, FetchRequest, KeysRequest, KeysState, LibraryRequest, MixerRequest, ModelList,
+    ModelOffer, ModelState, NetworkRequest, TimeRequest, UpdateRequest, WifiKey, WifiRequest,
 };
 use evolos_zones::{ZONES, Zone};
 
@@ -190,6 +190,9 @@ impl Setup {
             Action::Update(mode) => self.set_update_mode(mode, true),
             Action::FindUpdate => self.ask_updates(UpdateRequest::Check),
             Action::InstallUpdate => self.ask_updates(UpdateRequest::Install),
+            Action::Volume(louder) => self.change_volume(louder),
+            Action::Mute => self.mute(),
+            Action::TrySound => self.effects.push(Effect::Sound(MixerRequest::Try)),
             Action::StopUpdate => self.ask_updates(UpdateRequest::Stop),
             Action::Install(number) => {
                 if let Some(disk) = self.installable(number) {

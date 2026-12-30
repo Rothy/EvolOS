@@ -365,6 +365,9 @@ fn command(text: &str) -> Option<Action> {
         "network" | "show network" | "wifi" | "wi fi" | "wlan" | "show wifi" | "show networks"
         | "connect to wifi" | "join wifi" => Some(Action::Open(Section::Network)),
         "models" | "show models" => Some(Action::Open(Section::Model)),
+        "sound" | "show sound" | "volume" | "test sound" | "test the sound" => {
+            Some(Action::Open(Section::Sound))
+        }
         "sharing" | "show sharing" => Some(Action::Open(Section::Sharing)),
         "updates" | "show updates" | "check for updates" => Some(Action::Open(Section::Updates)),
         "install evolos" | "disks" | "show disks" => Some(Action::Open(Section::Place)),
@@ -552,6 +555,7 @@ mod tests {
             ("Open settings", Section::Keyboard),
             ("Hardware", Section::Hardware),
             ("Show models", Section::Model),
+            ("Sound", Section::Sound),
             ("Sharing", Section::Sharing),
             ("Check for updates", Section::Updates),
             ("Set the time zone to USA", Section::Zone),

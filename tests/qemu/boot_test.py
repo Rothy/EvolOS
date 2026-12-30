@@ -44,6 +44,7 @@ from page_login import sign_in, sign_in_again  # noqa: E402
 from page_script import allow_scripts, find_scripts  # noqa: E402
 from introduction import introduce_devices  # noqa: E402
 from qemu import OLD_AMD, Guest, key_name, vt_d  # noqa: E402
+from sound import SoundCard, play_melody  # noqa: E402
 from two_lines import TwoLines, in_one_network, in_two_networks  # noqa: E402
 from units import let_in, neighbor, second_stick, start_unit, take_over, to_the_chat  # noqa: E402
 from web_page import end_view, find_page, open_page, trust_test_sites  # noqa: E402
@@ -1880,6 +1881,12 @@ SCENES = [
         own_address,
         None,
         lambda: FakeNetwork(assigns=False),
+    ),
+    (
+        "plays a melody through the sound that is built into the PC, without a gap",
+        play_melody,
+        None,
+        SoundCard,
     ),
     (
         "stays online by cable without a Wi-Fi card, also if the cell for Wi-Fi restarts",

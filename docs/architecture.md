@@ -33,6 +33,7 @@ This page describes what exists. Where we want to go is in the [plan](plan.md), 
     chat, storage --------------------- analysis
     chat, fetcher, manager ------------ updates
     chat, network, clock -------------- web
+    chat, hda ------------------------- sound
     chat ------------------------------ page, one for each open web page
     usb -- driver, only during a try
     usb -- camera -- viewer -- chat, only while a person looks
@@ -55,6 +56,7 @@ This page describes what exists. Where we want to go is in the [plan](plan.md), 
 | [`usb`](../drivers/usb/xhci) | Driver for USB keyboards, mice, hubs, sticks, disks and serial ports | USB controllers, device memory |
 | [`camera`](../drivers/usb/camera) | Driver for USB cameras of the standard class. Starts when a person opens the camera and ends when they leave it: [ADR 0063](adr/0063-cameras.md) | None of its own, gets one camera on loan |
 | [`nvme`](../drivers/disk/nvme) | Driver for NVMe disks, which most newer SSDs are. It writes only to a disk that the manager opened | NVMe controllers, device memory |
+| [`hda`](../drivers/audio/hda) | Driver for sound that is built into the PC. It plays what `sound` mixed, looks at the device about every five milliseconds, and counts each time it had nothing to play | HD Audio controllers, device memory |
 | [`virtnet`](../drivers/net/virtio) | Driver for the network card of a virtual machine | This card, device memory |
 | [`e1000e`](../drivers/net/e1000e) | Driver for network cards of Intel, such as the I219 on many mainboards | This card, device memory |
 | [`igc`](../drivers/net/igc) | Driver for the network cards I225 and I226 of Intel with 2.5 gigabits | This card, device memory |
@@ -66,6 +68,7 @@ This page describes what exists. Where we want to go is in the [plan](plan.md), 
 | [`made`](../views/made) | Shows one view that a model built and does what it says. Starts for each open view as `view 1` to `view 4`, gets the description and input from the chat and returns a picture and its text | None |
 | [`page`](../views/page) | Shows one web page with the engine Blitz. Starts for each open page as `view 1` to `view 4`, gets files and input from the chat and returns a picture. See [ADR 0036](adr/0036-web-pages-as-views.md) | None |
 | [`viewer`](../views/camera) | Shows the picture of the camera, in the place of a view. Reads the pictures from the memory of `camera` and stores nothing | None |
+| [`sound`](../services/sound) | Mixes everything that plays, with the volume that a person chose. The sound is in shared memory, and messages only say how far it is. It hears everything, so it reaches nothing else. See [ADR 0074](adr/0074-sound.md) | None |
 | [`clock`](../abilities/time) | Knows the time, first from the PC and then from time servers that agree. The chat shows it in the time zone the user chose, or else in UTC. The fetcher checks certificates with it if the clock of the PC cannot be right | Know the date |
 | [`library`](../services/library) | Knows the [list of language models](../services/library/models.json), loads a model onto the stick and compares every byte with the list | None |
 | [`sharing`](../services/sharing) | Signs the user in at GitHub with a code and sends the views, the drivers and what is known about [old devices](adr/0068-upcycling.md), if the user wants to share it. It keeps the key in memory until the PC is switched off | None |
@@ -123,6 +126,7 @@ EvolOS is a prototype. Please do not protect real data with it.
 - **Taking rights back** is only possible by ending the cell.
 - **Processor flaws** such as Spectre are not handled, apart from separate page tables for each cell. Addresses are not random.
 - **Memory:** A cell cannot give back a mapping, and it can hold 256 in its life. Page tables do not count against its limit. Without VT-d, memory for devices stays reserved after a crash of a driver.
+- **Sound:** Only sound that is built into the PC, and only playing. All sockets and the speakers play the same, about 80 milliseconds after it was mixed. USB headsets, Bluetooth, the sound of a screen and microphones are missing. Until now, only the melody in Setup plays.
 - **USB:** Hubs up to five levels deep. Devices with USB 3 speeds, such as many sticks, only directly at the PC. Disks up to 2 TB with blocks of 512 bytes. The driver asks the controller regularly instead of waiting for an interrupt. Serial ports work with the USB standard for them and with the chips CP210x, FTDI and CH340. So far, the driver was tried only with an FTDI chip that QEMU emulates. Cameras show a picture and no sound, one at a time, and no real one was tried yet.
 - **Drivers from the workshop and the signed list** cannot offer EvolOS a keyboard, a mouse or a disk, and four of them run at the same time. EvolOS cannot judge requests that a manufacturer made up. A model reviews each program from the workshop first, but it can overlook something, so a wrong program can damage its device. Both ways were tried only with a card reader that QEMU emulates, the workshop with answers that we wrote and with one program of a real model.
 - **The list of the hardware** knows devices on PCI and USB. Others, such as many touchpads, are missing.

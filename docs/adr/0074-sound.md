@@ -1,6 +1,6 @@
 # ADR 0074: One mixer for all sound, from one headset to a broadcast
 
-- **Status:** Accepted by the maintainer on 2026-12-29. Not built yet
+- **Status:** Accepted by the maintainer on 2026-12-29. Built: the driver for built-in sound, and `sound` with one output and Main. The rest is not
 - **Date:** 2026-12-29
 
 ## Context

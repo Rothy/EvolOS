@@ -32,6 +32,7 @@ use crate::{
     network::Probe,
     other_keys::OtherKeys,
     settings::{Setting, Settings},
+    sound::Sound,
     updates::Updates,
     wifi::Wifi,
 };
@@ -88,6 +89,7 @@ pub struct Setup {
     pub(crate) settings: Settings,
     pub consents: Consents,
     pub(crate) updates: Updates,
+    pub(crate) sound: Sound,
     /// The user was done with Setup, now or before an earlier start.
     pub is_finished: bool,
     /// What was chosen is not saved.
@@ -164,6 +166,7 @@ impl Default for Setup {
             settings: Settings::default(),
             consents: Consents::default(),
             updates: Updates::default(),
+            sound: Sound::default(),
             is_finished: false,
             cannot_save: false,
             section: Section::Keyboard,
@@ -394,6 +397,7 @@ impl Setup {
             Some(Setting::Finished) => self.is_finished = true,
             Some(Setting::Share(part, consent)) => self.consents.set(part, consent),
             Some(Setting::Updates(mode)) => self.set_update_mode(mode, false),
+            Some(Setting::Sound(loudness)) => self.restore_loudness(loudness),
             Some(Setting::DriverList(number)) => self.updates.driver_list = number,
             None => {}
         }

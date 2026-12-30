@@ -12,6 +12,10 @@ pub trait Memory {
 pub trait DeviceMemory: Memory {
     /// Address as the device sees it.
     fn bus(&self) -> u64;
+
+    /// Takes these bytes out of the caches of the processor. Only a device that
+    /// does not look into them needs this, after writing and before reading.
+    fn flush(&self, offset: usize, bytes: usize);
 }
 
 /// Memory that the cell and its device both reach.
@@ -64,6 +68,10 @@ impl Memory for Shared {
 impl DeviceMemory for Shared {
     fn bus(&self) -> u64 {
         self.bus + self.start as u64
+    }
+
+    fn flush(&self, offset: usize, bytes: usize) {
+        self.memory.flush(self.start + offset, bytes);
     }
 }
 

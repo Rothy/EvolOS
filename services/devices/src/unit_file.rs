@@ -3,21 +3,24 @@
 //!
 //! The first byte is 1. After it comes `(unit: [u8; 16], Vec<(u8, Vec<u8>)>)` in the
 //! form of postcard: the id of the unit, and sections with a number and their
-//! bytes. Section 1 is `(RemoteChoice, was_asked: bool)`. A section with another
-//! number is from a newer EvolOS and stays as it is, byte for byte. So does the whole
+//! bytes. Section 1 is `(RemoteChoice, was_asked: bool)`. Section 2 is `Vec<Visit>`, the
+//! newest one first. A section with another number is from a newer EvolOS and stays as it
+//! is, byte for byte, and so does the second one until the next visit. So does the whole
 //! file as long as this EvolOS has no unit: a newer one keeps there to which unit a
 //! computer belongs that is only operated, and the list of devices does not say it.
 //! A file without content is a new one. Any other first byte cannot be read, and
 //! nothing is written over it.
 
 use alloc::vec::Vec;
-use evolos_protocol::RemoteChoice;
+use evolos_protocol::{MOST_VISITS, RemoteChoice, Visit};
 use evolos_unit::Unreadable;
 
 /// The first byte.
 const FORM: u8 = 1;
 /// The section with what a person chose for managers.
 const CHOICE: u8 = 1;
+/// The section with who was here.
+const VISITS: u8 = 2;
 
 /// The content of the file, with everything that this EvolOS does not know.
 #[derive(Clone)]
@@ -55,17 +58,41 @@ impl UnitFile {
 
     /// `None` if nobody was asked yet, or if this EvolOS cannot read the answer.
     pub fn choice(&self) -> Option<RemoteChoice> {
-        let (_, data) = self.sections.iter().find(|(number, _)| *number == CHOICE)?;
+        let data = self.section(CHOICE)?;
         let (choice, was_asked): (_, bool) = postcard::from_bytes(data).ok()?;
         was_asked.then_some(choice)
     }
 
     pub fn choose(&mut self, choice: RemoteChoice) {
         let data = postcard::to_allocvec(&(choice, true)).expect("a choice can be written");
+        self.set_section(CHOICE, data);
+    }
+
+    /// The newest one first. None if this EvolOS cannot read them.
+    pub fn visits(&self) -> Vec<Visit> {
+        let visits = self.section(VISITS).map(postcard::from_bytes);
+        let mut visits: Vec<Visit> = visits.and_then(Result::ok).unwrap_or_default();
+        visits.truncate(MOST_VISITS);
+        visits
+    }
+
+    pub fn set_visits(&mut self, visits: &[Visit]) {
+        let visits = &visits[..visits.len().min(MOST_VISITS)];
+        let data = postcard::to_allocvec(visits).expect("visits can be written");
+        self.set_section(VISITS, data);
+    }
+
+    fn section(&self, number: u8) -> Option<&[u8]> {
+        let mut sections = self.sections.iter();
+        let (_, data) = sections.find(|(one, _)| *one == number)?;
+        Some(data)
+    }
+
+    fn set_section(&mut self, number: u8, data: Vec<u8>) {
         let mut sections = self.sections.iter_mut();
-        match sections.find(|(number, _)| *number == CHOICE) {
+        match sections.find(|(one, _)| *one == number) {
             Some((_, old)) => *old = data,
-            None => self.sections.push((CHOICE, data)),
+            None => self.sections.push((number, data)),
         }
     }
 }
@@ -73,7 +100,8 @@ impl UnitFile {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use evolos_protocol::Choice;
+    use evolos_device::PublicKey;
+    use evolos_protocol::{Choice, RemoteEnd, What};
     use evolos_saved::UNIT;
 
     const HOME: [u8; 16] = [7; 16];
@@ -144,6 +172,51 @@ mod tests {
             assert_eq!(unit.write(), file(&[section]), "it stays");
             unit.choose(RemoteChoice::default());
             assert_eq!(unit.write(), file(&[&[1, 3, 0, 0, 1]]));
+        }
+    }
+
+    fn visit(began: u64) -> Visit {
+        Visit {
+            began: Some(began),
+            seconds: Some(7),
+            who: PublicKey([9; 32]),
+            name: "Study".into(),
+            what: What::See,
+            end: Some(RemoteEnd::Closed),
+        }
+    }
+
+    /// Newer versions read them too.
+    #[test]
+    fn the_bytes_of_the_visits_stay_as_they_are() {
+        let mut unit = read(&file(&[&[1, 3, 2, 2, 1], &[200, 0]]));
+        assert_eq!(unit.visits(), []);
+        unit.set_visits(&[visit(5)]);
+        let who = [9; 32];
+        let one = [&[1, 1, 5, 1, 7], &who[..], b"\x05Study\x00\x01\x00"].concat();
+        let section = [&[2, one.len() as u8], &one[..]].concat();
+        let expected = file(&[&[1, 3, 2, 2, 1], &[200, 0], &section]);
+        assert_eq!(unit.write(), expected);
+        assert_eq!(read(&expected).visits(), [visit(5)]);
+        assert!(read(&expected).choice().is_some());
+    }
+
+    #[test]
+    fn the_oldest_visits_go() {
+        let mut unit = UnitFile::new(HOME);
+        let all: Vec<Visit> = (0..60).rev().map(visit).collect();
+        unit.set_visits(&all);
+        assert_eq!(read(&unit.write()).visits(), all[..MOST_VISITS]);
+    }
+
+    #[test]
+    fn visits_that_nobody_can_read_are_none() {
+        for section in [&[2, 2, 1, 7][..], &[2, 5, 0xFF, 0xFF, 0xFF, 0xFF, 0x0F]] {
+            let mut unit = read(&file(&[section]));
+            assert_eq!(unit.visits(), []);
+            assert_eq!(unit.write(), file(&[section]), "they stay");
+            unit.set_visits(&[visit(1)]);
+            assert_eq!(unit.visits(), [visit(1)]);
         }
     }
 

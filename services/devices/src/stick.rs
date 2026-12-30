@@ -3,7 +3,9 @@
 //! writes them and does not read them.
 
 use alloc::vec::Vec;
-use evolos_protocol::{DeviceListRequest, MAX_TEXT, NotKept, RemoteChoice, Saving};
+use evolos_protocol::{
+    DeviceListRequest, MAX_TEXT, MOST_VISITS, NotKept, RemoteChoice, RemoteEnd, Saving, Visit,
+};
 use evolos_saved::{AUTOMATE, DEVICES, Layout, UNIT};
 use evolos_unit::{Follower, Part, Unreadable};
 
@@ -217,6 +219,8 @@ struct OfUnit {
     found: Option<UnitFile>,
     /// What a person has chosen since then.
     chosen: Option<RemoteChoice>,
+    /// Who has been here since then, the newest one first.
+    visited: Vec<Visit>,
     may_differ: bool,
 }
 
@@ -231,6 +235,7 @@ impl Default for OfUnit {
             is_failing: false,
             found: None,
             chosen: None,
+            visited: Vec::new(),
             may_differ: false,
         }
     }
@@ -249,12 +254,25 @@ impl OfUnit {
             return self.has_moved.then(Vec::new);
         };
         let known = self.known(unit);
-        let Some(choice) = self.chosen else {
+        if self.chosen.is_none() && self.visited.is_empty() {
             return known.is_none().then(Vec::new);
-        };
+        }
         let mut file = known.cloned().unwrap_or_else(|| UnitFile::new(unit));
-        file.choose(choice);
+        if let Some(choice) = self.chosen {
+            file.choose(choice);
+        }
+        if !self.visited.is_empty() {
+            file.set_visits(&self.visits(unit));
+        }
         Some(file.write())
+    }
+
+    /// The newest one first.
+    fn visits(&self, unit: [u8; 16]) -> Vec<Visit> {
+        let mut all = self.visited.clone();
+        all.extend(self.known(unit).map(UnitFile::visits).unwrap_or_default());
+        all.truncate(MOST_VISITS);
+        all
     }
 
     fn receive(&mut self, data: &[u8], last: bool) -> Result<bool, Unreadable> {
@@ -300,6 +318,7 @@ impl OnStick {
         if before.is_some() {
             self.unit.has_moved = true;
             (self.unit.found, self.unit.chosen) = (None, None);
+            self.unit.visited.clear();
         }
         self.unit.may_differ = true;
     }
@@ -347,6 +366,31 @@ impl OnStick {
     pub fn choose(&mut self, choice: RemoteChoice) {
         if let Some(Some(_)) = self.unit.id {
             self.unit.chosen = Some(choice);
+            self.unit.may_differ = true;
+        }
+    }
+
+    /// Who was at this computer, the newest one first. Only for this unit.
+    pub fn visits(&self) -> Vec<Visit> {
+        let unit = self.unit.id.flatten();
+        unit.map(|unit| self.unit.visits(unit)).unwrap_or_default()
+    }
+
+    /// Somebody is here now. [`OnStick::next_request`] saves it, so it stays also if the
+    /// power goes.
+    pub fn visit_began(&mut self, visit: Visit) {
+        if let Some(Some(_)) = self.unit.id {
+            self.unit.visited.insert(0, visit);
+            self.unit.visited.truncate(MOST_VISITS);
+            self.unit.may_differ = true;
+        }
+    }
+
+    /// The last one is over.
+    pub fn visit_ended(&mut self, seconds: u32, end: RemoteEnd) {
+        let last = self.unit.visited.first_mut();
+        if let Some(visit) = last.filter(|visit| visit.seconds.is_none()) {
+            (visit.seconds, visit.end) = (Some(seconds), Some(end));
             self.unit.may_differ = true;
         }
     }
@@ -420,7 +464,7 @@ mod tests {
     use super::*;
     use core::slice::from_ref;
     use evolos_device::PublicKey;
-    use evolos_protocol::Choice;
+    use evolos_protocol::{Choice, What};
 
     const KITCHEN: PublicKey = PublicKey([2; 32]);
     const ATTIC: PublicKey = PublicKey([3; 32]);
@@ -534,8 +578,19 @@ mod tests {
 
     const HOME: Option<[u8; 16]> = Some([7; 16]);
     const OFFICE: Option<[u8; 16]> = Some([8; 16]);
-    /// Of a newer EvolOS.
+    /// Of a newer EvolOS, so this one cannot read them.
     const VISITS: &[u8] = &[2, 3, 9, 9, 9];
+
+    fn visit(began: u64) -> Visit {
+        Visit {
+            began: Some(began),
+            seconds: None,
+            who: PublicKey([7; 32]),
+            name: "Study".into(),
+            what: What::See,
+            end: None,
+        }
+    }
 
     /// What `UNIT.DAT` has for this unit, with these sections.
     fn unit_file(unit: Option<[u8; 16]>, sections: &[&[u8]]) -> Vec<u8> {
@@ -642,6 +697,62 @@ mod tests {
             let new = unit_file(HOME, &[&section(Choice::Always)]);
             assert_eq!(saved_unit(&mut stick), [new]);
         }
+    }
+
+    #[test]
+    fn a_visit_is_saved_when_it_begins_and_when_it_ends() {
+        let old = unit_file(HOME, &[&section(Choice::Always)]);
+        let mut stick = with_file(&old);
+        stick.set_unit(HOME);
+        assert_eq!(saved_unit(&mut stick), NOTHING);
+        stick.visit_began(visit(5));
+        let [file] = &saved_unit(&mut stick)[..] else {
+            panic!("it is saved once");
+        };
+        // The power goes now.
+        let mut stick = with_file(file);
+        stick.set_unit(HOME);
+        assert_eq!(stick.visits(), [visit(5)]);
+        assert!(stick.choice().is_some(), "the choice stays");
+        // Nobody knows when that one ended, and this is not the end of it.
+        stick.visit_ended(3, RemoteEnd::Closed);
+        assert_eq!(stick.visits(), [visit(5)]);
+        stick.visit_began(visit(6));
+        stick.visit_ended(9, RemoteEnd::StoppedThere);
+        let whole = Visit {
+            seconds: Some(9),
+            end: Some(RemoteEnd::StoppedThere),
+            ..visit(6)
+        };
+        let all = [whole, visit(5)];
+        assert_eq!(stick.visits(), all);
+        let file = saved_unit(&mut stick).pop().unwrap();
+        let mut stick = with_file(&file);
+        stick.set_unit(HOME);
+        assert_eq!(stick.visits(), all);
+        // They belong to the unit.
+        stick.set_unit(None);
+        assert_eq!(stick.visits(), []);
+        stick.set_unit(HOME);
+        assert_eq!(stick.visits(), []);
+    }
+
+    /// The stick is slow, and somebody comes at once.
+    #[test]
+    fn a_visit_before_the_file_was_read_loses_no_other_one() {
+        let mut old = UnitFile::new(HOME.unwrap());
+        let before: Vec<Visit> = (0..MOST_VISITS as u64).rev().map(visit).collect();
+        old.set_visits(&before);
+        let mut stick = OnStick::default();
+        stick.set_unit(HOME);
+        stick.visit_began(visit(99));
+        assert_eq!(saved_unit(&mut stick), NOTHING);
+        assert_eq!(stick.receive_unit(&old.write(), true), Ok(true));
+        let mut expected = Vec::from([visit(99)]);
+        expected.extend_from_slice(&before[..MOST_VISITS - 1]);
+        assert_eq!(stick.visits(), expected);
+        let file = saved_unit(&mut stick).pop().unwrap();
+        assert_eq!(UnitFile::read(&file).unwrap().unwrap().visits(), expected);
     }
 
     #[test]

@@ -322,8 +322,7 @@ impl Automation {
     /// The parts of one state follow each other directly.
     pub fn next_for_devices(&mut self) -> Option<ControlRequest> {
         if !self.memory.is_leaving() {
-            self.check_jobs();
-            if let Some(wish) = self.wishes.next() {
+            if let Some(wish) = self.next_wish() {
                 return Some(wish);
             }
             self.keep();
@@ -437,7 +436,10 @@ impl Automation {
             (_, None) => ControlProblem::Unknown,
             (_, Some(ThingKind::Contact)) => ControlProblem::NotAnOutput,
             // Whether it is allowed, only device management knows.
-            _ if self.wishes.add(id, thing.clone(), on, now) => return None,
+            _ if self.wishes.add(id, thing.clone(), on, now) => {
+                self.running.give_way(&thing, now);
+                return None;
+            }
             _ => ControlProblem::Busy,
         };
         self.answer(Some(id), thing, |id| AutomationEvent::Failed {
@@ -711,25 +713,17 @@ impl Automation {
     fn switched(&mut self, wish: Wish, on: bool, now: Duration) -> Note {
         let is_open = self.wishes.is_open(&wish.thing);
         let is_passive = self.is_active == Some(false);
+        let mut is_elsewhere = false;
         if let Some(kept) = self.things.get_mut(&wish.thing) {
             if !is_passive {
                 kept.want(wish.on, Some(on));
                 self.memory.changed();
             }
             // Without news, the last state can be from before the wish.
-            if !is_open && wish.has_news {
-                kept.compare(now);
-            }
+            is_elsewhere = !is_open && wish.has_news && kept.compare(now);
             self.changed.insert(wish.thing.clone());
         }
-        match wish.job {
-            // It answered, but did something else.
-            Some(job) if on != wish.on => {
-                self.running.result(job, Err(ControlProblem::Refused), now);
-            }
-            Some(job) => self.running.result(job, Ok(()), now),
-            None => self.running.switched_elsewhere(&wish.thing, wish.at),
-        }
+        self.tell_plans(&wish, Ok(on), is_elsewhere, now);
         self.answer(wish.asked, wish.thing, |id| AutomationEvent::Switched {
             id,
             on,
@@ -744,6 +738,7 @@ impl Automation {
     fn failed(&mut self, wish: Wish, problem: ControlProblem, now: Duration) {
         let is_open = self.wishes.is_open(&wish.thing);
         let is_passive = self.is_active == Some(false);
+        let mut is_elsewhere = false;
         if let Some(kept) = self.things.get_mut(&wish.thing) {
             let before = kept.thing.clone();
             // Nothing else reached the device, so what was desired before stays.
@@ -751,17 +746,13 @@ impl Automation {
             if problem == ControlProblem::Unconfirmed && !wish.is_waiting && !is_passive {
                 kept.want(wish.on, None);
             }
-            if !is_open {
-                kept.compare(now);
-            }
+            is_elsewhere = !is_open && kept.compare(now);
             self.memory.changed();
             if kept.thing != before {
                 self.changed.insert(wish.thing.clone());
             }
         }
-        if let Some(job) = wish.job {
-            self.running.result(job, Err(problem), now);
-        }
+        self.tell_plans(&wish, Err(problem), is_elsewhere, now);
         self.answer(wish.asked, wish.thing, |id| AutomationEvent::Failed {
             id,
             problem,

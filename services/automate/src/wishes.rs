@@ -74,7 +74,8 @@ impl Wishes {
         });
     }
 
-    pub fn next(&mut self) -> Option<ControlRequest> {
+    /// The next one that can leave, with its job if a plan wants it.
+    pub fn next(&mut self) -> Option<(ControlRequest, Option<u32>)> {
         let sent = self.all.iter().filter(|wish| wish.number.is_some());
         if sent.count() >= MAX_WISHES {
             return None;
@@ -82,11 +83,12 @@ impl Wishes {
         let wish = self.all.iter_mut().find(|wish| wish.number.is_none())?;
         self.last_number = self.last_number.wrapping_add(1);
         wish.number = Some(self.last_number);
-        Some(ControlRequest::Switch {
+        let request = ControlRequest::Switch {
             id: self.last_number,
             thing: wish.thing.clone(),
             on: wish.on,
-        })
+        };
+        Some((request, wish.job))
     }
 
     pub fn is_open(&self, thing: &ThingId) -> bool {
@@ -136,10 +138,10 @@ impl Wishes {
     }
 
     /// Those of plans that may not happen any more.
-    pub fn end_unsent_jobs(&mut self, may_not: impl Fn(&ThingId) -> bool) -> Vec<Wish> {
+    pub fn end_unsent_jobs(&mut self, may_not: impl Fn(u32, &ThingId) -> bool) -> Vec<Wish> {
         self.all
             .extract_if(.., |wish| {
-                wish.number.is_none() && wish.job.is_some() && may_not(&wish.thing)
+                wish.number.is_none() && wish.job.is_some_and(|job| may_not(job, &wish.thing))
             })
             .collect()
     }

@@ -10,8 +10,9 @@ use crate::planned::{Still, Stills};
 
 struct Lasting {
     plan: u32,
-    /// The number of the start that it belongs to, or 0.
-    run: u32,
+    /// The numbers of its starts that nobody has answered yet.
+    starts: Vec<u32>,
+    /// Its last start.
     began: Duration,
     ends: Duration,
     /// At most so many seconds after a restart.
@@ -30,7 +31,7 @@ impl Lasting {
     fn new(plan: u32, ends: Duration, lasts: u32, now: Duration) -> Lasting {
         Lasting {
             plan,
-            run: 0,
+            starts: Vec::new(),
             began: now,
             ends,
             lasts,
@@ -51,42 +52,57 @@ impl Lasting {
 pub struct Lastings(BTreeMap<ThingId, Lasting>);
 
 impl Lastings {
-    /// Goes on now, and off after this time. What another plan keeps on for longer stays.
+    /// Goes on now, and off after this time. What another plan keeps on for longer stays,
+    /// and is the end of this start too.
     pub fn begin(&mut self, thing: &ThingId, plan: u32, run: u32, seconds: u32, now: Duration) {
         let ends = now + Duration::from_secs(seconds.into());
-        let old = self.0.get(thing);
-        if old.is_some_and(|old| old.plan != plan && old.ends > ends) {
+        if let Some(old) = self.0.get_mut(thing)
+            && old.plan != plan
+            && old.ends > ends
+        {
+            old.began = now;
+            old.starts.push(run);
             return;
         }
-        let is_on = old.is_some_and(|old| old.is_on);
+        let old = self.0.remove(thing);
+        let (is_on, mut starts) = old.map_or((false, Vec::new()), |old| (old.is_on, old.starts));
+        starts.push(run);
         let new = Lasting {
-            run,
+            starts,
             is_on,
             ..Lasting::new(plan, ends, seconds, now)
         };
         self.0.insert(thing.clone(), new);
     }
 
-    /// What came of the start with this number.
+    /// What came of the start with this number. One that works is enough for an end.
     pub fn began(&mut self, thing: &ThingId, run: u32, problem: Option<ControlProblem>) {
-        let Some(one) = self.0.get_mut(thing).filter(|one| one.run == run) else {
+        let Some(one) = self.0.get_mut(thing) else {
             return;
         };
-        match problem {
-            None | Some(ControlProblem::Unconfirmed) => one.is_on = true,
-            // It can still be on from an earlier start.
-            Some(_) if one.is_on => {}
-            Some(_) => _ = self.0.remove(thing),
+        let Some(at) = one.starts.iter().position(|start| *start == run) else {
+            return;
+        };
+        one.starts.remove(at);
+        one.is_on |= matches!(problem, None | Some(ControlProblem::Unconfirmed));
+        if !one.is_on && one.starts.is_empty() {
+            self.0.remove(thing);
         }
     }
 
-    /// The plan does not want it to be on any more. What another plan keeps on stays.
+    /// The plan does not want it to be on any more. What another plan keeps on stays, and
+    /// goes off with that one, also if its own start does not work.
     pub fn end(&mut self, thing: &ThingId, plan: u32, lasts: Duration, now: Duration) {
         let lasts = lasts.as_secs() as u32;
-        let is_ending = |one: &Lasting| one.plan != plan || one.ends <= now;
-        if !self.0.get(thing).is_some_and(is_ending) {
-            let one = Lasting::new(plan, now, lasts, now);
-            self.0.insert(thing.clone(), one);
+        match self.0.get_mut(thing) {
+            Some(one) if one.plan != plan && one.ends > now => {
+                (one.began, one.is_on) = (now, true);
+            }
+            // What is about to go off can have been told that before it went on again.
+            _ => {
+                let one = Lasting::new(plan, now, lasts, now);
+                self.0.insert(thing.clone(), one);
+            }
         }
     }
 
@@ -113,10 +129,18 @@ impl Lastings {
         is_older && self.0.remove(thing).is_some()
     }
 
-    /// This job never happens, because a newer one takes its place.
-    pub fn forget_job(&mut self, thing: &ThingId, job: u32) {
-        if self.0.get(thing).is_some_and(|one| one.job == Some(job)) {
-            self.0.remove(thing);
+    /// This job never happens, because a newer one takes its place. If that does not work,
+    /// it is tried again at that time.
+    pub fn lose_job(&mut self, thing: &ThingId, job: u32, again: Duration) {
+        if let Some(one) = self.0.get_mut(thing).filter(|one| one.job == Some(job)) {
+            (one.job, one.again) = (None, Some(again));
+        }
+    }
+
+    /// It cannot end yet, so it is looked at again at that time.
+    pub fn postpone(&mut self, thing: &ThingId, again: Duration) {
+        if let Some(one) = self.0.get_mut(thing) {
+            one.again = Some(again);
         }
     }
 

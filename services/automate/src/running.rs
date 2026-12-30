@@ -35,6 +35,8 @@ const REST: Duration = Duration::from_secs(2);
 const MOST_MINUTES: i64 = 10;
 /// Days on which a plan has started, in case somebody sets the clock back.
 const MOST_DAYS: usize = 4;
+/// Minutes. If the clock goes back by more, those days are still to come.
+const MOST_BACK: i64 = 12 * 60;
 /// Lines for the log that wait.
 const MOST_NOTES: usize = 32;
 
@@ -88,7 +90,7 @@ pub struct Running {
     values: BTreeMap<ThingId, Value>,
     lasting: Lastings,
     jobs: BTreeMap<u32, Job>,
-    /// Jobs that nobody has taken yet, at most one for each output.
+    /// Jobs that have not left yet, at most one for each output.
     waiting: VecDeque<u32>,
     last_number: u32,
     /// Plans with a contact or a value that just got that way.
@@ -137,7 +139,7 @@ impl Running {
                     ..before.plan.clone()
                 } == *plan;
                 if !is_same || !plan.runs {
-                    self.drop_waiting(number);
+                    self.drop_waiting(number, now);
                 }
                 if is_same {
                     let since = match before.plan.runs {
@@ -170,7 +172,7 @@ impl Running {
         }
         for (number, one) in old {
             self.begun.remove(&number);
-            self.drop_waiting(number);
+            self.drop_waiting(number, now);
             self.end_hold(number, &one.hold, now);
         }
     }
@@ -178,8 +180,14 @@ impl Running {
     /// Somebody else has switched it, and wanted that at this time. It stays that way until
     /// the next start or change.
     pub fn switched_elsewhere(&mut self, thing: &ThingId, at: Duration) {
+        self.give_way(thing, at);
+        self.let_go(thing, at);
+    }
+
+    /// What was started before that has nothing to end there any more.
+    fn let_go(&mut self, thing: &ThingId, at: Duration) {
         self.has_news |= self.lasting.forget_older(thing, at);
-        let older = |one: &&mut One| one.switched_at.is_some_and(|switched| switched < at);
+        let older = |one: &&mut One| one.switched_at.is_none_or(|switched| switched < at);
         for one in self.plans.values_mut().filter(older) {
             if let Some(is_on) = one.hold.held.get_mut(thing) {
                 self.has_news |= core::mem::take(is_on);
@@ -223,15 +231,28 @@ impl Running {
     }
 
     pub fn set_zone(&mut self, zone: Option<&'static Zone>) {
-        self.zone = zone;
-        self.next_minute = None;
+        self.change_place(|running| running.zone = zone);
     }
 
     /// The clock learned when the steady one began.
     pub fn set_clock(&mut self, started: u64) {
-        self.started = Some(started);
-        self.next_minute = None;
+        self.change_place(|running| running.started = Some(started));
         self.lasting.set_clock(started);
+    }
+
+    /// The first clock can be wrong by days, and a person can go around the world.
+    fn change_place(&mut self, change: impl FnOnce(&mut Running)) {
+        let began = |running: &Running| {
+            let place = running.place()?;
+            Some(place.local(place.minute(Duration::ZERO)))
+        };
+        let before = began(self);
+        change(self);
+        self.next_minute = None;
+        let both = before.zip(began(self));
+        if both.is_some_and(|(before, after)| after + MOST_BACK < before) {
+            self.plans.values_mut().for_each(|one| one.days.clear());
+        }
     }
 }
 
@@ -308,6 +329,7 @@ impl Running {
             self.begun.clear();
             return;
         }
+        self.drop_what_left(now, world);
         self.look_at_minutes(now, world);
         for number in core::mem::take(&mut self.begun) {
             let Some(one) = self.plans.get(&number) else {
@@ -455,27 +477,20 @@ impl Running {
                 PlanDoes::OnFor(seconds) => {
                     self.lasting.begin(&thing, number, run, seconds, now);
                 }
-                // What stays on, or is off, needs no end any more.
-                _ => self.lasting.forget(&thing),
+                // What stays on needs no end any more. What goes off keeps it until that
+                // has worked.
+                _ if on => self.lasting.forget(&thing),
+                _ => {}
             }
             if !on {
-                self.let_go(&thing);
+                let plans = self.plans.values_mut();
+                plans.for_each(|one| _ = one.hold.again.remove(&thing));
             }
-            self.order(number, Kind::Start(run), thing, on);
+            self.order(number, Kind::Start(run), thing, on, now);
             count += 1;
         }
         self.has_news = true;
         self.note_switch(number, on, count);
-    }
-
-    /// No plan holds it any more.
-    fn let_go(&mut self, thing: &ThingId) {
-        for one in self.plans.values_mut() {
-            if let Some(is_on) = one.hold.held.get_mut(thing) {
-                *is_on = false;
-            }
-            one.hold.again.remove(thing);
-        }
     }
 
     fn begin(&mut self, number: u32, now: Duration) -> u32 {
@@ -533,12 +548,18 @@ impl Running {
         for (thing, number, is_retry) in self.lasting.over(now) {
             let mut plans = self.plans.values();
             let is_held = plans.any(|one| one.hold.held.get(&thing) == Some(&true));
+            let mut jobs = self.jobs.values();
+            if is_held && jobs.any(|job| job.on && job.thing == thing) {
+                // If that does not work, nobody else would switch it off.
+                self.lasting.postpone(&thing, now + AGAIN);
+                continue;
+            }
             if is_held || !self.may_switch_off(number, &thing, world) {
                 self.lasting.forget(&thing);
                 self.has_news = true;
                 continue;
             }
-            let job = self.order(number, Kind::End, thing.clone(), false);
+            let job = self.order(number, Kind::End, thing.clone(), false, now);
             self.lasting.set_job(&thing, job);
             if !is_retry {
                 *counts.entry(number).or_default() += 1;

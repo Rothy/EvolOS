@@ -1,5 +1,7 @@
 //! Plans with invented times and invented outputs, without device management.
 
+use std::collections::VecDeque;
+
 use evolos_protocol::{
     EVERY_DAY, LastRun, Plan, PlanDoes, PlanStart, Side, Target, WEEKEND, WORKDAYS,
 };
@@ -147,6 +149,7 @@ impl Stage {
         while let Some(order) = self.running.next_order() {
             let since = (self.now - self.began).as_secs();
             self.did.push((since, order.thing.name.clone(), order.on));
+            self.running.left(order.job);
             let Some(answer) = self.answer else {
                 self.open.push(order.job);
                 continue;
@@ -946,5 +949,270 @@ fn any_mix_ends_with_a_lamp_that_is_off() {
         stage.wait(3600);
         assert!(!stage.is_on("lamp") && !stage.is_on("fan"));
         assert!(stage.running.still().is_empty());
+    }
+}
+
+const UNREACHABLE: Result<(), ControlProblem> = Err(ControlProblem::Unreachable);
+
+impl Stage {
+    /// Its door was closed, and is open now.
+    fn press(&mut self) {
+        self.contact(OFF);
+        self.contact(ON);
+    }
+
+    /// These are the answers to what is open. After that, everything works.
+    fn answer_all(&mut self, answers: &[Result<(), ControlProblem>]) {
+        let open = core::mem::take(&mut self.open);
+        assert_eq!(open.len(), answers.len());
+        for (job, answer) in open.into_iter().zip(answers) {
+            self.running.result(job, *answer, self.now);
+        }
+        self.look();
+        self.did.clear();
+        self.answer = Some(Ok(()));
+    }
+}
+
+/// Two starts are on their way to a slow device, and only one of them works.
+#[test]
+fn one_start_that_works_is_enough_for_an_end() {
+    for answers in [[Ok(()), UNREACHABLE], [UNREACHABLE, Ok(())]] {
+        let mut stage = Stage::with([door(true, PlanDoes::OnFor(600))]);
+        stage.answer = None;
+        stage.press();
+        stage.wait(5);
+        stage.press();
+        stage.answer_all(&answers);
+        stage.wait(3600);
+        assert_eq!(stage.lamp(), [false]);
+
+        // The same with two plans.
+        for (one, other) in [(600, 60), (60, 600)] {
+            let warm = warm(Side::Above, 25_000, PlanDoes::OnFor(other));
+            let mut stage = Stage::with([door(true, PlanDoes::OnFor(one)), warm]);
+            stage.value(20_000);
+            stage.wait(5);
+            stage.answer = None;
+            stage.press();
+            stage.value(26_000);
+            stage.answer_all(&answers);
+            stage.wait(3600);
+            assert_eq!(stage.lamp(), [false], "{one} {other}");
+        }
+    }
+}
+
+/// The door is closed while the other plan does not know yet that its start fails.
+#[test]
+fn what_another_plan_should_end_goes_off_also_if_that_one_fails() {
+    let warm = warm(Side::Above, 25_000, PlanDoes::OnFor(600));
+    let mut stage = Stage::with([door(true, PlanDoes::While), warm]);
+    stage.value(20_000);
+    stage.press();
+    stage.wait(5);
+    stage.answer = None;
+    stage.value(26_000);
+    stage.contact(OFF);
+    stage.answer_all(&[UNREACHABLE]);
+    stage.wait(3600);
+    assert!(!stage.is_on("lamp"));
+}
+
+/// The no is for the first time that the door was open, and it is open again.
+#[test]
+fn a_late_no_does_not_end_a_newer_hold() {
+    let mut stage = Stage::with([door(true, PlanDoes::While)]);
+    stage.answer = None;
+    for on in [OFF, ON, OFF, ON] {
+        stage.contact(on);
+        stage.wait(5);
+    }
+    // On, off, and on again.
+    stage.put("lamp", true, true);
+    stage.answer_all(&[UNREACHABLE, UNREACHABLE, Ok(())]);
+    assert!(stage.running.is_running(1));
+    stage.plans.remove(&1);
+    stage.follow();
+    stage.wait(3600);
+    assert!(!stage.is_on("lamp"));
+}
+
+#[test]
+fn a_plan_that_cannot_switch_it_off_leaves_its_end_to_the_other() {
+    for does in [PlanDoes::OnFor(600), PlanDoes::While] {
+        let warm = warm(Side::Above, 25_000, PlanDoes::TurnsOff);
+        let mut stage = Stage::with([door(true, does), warm]);
+        stage.value(20_000);
+        stage.press();
+        stage.wait(5);
+        stage.answer = Some(UNREACHABLE);
+        stage.value(26_000);
+        stage.answer = Some(Ok(()));
+        stage.plans.remove(&1);
+        stage.follow();
+        stage.wait(3600);
+        assert!(!stage.is_on("lamp"));
+    }
+}
+
+/// It was on already when the plan began, so the plan had nothing to switch.
+#[test]
+fn a_person_wins_also_if_the_plan_only_found_it_on() {
+    let mut stage = Stage::with([door(true, PlanDoes::While)]);
+    stage.put("lamp", true, true);
+    stage.contact(ON);
+    stage.wait(60);
+    stage.running.switched_elsewhere(&id("lamp"), stage.now);
+    stage.plans.remove(&1);
+    stage.follow();
+    stage.wait(3600);
+    assert_eq!(stage.lamp(), []);
+}
+
+/// The state of another EvolOS has a time zone that this one does not know.
+#[test]
+fn without_a_zone_what_lasts_still_ends_with_its_start() {
+    for on in [OFF, None] {
+        let mut day = door(true, PlanDoes::While);
+        day.between = Some((0, 1439));
+        let mut stage = Stage::at(MONDAY, [day]);
+        stage.press();
+        stage.running.set_zone(None);
+        stage.wait(60);
+        assert_eq!(stage.lamp(), [true]);
+        stage.contact(on);
+        stage.wait(OLD.as_secs());
+        assert_eq!(stage.lamp(), [false]);
+    }
+}
+
+/// The clock of the PC was a day ahead, or a person flies over the date line.
+#[test]
+fn a_day_that_comes_again_starts_its_plans_again() {
+    let mut stage = Stage::at(MONDAY + 24 * 60, [at(6, 30, EVERY_DAY, PlanDoes::TurnsOn)]);
+    stage.wait(31 * 60);
+    assert_eq!(stage.lamp(), [true]);
+    stage.set_time(MONDAY + 31);
+    stage.wait(DAY);
+    assert_eq!(stage.did().len(), 1);
+
+    let mut stage = Stage::at(MONDAY, [at(20, 0, EVERY_DAY, PlanDoes::TurnsOn)]);
+    for (zone, time) in [("Pacific/Auckland", 3 * 3600), ("Pacific/Honolulu", DAY)] {
+        stage.running.set_zone(evolos_zones::find(zone));
+        stage.look();
+        stage.wait(time);
+        assert_eq!(stage.lamp(), [true], "{zone}");
+    }
+}
+
+/// What was on before it still has to go off if a new order for it does not work, and that
+/// also if the plan goes or EvolOS starts again before the next try.
+#[test]
+fn what_is_on_goes_off_also_if_holding_it_fails() {
+    for (is_tried, is_restart) in [(false, false), (false, true), (true, false), (true, true)] {
+        let other = warm(Side::Below, 20_000, PlanDoes::While);
+        let does = match is_tried {
+            true => PlanDoes::While,
+            false => PlanDoes::OnFor(9),
+        };
+        let mut stage = Stage::with([door(true, does), other]);
+        stage.value(22_000);
+        stage.press();
+        stage.wait(5);
+        stage.answer = None;
+        if is_tried {
+            stage.running.attempt(1, true, stage.now, &stage.room);
+            stage.look();
+        } else {
+            stage.value(19_000);
+        }
+        stage.wait(5);
+        stage.answer_all(&[UNREACHABLE]);
+        stage.answer = Some(Ok(()));
+        assert!(stage.is_on("lamp"));
+        stage.plans.clear();
+        if is_restart {
+            stage.restart(stage.running.still(), None);
+        }
+        stage.follow();
+        stage.wait(3600);
+        assert!(!stage.is_on("lamp"), "{is_tried} {is_restart}");
+    }
+}
+
+/// Answers come late, in their order, and some of them are a no. Whatever happens, the lamp
+/// is off at the end.
+#[test]
+fn slow_devices_leave_nothing_on() {
+    let mut state = 0x9E37_79B9_7F4A_7C15_u64;
+    let mut random = |limit: u64| {
+        state ^= state << 13;
+        state ^= state >> 7;
+        state ^= state << 17;
+        (state >> 32) % limit
+    };
+    for round in 0..1000 {
+        let mut both = door(false, PlanDoes::OnFor(9));
+        both.target = Target::Group(1);
+        let mut off = warm(Side::Above, 24_000, PlanDoes::TurnsOff);
+        off.target = Target::Group(1);
+        let plans = [
+            door(true, PlanDoes::While),
+            door(true, PlanDoes::OnFor(4)),
+            both,
+            warm(Side::Above, 25_000, PlanDoes::OnFor(30)),
+            warm(Side::Below, 20_000, PlanDoes::While),
+            off,
+        ];
+        let mut stage = Stage::with(plans);
+        stage.answer = None;
+        let mut queue = VecDeque::new();
+        for step in 0..130 {
+            let is_calm = step >= 100;
+            match random(10) {
+                _ if is_calm => {
+                    stage.contact(OFF);
+                    stage.wait(30);
+                    stage.value(22_000);
+                }
+                0..=2 => stage.contact([None, OFF, ON][random(3) as usize]),
+                3..=4 => stage.value(18_000 + 1_000 * random(10) as i32),
+                5 => {
+                    let number = 1 + random(6) as u32;
+                    stage.running.attempt(number, true, stage.now, &stage.room);
+                    stage.look();
+                }
+                6 => {
+                    let plan = stage.plans.get_mut(&(1 + random(6) as u32)).unwrap();
+                    plan.runs = !plan.runs;
+                    stage.follow();
+                }
+                _ => stage.wait(random(20)),
+            }
+            loop {
+                let open = core::mem::take(&mut stage.open);
+                queue.extend(open.into_iter().zip(stage.did()));
+                if !is_calm && random(3) > 0 {
+                    break;
+                }
+                let Some((job, (_, name, on))) = queue.pop_front() else {
+                    break;
+                };
+                let answer = match random(4) {
+                    2 if !is_calm => UNREACHABLE,
+                    3 if !is_calm => Err(ControlProblem::Unconfirmed),
+                    _ => Ok(()),
+                };
+                let arrived = answer.is_ok() || answer != UNREACHABLE && random(2) == 0;
+                if arrived {
+                    stage.put(&name, on, true);
+                }
+                stage.running.result(job, answer, stage.now);
+                stage.look();
+            }
+        }
+        assert!(!stage.is_on("lamp") && !stage.is_on("fan"), "{round}");
+        assert!(stage.running.still().is_empty(), "{round}");
     }
 }

@@ -904,3 +904,249 @@ fn the_log_says_what_a_plan_did_without_names() {
     ];
     assert_eq!(lines, expected);
 }
+
+/// What a person says can need what they said right before, and only that was not saved.
+#[test]
+fn what_depends_on_something_that_was_not_saved_gets_a_no() {
+    let is_good = |home: &Home| {
+        let mut next = Home::empty();
+        next.automation.devices_connected(next.time);
+        next.tell(ControlEvent::Active(true));
+        let note = next.remember(home.kept.last().unwrap());
+        assert!(matches!(note, Some(Note::Remembers(..))), "{note:?}");
+    };
+    for is_late in [false, true] {
+        for has_plan in [false, true] {
+            let mut home = Home::with_door(None);
+            home.save_net(1, None, &nets::kitchen());
+            home.look();
+            home.time += Duration::from_secs(30);
+            if has_plan {
+                let mut second = door(PlanDoes::TurnsOn);
+                (second.net, second.start) = (2, at(5, PlanDoes::TurnsOn).start);
+                let all = Net::default();
+                home.save_net(2, Some(2), &all);
+                home.save_plan(3, None, &second);
+            } else {
+                // One net always stays.
+                home.remove_net(2, 1);
+            }
+            home.look();
+            if is_late {
+                home.time += Duration::from_secs(30);
+                home.look();
+            } else {
+                home.unsaved -= 1;
+                home.automation.saved(false, home.time);
+                home.go_on();
+            }
+            home.save(true);
+            assert_eq!((home.nets.len(), home.plans.len()), (1, 0));
+            assert!(home.answers().iter().all(|(_, is_yes)| !is_yes));
+            is_good(&home);
+        }
+    }
+}
+
+/// Twelve lamps in one group. Only four wishes leave at once.
+fn many_lamps(does: PlanDoes) -> (Home, Plan) {
+    let mut home = Home::with_door(None);
+    let names: Vec<String> = (1..=12).map(|number| format!("l{number:02}")).collect();
+    let names: Vec<&str> = names.iter().map(String::as_str).collect();
+    for name in &names {
+        home.measure(name, OFF);
+    }
+    home.make_group_of(&names);
+    let target = Target::Group(1);
+    let plan = Plan {
+        target,
+        ..door(does)
+    };
+    home.make_plan(&plan);
+    (home, plan)
+}
+
+fn only(done: Vec<(String, bool)>, wanted: &str) -> Vec<bool> {
+    let own = done.into_iter().filter(|(name, _)| name == wanted);
+    own.map(|(_, on)| on).collect()
+}
+
+/// The plan wanted it before the person, but its wish still waits behind others.
+#[test]
+fn a_person_has_the_last_word_also_if_a_plan_waits() {
+    let switch = |home: &mut Home, name: &str, on| {
+        let thing = id(name);
+        home.ask(AutomationRequest::Switch { id: 5, thing, on });
+    };
+    for name in ["l06", "l12"] {
+        let (mut home, _) = many_lamps(PlanDoes::OnFor(600));
+        home.open(true);
+        assert_eq!(home.asked.len(), MAX_WISHES);
+        switch(&mut home, name, false);
+        assert_eq!(only(home.obey(), name), [false]);
+        assert_eq!(only(home.pass(3600), name), [false; 0]);
+
+        // On, while its end waits.
+        home.open(false);
+        home.open(true);
+        home.obey();
+        home.time += Duration::from_secs(700);
+        home.look();
+        switch(&mut home, name, true);
+        let done = home.pass(3600);
+        assert_eq!(done.len(), 12);
+        assert_eq!(only(done, name), [true]);
+    }
+
+    // At the lamp itself.
+    let (mut home, _) = many_lamps(PlanDoes::OnFor(600));
+    home.switch("l12", true);
+    home.asked.clear();
+    home.open(true);
+    home.measure("l12", OFF);
+    assert_eq!(only(home.pass(3600), "l12"), [false; 0]);
+}
+
+/// The lamp says something new before the answer to the wish of the plan is here.
+#[test]
+fn a_person_right_after_the_plan_wins() {
+    let mut home = Home::with_door(None);
+    home.make_plan(&door(PlanDoes::OnFor(600)));
+    home.open(true);
+    let (id, ..) = home.asked.pop().unwrap();
+    home.measure("lamp", ON);
+    home.measure("lamp", OFF);
+    home.tell(ControlEvent::Switched { id, on: true });
+    assert_eq!(home.states("lamp"), (None, OFF, true));
+    home.measure("lamp", ON);
+    assert_eq!(home.pass(3600), [], "a person switched it on");
+}
+
+#[test]
+fn what_has_not_left_yet_ends_with_its_plan() {
+    let changes: [fn(&mut Home, Plan); 3] = [
+        |home, _| {
+            home.ask(AutomationRequest::RemovePlan { id: 1, number: 1 });
+        },
+        |home, plan| {
+            let runs = false;
+            home.save_plan(1, Some(1), &Plan { runs, ..plan });
+        },
+        |home, _| {
+            let mut net = Net::default();
+            net.put([7; 16], false, &[]);
+            home.save_net(1, Some(1), &net);
+        },
+    ];
+    for change in changes {
+        let (mut home, plan) = many_lamps(PlanDoes::TurnsOn);
+        home.open(true);
+        change(&mut home, plan);
+        home.save(true);
+        assert_eq!(home.obey().len(), MAX_WISHES);
+        assert_eq!(home.pass(3600), []);
+    }
+}
+
+/// All that stood in the queue was replaced before the channel had room for it.
+#[test]
+fn a_full_channel_holds_up_no_plan() {
+    let (mut home, _) = many_lamps(PlanDoes::OnFor(600));
+    for on in [false, true, false, true, false, true] {
+        home.time += Duration::from_secs(3);
+        let door = ControlEvent::Thing(contact("door", Some(on)));
+        home.automation.devices(door, home.time);
+    }
+    home.go_on();
+    assert_eq!(home.pass(5).len(), 12);
+    assert_eq!(home.pass(3600).len(), 12);
+}
+
+#[test]
+fn what_left_the_net_is_not_tried_again() {
+    let mut home = Home::with_door(None);
+    let mut other = output("other", OFF);
+    other.id.owner = [8; 16];
+    home.tell(ControlEvent::Thing(other.clone()));
+    let mut plan = door(PlanDoes::While);
+    plan.target = Target::Output(other.id);
+    home.make_plan(&plan);
+    home.open(true);
+    let (number, ..) = home.asked.pop().unwrap();
+    home.fail(number, ControlProblem::Unreachable);
+    let mut net = Net::default();
+    net.put([8; 16], false, &[]);
+    home.save_net(1, Some(1), &net);
+    home.save(true);
+    assert_eq!(home.state_of(1), PlanState::NotInNet);
+    assert_eq!(home.pass(600), []);
+}
+
+/// Whatever is saved, or not, or late: each request gets one answer, one net always stays,
+/// and every state can be read again.
+#[test]
+fn every_request_gets_one_answer_and_every_state_can_be_read() {
+    let mut state = 0x9E37_79B9_7F4A_7C15_u64;
+    let mut random = |limit: u64| {
+        state ^= state << 13;
+        state ^= state >> 7;
+        state ^= state << 17;
+        (state >> 32) % limit
+    };
+    for round in 0..150 {
+        let mut home = Home::with_door(None);
+        let mut stick: Option<Vec<u8>> = None;
+        let mut asked = 0;
+        for _ in 0..60 {
+            let (number, net) = (1 + random(4) as u32, 1 + random(4) as u32);
+            let old = [None, Some(number)][random(2) as usize];
+            let what = random(12);
+            asked += u32::from(what < 7);
+            match what {
+                0..=1 => {
+                    let new = [Net::default(), nets::kitchen()][random(2) as usize].clone();
+                    home.save_net(asked, old, &new);
+                }
+                2..=3 => _ = home.remove_net(asked, number),
+                4..=5 => {
+                    let plan = door(PlanDoes::OnFor(5));
+                    home.save_plan(asked, old, &Plan { net, ..plan });
+                }
+                6 => _ = home.ask(AutomationRequest::RemovePlan { id: asked, number }),
+                7 => {
+                    home.time += Duration::from_secs(random(70));
+                    home.look();
+                }
+                8 if random(3) == 0 => {
+                    home.name_door(stick.as_deref(), OFF);
+                    home.kept.clear();
+                }
+                _ if !home.kept.is_empty() => {
+                    let state = home.kept.remove(0);
+                    let mut next = Home::empty();
+                    next.automation.devices_connected(next.time);
+                    next.tell(ControlEvent::Active(true));
+                    let note = next.remember(&state);
+                    assert!(
+                        matches!(note, Some(Note::Remembers(..))),
+                        "{round}: {note:?}"
+                    );
+                    let is_saved = random(3) > 0;
+                    if is_saved {
+                        stick = Some(state);
+                    }
+                    home.automation.saved(is_saved, home.time);
+                    home.go_on();
+                }
+                _ => {}
+            }
+            assert!(!home.nets.is_empty(), "{round}");
+        }
+        home.look();
+        home.time += Duration::from_secs(60);
+        home.look();
+        let mut answers: Vec<u32> = home.answers().iter().map(|(id, _)| *id).collect();
+        answers.sort();
+        assert_eq!(answers, (1..=asked).collect::<Vec<_>>(), "{round}");
+    }
+}

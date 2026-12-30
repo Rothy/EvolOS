@@ -79,7 +79,8 @@ impl Running {
                     hold.applied = Some(false);
                     return None;
                 }
-                None => None,
+                // Nobody knows the time any more, but it still ends with its start.
+                None => is_so.filter(|is_so| is_on && !is_so),
             }
         };
         let Some(wanted) = wanted.filter(|wanted| hold.applied != Some(*wanted)) else {
@@ -110,7 +111,8 @@ impl Running {
             return;
         };
         one.hold.applied = Some(true);
-        one.hold.held.clear();
+        // What is not in the group any more still goes off with the others.
+        one.hold.held.retain(|_, is_on| *is_on);
         one.hold.again.clear();
         let outputs = world.outputs(&one.plan);
         let is_on = |thing: &ThingId| {
@@ -123,7 +125,7 @@ impl Running {
         let has_all = !on.is_empty() && off.is_empty();
         for thing in on {
             self.lasting.forget_of(&thing, number);
-            self.keep(number, thing);
+            self.keep(number, thing, now);
         }
         if has_all {
             return;
@@ -135,9 +137,8 @@ impl Running {
         let mut count = 0;
         for thing in off {
             if self.may_switch(number, &thing, world) {
-                self.lasting.forget_of(&thing, number);
-                self.keep(number, thing.clone());
-                self.order(number, Kind::Start(run), thing, true);
+                self.keep(number, thing.clone(), now);
+                self.order(number, Kind::Start(run), thing, true, now);
                 count += 1;
             } else if let Some(one) = self.plans.get_mut(&number) {
                 one.hold.again.insert(thing, now + AGAIN);
@@ -146,9 +147,12 @@ impl Running {
         self.note_switch(number, true, count);
     }
 
-    pub(super) fn keep(&mut self, number: u32, thing: ThingId) {
-        if let Some(one) = self.plans.get_mut(&number) {
-            one.hold.held.insert(thing, true);
+    /// What it has switched on before keeps an end, in case the new order does not work.
+    fn keep(&mut self, number: u32, thing: ThingId, now: Duration) {
+        if let Some(one) = self.plans.get_mut(&number)
+            && one.hold.held.insert(thing.clone(), true) == Some(true)
+        {
+            self.lasting.end(&thing, number, OLD, now);
         }
     }
 
@@ -201,14 +205,19 @@ impl Running {
         let one = self.plans.get_mut(&number)?;
         let due = one.hold.again.iter().filter(|(_, at)| now >= **at);
         let due: Vec<ThingId> = due.map(|(thing, _)| thing.clone()).collect();
+        // Some can have left the net or the group since then.
+        let outputs = match due.is_empty() {
+            true => Vec::new(),
+            false => world.outputs(&one.plan),
+        };
         for thing in due {
-            let may_switch = self.may_switch(number, &thing, world);
+            let may_switch = outputs.contains(&thing) && self.may_switch(number, &thing, world);
             let hold = &mut self.plans.get_mut(&number)?.hold;
             if may_switch {
                 hold.again.remove(&thing);
-                hold.held.insert(thing.clone(), true);
+                self.keep(number, thing.clone(), now);
                 self.has_news = true;
-                self.order(number, Kind::Again, thing, true);
+                self.order(number, Kind::Again, thing, true, now);
             } else {
                 hold.again.insert(thing, now + AGAIN);
             }
@@ -227,6 +236,11 @@ impl Running {
         let Some(problem) = problem else {
             return;
         };
+        // A newer order for the same is open, and only that one says how it is.
+        let mut jobs = self.jobs.values();
+        if jobs.any(|job| job.plan == plan && job.on && job.thing == *thing) {
+            return;
+        }
         if let Some(one) = self.plans.get_mut(&plan)
             && let Some(is_on) = one.hold.held.get_mut(thing).filter(|is_on| **is_on)
         {

@@ -4,7 +4,8 @@
 use alloc::{string::String, vec::Vec};
 use core::time::Duration;
 use evolos_protocol::{
-    AutomationRequest, ControlProblem, DeviceSensor, DevicesState, Harm, Plan, ThingKind,
+    AutomationRequest, ControlProblem, ControlRequest, DeviceSensor, DevicesState, Harm, Plan,
+    ThingKind,
 };
 
 use super::Automation;
@@ -16,6 +17,7 @@ use crate::{
     memory::Saved,
     planned::{MAX_ZONE, Planned},
     watching::Watching,
+    wishes::Wish,
 };
 
 impl Automation {
@@ -162,17 +164,58 @@ impl Automation {
             is_complete: self.is_complete,
         };
         self.running.look(can_run, now, &around);
-        while can_run
-            && self.wishes.has_room_for_job()
-            && let Some(order) = self.running.next_order()
-        {
-            self.wishes.add_job(order.job, order.thing, order.on, now);
-        }
+        self.looked_at_plans = now;
+        self.take_orders();
         if self.running.take_news() {
             self.memory.changed();
         }
         self.has_news_of_plans = true;
-        self.looked_at_plans = now;
+    }
+
+    /// Puts what plans want into the queue of all wishes, and takes back what does not count
+    /// any more.
+    fn take_orders(&mut self) {
+        let running = &self.running;
+        (self.wishes).end_unsent_jobs(|job, _| !running.is_waiting(job));
+        while self.can_save()
+            && self.wishes.has_room_for_job()
+            && let Some(order) = self.running.next_order()
+        {
+            let now = self.looked_at_plans;
+            self.wishes.add_job(order.job, order.thing, order.on, now);
+        }
+    }
+
+    pub(super) fn next_wish(&mut self) -> Option<ControlRequest> {
+        self.take_orders();
+        self.check_jobs();
+        let (wish, job) = self.wishes.next()?;
+        if let Some(job) = job {
+            self.running.left(job);
+        }
+        Some(wish)
+    }
+
+    /// What became of a wish. With `is_elsewhere`, somebody has switched it after that.
+    pub(super) fn tell_plans(
+        &mut self,
+        wish: &Wish,
+        result: Result<bool, ControlProblem>,
+        is_elsewhere: bool,
+        now: Duration,
+    ) {
+        match (wish.job, result) {
+            // It answered, but did something else.
+            (Some(job), Ok(on)) if on != wish.on => {
+                self.running.result(job, Err(ControlProblem::Refused), now);
+            }
+            (Some(job), result) => self.running.result(job, result.map(drop), now),
+            (None, Ok(_)) => self.running.switched_elsewhere(&wish.thing, wish.at),
+            (None, Err(_)) => {}
+        }
+        if is_elsewhere {
+            self.running.switched_elsewhere(&wish.thing, now);
+        }
     }
 
     /// An older device management names no devices, so they follow from their things.
@@ -193,10 +236,10 @@ impl Automation {
     }
 
     /// Takes back what a plan wanted and may not have any more, right before it leaves.
-    pub(super) fn check_jobs(&mut self) {
+    fn check_jobs(&mut self) {
         let is_active = self.state() == DevicesState::Active;
         let things = &self.things;
-        let may_not = |id: &_| {
+        let may_not = |_, id: &_| {
             let thing = things.get(id).map(|kept| &kept.thing);
             let is_fit = |thing: &evolos_protocol::Thing| {
                 thing.kind == ThingKind::Output && thing.harm == Harm::Harmless

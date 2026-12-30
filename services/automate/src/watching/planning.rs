@@ -28,6 +28,13 @@ impl Watching {
         all
     }
 
+    /// Something else counts now than when a person said what still waits, so that may not
+    /// fit any more. If it came with another state, `last` has the last numbers in that one.
+    pub fn check_waiting(&mut self, last: &Saved) {
+        let refused = self.answers.check(self.known_said(), last);
+        refused.iter().for_each(|asked| self.not_saved(*asked));
+    }
+
     /// Whether it can be saved together with all the rest.
     fn has_room_for(&self, said: &Said) -> bool {
         let before = self.all_said();

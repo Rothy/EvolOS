@@ -385,6 +385,10 @@ impl Watching {
                 false => AutomationEvent::NotChosen { id },
             }));
         }
+        if !is_saved {
+            // What a person said after it can need it.
+            self.check_waiting(&Saved::default());
+        }
         count
     }
 
@@ -394,19 +398,15 @@ impl Watching {
         unsent.iter().for_each(|asked| self.not_saved(*asked));
     }
 
-    /// Another state counts now, and `last` has the last numbers in it. What still waits
-    /// may not fit to it any more.
-    pub fn check_waiting(&mut self, last: &Saved) {
-        let refused = self.answers.check(self.known_said(), last);
-        refused.iter().for_each(|asked| self.not_saved(*asked));
-    }
-
     /// The stick may still get it. But then the next state takes it back, because
     /// the person heard that it does not count. Returns whether there is one.
     pub fn give_up(&mut self, now: Duration) -> bool {
         let late = self.answers.late(now);
         let asked = late.iter().flatten();
         asked.for_each(|asked| self.not_saved(*asked));
+        if !late.is_empty() {
+            self.check_waiting(&Saved::default());
+        }
         !late.is_empty()
     }
 

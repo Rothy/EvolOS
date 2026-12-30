@@ -37,6 +37,10 @@ pub enum DeviceWifiRequest {
     /// this number. If a person typed exactly that for devices, it is saved now. It is
     /// only the word of a device, so it never changes what this PC joins with.
     Works { number: u32 },
+    /// A device says that the Wi-Fi did not take the password with this number. If a
+    /// person typed exactly that for devices, nobody gets it any more, because a password
+    /// that is right can be behind it.
+    Fails { number: u32 },
 }
 
 /// Says nothing about the network, wherever this is printed.
@@ -45,6 +49,7 @@ impl fmt::Debug for DeviceWifiRequest {
         f.write_str(match self {
             DeviceWifiRequest::Give { .. } => "Give",
             DeviceWifiRequest::Works { .. } => "Works",
+            DeviceWifiRequest::Fails { .. } => "Fails",
         })
     }
 }
@@ -130,6 +135,7 @@ mod tests {
                 }
             ),
             format!("{:?}", DeviceWifiRequest::Works { number: 1 }),
+            format!("{:?}", DeviceWifiRequest::Fails { number: 1 }),
             format!(
                 "{:?}",
                 DeviceWifiEvent::Given {

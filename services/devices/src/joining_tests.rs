@@ -232,6 +232,37 @@ fn without_the_password_the_device_gets_nothing() {
     }
 }
 
+/// The cell `keys` hears of a wrong password, and of nothing else that fails.
+#[test]
+fn only_a_wrong_password_is_told_to_the_keys() {
+    let fails = DeviceWifiRequest::Fails { number: NUMBER };
+    for (problem, wifi, expected) in [
+        (NetworkProblem::Password, known(), Some(fails)),
+        (NetworkProblem::NotFound, known(), None),
+        (NetworkProblem::Password, typed("a long password"), None),
+    ] {
+        let is_known = matches!(wifi, PairWifi::Known(_));
+        let mut desk = Desk::new(new_cable("0.9.1"), wifi, Some("Thermometer"));
+        desk.radio = None;
+        if is_known {
+            desk.keys(given(NUMBER, "a long password"));
+        }
+        desk.pass(1);
+        assert_eq!(desk.cable.joins(), 1);
+        // The device tries more than once before it gives up.
+        for _ in 0..10 {
+            if desk.result.is_none() {
+                desk.cable.device.node.network_failed(problem);
+                desk.pass(10);
+            }
+        }
+        let failed = Some(PairingProblem::Network(problem));
+        assert_eq!(desk.problem(), failed);
+        let told = desk.keys.iter().skip(usize::from(is_known)).cloned();
+        assert_eq!(told.collect::<Vec<_>>(), Vec::from_iter(expected));
+    }
+}
+
 #[test]
 fn an_answer_to_another_question_means_nothing() {
     let mut desk = Desk::new(new_cable("0.9.1"), known(), Some("Thermometer"));
@@ -388,7 +419,8 @@ fn a_device_has_time_to_try_another_wifi_and_only_for_that() {
     desk.pass(99);
     let problem = PairingProblem::Network(NetworkProblem::Password);
     assert_eq!(desk.problem(), Some(problem));
-    assert_eq!(desk.keys, [with_name(GIVE)], "nothing is saved");
+    let fails = DeviceWifiRequest::Fails { number: NUMBER };
+    assert_eq!(desk.keys, [with_name(GIVE), fails], "nothing is saved");
 
     // It never says anything new.
     let mut desk = Desk::new(new_cable("0.9.1"), typed("a long password"), None);

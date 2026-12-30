@@ -82,6 +82,11 @@ impl World {
         self.0.handle(Input::Devices(works))
     }
 
+    fn fails(&mut self, number: u32) -> Vec<Output> {
+        let fails = DeviceWifiRequest::Fails { number };
+        self.0.handle(Input::Devices(fails))
+    }
+
     fn keep(&mut self, name: &str, password: &str) -> Vec<Output> {
         let (name, password) = (name.into(), password.into());
         let keep = WifiKeysRequest::Keep { name, password };
@@ -382,6 +387,49 @@ fn exactly_what_a_device_tried_is_saved() {
     world.gives(2, "Shed");
     assert_eq!(world.gives(2, "Unknown"), None);
     assert_eq!(world.works(2), []);
+}
+
+/// Otherwise it would hide the right one until the PC is off.
+#[test]
+fn a_typed_password_that_is_wrong_is_forgotten() {
+    let mut world = World::with_wifi();
+    world.lets("Home", Some("typed wrong"));
+    world.lets("Shed", Some("typed wrong"));
+    assert!(world.gives(1, "Home").is_some() && world.gives(2, "Shed").is_some());
+    assert_eq!(world.fails(3), [], "nothing was given with it");
+    let mut names = networks(&world.fails(1)).unwrap();
+    names.sort_by(|a, b| a.name.cmp(&b.name));
+    let all = [
+        known("Garage", true),
+        known("Home", true),
+        known("Shed", true),
+    ];
+    assert_eq!(names, all, "the file has this network, too");
+    let from_file = login("Home", "password for devices");
+    assert_eq!(world.gives(4, "Home"), Some(from_file.clone()));
+    let left = [known("Home", true), known("Garage", true)];
+    assert_eq!(networks(&world.fails(2)).unwrap(), left);
+    assert_eq!(world.gives(5, "Shed"), None);
+
+    // No word of a device changes the file.
+    assert_eq!(world.fails(4), []);
+    assert_eq!(world.gives(6, "Home"), Some(from_file));
+
+    // The person has typed it right by now.
+    world.lets("Shed", Some("typed wrong"));
+    world.gives(7, "Shed");
+    world.lets("Shed", Some(TYPED));
+    assert_eq!(world.fails(7), []);
+    assert_eq!(world.gives(8, "Shed"), Some(login("Shed", TYPED)));
+
+    // It worked before, so the next device is only too far away.
+    let mut world = World::without_file();
+    world.lets("Home", Some(TYPED));
+    world.gives(1, "Home");
+    world.works(1);
+    world.gives(2, "Home");
+    assert_eq!(world.fails(2), []);
+    assert_eq!(world.gives(3, "Home"), Some(login("Home", TYPED)));
 }
 
 #[test]

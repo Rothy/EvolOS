@@ -446,7 +446,9 @@ fn without_a_yes_to_the_keys_nobody_gets_a_password() {
         .asked
         .iter()
         .map(|one| match one {
-            DeviceWifiRequest::Give { number, .. } | DeviceWifiRequest::Works { number } => *number,
+            DeviceWifiRequest::Give { number, .. }
+            | DeviceWifiRequest::Works { number }
+            | DeviceWifiRequest::Fails { number } => *number,
         })
         .collect();
     assert!(numbers[0] != numbers[1] && numbers[1] == numbers[2]);
@@ -506,12 +508,15 @@ fn a_wrong_password_can_be_tried_again_with_the_same_card() {
     machine.wait(12);
     let problem = PairingProblem::Network(NetworkProblem::Password);
     assert_eq!(machine.outcome(id), Some(Err(problem)));
-    let gives = |machine: &mut Machine| machine.desk().asked.len();
-    assert_eq!(
-        gives(&mut machine),
-        1,
-        "it does not work, so nothing is saved"
-    );
+    let asked = machine.desk().asked.clone();
+    let [
+        DeviceWifiRequest::Give { number, .. },
+        DeviceWifiRequest::Fails { number: fails },
+    ] = asked[..]
+    else {
+        panic!("it does not work, so nothing is saved: {asked:?}");
+    };
+    assert_eq!(number, fails);
     machine
         .told
         .retain(|event| matches!(event, DevicesEvent::Met(_)));

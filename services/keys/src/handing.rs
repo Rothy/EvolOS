@@ -36,6 +36,11 @@ impl Handing {
     pub fn forget_given(&mut self) {
         self.given.clear();
     }
+
+    fn take_given(&mut self, number: u32) -> Option<Network> {
+        let place = self.given.iter().position(|(other, _)| *other == number)?;
+        Some(self.given.remove(place).1)
+    }
 }
 
 impl<M: Memory> Keys<M> {
@@ -122,10 +127,17 @@ impl<M: Memory> Keys<M> {
     /// A device says that it joined with what it got with this number. It can be wrong,
     /// so that goes only into an entry for devices and never into one of this PC.
     pub(crate) fn works(&mut self, number: u32) {
-        let given = &mut self.handing.given;
-        if let Some(place) = given.iter().position(|(other, _)| *other == number) {
-            let (_, network) = given.remove(place);
+        if let Some(network) = self.handing.take_given(number) {
             self.keep(network);
+        }
+    }
+
+    /// The Wi-Fi did not take what a device got with this number. What worked before stays,
+    /// because it is saved or waits for a file.
+    pub(crate) fn fails(&mut self, number: u32) {
+        if let Some(network) = self.handing.take_given(number) {
+            self.handing.typed.retain(|typed| *typed != network);
+            self.tell_new_networks();
         }
     }
 

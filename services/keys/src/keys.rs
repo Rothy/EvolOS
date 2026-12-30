@@ -174,6 +174,7 @@ impl<M: Memory> Keys<M> {
             Input::DevicesConnected => self.handing.forget_given(),
             Input::Devices(DeviceWifiRequest::Give { number, name }) => self.give(number, &name),
             Input::Devices(DeviceWifiRequest::Works { number }) => self.works(number),
+            Input::Devices(DeviceWifiRequest::Fails { number }) => self.fails(number),
         }
         self.look();
         core::mem::take(&mut self.outputs)

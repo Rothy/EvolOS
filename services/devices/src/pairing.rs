@@ -13,8 +13,8 @@ use core::{
 
 use crate::device::leading::{Lead, knows_managers};
 use evolos_device::{
-    Access, Addresses, Change, Link, Managers, NetworkStatus, Owner, PORT, Password, PublicKey,
-    Publisher, Refusal, Reply, Request, Rights,
+    Access, Addresses, Change, Link, Managers, NetworkProblem, NetworkStatus, Owner, PORT,
+    Password, PublicKey, Publisher, Refusal, Reply, Request, Rights,
 };
 use evolos_protocol::{
     DeviceWifiEvent, DeviceWifiRequest, PairWifi, PairingProblem, PairingStep, SerialEvent,
@@ -524,6 +524,10 @@ impl Pairing {
         }
         match (&status.change, &status.link, connected) {
             (Change::Failed(_, problem), ..) => {
+                if *problem == NetworkProblem::Password && self.has_asked {
+                    let number = self.number;
+                    progress.keys = Some(DeviceWifiRequest::Fails { number });
+                }
                 self.fail(PairingProblem::Network(*problem), progress);
             }
             (Change::Trying(_), ..) | (_, Link::Connecting(_), _) => self.wait(now),

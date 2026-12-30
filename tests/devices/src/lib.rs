@@ -6,12 +6,8 @@
 extern crate alloc;
 
 use std::{
-    cell::RefCell,
     collections::{BTreeMap, VecDeque},
     net::SocketAddr,
-    panic::resume_unwind,
-    sync::{Arc, Mutex, mpsc},
-    thread::{self, JoinHandle},
     time::Duration,
 };
 
@@ -19,6 +15,7 @@ use evolos_device::{Function, Kind, Owner, PublicKey, Publisher, Request, Rights
 use evolos_devices::Devices;
 use evolos_fake_device::{FakeDevice, Place, firmware_file, publisher};
 use evolos_secure::Identity;
+use kernel::kernel;
 
 // `src/main.rs` finds these in place of the real ones.
 extern crate evolos_cell as real_cell;
@@ -26,6 +23,7 @@ extern crate evolos_protocol as real_protocol;
 extern crate self as evolos_cell;
 extern crate self as evolos_protocol;
 
+pub use kernel::{Handle, log_line, now, wait};
 pub use link::{Link, ROUND};
 pub use real_cell::api;
 pub use real_protocol::*;
@@ -33,7 +31,8 @@ pub use real_protocol::*;
 #[allow(dead_code, unused_attributes)]
 #[path = "../../../services/devices/src/main.rs"]
 mod cell;
-/// The real one, on the channels below.
+mod kernel;
+/// The real one, on the channels of the small kernel.
 #[allow(dead_code)]
 #[path = "../../../sdk/protocol/src/link.rs"]
 mod link;
@@ -52,134 +51,6 @@ macro_rules! main {
 #[macro_export]
 macro_rules! log {
     ($($part:tt)*) => { $crate::log_line(format!($($part)*)) };
-}
-
-type Message = (Vec<u8>, Option<Handle>);
-
-#[derive(Default)]
-struct Kernel {
-    now: Duration,
-    log: Vec<String>,
-    count: u32,
-    /// What waits for the owner of this handle.
-    queues: BTreeMap<u32, VecDeque<Message>>,
-}
-
-/// How the cell says for how long it sleeps, and hears that something is new.
-struct Turns {
-    sleeps: mpsc::Sender<Option<Duration>>,
-    wakes: mpsc::Receiver<()>,
-}
-
-thread_local! {
-    static KERNEL: RefCell<Arc<Mutex<Kernel>>> = RefCell::default();
-    static TURNS: RefCell<Option<Turns>> = RefCell::default();
-}
-
-fn kernel<T>(step: impl FnOnce(&mut Kernel) -> T) -> T {
-    let kernel = KERNEL.with_borrow(Arc::clone);
-    step(&mut kernel.lock().unwrap())
-}
-
-/// The numbers of both ends of a channel differ only in the last bit.
-#[derive(Debug, PartialEq, Eq)]
-pub struct Handle(u32);
-
-impl Handle {
-    pub fn given(number: u32) -> Handle {
-        assert_eq!(number, MANAGER);
-        Handle(0)
-    }
-
-    fn channel() -> (Handle, Handle) {
-        kernel(|kernel| {
-            let first = kernel.count * 2;
-            kernel.count += 1;
-            for end in [first, first + 1] {
-                kernel.queues.insert(end, VecDeque::new());
-            }
-            (Handle(first), Handle(first + 1))
-        })
-    }
-
-    fn is_ready(&self) -> bool {
-        kernel(|kernel| {
-            let is_open = kernel.queues.contains_key(&(self.0 ^ 1));
-            !kernel.queues[&self.0].is_empty() || !is_open
-        })
-    }
-
-    pub fn offer(
-        &self,
-        message: &[u8],
-        moved: &mut Option<(Handle, api::Rights)>,
-    ) -> Result<(), api::Error> {
-        assert!(message.len() <= api::MAX_MESSAGE);
-        kernel(|kernel| {
-            let queue = kernel.queues.get_mut(&(self.0 ^ 1));
-            let queue = queue.ok_or(api::Error::Closed)?;
-            if queue.len() >= api::MAX_QUEUE {
-                return Err(api::Error::Full);
-            }
-            let handle = moved.take().map(|(handle, _)| handle);
-            queue.push_back((message.into(), handle));
-            Ok(())
-        })
-    }
-
-    pub fn receive(&self) -> Result<Option<Message>, api::Error> {
-        kernel(|kernel| {
-            let next = kernel.queues.get_mut(&self.0).unwrap().pop_front();
-            if next.is_none() && !kernel.queues.contains_key(&(self.0 ^ 1)) {
-                return Err(api::Error::Closed);
-            }
-            Ok(next)
-        })
-    }
-
-    /// # Safety
-    /// None is needed, it only looks like the real one.
-    pub unsafe fn map_constant(&self) -> Result<&'static [u8], api::Error> {
-        unreachable!("no test gives the cell a file")
-    }
-}
-
-impl Drop for Handle {
-    fn drop(&mut self) {
-        // The handles in the messages close too, but not inside of the lock.
-        let kernel = KERNEL.try_with(|kernel| kernel.borrow().clone());
-        let queue = kernel.map(|kernel| kernel.lock().unwrap().queues.remove(&self.0));
-        drop(queue);
-    }
-}
-
-pub fn now() -> Duration {
-    kernel(|kernel| kernel.now)
-}
-
-pub fn log_line(line: String) {
-    kernel(|kernel| kernel.log.push(line));
-}
-
-pub fn wait(handles: &[&Handle], limit: Option<Duration>) -> Result<usize, api::Error> {
-    assert!(handles.len() <= api::MAX_WAIT);
-    let end = limit.map(|limit| now() + limit);
-    TURNS.with_borrow(|turns| {
-        let turns = turns.as_ref().expect("only the cell waits");
-        loop {
-            if let Some(at) = handles.iter().position(|handle| handle.is_ready()) {
-                return Ok(at);
-            }
-            if end.is_some_and(|end| now() >= end) {
-                return Err(api::Error::TimedOut);
-            }
-            let is_over = turns.sleeps.send(end).is_err() || turns.wakes.recv().is_err();
-            if is_over {
-                // The test has ended.
-                resume_unwind(Box::new(()));
-            }
-        }
-    })
 }
 
 const PIN: u8 = 8;
@@ -202,11 +73,7 @@ fn outputs(others: u8) -> Vec<Function> {
 
 /// The cell, and everybody who talks to it.
 struct Machine {
-    cell: Option<JoinHandle<()>>,
-    sleeps: mpsc::Receiver<Option<Duration>>,
-    wakes: mpsc::Sender<()>,
-    /// Until when the cell sleeps now.
-    until: Option<Duration>,
+    cell: kernel::Cell,
     manager: Link<FromManager, ToManager>,
     chat: Option<Link<DevicesRequest, DevicesEvent>>,
     storage: Option<Link<DeviceListEvent, DeviceListRequest>>,
@@ -281,20 +148,11 @@ impl Machine {
 
     /// Only the cell and a device.
     fn without_list(functions: &[Function]) -> Machine {
-        let shared = Arc::<Mutex<Kernel>>::default();
-        KERNEL.set(shared.clone());
-        let (here, there) = Handle::channel();
-        // The cell finds its own end under its number.
-        assert_eq!(here.0, 0);
-        std::mem::forget(here);
-        let (sleeps, sleeps_here) = mpsc::channel();
-        let (wakes_here, wakes) = mpsc::channel();
-        let mut machine = Machine {
-            cell: None,
-            sleeps: sleeps_here,
-            wakes: wakes_here,
-            until: None,
-            manager: Link::new(there),
+        kernel::boot();
+        let (cell, manager) = kernel::Cell::start(cell::start);
+        Machine {
+            cell,
+            manager: Link::new(manager),
             chat: None,
             storage: None,
             network: None,
@@ -310,14 +168,7 @@ impl Machine {
             kept: Vec::new(),
             saved: Vec::new(),
             desk: None,
-        };
-        machine.cell = Some(thread::spawn(move || {
-            KERNEL.set(shared);
-            TURNS.set(Some(Turns { sleeps, wakes }));
-            cell::start();
-        }));
-        machine.sleeps();
-        machine
+        }
     }
 
     /// The stick is there and says what it has.
@@ -370,21 +221,8 @@ impl Machine {
         Link::new(here)
     }
 
-    /// Until the cell sleeps.
-    fn sleeps(&mut self) {
-        match self.sleeps.recv_timeout(Duration::from_secs(20)) {
-            Ok(until) => self.until = until,
-            Err(mpsc::RecvTimeoutError::Timeout) => panic!("the cell never sleeps"),
-            Err(mpsc::RecvTimeoutError::Disconnected) => {
-                let ended = self.cell.take().unwrap().join();
-                resume_unwind(ended.unwrap_err());
-            }
-        }
-    }
-
     fn turn(&mut self) {
-        self.wakes.send(()).unwrap();
-        self.sleeps();
+        self.cell.turn();
     }
 
     /// Everybody else reads what there is. Returns whether there was anything.
@@ -474,7 +312,7 @@ impl Machine {
         let mut naps = 0;
         loop {
             self.settle();
-            let next = self.until.unwrap_or(end).min(end);
+            let next = self.cell.until.unwrap_or(end).min(end);
             kernel(|kernel| kernel.now = kernel.now.max(next));
             if next == end {
                 return self.settle();
@@ -549,16 +387,6 @@ impl Machine {
             DevicesEvent::Question(question) => Some(question.is_some()),
             _ => None,
         })
-    }
-}
-
-impl Drop for Machine {
-    fn drop(&mut self) {
-        let (nobody, _) = mpsc::channel();
-        self.wakes = nobody;
-        if let Some(cell) = self.cell.take() {
-            let _ = cell.join();
-        }
     }
 }
 
@@ -643,7 +471,7 @@ fn an_automation_that_hangs_lets_the_cell_sleep() {
     let before = now();
     let mut naps = 0;
     while now() < before + Duration::from_secs(60) {
-        let next = machine.until.unwrap();
+        let next = machine.cell.until.unwrap();
         kernel(|kernel| kernel.now = kernel.now.max(next));
         machine.settle();
         naps += 1;

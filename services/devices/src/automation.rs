@@ -180,9 +180,7 @@ impl Automation {
     /// over such a one, so without this it would remember nothing any more, also if the
     /// member that left it here lied and is gone.
     pub fn start_over(&mut self, devices: &mut Devices) {
-        let record = devices.seat().follower();
-        let is_foreign = record.is_some_and(|record| !is_readable(record.state()));
-        if self.place == Some(Place::Here) && is_foreign {
+        if self.place == Some(Place::Here) && is_foreign(devices) {
             self.forget_state();
             devices.seat_mut().keep(Vec::new());
             self.tell_state(devices);
@@ -374,6 +372,8 @@ impl Automation {
             (_, None) => NotKept::Unreachable,
             (_, Some(Place::There(_) | Place::Elsewhere)) => NotKept::Passive,
             (Ok(state), _) if !is_readable(&state) => NotKept::Unfit,
+            // Automation writes over none, so it has not read yet that there is one.
+            _ if is_foreign(devices) => NotKept::Unfit,
             (Ok(state), Some(Place::Through(_))) if !self.host.is_served() => {
                 // The next one with the devices gets it all the same.
                 self.keeper.add(state);
@@ -460,14 +460,16 @@ impl Automation {
     }
 
     /// The part that is about to move gets the newest state first.
-    pub fn hurry(&mut self, devices: &mut Devices, now: Duration) {
+    pub fn hurry(&mut self, devices: &mut Devices, is_held: bool, now: Duration) {
         self.keeper.hurry();
-        self.keep(devices, now);
+        self.keep(devices, is_held, now);
     }
 
     /// Gives the record what is new, if this EvolOS has it. The next active manager
-    /// gets it with the record.
-    pub fn keep(&mut self, devices: &mut Devices, now: Duration) {
+    /// gets it with the record. With `is_held`, that one gets nothing any more. Then a new
+    /// one waits until it is known who has the devices, so that nobody hears a yes for
+    /// something that is only here.
+    pub fn keep(&mut self, devices: &mut Devices, is_held: bool, now: Duration) {
         let is_paused = devices.seat().is_paused();
         let begins = is_paused && !self.is_paused;
         // Another EvolOS can start one handover after the other.
@@ -481,6 +483,7 @@ impl Automation {
             false => TO_THE_STICK,
         };
         if self.place.is_some_and(Place::has_devices)
+            && !is_held
             && let Some(state) = self.keeper.due(now, pause)
         {
             self.hand_on(state, devices);
@@ -594,10 +597,10 @@ impl Automation {
     }
 
     /// When [`Automation::keep`] or [`Automation::go_on`] has something to do.
-    pub fn deadline(&self) -> Option<Duration> {
+    pub fn deadline(&self, is_held: bool) -> Option<Duration> {
         let can_keep = match self.place {
             Some(Place::Through(_)) => self.host.takes_state(),
-            _ => true,
+            _ => !is_held,
         };
         let keeper = self.keeper.deadline().filter(|_| can_keep);
         let all = [
@@ -613,6 +616,12 @@ impl Automation {
 
 fn events(state: &[u8]) -> impl Iterator<Item = ControlEvent> {
     in_parts(state, MAX_TEXT).map(|(data, last)| ControlEvent::State { data, last })
+}
+
+/// Whether this version cannot read what is there.
+fn is_foreign(devices: &Devices) -> bool {
+    let record = devices.seat().follower();
+    record.is_some_and(|record| !is_readable(record.state()))
 }
 
 /// Whether the cell `automate` of this version reads it. Nothing else in a

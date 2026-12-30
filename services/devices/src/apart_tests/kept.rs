@@ -289,6 +289,138 @@ fn a_planned_change_waits_for_the_stick_but_not_for_long() {
     }
 }
 
+/// It gets no more copies, so what comes now would only be on the stick here.
+#[test]
+fn nobody_hears_a_yes_for_what_the_next_active_manager_does_not_get() {
+    for is_cut in [false, true] {
+        let mut apart = Apart::new(2, 1);
+        // So it takes a while.
+        apart.set_stick(1, StickState::Silent);
+        apart.write(0, b"before");
+        apart.pass(3);
+        assert_eq!(apart.answers(0), [YES]);
+        let kitchen = apart.home.own_key(1);
+        apart.ask(0, DevicesRequest::ChangeActive(kitchen));
+        apart.pass(1);
+        apart.write(0, b"rule");
+        apart.pass(1);
+        assert_eq!(apart.answers(0), NOBODY);
+        let now = apart.home.now;
+        let deadline = apart.center(0).deadline(now);
+        assert!(deadline.is_none_or(|at| at > now), "it would never sleep");
+        if is_cut {
+            // The devices stay here, and so does what came in between.
+            let line = *apart.home.pcs[0].lines.keys().next().unwrap();
+            apart.home.cut(0, line);
+        }
+        apart.set_stick(1, StickState::Works);
+        apart.pass(15);
+        let (answer, active, state) = match is_cut {
+            true => (YES, 0, b"rule".to_vec()),
+            false => (Err(NotKept::Unreachable), 1, b"before".to_vec()),
+        };
+        assert_eq!(apart.answers(0), [answer], "{is_cut}");
+        assert_eq!(apart.active_minds(), [active]);
+        for at in [0, 1] {
+            assert_eq!(unwritten(&apart.on_stick(at)), state, "{is_cut} {at}");
+        }
+    }
+}
+
+/// It would come back with an older state if its power was cut, and all others would take
+/// that.
+#[test]
+fn the_next_active_manager_waits_for_its_own_stick_but_not_for_long() {
+    for (mut apart, at) in both() {
+        apart.write(at, b"before");
+        apart.pass(12);
+        apart.set_stick(1, StickState::Silent);
+        apart.write(at, b"rule");
+        apart.pass(3);
+        assert_eq!(apart.answers(at), [YES; 2]);
+        let kitchen = apart.home.own_key(1);
+        apart.ask(0, DevicesRequest::ChangeActive(kitchen));
+        apart.pass(3);
+        assert!(apart.center(1).devices.is_passive(), "{at}");
+        apart.set_stick(1, StickState::Works);
+        assert!(!apart.center(1).devices.is_passive(), "{at}");
+        assert_eq!(unwritten(&apart.on_stick(1)), b"rule");
+        let record = apart.home.pcs[1].stick.written.clone();
+        let list = apart.center(1).devices.save();
+        apart.home.switch_off(1);
+        apart.home.switch_on_from(1, &list, &record);
+        apart.start(1);
+        apart.pass(30);
+        assert_eq!(apart.active_minds(), [1]);
+        assert_eq!([0, 1].map(|at| apart.kept(at)), [b"rule", b"rule"]);
+    }
+    // One that is slow for longer or takes nothing keeps nobody from changing it.
+    for (state, seconds) in [(StickState::Silent, 6), (StickState::Fails, 1)] {
+        let mut apart = Apart::new(2, 1);
+        apart.set_stick(1, state);
+        apart.write(0, b"rule");
+        apart.pass(3);
+        let kitchen = apart.home.own_key(1);
+        apart.ask(0, DevicesRequest::ChangeActive(kitchen));
+        apart.pass(seconds);
+        assert_eq!(apart.active_minds(), [1], "{state:?}");
+        assert_eq!(apart.minds[1].state.as_deref(), Some(&b"rule"[..]));
+    }
+}
+
+/// Nobody can know whether it was sent before or after the word that something moved. So
+/// the count goes on, or an answer would be taken for the one of the next state.
+#[test]
+fn a_state_that_crosses_a_move_still_gets_its_one_answer() {
+    let mut apart = Apart::new(2, 1);
+    apart.pass(12);
+    apart.minds[1].is_stuck = true;
+    let kitchen = apart.home.own_key(1);
+    apart.run_on(0, 1);
+    apart.ask(0, DevicesRequest::ChangeActive(kitchen));
+    apart.pass(5);
+    apart.set_stick(1, StickState::Silent);
+    // It has read nothing since then.
+    apart.keep(1, b"one");
+    apart.settle();
+    apart.minds[1].is_stuck = false;
+    apart.settle();
+    assert!(apart.minds[1].heard.contains(&ControlEvent::Away));
+    apart.keep(1, b"two");
+    apart.pass(1);
+    assert_eq!(apart.answers(1), NOBODY);
+    apart.set_stick(1, StickState::Works);
+    apart.pass(12);
+    assert_eq!(apart.answers(1), [YES; 2]);
+}
+
+/// Automation that has not read yet what the stick had only later.
+#[test]
+fn a_state_that_crosses_one_of_a_newer_version_does_not_replace_it() {
+    let foreign = [&[1, 0, 0][..], &[2, STATE_FORM + 1, 9]].concat();
+    let mut home = Home::with_pcs_and_things(1, 1, true);
+    home.switch_off(0);
+    let list = home.pcs[0].center.devices.save();
+    home.switch_on_without_record(0);
+    let minds = vec![Mind::default()];
+    let mut apart = Apart { home, minds };
+    apart.start(0);
+    apart.settle();
+    // The stick is ready now.
+    apart.home.pcs[0].stick.written = foreign.clone();
+    apart.center(0).storage_connected();
+    assert_eq!(apart.center(0).loaded(&list, true), Ok(false));
+    assert_eq!(apart.center(0).automation_loaded(&foreign, true), Ok(true));
+    apart.write(0, b"notes");
+    apart.pass(20);
+    assert_eq!(apart.answers(0), [Err(NotKept::Unfit)]);
+    assert_eq!(apart.home.pcs[0].stick.written, foreign);
+    apart.ask(0, DevicesRequest::StartAutomationOver);
+    apart.write(0, b"notes");
+    apart.pass(20);
+    assert_eq!(apart.answers(0), [YES]);
+}
+
 #[test]
 fn what_cannot_be_kept_is_said_at_once() {
     for (mut apart, at) in both() {

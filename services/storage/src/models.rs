@@ -62,7 +62,7 @@ impl<D: Disk> Home<'_, D> {
         let before = self.own.clone();
         change(self.own);
         let content = write(self.settings, self.own);
-        if self.file.content() != content && self.file.save(&mut self.disk, content).is_none() {
+        if !self.file.has(&content) && self.file.save(&mut self.disk, content).is_none() {
             *self.own = before;
             return None;
         }

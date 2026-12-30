@@ -756,7 +756,7 @@ impl Storage {
             return;
         };
         let content = write(&self.settings, &self.own);
-        if open.file.content() != content {
+        if !open.file.has(&content) {
             let mut disk = disks.disk(open.disk, open.blocks);
             if open.file.save(&mut disk, content).is_none() {
                 let disk = open.disk;

@@ -124,6 +124,14 @@ impl Center {
         self.on_stick.automation_confirmed(number);
     }
 
+    /// Whether the stick here lacks something that it may still get.
+    fn look_at_stick(&mut self) {
+        let seat = self.devices.seat();
+        let has = self.on_stick.has();
+        self.managers.is_saving =
+            seat.follower().is_some() && has.is_ok_and(|has| has < Some(seat.changes()));
+    }
+
     /// Looks where Automation runs now.
     pub(crate) fn look(&mut self) {
         let results = self.automation.look(&mut self.devices);
@@ -155,7 +163,9 @@ impl Center {
     /// The next message for the storage: a part of the list that is not on the
     /// stick yet, or a question for firmware.
     pub fn next_save(&mut self) -> Option<DeviceListRequest> {
-        self.on_stick.waits_for = self.automation.waits_for();
+        let changes = self.devices.seat().changes();
+        let newest = self.managers.waits_for_stick().then_some(changes);
+        self.on_stick.waits_for = self.automation.waits_for().max(newest);
         let save = self.on_stick.next_request(&self.devices);
         save.or_else(|| self.devices.updating.next_request())
     }
@@ -334,6 +344,7 @@ impl Center {
     }
 
     pub fn units(&mut self, event: UnitConnectionEvent, now: Duration) -> Vec<Effect> {
+        self.look_at_stick();
         let Some(me) = &self.me else {
             return Vec::new();
         };
@@ -392,7 +403,8 @@ impl Center {
         self.changed();
         if let Some(order) = order(&request) {
             if let Order::Run(..) = order {
-                self.automation.hurry(&mut self.devices, now);
+                let is_held = self.managers.may_be_replaced();
+                self.automation.hurry(&mut self.devices, is_held, now);
             }
             let me = self.me.as_ref();
             let acts = self.managers.order(order, &mut self.devices, me, now);
@@ -449,9 +461,11 @@ impl Center {
         }
         // The others get the newest state together with who runs Automation.
         self.look();
-        self.automation.keep(&mut self.devices, now);
+        let is_held = self.managers.may_be_replaced();
+        self.automation.keep(&mut self.devices, is_held, now);
         let has = self.on_stick.has();
         self.devices.is_keeping = self.automation.hear_stick(has, now);
+        self.look_at_stick();
         let acts = self.managers.go_on(&mut self.devices, now);
         // Somebody else can be the active manager now.
         self.look_at_unit();
@@ -467,7 +481,7 @@ impl Center {
             .then(|| self.lines.deadline(&self.devices, now))
             .flatten();
         let managers = self.managers.deadline(&self.devices, now);
-        let automation = self.automation.deadline();
+        let automation = self.automation.deadline(self.managers.may_be_replaced());
         let all = [self.devices.deadline(), lines, managers, automation];
         all.into_iter().flatten().min()
     }

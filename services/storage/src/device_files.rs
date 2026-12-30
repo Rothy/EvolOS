@@ -208,8 +208,9 @@ impl Kept {
 
     /// Only a copy that was read back from the stick answers it.
     fn look_at_question(&mut self) {
-        let on_stick = self.file.as_ref().map(SavedFile::content);
-        if on_stick.is_some() && on_stick == self.content.as_deref() {
+        if let (Some(file), Some(content)) = (&self.file, &self.content)
+            && file.has(content)
+        {
             self.confirmed = self.asked.take().or(self.confirmed);
         }
     }
@@ -329,7 +330,7 @@ impl Kept {
             }
         }
         let (file, content) = (self.file.as_mut()?, self.content.as_ref()?);
-        if file.content() != content && file.save(disk, content.clone()).is_none() {
+        if !file.has(content) && file.save(disk, content.clone()).is_none() {
             if self.try_again(attempt, now) {
                 self.saving = Some(Saving::Fails);
             }
@@ -779,6 +780,35 @@ pub(crate) mod tests {
         work(&mut files, &mut new_stick());
         let both = [Heard::Saving(Saving::Done), DONE, Heard::Confirmed(5)];
         assert_eq!(all_heard(&mut files), both);
+    }
+
+    /// All of a new one is on the stick, but the check fails. The next start would find it.
+    #[test]
+    fn what_was_before_a_write_that_failed_is_not_there_any_more() {
+        let mut stick = new_stick();
+        let mut files = opened(&mut stick);
+        save_automation(&mut files, b"one");
+        work(&mut files, &mut stick);
+        all_heard(&mut files);
+        stick.fails_after = Some(0);
+        save_automation(&mut files, b"two");
+        work(&mut files, &mut stick);
+        let on_stick = |stick: &mut Stick| all_heard(&mut opened(stick)).remove(1);
+        let mut later = stick.clone();
+        later.fails_after = None;
+        assert_eq!(on_stick(&mut later), Heard::Automation(b"two".into()));
+        save_automation(&mut files, b"one");
+        files.confirm_automation(1);
+        assert_eq!(all_heard(&mut files), []);
+        stick.fails_after = None;
+        work(&mut files, &mut stick);
+        assert_eq!(all_heard(&mut files), [DONE, Heard::Confirmed(1)]);
+        assert_eq!(on_stick(&mut stick), Heard::Automation(b"one".into()));
+        // Now it is known again.
+        let before = stick.writes;
+        save_automation(&mut files, b"one");
+        work(&mut files, &mut stick);
+        assert_eq!(stick.writes, before);
     }
 
     #[test]

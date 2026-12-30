@@ -179,7 +179,9 @@ pub enum ControlEvent {
     },
     /// What became of a [`ControlRequest::Keep`] with `last`. Each of them gets exactly
     /// one, in their order, also after `Away` and `Active(false)`. So whoever counts them
-    /// knows which one is meant. Only a new channel ends them all.
+    /// knows which one is meant. Only a new channel ends them all. Do not count anew after
+    /// `Away`: a state can cross it on its way, and nobody could say which side of it an
+    /// answer belongs to.
     ///
     /// `Ok`: the stick where the devices are managed has it, or one that Automation sent
     /// after it. It can take long if the storage says nothing, so do not make a person
@@ -199,7 +201,9 @@ pub enum NotKept {
     Passive,
     /// The EvolOS with the devices has to be updated, because it cannot say it.
     TooOld,
-    /// It is too long, or does not begin like one of this version.
+    /// It is too long, or does not begin like one of this version. Or the one that is
+    /// there does not, and nothing but [`crate::DevicesRequest::StartAutomationOver`]
+    /// replaces that.
     Unfit,
     /// Too much at once.
     Busy,

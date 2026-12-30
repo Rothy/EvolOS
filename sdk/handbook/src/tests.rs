@@ -100,6 +100,12 @@ fn questions_about_this_computer_find_their_topic() {
             "other-screens",
         ),
         ("Is there a remote desktop?", "other-screens"),
+        ("Can I operate another computer from here?", "operate"),
+        (
+            "How do I use the mouse and keyboard of another computer?",
+            "operate",
+        ),
+        ("Wie kann ich einen anderen PC bedienen?", "operate"),
         ("Who sees my screen?", "other-screens"),
         ("Kann ich meinen Bildschirm teilen?", "other-screens"),
         ("Wer sieht meinen Bildschirm?", "other-screens"),

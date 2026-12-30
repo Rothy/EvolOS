@@ -156,7 +156,8 @@ pub struct Sender {
     /// `None` until the display has said something.
     scene: Option<Scene>,
     sent_scene: Option<Scene>,
-    /// The scenes of the last pictures, the oldest first.
+    /// The scenes of the last pictures, the oldest first. One with parts of two scenes has
+    /// none.
     scenes: VecDeque<(u32, Scene)>,
     moved: Moved,
     /// The tile below the pointer from far away as it was when somebody last looked, and
@@ -227,7 +228,8 @@ impl Sender {
         !is_newer(picture, self.flow.last_picture())
     }
 
-    /// The scene of that picture. It has the number 0 if nobody knows it any more.
+    /// The scene of that picture. It has the number 0 if nobody knows it any more, and if the
+    /// scene changed while the picture left: then the person saw parts of both.
     pub fn scene_of(&self, picture: u32) -> Scene {
         let mut scenes = self.scenes.iter();
         let found = scenes.find(|(number, _)| *number == picture);
@@ -314,7 +316,9 @@ impl Sender {
             if self.scenes.len() == KNOWN {
                 self.scenes.pop_front();
             }
-            self.scenes.push_back((number, scene));
+            let is_mixed = has_tiles && self.scene != Some(scene);
+            let seen = if is_mixed { Scene::default() } else { scene };
+            self.scenes.push_back((number, seen));
             return Step::Say(ToLooker::Picture { number, scene });
         }
         // Nothing was new after all.

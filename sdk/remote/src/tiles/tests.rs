@@ -859,3 +859,26 @@ fn the_scenes_of_the_last_pictures_are_known() {
     assert!(test.sender.has_sent(0) && test.sender.has_sent(400));
     assert!(!test.sender.has_sent(401) && !test.sender.has_sent(5_000_000));
 }
+
+/// On a slow line, a dialog can open while a picture leaves. Whoever sees half of it and
+/// clicks means nothing that anybody could name.
+#[test]
+fn a_picture_with_parts_of_two_scenes_belongs_to_none() {
+    let mut test = Pointed::new();
+    test.draw(2);
+    let step = |test: &mut Pointed| {
+        let points = &test.points;
+        test.sender.next(test.now, |start, line: &mut [u32]| {
+            line.copy_from_slice(&points[start..][..line.len()]);
+        })
+    };
+    while !matches!(step(&mut test), Step::Say(ToLooker::Tile { .. })) {}
+    test.draw(3);
+    while !matches!(step(&mut test), Step::Say(ToLooker::Picture { .. })) {}
+    assert_eq!(test.sender.flow.last_picture(), 2);
+    assert_eq!(test.sender.scene_of(2).number, 0);
+    // The next one is whole again.
+    assert_eq!(test.leave(), 3);
+    assert_eq!(test.sender.scene_of(3).number, 3);
+    assert_eq!(test.sender.scene_of(1).number, 1);
+}

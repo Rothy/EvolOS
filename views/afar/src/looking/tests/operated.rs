@@ -153,6 +153,40 @@ fn a_card_of_this_computer_takes_the_click_and_the_picture_with_it() {
     assert!(is_unseen, "nobody has seen it for long enough: {heard:?}");
 }
 
+/// A card of this computer took the Tab. So letters would go into the field before it.
+#[test]
+fn after_a_card_of_this_computer_letters_need_a_click() {
+    for has_begun in [false, true] {
+        let mut test = Test::operated();
+        if has_begun {
+            test.press(keys::A);
+            assert_eq!(test.hands().len(), 1);
+            test.say(ToLooker::Took(1));
+        }
+        test.take(ToView::Visible(false));
+        test.now += at(5000);
+        test.news();
+        test.take(ToView::Visible(true));
+        let expected: &[Hands] = if has_begun { &[Hands::MissedPart] } else { &[] };
+        assert_eq!(test.news(), expected);
+        // The Tab is for the field after the one of the first Tab.
+        if has_begun {
+            test.press(keys::TAB);
+        }
+        test.press(keys::A);
+        assert_eq!(test.hands().len(), usize::from(!has_begun));
+        if has_begun {
+            test.point(20, 30, true);
+            test.point(20, 30, false);
+            assert_eq!(test.hands().len(), 2);
+            test.say(ToLooker::Took(3));
+            assert_eq!(test.news(), [Hands::Fine]);
+            test.press(keys::A);
+            assert_eq!(test.hands().len(), 1);
+        }
+    }
+}
+
 #[test]
 fn the_person_hears_how_it_goes() {
     let mut test = Test::operated();

@@ -158,7 +158,9 @@ impl Look {
             Hands::MissedClick => "Your last click did not count. Please click again. Until then, \
                                    nothing you type arrives."
                 .into(),
-            Hands::MissedKey => "Your last key did not count. Please press it again. Until then, \
+            // To press it again can be wrong, because another key or letters may have come after
+            // it.
+            Hands::MissedKey => "A key did not count. Please click where to go on. Until then, \
                                  nothing you type arrives."
                 .into(),
             // Only letters are missing, and the next ones arrive.

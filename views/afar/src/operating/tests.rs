@@ -454,19 +454,20 @@ fn a_press_that_began_elsewhere_is_not_for_the_other_computer() {
 #[test]
 fn the_person_reads_what_was_missed_until_something_works() {
     let mut test = operating();
-    let click = |test: &mut Operating, missed: Option<Missed>| {
-        point(test, (5, 5), true, at(500));
-        point(test, (5, 5), false, at(500));
+    let click = |test: &mut Operating, x: u32, missed: Option<Missed>| {
+        point(test, (x, 5), true, at(500));
+        point(test, (x, 5), false, at(500));
         let count = leaving(test, at(500)).last().unwrap().0;
         missed.into_iter().for_each(|missed| test.missed(missed));
         test.took(count - 1).unwrap();
         test.took(count).unwrap();
     };
-    click(&mut test, None);
+    // Not the first one of a double click.
+    click(&mut test, 50, None);
     assert_eq!(test.news(at(500)), None, "it is fine from the beginning");
     // It comes again for each one.
     for _ in 0..2 {
-        click(&mut test, Some(Missed::Click));
+        click(&mut test, 5, Some(Missed::Click));
         assert_eq!(test.news(at(500)), Some(Hands::MissedClick));
         assert_eq!(test.news(at(500)), None);
     }
@@ -481,7 +482,7 @@ fn the_person_reads_what_was_missed_until_something_works() {
     test.missed(Missed::Key);
     test.took(test.count).unwrap();
     assert_eq!(test.news(at(1500)), Some(Hands::MissedKey));
-    click(&mut test, None);
+    click(&mut test, 5, None);
     assert_eq!(test.news(at(500)), Some(Hands::Fine));
 }
 
@@ -873,6 +874,150 @@ fn a_key_makes_up_for_nothing_before_the_person_can_have_read_it() {
     }
 }
 
+/// Somebody who goes on from field to field, or holds an arrow down, is several fields ahead
+/// of the other computer by then.
+#[test]
+fn whoever_presses_one_key_after_another_has_not_read_it() {
+    for (act, missed) in TO_THE_FIELD {
+        for (usage, pace) in [(keys::TAB, 200), (keys::TAB, 900), (keys::DOWN, 33)] {
+            let mut test = operating();
+            act(&mut test, at(500));
+            let left = leaving(&mut test, at(500)).len() as u32;
+            test.missed(missed);
+            test.took(left).unwrap();
+            assert_eq!(test.news(at(510)), Some(said_for(missed)));
+            let mut now = 510;
+            for _ in 0..40 {
+                now += pace;
+                test.key(key(usage), at(now));
+                assert_eq!(leaving(&mut test, at(now)), [], "{pace}");
+                while test.news(at(now)).is_some() {}
+            }
+            type_word(&mut test, at(now));
+            assert_eq!(leaving(&mut test, at(now)), []);
+            // And now they have stopped.
+            assert_works_after(&mut test, TO_THE_FIELD[0].0, at(now + 2000));
+        }
+    }
+}
+
+const ESCAPE: Act = |test, now| test.key(key(keys::ESCAPE), now);
+
+/// The answer to everything that has left, and each one gets its own.
+fn answer(test: &mut Operating, missed: &[Option<Missed>]) {
+    for (count, missed) in (test.count + 1 - missed.len() as u32..).zip(missed) {
+        missed.iter().for_each(|missed| test.missed(*missed));
+        test.took(count).unwrap();
+    }
+}
+
+/// A double click, or Enter and Escape twice. The first one did what the person wanted, and
+/// the screen there is another one since then.
+#[test]
+fn whatever_is_done_twice_out_of_habit_loses_nothing() {
+    let [_, (enter, _), _, (click, _)] = TO_THE_FIELD;
+    let near: Act = |test, now| {
+        point(test, (7, 4), true, now);
+        point(test, (6, 4), false, now);
+    };
+    let all: [&[Act]; 4] = [
+        &[enter, enter],
+        &[ESCAPE, ESCAPE, ESCAPE],
+        &[click, click],
+        &[click, near],
+    ];
+    for acts in all {
+        for pace in [33, 180, 450] {
+            for is_answered in [false, true] {
+                let mut test = operating();
+                let mut now = 500;
+                let mut missed = Vec::new();
+                for (number, act) in acts.iter().enumerate() {
+                    act(&mut test, at(now));
+                    let left = leaving(&mut test, at(now)).len();
+                    let mut some = vec![None; left];
+                    if number > 0 {
+                        let is_click = left > 1;
+                        let why = if is_click { Missed::Click } else { Missed::Key };
+                        some[0] = Some(why);
+                    }
+                    missed.extend(some);
+                    if is_answered {
+                        answer(&mut test, &core::mem::take(&mut missed));
+                    }
+                    now += pace;
+                }
+                type_word(&mut test, at(now));
+                answer(&mut test, &missed);
+                assert_eq!(test.news(at(now)), None);
+                assert_eq!(all_hands(&mut test, at(now)).len(), 4);
+            }
+        }
+    }
+}
+
+/// Then something is missing, or nobody can say.
+#[test]
+fn twice_is_no_habit_if_the_first_one_did_nothing_or_the_second_one_leads_further() {
+    let [(tab, _), (enter, _), (down, _), (click, _)] = TO_THE_FIELD;
+    let elsewhere: Act = |test, now| {
+        point(test, (50, 5), true, now);
+        point(test, (50, 5), false, now);
+    };
+    let letter_and_enter: Act = |test, now| {
+        test.key(key(keys::A), now);
+        test.key(key(keys::ENTER), now);
+    };
+    let refused = |missed| [Some(missed), None];
+    // What the person does, when they do the second one, and what comes of both.
+    let all: [(Act, Act, u64, [Option<Missed>; 2]); 8] = [
+        (tab, tab, 100, [None, Some(Missed::Key)]),
+        (down, down, 100, [None, Some(Missed::Key)]),
+        (enter, ESCAPE, 100, [None, Some(Missed::Key)]),
+        (enter, enter, 500, [None, Some(Missed::Key)]),
+        (enter, letter_and_enter, 100, [None, Some(Missed::Key)]),
+        (enter, enter, 100, [Some(Missed::Key); 2]),
+        (enter, enter, 100, refused(Missed::Key)),
+        (click, elsewhere, 100, [None, Some(Missed::Click)]),
+    ];
+    for (at_all, (first, second, pause, missed)) in all.into_iter().enumerate() {
+        let mut test = operating();
+        first(&mut test, at(500));
+        let left = leaving(&mut test, at(500)).len();
+        let mut some = vec![None; left];
+        some[0] = missed[0];
+        answer(&mut test, &some);
+        second(&mut test, at(500 + pause));
+        let left = leaving(&mut test, at(500 + pause)).len();
+        if left > 0 {
+            let mut some = vec![None; left];
+            some[if left == 2 && missed[1] == Some(Missed::Key) {
+                1
+            } else {
+                0
+            }] = missed[1];
+            answer(&mut test, &some);
+        }
+        type_word(&mut test, at(1100));
+        assert_eq!(leaving(&mut test, at(1100)), [], "{at_all}");
+        assert!(test.news(at(1100)).is_some(), "{at_all}");
+    }
+    // One answer for both does not say which one it was.
+    for act in [enter, click] {
+        let mut test = operating();
+        act(&mut test, at(500));
+        act(&mut test, at(600));
+        type_word(&mut test, at(600));
+        leaving(&mut test, at(600));
+        let is_click = test.count > 2;
+        test.missed(if is_click { Missed::Click } else { Missed::Key });
+        test.took(test.count).unwrap();
+        assert_eq!(leaving(&mut test, at(600)), []);
+        assert!(test.news(at(600)).is_some());
+        assert_works_after(&mut test, CLICK, at(700));
+    }
+}
+
 /// Doing the last one again would lead to the field of the first one.
 #[test]
 fn whoever_lost_two_keys_is_asked_for_a_click() {
@@ -945,7 +1090,7 @@ fn over_a_line(answer: u64, typed: &[(u64, Key)]) -> (usize, Vec<Hands>) {
     let (mut left, mut said) = (0, Vec::new());
     let mut answers = VecDeque::new();
     let mut typed = typed.iter().peekable();
-    let end = typed.clone().next_back().unwrap().0 + 5000;
+    let end = typed.clone().next_back().unwrap().0 + 20_000;
     for ms in 500..end {
         while let Some((_, key)) = typed.next_if(|(time, _)| *time <= ms) {
             test.key(*key, at(ms));
@@ -991,6 +1136,46 @@ fn words_with_spaces_do_not_wait_for_each_other() {
             assert_eq!((left, said), (typed.len(), vec![]), "{pace} {answer}");
         }
     }
+}
+
+/// A column of numbers, short messages, or a game. Each letter waits for the key before it,
+/// and each answer comes in time, so none of these keys is too late.
+#[test]
+fn letters_and_keys_in_turn_lose_nothing() {
+    for answer in [20, 200, 330, 600] {
+        for (letters, leads) in [(1, keys::DOWN), (2, keys::DOWN), (2, keys::ENTER)] {
+            for pace in [80, 100, 150] {
+                let usages = (0..60).map(|number| {
+                    let is_letter = number % (letters + 1) < letters;
+                    if is_letter { keys::A } else { leads }
+                });
+                let typed: Vec<_> = (0..)
+                    .zip(usages)
+                    .map(|(number, usage)| (1000 + number * pace, key(usage)))
+                    .collect();
+                let (left, said) = over_a_line(answer, &typed);
+                assert_eq!((left, said), (60, vec![]), "{answer} {letters} {pace}");
+            }
+        }
+    }
+}
+
+/// Below a held button, everything waits. What answers or chooses something is not collected
+/// for the moment when it is up.
+#[test]
+fn keys_below_a_held_button_do_not_come_late() {
+    let mut test = operating();
+    point(&mut test, (5, 5), true, at(500));
+    leaving(&mut test, at(500));
+    test.took(1).unwrap();
+    for ms in (600..5000).step_by(100) {
+        test.key(key(keys::DOWN), at(ms));
+        let left = hands(&mut test, at(ms));
+        assert!(left.iter().all(|hand| *hand == pointer(5, 5, true)));
+        test.took(test.count).unwrap();
+    }
+    point(&mut test, (5, 5), false, at(5000));
+    assert_eq!(all_hands(&mut test, at(5000)), [pointer(5, 5, false)]);
 }
 
 /// After it, a space would just write into the field before the Tab.
@@ -1297,6 +1482,8 @@ struct Person {
     /// They have done something about it since.
     has_answered: bool,
     wrote: Duration,
+    /// The last key of any kind. Nobody reads anything between two quick ones.
+    pressed: Duration,
     /// What they believed at the last space, if nothing else came after it.
     space: Option<Belief>,
     has_begun: bool,
@@ -1310,7 +1497,8 @@ impl Person {
 
     /// Returns what they believe when they press it.
     fn presses_key(&mut self, kind: usize, made: usize, now: Duration) -> Belief {
-        let has_stopped = now >= self.wrote + at(2000);
+        let has_stopped = now >= self.wrote + at(2000) && now >= self.pressed + at(1000);
+        self.pressed = now;
         let is_read = has_stopped && self.news.is_some_and(|since| now >= since + at(1000));
         if is_read && (kind == 0 || !self.has_answered) {
             self.belief = Belief::Lost;
@@ -1358,6 +1546,9 @@ struct There {
     has_hand: bool,
 }
 
+/// So many points are between two clicks, or both could be one double click.
+const APART: u32 = 10;
+
 /// Nobody can say what the connection, the window there and somebody who sits there do.
 /// Letters arrive where the person meant them, or not at all.
 #[test]
@@ -1372,6 +1563,7 @@ fn no_letter_arrives_in_a_field_that_nobody_meant() {
             news: None,
             has_answered: false,
             wrote: at(0),
+            pressed: at(0),
             space: None,
             has_begun: false,
         };
@@ -1397,7 +1589,15 @@ fn no_letter_arrives_in_a_field_that_nobody_meant() {
                         presses.push(made);
                         person.presses_button(made);
                     }
-                    point(&mut test, (made as u32, 0), is_down, now);
+                    let place = (made as u32 * APART, 0);
+                    point(&mut test, place, is_down, now);
+                    // Out of habit, some do it twice.
+                    if is_down && dice.below(4) == 0 {
+                        now += at(dice.below(100));
+                        point(&mut test, place, false, now);
+                        now += at(dice.below(300));
+                        point(&mut test, place, true, now);
+                    }
                 }
                 // Something covers the view, so nothing comes of the button that is down.
                 3 => test.leave(now),
@@ -1417,9 +1617,19 @@ fn no_letter_arrives_in_a_field_that_nobody_meant() {
                         test.key(key, now);
                         let last = test.row.back().map_or(0, |last| last.made);
                         if last > before {
-                            keys_made.push_back((last, key, made, belief));
+                            keys_made.push_back((last, key, made, belief.clone()));
                         } else {
                             lost += 1;
+                        }
+                        if key.usage == keys::ENTER && dice.below(3) == 0 {
+                            now += at(dice.below(400));
+                            person.pressed = now;
+                            let before = test.made;
+                            test.key(key, now);
+                            let last = test.row.back().map_or(0, |last| last.made);
+                            if last > before {
+                                keys_made.push_back((last, key, made, belief));
+                            }
                         }
                     }
                 }
@@ -1473,7 +1683,10 @@ fn no_letter_arrives_in_a_field_that_nobody_meant() {
                         } else if key.is_aimed() && is_refused {
                             missed = Some(Missed::Key);
                         } else if key.is_aimed() && !is_space {
-                            there.field.push(made);
+                            // Twice leads no further.
+                            if there.field.last() != Some(&made) {
+                                there.field.push(made);
+                            }
                         } else {
                             written += 1;
                             match meant {
@@ -1485,8 +1698,9 @@ fn no_letter_arrives_in_a_field_that_nobody_meant() {
                     }
                     Hand::Pointer { x, pressed, .. } => match (there.held, pressed) {
                         (None, true) => {
-                            assert!(presses.contains(&(x as usize)), "somebody made it");
-                            there.held = Some((x as usize, is_refused || there.has_hand));
+                            let made = (x / APART) as usize;
+                            assert!(presses.contains(&made), "somebody made it");
+                            there.held = Some((made, is_refused || there.has_hand));
                             missed = is_refused.then_some(Missed::Click);
                         }
                         (Some((made, was_refused)), false) => {

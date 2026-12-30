@@ -12,7 +12,7 @@
 //! what it dropped itself, and what the person did before they had read of it.
 
 use alloc::{collections::VecDeque, vec::Vec};
-use core::time::Duration;
+use core::{mem::replace, time::Duration};
 use evolos_protocol::{Hand, Hands, Key, Missed, Scene, keys};
 use evolos_remote_sdk::{Error, HELD, MOST_WAITING, SEEN, SEEN_CARD, SLOW};
 
@@ -26,6 +26,10 @@ pub type Leaving = (u32, u32, Hand);
 const READ: Duration = Duration::from_secs(1);
 /// Whoever has written within this time still writes on without looking.
 const WRITES_ON: Duration = Duration::from_secs(2);
+/// Whoever does the same again this soon has not seen what came of the first one.
+const TWICE: Duration = Duration::from_millis(500);
+/// The mouse moves a little between the two clicks of a double click.
+const NEAR: u32 = 8;
 
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
 enum Button {
@@ -101,6 +105,8 @@ struct Waiting {
     made: u32,
     /// It belongs to what the person writes, so it waits for a slow connection.
     can_wait: bool,
+    /// See [`is_twice`].
+    is_again: bool,
 }
 
 /// Has left, and has no answer yet.
@@ -111,6 +117,8 @@ struct Sent {
     made: u32,
     /// The window there can say that this key did nothing.
     can_be_refused: bool,
+    /// See [`is_twice`].
+    is_again: bool,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -121,7 +129,7 @@ enum Loss {
     /// After all others it could just write, into the wrong field.
     Space,
     /// To do the last one again is not enough: more than one can be missing, or somebody
-    /// there may have clicked elsewhere.
+    /// there, or a card here, may have taken one.
     Part,
     /// Only letters, because too many waited. The place is still the right one, so the next
     /// ones count as soon as the person knows of the hole.
@@ -194,6 +202,9 @@ pub struct Operating {
     writes: bool,
     /// When they pressed the last letter, wherever it went.
     wrote: Option<Duration>,
+    /// The last click or key that did not get lost here, when it was, and whether it only
+    /// was the one before it once more.
+    last: Option<(Hand, Duration, bool)>,
     /// They have clicked or pressed a key, so they have a place in mind where they write.
     has_begun: bool,
     /// For the next answer.
@@ -201,8 +212,10 @@ pub struct Operating {
     is_hand_there: bool,
     /// Until it is made up for.
     lost: Option<Lost>,
-    /// What stands above the picture, and since when.
+    /// What stands above the picture.
     told: Hands,
+    /// The person can read it since then: it is there, and they have pressed no key that was
+    /// lost with it.
     said: Duration,
 }
 
@@ -244,6 +257,12 @@ impl Operating {
             self.press = self.made;
         }
         let is_of_press = matches!(kind, Kind::End | Kind::Held);
+        if kind.is_key() || kind == Kind::Press {
+            let is_again = self
+                .last
+                .is_some_and(|(last, since, _)| now < since + TWICE && is_twice(last, hand));
+            self.last = Some((hand, now, is_again));
+        }
         self.row.push_back(Waiting {
             kind,
             hand,
@@ -251,6 +270,7 @@ impl Operating {
             since: now,
             made: if is_of_press { self.press } else { self.made },
             can_wait: kind == Kind::Letter,
+            is_again: self.last.is_some_and(|(_, _, is_again)| is_again),
         });
     }
 
@@ -288,6 +308,8 @@ impl Operating {
             return self.lose(Loss::Part, self.made, false);
         }
         if self.is_lost_too(kind, has_read) {
+            // Whoever presses one key after another does not look above the picture either.
+            self.said = now;
             if kind.leads() {
                 self.lose_more(self.made);
             }
@@ -494,14 +516,22 @@ impl Operating {
         self.is_pressed_there || sent.any(|it| it.kind.is_open() && !is_same(it))
     }
 
-    /// Clicks and aimed keys never leave late. A press takes everything up to its end with
-    /// it.
-    fn drop_late(&mut self, now: Duration) {
+    /// Clicks and aimed keys never leave late. But a key is not late if it only waits for
+    /// the letters before it, and these for an answer that comes in time. A press takes
+    /// everything up to its end with it. `asked`: when the connection took something before.
+    fn drop_late(&mut self, asked: Duration, now: Duration) {
         let waits = self.waits(now);
+        let is_held = self.is_pressed_there;
         let mut is_dropped = false;
         let mut lost = Vec::new();
         self.row.retain(|it| {
-            let is_late = waits || now >= it.since + SLOW;
+            let is_key = matches!(it.kind, Kind::Space | Kind::Aimed);
+            let since = if is_key && !is_held {
+                it.since.max(asked)
+            } else {
+                it.since
+            };
+            let is_late = waits || now >= since + SLOW;
             let is_of_press = is_dropped && matches!(it.kind, Kind::Held | Kind::End);
             match it.kind {
                 Kind::Letter | Kind::Order => true,
@@ -541,8 +571,8 @@ impl Operating {
 
     /// The next one that leaves. Only while the connection takes more.
     pub fn next(&mut self, now: Duration) -> Option<Leaving> {
-        self.asked = now;
-        self.drop_late(now);
+        let asked = replace(&mut self.asked, now);
+        self.drop_late(asked, now);
         let next = self.next_in_row(now).and_then(|at| self.row.remove(at));
         let next = next.or_else(|| self.next_place(now))?;
         Some(self.leaves(next, now))
@@ -584,6 +614,7 @@ impl Operating {
             since: now,
             made: if pressed { self.press } else { 0 },
             can_wait: false,
+            is_again: false,
         })
     }
 
@@ -595,6 +626,7 @@ impl Operating {
             since: now,
             made: next.made,
             can_be_refused: matches!(next.hand, Hand::Key(key) if key.is_aimed()),
+            is_again: next.is_again,
         });
         match next.kind {
             Kind::Press => self.is_pressed_there = true,
@@ -624,6 +656,8 @@ impl Operating {
         }
         let mut last = 0;
         let mut is_made_up = false;
+        // Whether all of it only was there twice.
+        let mut is_again = true;
         let (mut presses, mut refusable, mut has_aimed, mut has_space) = (0, 0, false, false);
         while let Some(sent) = self.sent.pop_front_if(|sent| sent.count <= count) {
             let lost = self.lost.as_ref();
@@ -635,6 +669,7 @@ impl Operating {
             last = last.max(sent.made);
             presses += u32::from(sent.kind == Kind::Press);
             refusable += u32::from(sent.can_be_refused);
+            is_again &= sent.is_again;
             has_aimed |= sent.kind == Kind::Aimed;
             has_space |= sent.kind == Kind::Space;
         }
@@ -642,8 +677,12 @@ impl Operating {
         // One answer can be for several of them, with the first reason. Then nobody knows
         // which key it was, or what came of a click after it.
         let is_clear = presses + refusable == 1;
+        // The first one did, and led where the person wanted to go. An end alone says nothing
+        // about that: its press may have made up for the first one just now.
+        let has_worked = is_again && presses + refusable > 0 && self.lost.is_none();
         let loss = match self.missed.take() {
             None => None,
+            Some(Missed::Click | Missed::Key) if has_worked => None,
             Some(Missed::Click) => Some(Loss::Click),
             Some(Missed::Key) if is_clear && has_aimed => Some(Loss::Key),
             Some(Missed::Key) if is_clear && has_space => Some(Loss::Space),
@@ -751,6 +790,15 @@ impl Operating {
         self.drop_keys_after(0);
     }
 
+    /// A card of this computer was above the view, and is gone. It may have taken a Tab, so
+    /// this is the same as after a hand there. The person sees only now what stands there.
+    pub fn uncovered(&mut self, now: Duration) {
+        if self.has_begun {
+            self.lose(Loss::Part, self.made, false);
+            self.said = now;
+        }
+    }
+
     /// How it goes, if the person has to hear something new. There can be more to say.
     pub fn news(&mut self, now: Duration) -> Option<Hands> {
         let (was_slow, is_slow) = (self.told == Hands::Slow, self.is_slow(now));
@@ -796,6 +844,22 @@ impl Operating {
         let slow = self.sent.front().map(|sent| sent.since + SLOW);
         let slow = slow.filter(|slow| *slow > now).map(|slow| slow - now);
         [slow, self.held_rest(now)].into_iter().flatten().min()
+    }
+}
+
+/// Whether it only is the same once more, as in a double click. If it is refused, what the
+/// first one did is there already, so nothing is missing. But two Tabs or arrows lead further
+/// than one.
+fn is_twice(first: Hand, second: Hand) -> bool {
+    match (first, second) {
+        (Hand::Pointer { x, y, .. }, Hand::Pointer { x: x2, y: y2, .. }) => {
+            x.abs_diff(x2) <= NEAR && y.abs_diff(y2) <= NEAR
+        }
+        (Hand::Key(first), Hand::Key(second)) => {
+            let answers = [keys::ENTER, keys::KEYPAD_ENTER, keys::SPACE, keys::ESCAPE];
+            first == second && answers.contains(&first.usage)
+        }
+        _ => false,
     }
 }
 

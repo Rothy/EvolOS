@@ -243,6 +243,8 @@ struct Both {
     /// they have done something about it.
     news: Option<Duration>,
     wrote: Duration,
+    /// The last key of any kind.
+    pressed: Duration,
     typed: Vec<(Key, Belief)>,
     is_down_here: bool,
     real_presses: usize,
@@ -292,6 +294,7 @@ impl Both {
             belief: Belief::At(Field::default()),
             news: None,
             wrote: Duration::ZERO,
+            pressed: Duration::ZERO,
             typed: Vec::new(),
             is_down_here: false,
             real_presses: 0,
@@ -438,7 +441,9 @@ impl Both {
     /// Whoever writes on does not look above the picture, also not while somebody there
     /// clicks elsewhere.
     fn looks_up(&mut self) {
-        let has_stopped = self.now >= self.wrote + at(2000);
+        let is_calm = self.now >= self.pressed + at(1000);
+        let has_stopped = is_calm && self.now >= self.wrote + at(2000);
+        self.pressed = self.now;
         let is_read = |since: Duration| self.now >= since + at(1000);
         if has_stopped && self.news.is_some_and(is_read) {
             self.belief = Belief::Lost;
@@ -480,9 +485,10 @@ impl Both {
 
     /// One thing that somebody does, or time that passes.
     fn step(&mut self) {
-        // In the middle, away from the sign, and never the same place twice.
+        // In the middle, away from the sign, and never the same place twice. The next one is
+        // not beside it, or both could be one double click.
         let number = self.presses.len() as u32;
-        let own = (20 + number % 200, 20 + number / 200);
+        let own = (20 + number * 37 % 200, 20 + number / 200);
         let other = (20 + self.below(200) as u32, 100 + self.below(40) as u32);
         match self.below(40) {
             0..6 => {

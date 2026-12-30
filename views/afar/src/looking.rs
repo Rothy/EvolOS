@@ -72,6 +72,7 @@ impl Looking {
             ToView::Key { key, .. } if is_open => operating.key(*key, now),
             ToView::Wheel(steps) if is_open => operating.wheel(*steps, now),
             ToView::Leave => operating.leave(now),
+            ToView::Visible(true) if !self.viewer.is_visible() => operating.uncovered(now),
             ToView::Visible(false) => {
                 operating.leave(now);
                 self.pointer = None;

@@ -746,8 +746,8 @@ fn the_line_above_says_how_mouse_and_keyboard_get_on() {
             ),
             (
                 Hands::MissedKey,
-                "Your last key did not count. Please press it again. Until then, nothing you \
-                 type arrives.",
+                "A key did not count. Please click where to go on. Until then, nothing you type \
+                 arrives.",
             ),
             (
                 Hands::MissedPart,

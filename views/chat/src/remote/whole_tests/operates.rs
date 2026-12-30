@@ -19,8 +19,8 @@ use evolos_setup::Effect as Request;
 
 const OPERATE: &str = "remote: Operate was accepted";
 const FIRST: &str = "The EvolOS that started the unit";
-const PRESS_AGAIN: &str = "Your last key did not count. Please press it again. Until then, \
-                           nothing you type arrives.";
+const NO_KEY: &str = "A key did not count. Please click where to go on. Until then, nothing \
+                      you type arrives.";
 const CLICK_AGAIN: &str = "Your last click did not count. Please click again. Until then, nothing \
                            you type arrives.";
 const CLICK_SOMEWHERE: &str = "Please click where to go on. Until then, nothing you type arrives.";
@@ -148,6 +148,35 @@ impl Home {
         self.write(0, "show devices\n");
         let pair = self.place_of(at, "Pair");
         self.click_there(0, pair);
+    }
+
+    /// Less than a second, so not everything has settled.
+    fn pass_ms(&mut self, ms: u64) {
+        self.now += Duration::from_millis(ms);
+        self.turn();
+    }
+
+    /// So often, a moment apart. Each one arrives right before the next one, so the person
+    /// has not seen yet what came of it.
+    fn do_again(&mut self, count: usize, act: impl Fn(&mut Home)) {
+        for _ in 0..count {
+            self.arrive();
+            self.be_late(0);
+            act(self);
+            self.pass_ms(180);
+        }
+        self.arrive();
+        self.pass(1);
+    }
+
+    /// The person writes a name, and the Tab after it is refused.
+    fn with_refused_tab(&mut self) {
+        self.with_form(1);
+        self.write(0, "anna");
+        self.pass(2);
+        self.be_late(0);
+        self.press_at_once(0, TAB);
+        self.with_alert(1);
     }
 
     /// All fields of that form, one after another.
@@ -846,7 +875,7 @@ fn what_is_written_after_a_lost_tab_or_click_is_in_no_field() {
         home.pass(1);
         home.assert_form(1, "anna", "");
         let is_click = matches!(astray, Astray::DroppedClick | Astray::RefusedClick);
-        let again = if is_click { CLICK_AGAIN } else { PRESS_AGAIN };
+        let again = if is_click { CLICK_AGAIN } else { NO_KEY };
         home.assert_sees(0, again);
 
         // Whoever did not read it and goes on writes nowhere, even with a space.
@@ -898,7 +927,7 @@ fn whoever_writes_on_after_a_lost_tab_or_click_does_not_end_up_one_field_too_ear
         home.arrive();
         home.ask_there(1, false);
         home.pass(1);
-        home.assert_sees(0, if is_click { CLICK_AGAIN } else { PRESS_AGAIN });
+        home.assert_sees(0, if is_click { CLICK_AGAIN } else { NO_KEY });
         home.write_at_once(0, "me");
         home.press_at_once(0, TAB);
         home.write(0, "secret");
@@ -918,6 +947,101 @@ fn whoever_writes_on_after_a_lost_tab_or_click_does_not_end_up_one_field_too_ear
     }
 }
 
+/// Seven Tabs, one after another, and the first one is refused. Whoever is so quick has not
+/// read it, and all the others lead one field too short.
+#[test]
+fn whoever_presses_tab_after_tab_does_not_end_up_one_field_too_early() {
+    for count in [6, 10] {
+        let mut home = Home::operated(2);
+        home.with_refused_tab();
+        home.arrive();
+        for _ in 0..count {
+            home.pass_ms(200);
+            home.press_at_once(0, TAB);
+        }
+        home.pass_ms(200);
+        home.write(0, "secret");
+        home.assert_form(1, "anna", "");
+        home.assert_sees(0, CLICK_SOMEWHERE);
+    }
+}
+
+/// To press the last one again would be wrong: that one worked, or it is a space or a letter.
+#[test]
+fn the_person_reads_what_really_helps_after_a_lost_tab() {
+    for after in [keys::RIGHT, keys::SPACE, keys::A] {
+        let mut home = Home::operated(2);
+        home.with_refused_tab();
+        // Now it is for the picture with the alert, but before the answer.
+        home.pass_ms(600);
+        home.press_at_once(0, (after, false));
+        home.arrive();
+        home.pass(3);
+        home.assert_sees(0, CLICK_SOMEWHERE);
+        let mut network = home.place_of(1, "Your Wi-Fi");
+        network.1 += 30;
+        home.click_there(0, network);
+        home.assert_sees(0, "You operate kitchen.");
+        home.write(0, "harbour");
+        home.assert_form(1, "anna", "harbour");
+    }
+}
+
+/// The first one did what the person wanted, and the second one is refused.
+#[test]
+fn whoever_clicks_or_presses_twice_out_of_habit_goes_on() {
+    let mut home = Home::operated(2);
+    home.with_form(1);
+    home.press(0, &[ESCAPE]);
+    let pair = home.place_of(1, "Pair");
+    home.do_again(2, |home| {
+        home.hold(0, pair);
+        home.release(0, pair);
+    });
+    home.assert_sees(0, "You operate kitchen.");
+    home.write(0, "anna");
+    home.assert_form(1, "anna", "");
+
+    // The same with Enter, and the button is still selected.
+    home.press(0, &[ESCAPE]);
+    assert!(!home.sees(1).contains("Password of the Wi-Fi"));
+    home.do_again(2, |home| home.press_at_once(0, ENTER));
+    home.assert_sees(0, "You operate kitchen.");
+    home.write(0, "berta");
+    home.assert_form(1, "berta", "");
+
+    let mut home = Home::operated(2);
+    home.click_there(0, GEAR);
+    assert_eq!(home.all[1].app.view, View::Setup);
+    home.do_again(3, |home| home.press_at_once(0, ESCAPE));
+    home.assert_sees(0, "You operate kitchen.");
+    home.write(0, "hello you");
+    assert_eq!(home.all[1].app.editor.text(), "hello you");
+}
+
+/// It opens by itself, and goes away by itself. Meanwhile, it takes the Tab.
+#[test]
+fn a_card_of_this_computer_that_takes_the_tab_is_no_way_into_the_wrong_field() {
+    let mut home = Home::operated(2);
+    home.with_form(1);
+    home.write(0, "anna");
+    home.ask_there(0, true);
+    home.pass(1);
+    home.assert_sees(0, "May Study see this screen?");
+    home.press(0, &[TAB]);
+    home.ask_there(0, false);
+    home.pass(1);
+    home.assert_sees(0, CLICK_SOMEWHERE);
+    home.write(0, "secret");
+    home.assert_form(1, "anna", "");
+    let mut network = home.place_of(1, "Your Wi-Fi");
+    network.1 += 30;
+    home.click_there(0, network);
+    home.assert_sees(0, "You operate kitchen.");
+    home.write(0, "harbour");
+    home.assert_form(1, "anna", "harbour");
+}
+
 /// So many letters wait that the Tab finds no room.
 #[test]
 fn a_tab_that_finds_no_room_is_no_hole_in_a_text() {
@@ -935,7 +1059,7 @@ fn a_tab_that_finds_no_room_is_no_hole_in_a_text() {
     home.write_at_once(0, "se");
     home.arrive();
     home.pass(1);
-    home.assert_sees(0, PRESS_AGAIN);
+    home.assert_sees(0, NO_KEY);
     home.write(0, "cret");
     home.assert_form(1, "an", "");
     home.pass(1);

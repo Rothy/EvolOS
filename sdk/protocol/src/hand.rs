@@ -67,19 +67,21 @@ pub enum Hands {
     /// See [`Missed::HandThere`]. It stays until nobody there does anything for a moment.
     /// [`Hands::MissedPart`] comes after it if the person has clicked or typed before.
     HandThere,
-    /// The last one did nothing, for whatever reason. It comes again for each, and
-    /// [`Hands::Fine`] as soon as another click or aimed key worked. Until then, no letter
-    /// arrives, and neither does an aimed key before the person can have read this. A
-    /// movement does not end it, or the person could never read it. Right after
-    /// [`Hands::Slow`], it never left, because the connection was slow. If only the answer
-    /// was late, [`Hands::Fine`] comes between.
+    /// The last one did nothing, for whatever reason. Nobody hears of it if it only was the
+    /// second half of a double click, or the same Enter or Escape twice, and the first one
+    /// worked. It comes again for each, and [`Hands::Fine`] as soon as another click or aimed
+    /// key worked. Until then, no letter arrives, and neither does an aimed key before the
+    /// person can have read this. A movement does not end it, or the person could never read
+    /// it. Right after [`Hands::Slow`], it never left, because the connection was slow. If
+    /// only the answer was late, [`Hands::Fine`] comes between.
     MissedClick,
-    /// The same for an aimed key.
+    /// The same for an aimed key. It is not always the last key that the person pressed.
     MissedKey,
-    /// Nobody can say where it goes on: somebody there was at the mouse or the keyboard, or
-    /// more than one key may have done nothing. Perhaps nothing is missing. No letter arrives
-    /// until a click or an aimed key worked. Right after [`Hands::Slow`], only letters are
-    /// missing, because too many waited, and the next ones arrive.
+    /// Nobody can say where it goes on: somebody there was at the mouse or the keyboard, a
+    /// card here covered the view, or more than one key may have done nothing. Perhaps
+    /// nothing is missing. No letter arrives until a click or an aimed key worked. Right after
+    /// [`Hands::Slow`], only letters are missing, because too many waited, and the next ones
+    /// arrive.
     MissedPart,
 }
 

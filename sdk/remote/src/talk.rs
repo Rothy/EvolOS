@@ -37,8 +37,10 @@ pub const SEEN: Duration = Duration::from_millis(100);
 /// right below the pointer. It begins with the first picture of that scene.
 pub const SEEN_CARD: Duration = Duration::from_millis(500);
 /// Without an answer for so long, only letters go on, and at most [`MOST_WAITING`] wait.
-/// A space right after a letter is one too. What the button does after a press that did not
-/// leave stays here as well. The end of one that did leave always goes on.
+/// A space or a Tab right after a letter is one too. What the button does after a press that
+/// did not leave stays here as well. The end of one that did leave always goes on. After a
+/// click or a key that was lost, letters are lost too:
+/// docs/adr/0073-operate-another-evolos.md
 pub const SLOW: Duration = Duration::from_secs(1);
 pub const MOST_WAITING: usize = 64;
 /// As long as the button is down, its place comes again after this time, also without an

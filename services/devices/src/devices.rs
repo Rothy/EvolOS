@@ -1,10 +1,8 @@
 //! The list of all paired devices, and who gets which message.
 
-use alloc::{boxed::Box, rc::Rc, string::String, vec::Vec};
-use core::{net::SocketAddr, time::Duration};
-#[cfg(test)]
-use evolos_device::Function;
-use evolos_device::{Functions, PublicKey, Reply, Request};
+use alloc::{boxed::Box, format, rc::Rc, string::String, vec::Vec};
+use core::{iter, net::SocketAddr, time::Duration};
+use evolos_device::{Function, Functions, PublicKey, Reply, Request};
 use evolos_protocol::{DeviceProblem, DevicesEvent, DevicesRequest, MAX_DEVICES, MAX_FOLDERS, Tag};
 #[cfg(test)]
 use evolos_protocol::{Harm, Said};
@@ -15,7 +13,7 @@ use sha2::{Digest, Sha256};
 
 use crate::{
     device::{
-        Device, Outcome, Wish, is_name,
+        Device, Outcome, Wish, is_name, is_same,
         leading::{Lead, short_name},
     },
     introducing::{Introducing, not_introduced},
@@ -105,6 +103,8 @@ pub struct Devices {
     publisher: Option<[u8; 32]>,
     /// Automation waits for the stick, so the devices do not change hands yet.
     pub(crate) is_keeping: bool,
+    /// A device said something that has to survive a restart.
+    pub(crate) has_news: bool,
 }
 
 impl Devices {
@@ -291,6 +291,33 @@ impl Devices {
 
     pub fn count(&self) -> usize {
         self.all.len()
+    }
+
+    pub fn knows(&self, key: PublicKey) -> bool {
+        self.keys().any(|one| one == key)
+    }
+
+    /// What a person calls this device.
+    pub fn name(&self, key: PublicKey) -> Option<&str> {
+        let device = self.all.iter().find(|device| device.key == key);
+        device.map(|device| device.name.as_str())
+    }
+
+    /// This name, or the first one with a number behind it that no device has.
+    pub fn free_name(&self, wish: &str) -> String {
+        let is_taken = |name: &String| self.all.iter().any(|device| is_same(&device.name, name));
+        let numbered = (2_u32..).map(|number| format!("{wish} {number}"));
+        let mut names = iter::once(String::from(wish)).chain(numbered);
+        // There are more names than devices.
+        names.find(|name| !is_taken(name)).unwrap_or_default()
+    }
+
+    /// A person was shown what this device measures, and wants to use it. If it
+    /// reports exactly these functions next, nobody has to look at them again.
+    pub fn expect(&mut self, key: PublicKey, functions: Vec<Function>) {
+        if let Some(device) = self.all.iter_mut().find(|device| device.key == key) {
+            device.expected = Some(functions).filter(|functions| !functions.is_empty());
+        }
     }
 
     /// Everything that has to survive a restart.
@@ -638,6 +665,7 @@ impl Devices {
         if let Some(number) = outcome.number {
             self.seat.raise(number);
         }
+        self.has_news |= outcome.has_accepted;
         // The new state comes first, so an answer never contradicts the list.
         let events = if outcome.is_changed {
             device.show()

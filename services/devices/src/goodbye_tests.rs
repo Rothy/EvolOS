@@ -1,12 +1,14 @@
-//! What happens on a device when a person ends to use it, over the network and with the
-//! code of a real one.
+//! What happens on a device when a person begins or ends to use it, over the network
+//! and with the code of a real one.
 
 use std::time::Duration;
 
-use evolos_device::{Access, Link, Password, PublicKey, Reply, Request};
+use evolos_device::{Access, Function, Functions, Kind, Link, Password, PublicKey, Reply, Request};
 use evolos_protocol::{DeviceConnectionRequest, DevicesEvent, DevicesRequest};
 
-use crate::{Effect, center_tests::Home};
+use crate::{
+    Devices, Effect, arrivals::Agreed, center_tests::Home, pairing::Paired, tests::output,
+};
 
 const GRACE: u64 = 7;
 
@@ -112,4 +114,101 @@ fn a_device_can_come_back_while_its_old_line_ends() {
     home.center.devices.add(key, "Attic", &[place]).unwrap();
     home.seconds(GRACE + 5);
     assert!(home.infos()[0].is_connected);
+}
+
+fn sensors() -> Function {
+    Function {
+        name: "sensors".try_into().unwrap(),
+        pin: 4,
+        kind: Kind::Bus { clock: 5 },
+    }
+}
+
+/// How many functions count, and whether a person has to look at others, also after a
+/// restart. `stick` has the last list that was saved.
+fn accepted(home: &mut Home, stick: &mut Vec<u8>) -> (u8, bool) {
+    let functions = home.infos()[0].functions;
+    let mut new = Vec::new();
+    while let Some(request) = home.center.next_save() {
+        if let evolos_protocol::DeviceListRequest::Save { data, .. } = request {
+            new.extend(data);
+        }
+    }
+    if !new.is_empty() {
+        *stick = new;
+    }
+    let mut after = Devices::default();
+    after.load(stick).unwrap();
+    assert_eq!(after.all[0].show().len(), 1 + usize::from(functions));
+    home.events.clear();
+    let effects = home.center.chat_connected(home.now);
+    home.follow(effects);
+    let mut events = home.events.iter();
+    let is_new = events.any(|event| matches!(event, DevicesEvent::Changed { .. }));
+    (functions, is_new)
+}
+
+/// Paired with the card, which said that it only measures.
+fn paired(reports: &[Function]) -> Home {
+    let mut home = Home::new(1);
+    let thing = &mut home.things[0];
+    let functions = Functions::from_slice(reports).unwrap();
+    thing.device.over_cable(Request::Describe(functions));
+    let paired = Paired {
+        key: thing.device.key(),
+        addresses: vec![thing.place()],
+    };
+    let agreed = Agreed {
+        key: Some(paired.key),
+        functions: vec![sensors()],
+        name: Some("Thermometer".into()),
+    };
+    // What came before belongs to the stick already.
+    while home.center.next_save().is_some() {}
+    let (effects, _) = home.center.agreed(&agreed, &paired).unwrap();
+    home.follow(effects);
+    home
+}
+
+#[test]
+fn what_a_person_agreed_to_at_the_cable_counts_once() {
+    let mut stick = Vec::new();
+    let mut home = paired(&[sensors()]);
+    home.seconds(3);
+    assert_eq!(accepted(&mut home, &mut stick), (1, false));
+
+    // The device has something else by now.
+    for others in [
+        vec![sensors(), output("heater", 9)],
+        vec![output("sensors", 4)],
+    ] {
+        let mut home = paired(&others);
+        home.seconds(3);
+        assert_eq!(accepted(&mut home, &mut stick), (0, true));
+        // It does not help to come back with the right ones later.
+        let functions = Functions::from_slice(&[sensors()]).unwrap();
+        home.things[0]
+            .device
+            .over_cable(Request::Describe(functions));
+        home.seconds(30);
+        assert_eq!(accepted(&mut home, &mut stick), (0, true));
+    }
+}
+
+#[test]
+fn a_device_that_only_got_its_wifi_stays_as_it_was() {
+    let mut home = Home::new(1);
+    let key = home.things[0].device.key();
+    let before = home.center.devices.save();
+    let agreed = Agreed {
+        key: Some(key),
+        ..Agreed::default()
+    };
+    let paired = Paired {
+        key,
+        addresses: vec!["192.168.1.99:48630".parse().unwrap()],
+    };
+    let (effects, device) = home.center.agreed(&agreed, &paired).unwrap();
+    assert_eq!((effects.len(), device), (0, key));
+    assert_eq!(home.center.devices.save(), before);
 }

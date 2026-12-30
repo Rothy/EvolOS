@@ -5,7 +5,7 @@ use std::{net::SocketAddr, time::Duration};
 
 use evolos_device::{
     Access, Function, Functions, Kind, Owner, Password, PublicKey, Pull, Refusal, Reply, Request,
-    Right, Rights, VERSION, frame::Frame,
+    Right, Rights, VERSION, Value, Values, frame::Frame,
 };
 use evolos_embedded::{Asker, Node};
 use evolos_fake_device::FakeBoard;
@@ -50,6 +50,16 @@ pub(crate) fn output(name: &str, pin: u8) -> Function {
             safe: false,
         },
     }
+}
+
+/// What a part measured, by its name and its unit.
+pub(crate) fn values(all: &[(&str, &str)]) -> Values {
+    let all = all.iter().map(|(what, unit)| Value {
+        what: (*what).try_into().unwrap(),
+        unit: (*unit).try_into().unwrap(),
+        thousandths: 1000,
+    });
+    all.collect()
 }
 
 /// Reads both files of the stick: the list, and what it has for Automation.

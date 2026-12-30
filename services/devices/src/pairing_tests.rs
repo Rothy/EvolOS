@@ -3,7 +3,8 @@
 use std::{net::IpAddr, time::Duration};
 
 use evolos_device::{
-    Access, Addresses, Name, NetworkProblem, Password, PublicKey, Publisher, Reply, Request, Rights,
+    Access, Addresses, Name, NetworkProblem, Password, PublicKey, Publisher, Reply, Request,
+    Rights, frame::Receiver,
 };
 use evolos_fake_device::{FakeDevice, publisher, random};
 use evolos_protocol::{
@@ -11,7 +12,7 @@ use evolos_protocol::{
 };
 
 use crate::{
-    Center, Effect,
+    Agreed, Center, Effect,
     device::leading::Lead,
     pairing::{Paired, Pairing, Progress, Wanted},
     tests::output,
@@ -20,32 +21,61 @@ use crate::{
 const PORT: u32 = 3;
 
 /// The device on a cable, with a Wi-Fi that has one password.
-struct Cable {
-    device: FakeDevice,
-    password: &'static str,
+pub(crate) struct Cable {
+    pub device: FakeDevice,
+    pub password: &'static str,
     /// So many bytes of its answers get lost.
     lost: usize,
-    is_mute: bool,
+    pub is_mute: bool,
+    /// Which requests get lost, and to which ones the answers do.
+    pub is_dropped: fn(&Request) -> bool,
+    pub is_unanswered: fn(&Request) -> bool,
+    /// Everything that somebody asked.
+    pub asked: Vec<Request>,
+    ear: Receiver,
 }
 
 impl Cable {
-    fn new() -> Cable {
+    pub fn new() -> Cable {
+        Cable::with(FakeDevice::new(&[output("light", 8)]))
+    }
+
+    pub fn with(device: FakeDevice) -> Cable {
         Cable {
-            device: FakeDevice::new(&[output("light", 8)]),
+            device,
             password: "a long password",
             lost: 0,
             is_mute: false,
+            is_dropped: |_| false,
+            is_unanswered: |_| false,
+            asked: Vec::new(),
+            ear: Receiver::new(),
         }
     }
 
-    fn take(&mut self, request: &SerialRequest) -> Vec<SerialEvent> {
+    pub fn joins(&self) -> usize {
+        let is_join = |one: &&Request| matches!(one, Request::Join(_));
+        self.asked.iter().filter(is_join).count()
+    }
+
+    pub fn take(&mut self, request: &SerialRequest) -> Vec<SerialEvent> {
         let port = PORT;
         match request {
             SerialRequest::Open { .. } => vec![SerialEvent::Opened { port }],
             SerialRequest::Write { bytes, .. } => {
                 assert!(bytes.len() <= MAX_SERIAL);
+                let frames = bytes
+                    .iter()
+                    .filter_map(|byte| self.ear.push::<Request>(*byte));
+                let new: Vec<Request> = frames.filter_map(|frame| frame.content).collect();
                 let mut answers = b"boot: noise\0".to_vec();
-                answers.extend(self.device.arrived_by_cable(bytes));
+                if !new.iter().any(self.is_dropped) {
+                    let answer = self.device.arrived_by_cable(bytes);
+                    if !new.iter().any(self.is_unanswered) {
+                        answers.extend(answer);
+                    }
+                }
+                self.asked.extend(new);
                 let lost = self.lost.min(answers.len());
                 self.lost -= lost;
                 if self.is_mute {
@@ -63,7 +93,7 @@ impl Cable {
     }
 
     /// The radio of the device needs a while.
-    fn use_radio(&mut self) {
+    pub fn use_radio(&mut self) {
         if let (_, Some(access)) = self.device.node.network() {
             if access.password.0 == self.password {
                 let addresses: [IpAddr; 2] =
@@ -88,8 +118,18 @@ fn wanted(access: Option<Access>) -> Wanted {
     Wanted {
         id: 1,
         port: PORT,
-        name: "Balcony".into(),
-        access,
+        name: Some("Balcony".into()),
+        wifi: access.map_or(PairWifi::Keep, PairWifi::Typed),
+        met: None,
+        is_rejoin: false,
+    }
+}
+
+/// Without having seen anything of the device.
+fn agreed() -> Agreed {
+    Agreed {
+        name: Some("Balcony".into()),
+        ..Agreed::default()
     }
 }
 
@@ -102,7 +142,8 @@ fn pair(
     me: PublicKey,
 ) -> (Result<Paired, PairingProblem>, Vec<PairingStep>) {
     let mut now = Duration::from_secs(50);
-    let (mut pairing, open) = Pairing::new(wanted, Lead::alone(me), publisher(PUBLISHER), now);
+    let (lead, publisher) = (Lead::alone(me), publisher(PUBLISHER));
+    let (mut pairing, open) = Pairing::new(wanted, agreed(), lead, publisher, 1, now);
     let mut requests = vec![open];
     let mut steps = Vec::new();
     let mut take = |progress: Progress, requests: &mut Vec<_>| {
@@ -118,7 +159,7 @@ fn pair(
                     let close = SerialRequest::Close { port: PORT };
                     assert_eq!(requests.last(), Some(&close));
                     assert_eq!(
-                        pairing.time(now + Duration::from_secs(99)),
+                        pairing.time(now + Duration::from_secs(999), true),
                         Progress::default()
                     );
                     return (result, steps);
@@ -131,7 +172,7 @@ fn pair(
             if round % 4 == 3 {
                 cable.use_radio();
             }
-            if let Some(result) = take(pairing.time(now), &mut requests) {
+            if let Some(result) = take(pairing.time(now, true), &mut requests) {
                 return (result, steps);
             }
         }
@@ -197,29 +238,6 @@ fn it_takes_the_firmware_of_this_evolos_and_forgets_nobody() {
     let (result, _) = pair(&mut cable, wanted(access("a long password")), ME);
     assert!(result.is_ok());
     assert_eq!(publishers(&mut cable), [10, 11, 12, 13].map(publisher));
-}
-
-#[test]
-fn nothing_happens_for_what_nobody_was_shown() {
-    let name = || Some("Balcony".into());
-    let ask = |name, wifi, met| Wanted::new(1, PORT, name, wifi, met).map(|it| it.access);
-    let typed = access("a long password").unwrap();
-    assert_eq!(ask(name(), PairWifi::Keep, None), Ok(None));
-    let wifi = PairWifi::Typed(typed.clone());
-    assert_eq!(ask(name(), wifi.clone(), None), Ok(Some(typed)));
-    for (name, wifi, met, problem) in [
-        (name(), wifi, Some(1), PairingProblem::Changed),
-        (None, PairWifi::Keep, Some(1), PairingProblem::Changed),
-        (None, PairWifi::Keep, None, PairingProblem::Name),
-        (
-            name(),
-            PairWifi::Known("Home".into()),
-            None,
-            PairingProblem::NoPassword,
-        ),
-    ] {
-        assert_eq!(ask(name, wifi, met), Err(problem));
-    }
 }
 
 #[test]

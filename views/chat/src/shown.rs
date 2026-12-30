@@ -5,11 +5,11 @@ use alloc::{format, string::String, vec::Vec};
 use core::mem::{replace, take};
 use evolos_elements::{
     flow::{At, Flow},
-    font::Fonts,
+    font::{Face, Fonts},
     icon::Icon,
     paint::{Item, Rect},
     scene::{Button, Look},
-    style::{AMBER, BESIDE, BUTTON, DOT, EDGE, MARGIN, NEAR, RAISED_MORE, SMALL},
+    style::{AMBER, BESIDE, BUTTON, DOT, EDGE, MARGIN, NEAR, RAISED_MORE, SMALL, TEXT},
 };
 use evolos_protocol::{
     Choice, DevicesRequest, RemoteEnd, RemoteSession, RemoteSide, What, WindowEvent,
@@ -134,7 +134,7 @@ impl App {
         };
         let mut fonts = take(&mut self.fonts);
         let mut scene = self.scene(&mut fonts, Rect::new(0, 0, width, 1));
-        let height = scene.measure(|scene| scene.note(text_place(width, 0), &text));
+        let height = scene.measure(|scene| write(scene, text_place(width, 0), &text));
         drop(scene);
         self.fonts = fonts;
         height.max(BUTTON) + 2 * NEAR
@@ -177,11 +177,11 @@ impl App {
         scene.fill(bar, 0, RAISED_MORE);
         scene.fill(Rect { height: 1, ..bar }, 0, EDGE);
         let at = text_place(width, 0);
-        let height = scene.measure(|scene| scene.note(at, &text));
+        let height = scene.measure(|scene| write(scene, at, &text));
         let y = top + (bar.height - height) / 2;
         let dot = Rect::new(at.x - BESIDE - DOT, y + (SMALL.1 - DOT) / 2, DOT, DOT);
         scene.fill(dot, DOT / 2, AMBER);
-        scene.note(At { y, ..at }, &text);
+        write(&mut scene, At { y, ..at }, &text);
         let close = Rect::new(width - BESIDE - BUTTON, top + NEAR, BUTTON, BUTTON);
         let button = Button::new(Some(Action::Nothing), "", Look::Outlined).icon(Icon::Close);
         scene.hover = self.shown_to.is_over_close.then_some(Action::Nothing);
@@ -222,6 +222,11 @@ impl App {
         self.sharing.scroll = scroll;
         self.card_is_drawn();
     }
+}
+
+/// Small, so that it takes little room, but as clear as every other text.
+fn write(scene: &mut Scene, at: At, text: &str) -> i32 {
+    scene.paragraph((at.x, at.y), SMALL, Face::Regular, TEXT, text, at.width)
 }
 
 /// Between the dot and the button that ends it.

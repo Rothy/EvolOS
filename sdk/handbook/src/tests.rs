@@ -92,6 +92,14 @@ fn questions_about_this_computer_find_their_topic() {
         ),
         ("Is there remote access?", "other-computers"),
         ("Kann ich einen anderen PC neu starten?", "other-computers"),
+        (
+            "Can I see the screen of the other computer?",
+            "other-screens",
+        ),
+        ("Is there a remote desktop?", "other-screens"),
+        ("Who sees my screen?", "other-screens"),
+        ("Kann ich meinen Bildschirm teilen?", "other-screens"),
+        ("Wer sieht meinen Bildschirm?", "other-screens"),
         ("How do I change a pin of my device?", "device-page"),
         ("Wie kann ich mein Gerät umbenennen?", "device-page"),
         (
@@ -172,6 +180,7 @@ fn questions_about_the_world_find_nothing() {
         "Convert this to metric units",
         "Who built the first computer?",
         "My remote control needs a new battery",
+        "Is a movie better on a large screen?",
     ] {
         let names = names(question);
         assert!(names.is_empty(), "{question} finds {names:?}");

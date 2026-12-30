@@ -290,6 +290,10 @@ pub(crate) mod tests {
                     ..Default::default()
                 };
                 plug(&mut app, &[camera]);
+                if text.contains("the screen of") {
+                    // Somebody has to know which computer that is.
+                    app.device(crate::afar::tests::unit());
+                }
                 enter(&mut app, text);
                 let is_understood = if actions::is_wish_for_view(text) {
                     !app.shelf.catalog().find(text).is_empty()

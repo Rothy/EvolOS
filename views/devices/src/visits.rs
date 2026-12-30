@@ -84,7 +84,7 @@ impl Devices {
         let mut scroll = take(&mut self.dialog);
         scene.dialog("Who was here", &mut scroll, |scene, at| {
             let mut flow = Flow::new(at);
-            let text = "These people have seen this screen from another computer of the unit.";
+            let text = "From these computers of the unit, somebody has seen this screen.";
             flow.add(|at| scene.body(at, text));
             flow.add(|at| self.draw_some_visits(scene, at, MOST_VISITS));
             flow.add(|at| {

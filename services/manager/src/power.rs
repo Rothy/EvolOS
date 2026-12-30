@@ -2,7 +2,7 @@
 //! the password of the Wi-Fi if the restart was ordered from far away.
 
 use evolos_cell::{api::PowerAction, log, now};
-use evolos_manager::{manifest::CELLS, restart::Step};
+use evolos_manager::manifest::CELLS;
 use evolos_protocol::FromManager;
 
 use crate::{LONGEST_REST, Manager};
@@ -19,9 +19,7 @@ impl Manager {
         if self.is_ending() {
             return;
         }
-        if self.from_afar.order(now()) == Step::Restart {
-            return self.switch_off(PowerAction::Reboot);
-        }
+        self.from_afar.order(now());
         let wifi = CELLS.iter().position(|cell| cell.name == "wifi");
         if wifi.is_none_or(|index| self.tell(index, FromManager::KeepWifi).is_err()) {
             self.wifi_kept();

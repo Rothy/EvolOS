@@ -66,8 +66,8 @@ pub const UNIT: Layout = Layout {
     most: 128 << 10,
 };
 
-/// What lets a PC with only Wi-Fi come back after a restart that was ordered from far
-/// away: the password of its network, readable for one start. Otherwise both copies
+/// What lets a PC come back into its Wi-Fi after a restart that was ordered from far
+/// away: the password of this network, readable for one start. Otherwise both copies
 /// are empty. Each is one block, so an empty one leaves nothing of the last one. In a
 /// file of its own, because this one is never copied and an older EvolOS skips it.
 pub const RESTART: Layout = Layout {

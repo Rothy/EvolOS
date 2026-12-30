@@ -1,12 +1,12 @@
 //! From the order to restart a PC from far away to being in its Wi-Fi again: the real
-//! decision of the manager, the cells `wifi`, `keys` and `storage`, a stick in memory
+//! waiting of the manager, the cells `wifi`, `keys` and `storage`, a stick in memory
 //! and the made-up access point. No chat has a part in it, so one that hangs cannot
 //! stop it. Nobody ever opens the keys, because nobody is there.
 
 use super::*;
 use argon2::Block;
 use evolos_keys::{Keys, kdbx::Memory};
-use evolos_manager::restart::{FromAfar, Step};
+use evolos_manager::restart::FromAfar;
 use evolos_protocol::{BLOCK, BlockEvent, SavedFiles, ToManager};
 use evolos_saved::{FOLDER, Id, Layout, RESTART, Record, SETTINGS};
 use evolos_storage::{Disks, Storage, fat::Disk};
@@ -216,10 +216,8 @@ impl Pc {
 
     /// Until the power goes.
     fn restart_from_afar(&mut self) {
-        match self.from_afar.order(self.room.now) {
-            Step::Restart => self.is_over = true,
-            Step::KeepWifi => self.room.tell(Input::BeforeRestart),
-        }
+        self.from_afar.order(self.room.now);
+        self.room.tell(Input::BeforeRestart);
         self.pass(60);
         assert!(self.is_over, "nothing stops it");
     }
@@ -298,13 +296,24 @@ fn a_stick_that_takes_nothing_stops_no_restart() {
     assert!(!pc.next(false).is_joined());
 }
 
+/// Then each start would find the password, also one after a power cut.
+#[test]
+fn a_stick_that_keeps_the_password_forever_lets_nobody_in() {
+    let mut pc = Pc::in_wifi(Login::Password);
+    pc.restart_from_afar();
+    pc.stick.is_broken = true;
+    for _ in 0..2 {
+        pc = pc.next(false);
+        assert!(pc.stick.has_password() && !pc.is_joined());
+    }
+    // It was only for a moment.
+    pc.stick.is_broken = false;
+    pc.pass(120);
+    assert!(pc.is_joined() && !pc.stick.has_password());
+}
+
 #[test]
 fn nothing_is_written_that_the_next_start_does_not_need() {
-    let mut pc = Pc::in_wifi(Login::Password);
-    pc.from_afar.cable(true);
-    pc.restart_from_afar();
-    assert!(!pc.stick.has_password());
-
     let mut pc = Pc::start(Stick::new(), None, false);
     pc.room.join(WifiKey::Nothing);
     assert!(pc.is_joined());

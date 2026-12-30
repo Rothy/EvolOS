@@ -422,11 +422,12 @@ pub enum FromManager {
     /// Asks a cell without which nobody can use the PC whether it still works. It
     /// answers with [`ToManager::Alive`] and this number.
     Check(u32),
-    /// For the cell `wifi`: a restart from far away follows, and no cable leads here. It
-    /// answers the cell `keys` with [`WifiKeysRequest::ForRestart`].
+    /// For the cell `wifi`: a restart from far away follows. It answers the cell `keys`
+    /// with [`WifiKeysRequest::ForRestart`].
     KeepWifi,
     /// For the storage: whether this version runs for the first time and may still go
-    /// back to the one before by itself. Not said if nothing is on trial.
+    /// back to the one before by itself. Each new storage hears it before
+    /// [`FromManager::SavedFiles`], and again as soon as the version stays.
     Trial(bool),
 }
 
@@ -539,13 +540,10 @@ pub enum ToManager {
     /// of the last answer again says that the cell does not hang.
     Alive(u32),
     /// A manager of the unit wants it. Comes from the chat, and from the cell `devices`
-    /// if the chat hangs. A PC with only Wi-Fi keeps its password for the next start.
+    /// if the chat hangs. The PC keeps the password of its Wi-Fi for the next start.
     RestartFromAfar,
     /// The storage has done what it could for the next start.
     WifiKept,
-    /// From the network: whether a cable leads into a network. Then no restart needs
-    /// Wi-Fi.
-    HasCable(bool),
 }
 
 /// The cells for the drivers that a person keeps.

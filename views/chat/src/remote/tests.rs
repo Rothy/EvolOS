@@ -515,6 +515,53 @@ fn it_says_when_it_cannot_come_back_by_itself() {
     }
 }
 
+/// Its managers can be in either network, so a cable only helps in the same one.
+#[test]
+fn a_cable_into_another_network_does_not_bring_it_back() {
+    let line = |wireless, third, router| NetworkState {
+        stage: NetworkStage::Online,
+        card: Some(NetworkCard {
+            vendor: 1,
+            device: 1,
+            wireless,
+            has_driver: true,
+        }),
+        hardware_address: None,
+        automatic: true,
+        address: Some(Address {
+            ip: Ipv4Addr::new(192, 0, third, if wireless { 7 } else { 8 }),
+            prefix: 24,
+        }),
+        router: Some(Ipv4Addr::new(192, 0, third, router)),
+        names: None,
+        speed: None,
+        problem: None,
+    };
+    let (wifi, same) = (line(true, 2, 1), line(false, 2, 1));
+    let (other, twin) = (line(false, 3, 1), line(false, 2, 9));
+    for (cables, comes_back) in [
+        (vec![same.clone()], true),
+        (vec![other.clone()], false),
+        // It gives out the same addresses, but another router leads out of it.
+        (vec![twin], false),
+        (vec![other, same], true),
+    ] {
+        let mut app = connected();
+        app.setup.network = [vec![wifi.clone()], cables].concat();
+        app.wifi(WifiEvent::State {
+            state: WifiState::Joined {
+                name: "Guests".into(),
+                signal: -50,
+                safety: Safety::Open,
+            },
+            looking: false,
+        });
+        let told = states(&mut app);
+        let last = told.last().is_none_or(|state| state.comes_back);
+        assert_eq!(last, comes_back);
+    }
+}
+
 /// The password goes from the cell `wifi` through the keys to the storage.
 #[test]
 fn it_comes_back_only_while_somebody_can_keep_the_password() {

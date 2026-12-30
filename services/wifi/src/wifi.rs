@@ -39,7 +39,7 @@ pub enum Input {
     Radio(RadioEvent),
     KeysConnected,
     Keys(WifiKeysEvent),
-    /// A restart that was ordered from far away follows, and no cable leads here.
+    /// A restart that was ordered from far away follows.
     BeforeRestart,
 }
 

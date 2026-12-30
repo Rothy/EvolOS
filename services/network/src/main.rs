@@ -56,8 +56,6 @@ struct Cell {
     clock: Option<Link<TimeServerEvent, TimeServerRequest>>,
     /// What the clock knows already.
     told_online: bool,
-    /// What the manager knows already. It decides what a restart has to keep.
-    told_cable: Option<bool>,
     allowed: Allowed,
     sites: Sites,
 }
@@ -76,7 +74,6 @@ fn main() {
         web: None,
         clock: None,
         told_online: false,
-        told_cable: None,
         allowed: Allowed::default(),
         sites: Sites::default(),
     };
@@ -128,7 +125,6 @@ fn main() {
             cell.network.forget_time();
         }
         cell.serve_drivers();
-        cell.tell_cable();
         cell.sleep();
     }
 }
@@ -466,22 +462,9 @@ impl Cell {
         Ok(())
     }
 
-    fn tell_cable(&mut self) {
-        self.manager.flush().expect("the manager is gone");
-        let has_cable = self.network.has_cable();
-        if self.told_cable != Some(has_cable) && !self.manager.is_behind() {
-            let sent = self.manager.send(&ToManager::HasCable(has_cable));
-            sent.expect("the manager is gone");
-            self.told_cable = Some(has_cable);
-        }
-    }
-
     fn sleep(&mut self) {
         let mut limit = self.network.time_to_wait(now());
         let mut handles = alloc::vec![self.manager.handle()];
-        if self.manager.is_behind() {
-            limit = limit.min(RETRY);
-        }
         for driver in &self.drivers {
             handles.push(driver.link.handle());
             if driver.link.is_behind() {

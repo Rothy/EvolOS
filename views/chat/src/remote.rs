@@ -7,16 +7,17 @@ mod tests;
 #[cfg(test)]
 mod whole_tests;
 
-use alloc::{format, string::String};
-use core::time::Duration;
+use alloc::{format, string::String, vec::Vec};
+use core::{net::Ipv4Addr, time::Duration};
 use evolos_elements::{
     content::Tone,
     flow::Flow,
     scene::{Button, Look},
 };
 use evolos_protocol::{
-    CellState, DevicesRequest, MOST_FAILED, PcOrder, PcState, RemoteAnswer, RemoteQuestion,
-    RemoteWish, Safety, ToManager, UpdateRequest, UpdateState, WifiEvent, WifiState,
+    Address, CellState, DevicesRequest, MOST_FAILED, NetworkState, PcOrder, PcState, RemoteAnswer,
+    RemoteQuestion, RemoteWish, Safety, ToManager, UpdateRequest, UpdateState, WifiEvent,
+    WifiState,
 };
 use evolos_setup::Effect as Request;
 
@@ -233,14 +234,19 @@ impl App {
         }
     }
 
-    /// Whether it is in the network again after a restart from far away, with nobody
+    /// Whether it is in its networks again after a restart from far away, with nobody
     /// here. The keys are closed then, so the password of the Wi-Fi in use has to go
     /// through them to the storage first. Each start asks again before it joins an open
-    /// network.
+    /// network. Nobody knows here which network the managers are in, so a cable helps
+    /// only if it leads into the one of the Wi-Fi.
     fn comes_back(&self) -> bool {
         let lines = self.setup.network.iter();
-        let mut in_use = lines.filter(|line| line.address.is_some());
-        let has_cable = in_use.any(|line| line.card.is_some_and(|card| !card.wireless));
+        let in_use = lines.filter(|line| line.address.is_some());
+        let is_wireless = |line: &&NetworkState| line.card.is_some_and(|card| card.wireless);
+        let (wifis, cables): (Vec<_>, Vec<_>) = in_use.partition(is_wireless);
+        let has_cable = cables
+            .iter()
+            .any(|cable| wifis.iter().all(|wifi| network(cable) == network(wifi)));
         let has_keys = || {
             let mut failed = self.cells.iter().filter(|it| it.state == CellState::Failed);
             failed.all(|cell| cell.name != "keys")
@@ -315,6 +321,13 @@ impl App {
 
 const LOADS: &str = "You can go on working while it loads.";
 const NOT_SAVED: &str = "What is not saved gets lost.";
+
+/// Two lines with the same one lead into the same network.
+fn network(line: &NetworkState) -> Option<(u32, u8, Option<Ipv4Addr>)> {
+    let Address { ip, prefix } = line.address?;
+    let hosts = u32::MAX.checked_shr(prefix.into()).unwrap_or(0);
+    Some((ip.to_bits() & !hosts, prefix, line.router))
+}
 
 /// What makes a difference. The time counts on by itself, and a version that loads
 /// says each percent only once.

@@ -561,7 +561,6 @@ impl Manager {
                 ToManager::Update(_) => grants.contains(&Grant::Updates),
                 ToManager::Alive(_) => CELLS[index].essential,
                 ToManager::RestartFromAfar => may_restart(grants),
-                ToManager::HasCable(_) => grants.contains(&Grant::NetworkCards),
                 _ => grants.contains(&Grant::Control),
             };
             if !is_allowed {
@@ -593,7 +592,6 @@ impl Manager {
                 ToManager::Restart => self.switch_off(PowerAction::Reboot),
                 ToManager::RestartFromAfar => self.restart_from_afar(),
                 ToManager::WifiKept => self.wifi_kept(),
-                ToManager::HasCable(has_cable) => self.from_afar.cable(has_cable),
                 ToManager::EndCell(target) => self.end_cell(target.into()),
                 ToManager::TryDriver { place } => self.run_driver(TRIAL, place, memory),
                 ToManager::EndDriver => self.end_driver(TRIAL),

@@ -25,7 +25,10 @@ use crate::{
     rooms::Room,
     state::{Action, Automation, Paired},
     things::Kept,
-    words::{age, answered, explain, explain_lost, fault, kind_name, origin, state_name},
+    words::{
+        FORGET, FORGOTTEN, UNREADABLE, UPDATE, UPDATE_OR_RUN_THERE, age, answered, explain,
+        explain_lost, fault, kind_name, origin, state_name,
+    },
 };
 
 pub(crate) type Scene<'a> = AnyScene<'a, Action>;
@@ -91,6 +94,7 @@ impl Automation {
             let mut flow = Flow::new(at);
             flow.add(|at| self.draw_nothing_apart(scene, at));
             flow.add(|at| self.draw_unanswered(scene, at));
+            flow.add(|at| self.draw_unreadable(scene, at));
             return;
         }
         let (title, text, button) = match (self.is_there, self.devices, self.paired) {
@@ -140,6 +144,7 @@ impl Automation {
         let mut flow = Flow::new(at);
         flow.add(|at| scene.empty(at, title, text, button.as_slice()));
         flow.add(|at| self.draw_unanswered(scene, at));
+        flow.add(|at| self.draw_unreadable(scene, at));
     }
 
     fn draw_list(&mut self, scene: &mut Scene, whole: Rect) {
@@ -194,6 +199,7 @@ impl Automation {
     fn draw_alerts(&self, scene: &mut Scene, at: At) -> i32 {
         let mut flow = Flow::new(at);
         flow.add(|at| self.draw_unanswered(scene, at));
+        flow.add(|at| self.draw_unreadable(scene, at));
         let alert = match self.devices {
             _ if self.is_apart() => {
                 flow.add(|at| self.draw_apart(scene, at));
@@ -228,6 +234,29 @@ impl Automation {
         if self.devices == DevicesState::Active {
             flow.near(|at| scene.note(at, RULES));
         }
+        flow.height()
+    }
+
+    /// Usually, somebody went back to an older EvolOS, so forgetting is the last way.
+    fn draw_unreadable(&self, scene: &mut Scene, at: At) -> i32 {
+        if !self.is_unreadable {
+            return 0;
+        }
+        let ask =
+            |is_asked, label, look| Button::new(Some(Action::AskToForget(is_asked)), label, look);
+        let forget = Button::new(Some(Action::Forget), "Forget it", Look::Danger);
+        let (title, text, buttons) = if self.is_asked_to_forget {
+            let keep = ask(false, "Keep it", Look::Outlined);
+            (FORGET, FORGOTTEN, Vec::from([keep, forget]))
+        } else if matches!(self.runs, Runs::Here) {
+            let start = ask(true, "Start over", Look::Outlined);
+            (UNREADABLE, UPDATE, Vec::from([start]))
+        } else {
+            (UNREADABLE, UPDATE_OR_RUN_THERE, Vec::new())
+        };
+        let mut flow = Flow::new(at);
+        flow.add(|at| scene.alert(at, Tone::Warning, title, text));
+        flow.near(|at| scene.buttons(at, &buttons));
         flow.height()
     }
 

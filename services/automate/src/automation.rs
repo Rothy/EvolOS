@@ -35,6 +35,8 @@ pub struct Automation {
     memory: Memory,
     watching: Watching,
     save_again: Option<Duration>,
+    /// The chat knows that another version wrote what is saved.
+    told_unreadable: bool,
     chores: Chores,
     look_at_chores: Option<Duration>,
     /// What device management said about itself on this channel.
@@ -262,6 +264,7 @@ impl Automation {
         self.chat_lost(now);
         self.watching.chat_connected();
         self.told = None;
+        self.told_unreadable = false;
         self.gone.clear();
         self.changed = self.things.keys().cloned().collect();
         for kept in self.things.values_mut() {
@@ -331,6 +334,11 @@ impl Automation {
         if self.told != Some(state) {
             self.told = Some(state);
             return Some(AutomationEvent::Devices(state));
+        }
+        let is_unreadable = self.is_active == Some(true) && self.memory.is_foreign();
+        if self.told_unreadable != is_unreadable {
+            self.told_unreadable = is_unreadable;
+            return Some(AutomationEvent::Unreadable(is_unreadable));
         }
         if let Some(id) = self.gone.pop_first() {
             return Some(AutomationEvent::Gone(id));

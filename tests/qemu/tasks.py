@@ -21,7 +21,7 @@ INVERTER = "[automate] reporter: knows the inverter is silent"
 
 
 def add_reporter(stick: Path) -> None:
-    """Nothing in EvolOS has tasks yet, so a test cell has some."""
+    """A test cell with tasks of its own, in the place of Automation."""
     shutil.copyfile(compile_cell("reporter"), stick / "EVOLOS" / "AUTOMATE.ELF")
 
 

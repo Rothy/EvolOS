@@ -96,6 +96,15 @@ impl Home {
         self.tell(ControlEvent::Complete);
     }
 
+    /// Each time the chat heard whether the saved state can be read.
+    fn unreadable(&self) -> Vec<bool> {
+        let heard = self.heard.iter().filter_map(|event| match event {
+            AutomationEvent::Unreadable(is_unreadable) => Some(*is_unreadable),
+            _ => None,
+        });
+        heard.collect()
+    }
+
     fn go_on(&mut self) {
         while let Some(request) = self.automation.next_for_devices() {
             match request {

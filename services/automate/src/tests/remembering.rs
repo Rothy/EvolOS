@@ -512,6 +512,7 @@ fn notes_of_another_version_are_never_written_over() {
     home.switch("light", true);
     assert_eq!(home.states("light"), (ON, ON, false), "all else works");
     assert!(home.kept.is_empty());
+    assert_eq!(home.unreadable(), [true], "a person can start over");
 
     // Another EvolOS had the devices meanwhile, and its version is ours.
     home.tell(ControlEvent::Active(false));
@@ -519,6 +520,7 @@ fn notes_of_another_version_are_never_written_over() {
     home.remember(&light_is_wanted());
     home.switch("light", false);
     home.kept_once();
+    assert_eq!(home.unreadable().last(), Some(&false));
 }
 
 /// The stick was slow, so all things were named already, and a person has switched

@@ -62,6 +62,10 @@ pub enum AutomationEvent {
     NotChosen {
         id: u32,
     },
+    /// Whether another version wrote what is saved, so that this one cannot read it and
+    /// saves nothing new. Sent when that changes, and it is not so at the beginning. The
+    /// way out is [`crate::DevicesRequest::StartAutomationOver`].
+    Unreadable(bool),
 }
 
 /// Whether the things of device management can be used.

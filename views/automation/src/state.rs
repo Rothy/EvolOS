@@ -56,6 +56,10 @@ pub enum Action {
     ShowCells,
     /// Automation runs on this EvolOS again. The program does it.
     RunHere,
+    /// Asks whether to forget what this version cannot read, or stops asking.
+    AskToForget(bool),
+    /// Forgets it. The program does it.
+    Forget,
     /// The automations as a net.
     Net(Step),
 }
@@ -117,6 +121,9 @@ pub struct Automation {
     pub(crate) devices: DevicesState,
     /// The cell with the things is there.
     pub(crate) is_there: bool,
+    /// Another version wrote what is saved.
+    pub(crate) is_unreadable: bool,
+    pub(crate) is_asked_to_forget: bool,
     pub(crate) paired: Paired,
     pub(crate) runs: Runs,
     pub(crate) wishes: Vec<Wish>,
@@ -153,6 +160,8 @@ impl Default for Automation {
             shown: None,
             devices: DevicesState::Missing,
             is_there: false,
+            is_unreadable: false,
+            is_asked_to_forget: false,
             paired: Paired::Nothing,
             runs: Runs::Here,
             wishes: Vec::new(),
@@ -218,6 +227,7 @@ impl Automation {
         self.things.clear();
         self.sensors.clear();
         self.over.clear();
+        (self.is_unreadable, self.is_asked_to_forget) = (false, false);
         self.net.changed();
         self.shown = None;
     }
@@ -258,6 +268,9 @@ impl Automation {
             }
             AutomationEvent::Chosen { id } => self.sensors.chosen(id, true),
             AutomationEvent::NotChosen { id } => self.sensors.chosen(id, false),
+            AutomationEvent::Unreadable(is_unreadable) => {
+                (self.is_unreadable, self.is_asked_to_forget) = (is_unreadable, false);
+            }
             AutomationEvent::Failed { id, problem } => {
                 if let Some(wish) = self.end_wish(id) {
                     let problem = match problem {
@@ -386,6 +399,8 @@ impl Automation {
                 self.net.close();
             }
             Action::Net(step) => self.step(step),
+            Action::AskToForget(is_asked) => self.is_asked_to_forget = is_asked,
+            Action::Forget => self.is_asked_to_forget = false,
             Action::ShowDevices | Action::ShowCells | Action::RunHere => {}
         }
     }

@@ -112,7 +112,7 @@ The beginning of the steps 1 to 4, on 2026-12-29:
 - **A sensor that sends nothing for 30 minutes** is an alert too. If no device is reached at all, that is one alert, not one for each sensor.
 - **The alert** stands above every view until somebody has seen it or its reason is gone. It says what happened, since when and what to do. The card can turn alerts off. We chose what this decision leaves open: whoever has seen an alert hears of it again after a day, or if it gets 5 °C worse. If a freezer or a fridge was too warm and nobody saw the alert, it says so afterwards, because food that froze again looks as before.
 - **What is not watched any more is an alert too,** once: if the device was removed, or if its firmware is too old to say when a value was measured.
-- **An answer counts once it is saved.** The state of Automation has form 2 as soon as a sensor is for something, with at most 200 of them. Without one, it stays as an older EvolOS can read it.
+- **An answer counts once it is saved.** If nothing says for a minute whether it was, the person hears a no. The state of Automation has form 2 as soon as a sensor is for something, with at most 200 of them. Without one, it stays as an older EvolOS can read it.
 
 Still missing: the other recipes, automations that a model builds, alerts once a day, the question to somebody who always closes an alert, and a history. EvolOS watches the values itself, because no device can tell a person anything yet. So **nobody hears of anything while EvolOS is off.** After a restart, the time of a value that is too warm begins again. A passive EvolOS shows neither the cards nor the alerts of the active one. After a start, the question for the passphrase of the keys hides an alert until somebody answers or skips it.
 

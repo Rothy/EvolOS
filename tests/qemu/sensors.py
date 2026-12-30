@@ -13,6 +13,7 @@ from devices import accept_functions, close_page, open_page, start_paired
 from fake_device import FakeDevice
 from fake_network import FakeNetwork
 from qemu import Guest
+from tasks import show_tasks
 from versions import TEST_MINUTE
 
 if TYPE_CHECKING:
@@ -67,17 +68,27 @@ def say_what_it_is_for(guest: Guest, person: Person, device: FakeDevice, own: st
     log = len(guest.output)
     device.set_temperature(WARM)
     guest.expect("[automate] sensors that need a person: 1", ALERT_TIMEOUT, log)
+    guest.expect("[tasks] tasks: 1, open: 1", REPLY_TIMEOUT, log)
     person.wait("the alert above the chat", lambda now: now != chat)
     person.look()
+    show_tasks(person)
+    person.press("esc")
 
+    # Without a proof that it is cold again, the task stays.
     log = len(guest.output)
     person.open_cells()
     person.restart_cell("automate")
     guest.expect("[automate] knows what was wanted: 0, and sensors: 1", REPLY_TIMEOUT, log)
     guest.expect("[automate] sensors that need a person: 1", ALERT_TIMEOUT, log)
+    assert "[tasks] tasks: 1, open: 0" not in guest.output[log:]
     device.set_temperature(COLD)
     guest.expect("[automate] sensors that need a person: 0", ALERT_TIMEOUT, log)
+    guest.expect("[tasks] tasks: 1, open: 0", REPLY_TIMEOUT, log)
     guest.key("esc")
     person.wait("the chat", lambda now: not now.shows_panel())
-    assert person.look() == chat, "the alert is gone by itself"
+    # Nobody has seen the alert, and the food looks as before.
+    assert person.look() != chat, "it was too warm"
+    person.press("shift-tab")  # Got it, the last button
+    person.press("ret")
+    person.wait("the chat without the alert", lambda now: now == chat)
     person.shut_down()

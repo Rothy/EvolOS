@@ -870,6 +870,10 @@ impl App {
             ThingChange::ShowDevices => self.show_devices(""),
             ThingChange::ShowCells => self.act(Action::ToggleCells),
             ThingChange::RunHere => self.run_automation_here(),
+            ThingChange::Forget => {
+                let request = DevicesRequest::StartAutomationOver;
+                self.effects.push(Effect::Devices(request));
+            }
             ThingChange::Search
             | ThingChange::Switch(..)
             | ThingChange::Choose(..)
@@ -877,6 +881,7 @@ impl App {
             | ThingChange::Prove(_)
             | ThingChange::End(_)
             | ThingChange::Quiet(..)
+            | ThingChange::AskToForget(_)
             | ThingChange::Net(_) => {}
         }
     }

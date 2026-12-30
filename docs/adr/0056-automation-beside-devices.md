@@ -161,7 +161,7 @@ Step 1 on 2026-12-28, and step 2 on 2026-12-29.
 
 **If the stick does not take `AUTOMATE.DAT`,** devices, joining and changing hands work as before. *Run Automation there* is not offered then. An active manager without the file knows no name after a restart and runs Automation itself. The EvolOS that is named in its own copy waits then, and its list says why. The storage tries again every 30 seconds. A file that cannot be read stays as it is.
 
-**The state of a newer version is never written over.** Device management takes nothing from its own Automation in place of it. It also stays if a member leaves, because that one may only have been newer. So that a member that lied cannot keep Automation from remembering anything, device management can start over with an empty state. It does so only for a request from the chat, only while Automation runs with the devices, and only if this version cannot read what is there. The interface has no button for it yet.
+**The state of a newer version is never written over.** Device management takes nothing from its own Automation in place of it. It also stays if a member leaves, because that one may only have been newer. So that a member that lied cannot keep Automation from remembering anything, device management can start over with an empty state. It does so only for a request from the chat, only while Automation runs with the devices, and only if this version cannot read what is there. For this, Automation tells the chat that it cannot read the state, and its view offers *Start over* with a question.
 
 **An EvolOS from before** never gets a message that it does not know. It cannot run Automation apart from the devices, and its page in the unit says what can be the reason. `DEVICES.DAT` has not changed.
 

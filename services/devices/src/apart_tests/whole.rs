@@ -101,7 +101,9 @@ impl Whole {
         }
         while let Some(event) = cell.next_for_chat(now) {
             match event {
-                AutomationEvent::Devices(_) | AutomationEvent::Waiting { .. } => {}
+                AutomationEvent::Devices(_)
+                | AutomationEvent::Waiting { .. }
+                | AutomationEvent::Unreadable(_) => {}
                 AutomationEvent::Thing(thing) => {
                     self.lists[at].insert(thing.id.clone(), thing);
                 }

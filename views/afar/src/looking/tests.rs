@@ -35,8 +35,8 @@ impl Test {
     fn new() -> Test {
         let mut looking = Looking::new(random);
         let (width, height) = SIZE;
-        looking.take(ToView::Size { width, height });
-        looking.take(ToView::Visible(true));
+        looking.take(ToView::Size { width, height }, at(0));
+        looking.take(ToView::Visible(true), at(0));
         assert!(!looking.can_hear());
         looking.request(start(), at(0));
         let mut test = Test {
@@ -85,7 +85,7 @@ impl Test {
             .count()
             > 0;
         if has_drawn {
-            self.looking.take(ToView::Shown);
+            self.looking.take(ToView::Shown, self.now);
         }
         has_drawn
     }
@@ -125,11 +125,11 @@ fn a_picture_arrives_and_is_confirmed_once_somebody_sees_it() {
     assert!(test.draw());
     assert!(test.memory.iter().all(|point| *point == 0x11_1111));
     assert_eq!(test.heard(), [ToShown::Shown(1)]);
-    test.looking.take(ToView::Visible(false));
+    test.looking.take(ToView::Visible(false), test.now);
     test.picture(2, 0x22);
     assert!(!test.draw());
     assert_eq!(test.heard(), [], "a card of this computer is above it");
-    test.looking.take(ToView::Visible(true));
+    test.looking.take(ToView::Visible(true), test.now);
     assert!(test.draw());
     assert_eq!(test.heard(), [ToShown::Shown(2)]);
     test.now = at(2500);
@@ -201,11 +201,11 @@ fn everything_hostile_ends_it_and_the_last_picture_stays() {
         assert!(test.looking.is_over());
         assert_eq!(test.event(), None);
         let (width, height) = (50, 50);
-        test.looking.take(ToView::Size { width, height });
+        test.looking.take(ToView::Size { width, height }, test.now);
         test.memory.fill(0xBAD);
         assert!(test.draw(), "the view still works");
         assert_eq!(test.memory[25 * 50 + 25], 0x11_1111, "{messages:?}");
-        test.looking.take(ToView::Check(8));
+        test.looking.take(ToView::Check(8), test.now);
         let alive = test.looking.viewer.next_message();
         assert_eq!(alive, Some(FromView::Alive(8)));
     }

@@ -7,18 +7,19 @@ use evolos_manager::{
     manifest::{AROUND_REMOTE, CELLS, REMOTE},
     session::{self, Cells, Part},
 };
-use evolos_protocol::{CellState, FromManager, Link, Service, VERSION};
+use evolos_protocol::{CellState, FromManager, Link, Service, VERSION, What};
 
 use crate::{ENDPOINT, Manager};
 
 impl Manager {
     /// `ToManager::OpenRemote`. Starts the cell `remote` anew and gives it
     /// `Service::Session` with `devices`, `Service::PassedLine` with `network`, both with
-    /// `RemoteSide::Shown`, and `Service::Show` with `display`, each with its other end.
+    /// `RemoteSide::Shown`, and `Service::Show` with `display`, or `Service::Operate` to
+    /// operate this computer as well, each with its other end.
     /// `devices` gets its end in any case. If something of it does not work, that one
     /// closes at once, and `devices` notices it.
-    pub fn open_remote(&mut self) {
-        if let Err(error) = session::open(self) {
+    pub fn open_remote(&mut self, what: What) {
+        if let Err(error) = session::open(self, what) {
             log!("cannot start {}: {error:?}", CELLS[REMOTE].name);
         }
     }

@@ -6,7 +6,10 @@
 use alloc::vec::Vec;
 use core::time::Duration;
 use evolos_cell::api::Error;
-use evolos_protocol::{Area, InputEvent, Key, Scene, Screen, ShowEvent, WindowEvent, keys};
+use evolos_protocol::{
+    Area, InputEvent, Key, Missed, ROUND, Scene, Screen, ShowEvent, ShowRequest, What, WindowEvent,
+    keys,
+};
 
 use crate::{
     canvas::{Canvas, Points},
@@ -26,8 +29,9 @@ pub trait Viewer {
     /// Sends what waits because the cell does not read.
     fn flush(&mut self) -> Result<(), Error>;
     fn is_behind(&self) -> bool;
-    /// False as soon as the cell has ended.
-    fn is_there(&mut self) -> bool;
+    /// The next thing that the cell says, if there is one. An error as soon as it has
+    /// ended.
+    fn receive(&mut self) -> Result<Option<ShowRequest>, Error>;
 }
 
 /// What the viewer has not heard yet. However long it does not read, this stays small.
@@ -58,6 +62,8 @@ impl Unsaid {
 
 struct Session<V> {
     viewer: V,
+    /// Only with [`What::Operate`], anything from there counts.
+    what: What,
     unsaid: Unsaid,
 }
 
@@ -120,8 +126,9 @@ impl<P: Points, V: Viewer> Stage<P, V> {
 
     /// The only function that begins a session. The last one ends before. Frame and tab
     /// are on the screen first, then the window is in the copy, and then the viewer gets
-    /// it. Returns whether that worked.
-    pub fn begin(&mut self, mut viewer: V) -> bool {
+    /// it. Returns whether that worked. `what` is [`What::Operate`] for a channel that came
+    /// as [`evolos_protocol::Service::Operate`], and then the sign shows a hand as well.
+    pub fn begin(&mut self, mut viewer: V, what: What) -> bool {
         self.end();
         self.refused = None;
         let copy = self.canvas.share(|points| viewer.make_copy(points));
@@ -135,7 +142,11 @@ impl<P: Points, V: Viewer> Stage<P, V> {
         let mut unsaid = Unsaid::default();
         unsaid.draw(self.canvas.whole(), self.scene);
         unsaid.pointer = self.canvas.pointer();
-        self.session = Some(Session { viewer, unsaid });
+        self.session = Some(Session {
+            viewer,
+            what,
+            unsaid,
+        });
         self.say();
         true
     }
@@ -161,13 +172,47 @@ impl<P: Points, V: Viewer> Stage<P, V> {
         session.is_some_and(|it| it.viewer.is_behind() || !it.unsaid.is_empty())
     }
 
-    /// Says what waits, and ends the session if the viewer is gone.
-    pub fn serve_viewer(&mut self) {
-        let session = self.session.as_mut();
-        if session.is_some_and(|session| !session.viewer.is_there()) {
-            self.end();
+    /// Says what waits, and ends the session if the viewer is gone. Takes everything that
+    /// it says, so nothing can hide its end. What somebody did far away waits here for
+    /// [`Stage::next_far`], in its order. It never goes through [`Stage::event`], so it can
+    /// neither stop the session nor count as a hand here.
+    pub fn serve_viewer(&mut self, _now: Duration) {
+        if let Some(session) = &mut self.session {
+            for _ in 0..ROUND {
+                match session.viewer.receive() {
+                    // Mouse and keyboard from far away do nothing yet.
+                    Ok(Some(ShowRequest::Hand { .. })) if session.what == What::Operate => {}
+                    Ok(Some(_)) => {}
+                    Ok(None) => break,
+                    Err(_) => {
+                        self.end();
+                        break;
+                    }
+                }
+            }
         }
         self.say();
+    }
+
+    /// The next [`WindowEvent::Far`] for the window, as soon as it has answered the last one
+    /// with [`Stage::took`]. So a stop leaves at most one on its way. Ask only while the
+    /// window reads, because what comes out here is not kept. While somebody here uses mouse
+    /// or keyboard, there is none, and the viewer hears why.
+    pub fn next_far(&mut self, _now: Duration) -> Option<WindowEvent> {
+        None
+    }
+
+    /// From the window, `WindowRequest::Took`.
+    pub fn took(&mut self, _count: u32, _missed: Option<Missed>) {}
+
+    /// The window has ended or hangs, or a new one has come. Whoever operates this computer
+    /// hears that nothing came of all that has no answer yet.
+    pub fn window_is_gone(&mut self) {}
+
+    /// Until then, [`Stage::next_far`] has nothing more to do by itself: let go of a button
+    /// that was held far away, or say that nobody here uses mouse and keyboard any more.
+    pub fn rest(&self, _now: Duration) -> Option<Duration> {
+        None
     }
 
     fn say(&mut self) {

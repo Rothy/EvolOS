@@ -50,6 +50,12 @@ impl Moves {
 impl App {
     pub fn window(&mut self, event: WindowEvent) {
         match event {
+            WindowEvent::Far {
+                count,
+                scene,
+                moved,
+                hand,
+            } => self.far(count, scene, moved, hand),
             _ if self.is_for_bar(event) => {}
             _ if self.unlocking(event) => {}
             WindowEvent::Surface { width, height } => {

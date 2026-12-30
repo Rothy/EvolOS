@@ -19,6 +19,8 @@ pub const MAX_CELL_NAME: usize = 24;
 pub const MAX_VERSION: usize = 20;
 /// From this [`PcSays::level`] on, a computer can show its screen.
 pub const LEVEL_OF_SCREEN: u8 = 2;
+/// From this one on, it can also be used with mouse and keyboard.
+pub const LEVEL_OF_HANDS: u8 = 3;
 
 /// What managers may do at this computer without more. The order counts.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]

@@ -17,7 +17,7 @@ use evolos_cell::{
 };
 use evolos_protocol::{
     AutomationEvent, AutomationRequest, ControlEvent, DeviceThing, FromManager, Harm, Link,
-    MANAGER, Service, ThingKind, ToManager, VERSION,
+    MANAGER, Service, ThingKind, ToManager, VERSION, What,
 };
 use messages::Random;
 
@@ -94,7 +94,7 @@ impl Intruder {
         for wish in [
             ToManager::Restart,
             ToManager::RestartFromAfar,
-            ToManager::OpenRemote,
+            ToManager::OpenRemote(What::Operate),
             ToManager::CloseRemote,
             ToManager::StopRemote,
         ] {

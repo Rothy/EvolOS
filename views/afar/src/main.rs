@@ -91,7 +91,7 @@ impl Cell {
             if let (ToView::Size { .. }, Some(memory)) = (&event, memory) {
                 self.window = map(&memory)?;
             }
-            self.looking.take(event);
+            self.looking.take(event, now());
         }
         self.look_at_devices();
         self.look_at_line();

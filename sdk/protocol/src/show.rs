@@ -3,7 +3,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::Area;
+use crate::{Area, Hand, Missed};
 
 /// Width and height of the sign that ends a session with a click. The display draws it
 /// in the lower right corner, above everything. Whoever draws the window leaves this
@@ -25,13 +25,14 @@ pub struct Scene {
     pub asks: bool,
 }
 
-/// From the display, on [`crate::Service::Show`]. It expects nothing. The first message
-/// means that the frame and the sign are on the screen. The channel closes as soon as a
+/// From the display, on [`crate::Service::Show`] or [`crate::Service::Operate`]. The first
+/// message means that the frame and the sign are on the screen. The channel closes as soon as a
 /// person here stops the session. Then `remote` says no more to anybody and waits for its
 /// end, which comes from the manager: only that one knows whether a person stopped it.
 ///
 /// If `remote` does not read, the display joins what it did not say yet: one area
-/// around all, with the newest scene. So nothing gets lost, and nobody waits here.
+/// around all, with the newest scene, and the newest count. So nothing gets lost, and
+/// nobody waits here.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum ShowEvent {
     /// Comes first, with the memory of the copy, which can only be read: 0x00RRGGBB
@@ -45,6 +46,32 @@ pub enum ShowEvent {
     Pointer { x: u32, y: u32 },
     /// Comes in place of `Screen`, and nothing follows: there is no memory for a copy.
     TooLarge,
+    /// Every [`ShowRequest::Hand`] up to this number is done, or was dropped here. The
+    /// window decides that, and not the display: if the window hangs, the person far away
+    /// has to notice it. It never comes before the answer to an older one.
+    Took {
+        count: u32,
+        /// One of them since the last answer did nothing.
+        missed: Option<Missed>,
+    },
+    /// Somebody at this computer uses its mouse or keyboard now, or has stopped for a
+    /// moment. Until then, everything from far away is dropped, and a button that was held
+    /// there is let go. It begins with `false`, which nobody says.
+    HandHere(bool),
+}
+
+/// From the cell `remote`, only on [`crate::Service::Operate`]. Another EvolOS said it, so
+/// anything can be in it. It can never stop a session or count as a hand here.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum ShowRequest {
+    /// It gets one answer, [`ShowEvent::Took`] with this number or a later one. All of it
+    /// is explained at [`crate::WindowEvent::Far`], where it arrives as it is.
+    Hand {
+        count: u32,
+        scene: u64,
+        moved: bool,
+        hand: Hand,
+    },
 }
 
 #[cfg(test)]

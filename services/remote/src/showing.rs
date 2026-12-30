@@ -3,7 +3,9 @@
 
 use alloc::{collections::VecDeque, vec::Vec};
 use core::time::Duration;
-use evolos_protocol::{RemoteEnd, RemoteSecret, SessionEvent, SessionRequest, ShowEvent};
+use evolos_protocol::{
+    RemoteEnd, RemoteSecret, SessionEvent, SessionRequest, ShowEvent, ShowRequest,
+};
 use evolos_remote_sdk::{Grid, Random, Sender, Session, Step, ToLooker, ToShown};
 
 /// What [`Showing::next`] did.
@@ -170,6 +172,13 @@ impl Showing {
     /// Whether what the other computer says can be read already.
     pub fn can_hear(&self) -> bool {
         self.session.is_some()
+    }
+
+    /// The next thing for the display that the person far away did, in its order. Only in a
+    /// session with `What::Operate`, which `SessionRequest::Start` says. Ask only while the
+    /// display reads.
+    pub fn next_request(&mut self, _now: Duration) -> Option<ShowRequest> {
+        None
     }
 
     /// How long [`Showing::next`] may wait after [`Next::Nothing`] if nothing happens.

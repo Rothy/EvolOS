@@ -8,7 +8,8 @@ use evolos_actions::Layout;
 use evolos_device::PublicKey;
 use evolos_elements::style::{AMBER, MUTED};
 use evolos_protocol::{
-    DevicesRequest, Key, RemoteAway, RemoteEnd, RemoteRefusal, RemoteSide, ToView, What, keys,
+    DevicesRequest, Hands, Key, RemoteAway, RemoteEnd, RemoteRefusal, RemoteSide, ToView, What,
+    keys,
 };
 
 use crate::{
@@ -398,6 +399,9 @@ impl App {
             look.real_size = real_size;
         }
     }
+
+    /// How mouse and keyboard get on there, for the line above the view. Nobody says it yet.
+    pub(crate) fn hands_are(&mut self, _serial: u32, _hands: Hands) {}
 
     pub(crate) fn toggle_real_size(&mut self) {
         self.focus = None;

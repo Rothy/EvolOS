@@ -2,7 +2,7 @@
 //! which order: docs/adr/0073-operate-another-evolos.md
 
 use evolos_cell::api::Error;
-use evolos_protocol::{RemoteSide, Service};
+use evolos_protocol::{RemoteSide, Service, What};
 
 /// The cells of this computer that a session needs.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -38,20 +38,21 @@ pub trait Cells {
 }
 
 /// Starts `remote` anew. `devices` gets its channel in any case: if something else does
-/// not work, that one closes, and `devices` notices it.
-pub fn open(cells: &mut impl Cells) -> Result<(), Error> {
+/// not work, that one closes, and `devices` notices it. The display lets nobody use this
+/// computer who came without [`Service::Operate`].
+pub fn open(cells: &mut impl Cells, what: What) -> Result<(), Error> {
     cells.end_remote();
     let (own, other) = cells.channel()?;
     let session = Service::Session(RemoteSide::Shown);
     cells.connect(Part::Devices, session, other)?;
-    let opened = start(cells, own);
+    let opened = start(cells, own, what);
     if opened.is_err() {
         cells.end_remote();
     }
     opened
 }
 
-fn start<C: Cells>(cells: &mut C, session: C::Channel) -> Result<(), Error> {
+fn start<C: Cells>(cells: &mut C, session: C::Channel, what: What) -> Result<(), Error> {
     let side = RemoteSide::Shown;
     cells.start_remote()?;
     cells.connect(Part::Remote, Service::Session(side), session)?;
@@ -62,7 +63,11 @@ fn start<C: Cells>(cells: &mut C, session: C::Channel) -> Result<(), Error> {
         Service::PassedLine(side),
     )?;
     // Last, because the sign on the screen comes with it.
-    introduce(cells, Part::Remote, Part::Display, Service::Show)
+    let screen = match what {
+        What::See => Service::Show,
+        What::Operate => Service::Operate,
+    };
+    introduce(cells, Part::Remote, Part::Display, screen)
 }
 
 /// Both ends have to arrive. A cell whose channel is closed from the beginning would
@@ -207,7 +212,7 @@ mod tests {
     #[test]
     fn a_session_connects_remote_with_its_three_neighbours() {
         let mut cells = Fake::default();
-        assert_eq!(open(&mut cells), Ok(()));
+        assert_eq!(open(&mut cells, What::See), Ok(()));
         assert!(cells.are_connected(Part::Remote, Part::Devices, Service::Session(SHOWN)));
         assert!(cells.are_connected(Part::Remote, Part::Network, Service::PassedLine(SHOWN)));
         assert!(cells.are_connected(Part::Remote, Part::Display, Service::Show));
@@ -216,17 +221,30 @@ mod tests {
         assert!(cells.closed.borrow().is_empty());
     }
 
+    /// Only the last channel is another one, so the display knows what counts.
+    #[test]
+    fn whoever_operates_has_one_other_channel() {
+        let mut cells = Fake::default();
+        assert_eq!(open(&mut cells, What::Operate), Ok(()));
+        assert!(cells.are_connected(Part::Remote, Part::Display, Service::Operate));
+        assert_eq!(cells.end_of(Part::Display, Service::Show), None);
+        assert!(cells.are_connected(Part::Remote, Part::Devices, Service::Session(SHOWN)));
+        assert!(cells.are_connected(Part::Remote, Part::Network, Service::PassedLine(SHOWN)));
+        assert_eq!(cells.given.len(), 6, "and nothing else");
+        assert_eq!(cells.steps.last().unwrap(), "Display gets Operate");
+    }
+
     /// Whatever does not work: no half session stays, and `devices` notices it.
     #[test]
     fn devices_notices_a_session_that_cannot_begin() {
         let mut all = Fake::default();
-        assert_eq!(open(&mut all), Ok(()));
+        assert_eq!(open(&mut all, What::See), Ok(()));
         for step in 3..=all.attempts {
             let mut cells = Fake {
                 fails_at: Some(step),
                 ..Fake::default()
             };
-            assert_eq!(open(&mut cells), Err(Error::Limit), "{step}");
+            assert_eq!(open(&mut cells, What::See), Err(Error::Limit), "{step}");
             assert!(!cells.is_running, "{step}");
             let session = Service::Session(SHOWN);
             assert!(cells.is_closed_for(Part::Devices, session), "{step}");
@@ -236,10 +254,10 @@ mod tests {
     #[test]
     fn a_new_session_ends_the_last_one_first() {
         let mut cells = Fake::default();
-        assert_eq!(open(&mut cells), Ok(()));
+        assert_eq!(open(&mut cells, What::See), Ok(()));
         let first = cells.end_of(Part::Display, Service::Show).unwrap();
         cells.steps.clear();
-        assert_eq!(open(&mut cells), Ok(()));
+        assert_eq!(open(&mut cells, What::See), Ok(()));
         assert_eq!(cells.steps[0], "end");
         assert!(cells.closed.borrow().contains(&(first ^ 1)));
         assert!(cells.are_connected(Part::Remote, Part::Display, Service::Show));
@@ -250,20 +268,20 @@ mod tests {
         let mut cells = Fake::default();
         stop(&mut cells);
         assert!(cells.steps.is_empty(), "there was nothing to stop");
-        assert_eq!(open(&mut cells), Ok(()));
+        assert_eq!(open(&mut cells, What::See), Ok(()));
         cells.steps.clear();
         stop(&mut cells);
         stop(&mut cells);
         assert_eq!(cells.steps, ["stopped", "end"]);
         // Always means always: the next one can come at once.
-        assert_eq!(open(&mut cells), Ok(()));
+        assert_eq!(open(&mut cells, What::See), Ok(()));
         assert!(cells.is_running);
     }
 
     #[test]
     fn a_view_looks_while_this_screen_is_shown_as_well() {
         let mut cells = Fake::default();
-        assert_eq!(open(&mut cells), Ok(()));
+        assert_eq!(open(&mut cells, What::See), Ok(()));
         cells.steps.clear();
         assert_eq!(look(&mut cells, 7), Ok(()));
         let view = Part::View(7);

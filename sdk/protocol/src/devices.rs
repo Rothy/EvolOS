@@ -421,6 +421,11 @@ pub enum DevicesRequest {
     CloseRemote(RemoteSide),
     /// Who was at this computer. The answers are [`DevicesEvent::Visits`].
     ReadVisits,
+    /// The person who operates this computer from another one closed the session here, with
+    /// the X in the bar. It ends as [`crate::RemoteEnd::Closed`] on
+    /// [`RemoteSide::Shown`], because nobody at this computer stopped it. Without a
+    /// session, nothing happens.
+    CloseFromAfar,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]

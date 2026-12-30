@@ -210,6 +210,7 @@ impl Hosted {
                 | FromView::Alive(_)
                 | FromView::Drawn { .. }
                 | FromView::RealSize(_)
+                | FromView::Hands(_)
         );
         if self.kind == ViewKind::Remote && !is_fine {
             return None;

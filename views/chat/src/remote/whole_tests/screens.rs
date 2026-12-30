@@ -25,7 +25,7 @@ use evolos_fake_device::random;
 use evolos_manager::session::{self, Cells, Part};
 use evolos_protocol::{
     Area, FromView, InputEvent, MAX_TEXT, POSITION_MAX, RemoteEnd, RemoteSide, Scene as Asked,
-    Screen, Service, SessionEvent, SessionRequest, ShowEvent, ToView, ViewKind,
+    Screen, Service, SessionEvent, SessionRequest, ShowEvent, ShowRequest, ToView, ViewKind,
 };
 use evolos_remote::{Next, Showing};
 
@@ -66,6 +66,8 @@ impl Points for Paper {
 #[derive(Default)]
 struct Show {
     events: RefCell<VecDeque<ShowEvent>>,
+    /// The other way.
+    requests: RefCell<VecDeque<ShowRequest>>,
     copy: RefCell<Option<Paper>>,
 }
 
@@ -97,8 +99,11 @@ impl Viewer for Remote {
         false
     }
 
-    fn is_there(&mut self) -> bool {
-        Rc::strong_count(&self.0) == 2
+    fn receive(&mut self) -> Result<Option<ShowRequest>, Error> {
+        match Rc::strong_count(&self.0) {
+            2 => Ok(self.0.requests.borrow_mut().pop_front()),
+            _ => Err(Error::Closed),
+        }
     }
 }
 
@@ -211,7 +216,8 @@ impl Cells for Manager<'_> {
                 let effects = home.all[*at].center.session_connected(side, now);
                 home.follow(*at, effects);
             }
-            (Part::Display, Service::Show) => home.begin_to_show(*at),
+            (Part::Display, Service::Show) => home.begin_to_show(*at, What::See),
+            (Part::Display, Service::Operate) => home.begin_to_show(*at, What::Operate),
             _ => {}
         }
         Ok(())
@@ -246,8 +252,8 @@ impl Home {
         while let Some(what) = self.all[at].center.next_remote() {
             is_new = true;
             match what {
-                ForRemote::Open => {
-                    let opened = session::open(&mut Manager(self, at));
+                ForRemote::Open(what) => {
+                    let opened = session::open(&mut Manager(self, at), what);
                     assert_eq!(opened, Ok(()));
                 }
                 ForRemote::Close => self.end_remote(at),
@@ -291,21 +297,22 @@ impl Home {
     }
 
     /// The display has got its end of the channel.
-    fn begin_to_show(&mut self, at: usize) {
+    fn begin_to_show(&mut self, at: usize, what: What) {
         self.paint(at);
         let screens = &mut self.all[at].screens;
         let show = Rc::<Show>::default();
         screens.show = Some(show.clone());
-        assert!(screens.stage.begin(Remote(show)));
+        assert!(screens.stage.begin(Remote(show), what));
     }
 
     fn end_remote(&mut self, at: usize) {
+        let now = self.clock(at);
         let screens = &mut self.all[at].screens;
         screens.show = None;
         let Some(remote) = screens.remote.take() else {
             return;
         };
-        screens.stage.serve_viewer();
+        screens.stage.serve_viewer(now);
         self.small_is_gone(at, Shown, remote.channel, remote.line);
     }
 
@@ -447,6 +454,10 @@ impl Home {
             let copy = copy.as_ref().expect("the display has given it");
             copy.read(start, line);
         };
+        while let Some(request) = remote.logic.next_request(now) {
+            show.requests.borrow_mut().push_back(request);
+            is_new = true;
+        }
         let mut said = Vec::new();
         for count in 0.. {
             assert!(count < LONGEST, "it never waits");
@@ -554,6 +565,7 @@ impl Home {
             }
             Order::Close { place } => self.end_view(at, place),
             Order::Tell { place, message } => {
+                let now = self.clock(at);
                 let screens = &mut self.all[at].screens;
                 let Some(view) = screens.views.get_mut(&place) else {
                     return;
@@ -568,7 +580,7 @@ impl Home {
                 }
                 let screens = &mut self.all[at].screens;
                 let view = screens.views.get_mut(&place).expect("it is there");
-                view.logic.looking.take(message);
+                view.logic.looking.take(message, now);
             }
             Order::Camera { .. } => panic!("nobody opens a camera"),
         }

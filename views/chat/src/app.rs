@@ -36,6 +36,7 @@ use crate::{
     card::Seen,
     devices::Ordered,
     drivers::Drivers,
+    hands::Hands,
     hosted::{Order, Places},
     kept::Views,
     line::Line,
@@ -293,6 +294,8 @@ pub struct App {
     pub(crate) remote: Remote,
     /// Who sees this screen from another computer.
     pub(crate) shown_to: Shown,
+    /// Of whoever operates this computer from there.
+    pub(crate) hands: Hands,
     /// Which other screen this computer shows.
     pub(crate) afar: Afar,
     pub(crate) scene_seen: SceneSeen,
@@ -430,6 +433,7 @@ impl App {
             asked_by_automation: Asked::default(),
             remote: Remote::default(),
             shown_to: Shown::default(),
+            hands: Hands::default(),
             afar: Afar::default(),
             scene_seen: SceneSeen::default(),
             before_tasks: View::default(),

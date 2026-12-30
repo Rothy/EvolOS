@@ -110,7 +110,7 @@ impl Pc {
 
     /// Everything from the start of the small cell to the yes.
     fn works(&mut self, id: u32) {
-        assert_eq!(self.cells(), [ForRemote::Open]);
+        assert_eq!(self.cells(), [ForRemote::Open(What::See)]);
         assert_eq!(self.answers(), [], "not before it works");
         self.channel(Shown);
         assert_eq!(self.start(Shown).secret, SECRET);
@@ -453,7 +453,7 @@ fn the_channel_has_two_seconds_and_one_of_before_does_not_count() {
     pc.act(Act::Gone { id: 2 });
     assert_eq!(pc.answers(), [], "nobody waits for it");
     pc.asked(3, KITCHEN, open(false));
-    let open = ForRemote::Open;
+    let open = ForRemote::Open(What::See);
     let drop = ForRemote::Drop(Shown);
     assert_eq!(pc.cells(), [open.clone(), ForRemote::Close, drop, open]);
     pc.channel(Shown);
@@ -485,7 +485,7 @@ fn somebody_else_reads_who_is_here_and_can_take_over() {
     assert_eq!(pc.answers(), [(4, busy("Attic"))]);
     pc.small(Shown, Ended(RemoteEnd::Closed));
     let mut cells = over_now(Shown);
-    cells.push(ForRemote::Open);
+    cells.push(ForRemote::Open(What::See));
     assert_eq!(pc.cells(), cells);
     assert_eq!(pc.chat(), [session("Kitchen", Some(replaced.clone()))]);
     assert_eq!(pc.why(KITCHEN), Some(replaced.clone()));
@@ -514,7 +514,7 @@ fn whoever_replaces_somebody_that_waits_is_the_only_one() {
     // The small cell hangs.
     pc.wait(1000);
     let cells = pc.cells();
-    assert_eq!(cells.last(), Some(&ForRemote::Open));
+    assert_eq!(cells.last(), Some(&ForRemote::Open(What::See)));
     assert_eq!(pc.ended(), [(1, false)]);
     // Now it has not begun yet.
     pc.asked(5, ATTIC, open(true));
@@ -536,7 +536,7 @@ fn a_manager_always_replaces_its_own_session() {
     assert_eq!(pc.cells(), [say_end(Shown, RemoteEnd::Line)]);
     pc.small(Shown, Ended(RemoteEnd::Line));
     assert_eq!(pc.answers(), []);
-    assert_eq!(pc.cells().last(), Some(&ForRemote::Open));
+    assert_eq!(pc.cells().last(), Some(&ForRemote::Open(What::See)));
     pc.channel(Shown);
     pc.start(Shown);
     pc.small(Shown, Works);
@@ -558,7 +558,10 @@ fn a_computer_that_looks_lets_nobody_in_without_instead() {
         assert_eq!(pc.answers(), [(id, refused(elsewhere.clone()))]);
     }
     pc.asked(3, ATTIC, open(true));
-    let cells = [say_end(Looker, RemoteEnd::Closed), ForRemote::Open];
+    let cells = [
+        say_end(Looker, RemoteEnd::Closed),
+        ForRemote::Open(What::See),
+    ];
     assert_eq!(pc.cells(), cells);
     pc.small(Looker, Ended(RemoteEnd::Closed));
     let closed = RemoteAway::Ended(RemoteEnd::Closed);

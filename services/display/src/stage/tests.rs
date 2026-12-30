@@ -197,8 +197,11 @@ impl Viewer for Fake {
         !self.far.borrow().waiting.is_empty()
     }
 
-    fn is_there(&mut self) -> bool {
-        !self.far.borrow().has_ended
+    fn receive(&mut self) -> Result<Option<ShowRequest>, Error> {
+        match self.far.borrow().has_ended {
+            true => Err(Error::Closed),
+            false => Ok(None),
+        }
     }
 }
 
@@ -219,7 +222,7 @@ impl Remote {
             world: world.clone(),
             far: far.clone(),
         };
-        assert_eq!(stage.begin(fake), world.has_memory.get());
+        assert_eq!(stage.begin(fake, What::See), world.has_memory.get());
         Remote {
             far,
             copy: world.copy.clone(),
@@ -257,6 +260,9 @@ impl Remote {
                 }
                 ShowEvent::Pointer { x, y } => self.pointer = Some((x, y)),
                 ShowEvent::TooLarge => panic!("there is memory"),
+                ShowEvent::Took { .. } | ShowEvent::HandHere(_) => {
+                    panic!("nobody operates it")
+                }
             }
         }
     }
@@ -344,7 +350,7 @@ fn the_sign_is_there_before_the_copy_and_goes_after_it() {
     world.draw(WHOLE, 0x65_4321);
     stage.show(WHOLE);
     point_to(&mut stage, 50, 50);
-    stage.serve_viewer();
+    stage.serve_viewer(NOW);
     assert!(world.is_copy_empty(), "nothing gets there after a stop");
     let pixels = world.pixels.borrow();
     assert!(pixels[..WIDTH as usize].iter().all(|p| *p == 0x65_4321));
@@ -385,7 +391,7 @@ fn a_person_stops_it_while_nobody_else_does_anything() {
         for number in 0..100 {
             stage.next_scene(scene(number));
             stage.show(WHOLE);
-            stage.serve_viewer();
+            stage.serve_viewer(NOW);
         }
         assert!(stage.is_behind() && !remote.is_closed());
         assert_eq!(stop(&mut stage), [Done::Stopped]);
@@ -456,11 +462,11 @@ fn a_viewer_that_does_not_read_misses_nothing_and_holds_nobody_up() {
         if !(200..400).contains(&round) && numbers.below(3) == 0 {
             remote.read(numbers.below(9) as usize);
         }
-        stage.serve_viewer();
+        stage.serve_viewer(NOW);
         if round % 100 == 0 && round != 300 {
             while !remote.far.borrow().arrived.is_empty() || stage.is_behind() {
                 remote.read(ROOM);
-                stage.serve_viewer();
+                stage.serve_viewer(NOW);
             }
             assert_eq!(remote.picture, *world.window.borrow(), "round {round}");
             assert_eq!(remote.scene, stage.scene);
@@ -486,7 +492,7 @@ fn a_new_scene_never_comes_before_its_picture() {
     }
     stage.next_scene(scene(2));
     remote.read(ROOM);
-    stage.serve_viewer();
+    stage.serve_viewer(NOW);
     remote.read(ROOM);
     assert!(!stage.is_behind());
     assert_eq!(remote.scene, scene(1));
@@ -518,7 +524,7 @@ fn it_ends_with_its_viewer() {
         let remote = Remote::begin(&mut stage, &world);
         remote.far.borrow_mut().has_ended = true;
         if is_seen_by_reading {
-            stage.serve_viewer();
+            stage.serve_viewer(NOW);
         } else {
             stage.show(WHOLE);
         }

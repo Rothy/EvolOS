@@ -8,8 +8,8 @@ use evolos_manager::session::{self, Cells, Part};
 use crate::{
     Area, FromManager, FromView, Handle, InputEvent, Link, MAX_TEXT, PassedEvent, PassedRequest,
     Registers, RemoteEnd, RemoteSecret, RemoteSide, Scene, Screen, Seed, Service, SessionEvent,
-    SessionRequest, SessionStart, ShowEvent, ToManager, ToView, VERSION, What, WindowEvent,
-    WindowRequest,
+    SessionRequest, SessionStart, ShowEvent, ShowRequest, ToManager, ToView, VERSION, What,
+    WindowEvent, WindowRequest,
     api::{Error, Rights},
     kernel::{self, Cell},
     keys,
@@ -232,7 +232,7 @@ impl World {
 
     fn open(&mut self) {
         self.sides[0] = Side::default();
-        assert_eq!(session::open(self), Ok(()));
+        assert_eq!(session::open(self, What::See), Ok(()));
     }
 
     fn side(&mut self, side: RemoteSide) -> &mut Side {
@@ -500,7 +500,7 @@ fn nobody_can_write_into_the_copy() {
     let mut world = World::new();
     let (here, there) = Handle::channel().unwrap();
     world.display.connect(Service::Show, there).unwrap();
-    let mut show: Link<(), ShowEvent> = Link::new(here);
+    let mut show: Link<ShowRequest, ShowEvent> = Link::new(here);
     crate::wait(&[show.handle()], Some(PATIENCE)).unwrap();
     let (event, copy) = show.receive().unwrap().unwrap();
     let (width, height) = (WIDTH, HEIGHT);

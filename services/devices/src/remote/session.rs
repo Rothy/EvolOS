@@ -10,7 +10,7 @@ mod shown;
 
 use alloc::string::String;
 use core::time::Duration;
-use evolos_protocol::{MAX_LAYOUT, RemoteRefusal, RemoteSide, SessionRequest};
+use evolos_protocol::{MAX_LAYOUT, RemoteRefusal, RemoteSide, SessionRequest, What};
 
 pub use looker::{Looker, Wish};
 pub use shown::{Shown, Wanted};
@@ -25,7 +25,7 @@ const GOODBYE: Duration = Duration::from_secs(1);
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ForRemote {
     /// `ToManager::OpenRemote`
-    Open,
+    Open(What),
     /// `ToManager::CloseRemote`
     Close,
     /// To the small cell on this side. With `Start`, the channel that waits becomes the

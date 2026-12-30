@@ -39,7 +39,7 @@ impl Looking {
     }
 
     /// From the program with the window.
-    pub fn take(&mut self, event: ToView) {
+    pub fn take(&mut self, event: ToView, _now: Duration) {
         self.viewer.take(event, self.receiver.screen());
     }
 

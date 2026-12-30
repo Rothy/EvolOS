@@ -315,7 +315,7 @@ fn show(finish: fn(&mut Both, Small) -> RemoteEnd) {
     both.ask(always());
     both.orders.clear();
     both.peer_asks(see(both.here));
-    assert_eq!(both.orders, [ToManager::OpenRemote]);
+    assert_eq!(both.orders, [ToManager::OpenRemote(What::See)]);
     let mut small = both.small(RemoteSide::Shown);
     assert!(matches!(next(&mut small), Some(SessionRequest::Start(_))));
     assert!(both.net.passed[0].is_empty(), "only once it works");
@@ -413,7 +413,7 @@ fn an_intruder_can_neither_begin_nor_end_a_session() {
     both.settle();
     attack(&mut both);
     assert_eq!(both.ends(), [None], "it goes on");
-    assert_eq!(both.orders, [ToManager::OpenRemote]);
+    assert_eq!(both.orders, [ToManager::OpenRemote(What::See)]);
     assert_eq!(next(&mut small), None);
 }
 

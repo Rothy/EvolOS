@@ -254,7 +254,7 @@ impl Cell {
     fn tell_small(&mut self) {
         while let Some(what) = self.center.next_remote() {
             match what {
-                ForRemote::Open => self.tell_manager(&ToManager::OpenRemote),
+                ForRemote::Open(what) => self.tell_manager(&ToManager::OpenRemote(what)),
                 ForRemote::Close => self.tell_manager(&ToManager::CloseRemote),
                 ForRemote::Say(side, request) => {
                     let small = self.small(side);

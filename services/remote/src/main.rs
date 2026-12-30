@@ -9,14 +9,14 @@ use core::time::Duration;
 use evolos_cell::{Handle, Registers, api::Error, log, now, sleep, wait};
 use evolos_protocol::{
     FromManager, Link, MANAGER, MAX_TEXT, PassedEvent, PassedRequest, ROUND, RemoteEnd, RemoteSide,
-    Service, SessionEvent, SessionRequest, ShowEvent, ToManager, VERSION,
+    Service, SessionEvent, SessionRequest, ShowEvent, ShowRequest, ToManager, VERSION,
 };
 use evolos_random::{fill, use_seed};
 use evolos_remote::{Next, Showing};
 
 type Devices = Link<SessionEvent, SessionRequest>;
 type Line = Link<PassedRequest, PassedEvent>;
-type Display = Link<(), ShowEvent>;
+type Display = Link<ShowRequest, ShowEvent>;
 
 evolos_cell::main!(main, heap: 8 << 20);
 
@@ -46,7 +46,7 @@ fn connect() -> Cell {
                 match service {
                     Service::Session(RemoteSide::Shown) => devices = Some(channel),
                     Service::PassedLine(RemoteSide::Shown) => line = Some(channel),
-                    Service::Show => display = Some(channel),
+                    Service::Show | Service::Operate => display = Some(channel),
                     _ => {}
                 }
             }
@@ -91,6 +91,7 @@ impl Cell {
             self.showing.request(request, now());
         }
         self.look_at_line();
+        self.pass_on();
         let has_more = self.send();
         while let Some(event) = self.showing.next_event(self.line.is_behind(), now()) {
             self.devices.send(&event)?;
@@ -98,7 +99,8 @@ impl Cell {
         if self.showing.is_over() {
             return self.devices.flush();
         }
-        let is_behind = self.line.is_behind() || self.devices.is_behind();
+        let is_behind =
+            self.line.is_behind() || self.devices.is_behind() || self.display.is_behind();
         let limit = if has_more {
             Some(Duration::ZERO)
         } else if is_behind {
@@ -150,6 +152,21 @@ impl Cell {
                 Ok(None) => break,
                 Err(_) => return self.showing.line_is_gone(now()),
             }
+        }
+    }
+
+    /// What the person far away does, as long as the display reads. The rest waits in
+    /// [`Showing`].
+    fn pass_on(&mut self) {
+        let mut sent = self.display.flush();
+        while sent.is_ok()
+            && !self.display.is_behind()
+            && let Some(request) = self.showing.next_request(now())
+        {
+            sent = self.display.send(&request);
+        }
+        if sent.is_err() {
+            wait_for_the_end();
         }
     }
 

@@ -192,7 +192,7 @@ impl Sender {
         match message {
             ToShown::Came(total) => self.flow.came(*total, now),
             ToShown::Shown(number) => self.flow.shown(*number),
-            ToShown::Alive | ToShown::Bye(_) => Ok(()),
+            ToShown::Alive | ToShown::Bye(_) | ToShown::Hand { .. } => Ok(()),
         }
     }
 
@@ -377,7 +377,14 @@ impl Receiver {
     /// was before.
     pub fn take(&mut self, message: ToLooker) -> Result<News, Error> {
         match (message, &mut self.screen) {
-            (ToLooker::Alive | ToLooker::Bye(_), _) => Ok(News::Nothing),
+            (
+                ToLooker::Alive
+                | ToLooker::Bye(_)
+                | ToLooker::Took(_)
+                | ToLooker::Missed(_)
+                | ToLooker::HandThere(_),
+                _,
+            ) => Ok(News::Nothing),
             (ToLooker::Screen { width, height }, None) => {
                 self.screen = Some(Screen::new(width, height)?);
                 Ok(News::Screen)

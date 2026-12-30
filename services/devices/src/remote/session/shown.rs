@@ -135,12 +135,13 @@ impl Shown {
         }
         let next = self.next.take()?;
         let until = next.works_by.min(now + CHANNEL);
+        let what = next.wanted.what;
         self.session = Some(Session {
             stage: Stage::Opening { until },
             ..next
         });
         self.owed += 1;
-        Some(Step::Cells(ForRemote::Open))
+        Some(Step::Cells(ForRemote::Open(what)))
     }
 
     /// A channel to the cell `remote` is here.
@@ -271,6 +272,13 @@ impl Shown {
             Some(_) => self.cancel(Some(RemoteRefusal::No)),
             None => Vec::new(),
         }
+    }
+
+    /// Whoever operates this computer closed it here, see `DevicesRequest::CloseFromAfar`.
+    /// The other side and the visit say `Closed`, and nobody here is asked what should be
+    /// allowed from now on.
+    pub fn close_from_afar(&mut self, _now: Duration) -> Vec<Step> {
+        Vec::new()
     }
 
     /// A person here stopped it at the frame of the screen, and the small cell is gone

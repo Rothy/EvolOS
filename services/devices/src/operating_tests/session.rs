@@ -4,6 +4,8 @@ use evolos_protocol::{RemoteAway, RemoteEnd, RemoteSession, RemoteSide, Visit, W
 
 use super::*;
 
+mod hands;
+
 use RemoteSide::{Looker, Shown};
 
 const STARTED: u64 = 1_800_000_000;

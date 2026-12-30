@@ -20,6 +20,8 @@
 //! | | `remote: over: StoppedThere` |
 //! | The one that looks | `remote: See was accepted`, or `remote: refused: Busy` |
 //! | | `remote: over: StoppedThere` |
+//!
+//! With mouse and keyboard, it is `Operate` in place of `See`.
 
 mod here;
 mod session;

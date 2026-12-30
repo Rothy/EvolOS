@@ -9,6 +9,8 @@ use evolos_protocol::{
 use super::*;
 use crate::ForRemote;
 
+mod operate;
+
 use RemoteSide::{Looker, Shown};
 use SessionEvent::{Ended, Works};
 
@@ -229,7 +231,7 @@ fn who_may_not_see_the_screen_hears_why() {
             instead: false,
         },
     );
-    assert_eq!(pc.answers(), [(3, refused(RemoteRefusal::TooOld))]);
+    assert_eq!(pc.answers(), [(3, refused(RemoteRefusal::Never))]);
     assert_eq!(pc.cells(), []);
     let mut pc = Pc::without_choice();
     pc.asked(1, KITCHEN, open(false));

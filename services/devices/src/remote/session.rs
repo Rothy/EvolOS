@@ -1,6 +1,7 @@
-//! A session: somebody sees the screen of another computer of the unit. This side only
-//! decides when it begins and ends. The picture goes from one small cell to the other
-//! one, over the connection of the call that led to it.
+//! A session: somebody sees the screen of another computer of the unit, or operates it
+//! with mouse and keyboard. This side only decides when it begins and ends. The picture
+//! and the input go from one small cell to the other one, over the connection of the call
+//! that led to it.
 //!
 //! [`Shown`] is the computer whose screen it is, [`Looker`] the one that looks. A
 //! computer can be both at the same time.

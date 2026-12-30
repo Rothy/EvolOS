@@ -1,4 +1,5 @@
-//! A manager sees the screen of this computer, through the small cell `remote`.
+//! A manager sees the screen of this computer or operates it, through the small cell
+//! `remote`.
 
 use alloc::{format, string::String, vec::Vec};
 use core::time::Duration;
@@ -276,9 +277,10 @@ impl Shown {
 
     /// Whoever operates this computer closed it here, see `DevicesRequest::CloseFromAfar`.
     /// The other side and the visit say `Closed`, and nobody here is asked what should be
-    /// allowed from now on.
-    pub fn close_from_afar(&mut self, _now: Duration) -> Vec<Step> {
-        Vec::new()
+    /// allowed from now on. Before it has begun, nobody can have clicked there, so that
+    /// click was for the one before.
+    pub fn close_from_afar(&mut self, now: Duration) -> Vec<Step> {
+        self.end(RemoteEnd::Closed, now).into_iter().collect()
     }
 
     /// A person here stopped it at the frame of the screen, and the small cell is gone
@@ -309,14 +311,14 @@ impl Shown {
     pub fn go_on(&mut self, rules: &Rules, now: Duration) -> Vec<Step> {
         let mut steps = Vec::new();
         if let Some(next) = self.next.take_if(|next| next.why_not(rules).is_some()) {
-            steps.extend(refuse(next.wanted.id, RemoteRefusal::Never));
+            steps.extend(refuse(next.wanted.id, next.refusal(rules)));
         }
         steps.extend(match &self.session {
             None => Vec::new(),
             Some(session) => match (&session.stage, session.why_not(rules)) {
                 (Stage::Runs { .. }, Some(why)) => self.end(why, now).into_iter().collect(),
                 (Stage::Opening { .. } | Stage::Starting, Some(_)) => {
-                    self.cancel(Some(RemoteRefusal::Never))
+                    self.cancel(Some(session.refusal(rules)))
                 }
                 (Stage::Opening { until }, None) if now >= *until => {
                     self.owed = 0;
@@ -430,6 +432,15 @@ impl Session {
         }
         let is_less = rules.allows(self.wanted.from, self.wanted.what)? < self.choice;
         is_less.then_some(RemoteEnd::Choice)
+    }
+
+    /// For one that has not begun and may do less now. If somebody here only has to agree
+    /// from now on, the next try gets a card.
+    fn refusal(&self, rules: &Rules) -> RemoteRefusal {
+        match rules.allows(self.wanted.from, self.wanted.what) {
+            Some(Choice::Never) => RemoteRefusal::Never,
+            _ => RemoteRefusal::NotNow,
+        }
     }
 
     fn tell(&self, end: Option<RemoteEnd>) -> Step {

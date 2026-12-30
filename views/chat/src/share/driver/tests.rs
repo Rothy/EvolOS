@@ -40,6 +40,24 @@ fn build(app: &mut App, device: &UsbDevice, program: &str) {
     tests::build(app, device, program);
 }
 
+#[test]
+fn the_report_names_the_version_that_it_was_tried_with() {
+    let report = |app: &mut App| {
+        let offer = app.driver_offer(IDS).unwrap();
+        offer.files[3].text.clone()
+    };
+    let (mut app, reader) = connected();
+    build(&mut app, &reader, "first()");
+    app.setup.computer.version = "0.9.0".into();
+    assert!(report(&mut app).contains("- **EvolOS:** 0.8.0\n"));
+
+    // An older EvolOS kept the driver without one.
+    app.setup.computer.version.clear();
+    build(&mut app, &reader, "second()");
+    app.setup.computer.version = "0.9.0".into();
+    assert!(report(&mut app).contains("- **EvolOS:** 0.9.0\n"));
+}
+
 fn can_share(app: &mut App) -> bool {
     app.open(Section::Hardware);
     let is_offered = app.driver_button(IDS).is_some();

@@ -4,4 +4,4 @@
 >
 > Covers: Hardware, show_hardware
 
-Write `show hardware`, or select the gear and **Hardware**. It lists what is in this PC and plugged into it, also webcams, and which parts lack a driver. A microcontroller such as an ESP32 is a serial port there. USB keyboards, mice and sticks, NVMe disks and many Intel cards for cable and Wi-Fi work. Sound, Bluetooth and printers do not yet. New drivers come with updates. You can also build one there. To help, send the list to github.com/Rothy/EvolOS. It is saved in EVOLOS/SAVED/HARDWARE.TXT.
+Write `show hardware`, or select the gear and **Hardware**. It lists what is in this PC and plugged into it, also webcams, and which parts lack a driver. A microcontroller such as an ESP32 is a serial port. USB keyboards, mice and sticks, NVMe disks, many Intel cards for cable and Wi-Fi and most built-in sound work. Bluetooth and printers do not yet. New drivers come with updates. You can also load or build one. To help, send the list to github.com/Rothy/EvolOS. It is in EVOLOS/SAVED/HARDWARE.TXT.

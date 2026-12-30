@@ -14,26 +14,34 @@ from shared import RESULTS  # noqa: E402
 
 ABOUT = """name = "{name}"
 memory_mib = 16
-rights = ["device"]
+rights = [{rights}]
 provides = []
 {more}
 [[match]]
-bus = "usb"
-vendor = "08e6"
+bus = "{bus}"
+vendor = "{vendor}"
 device = "{device}"
 status = "{status}"
 """
-REPORT = "# Report\n\n- **Device:** `Reader`\n- **Id:** `08e6:{device}`\n- **EvolOS:** 0.2.0\n- **Result:** {result}\n"
+REPORT = "# Report\n\n- **Device:** `Reader`\n- **Id:** `{vendor}:{device}`\n- **EvolOS:** 0.2.0\n- **Result:** {result}\n"
 
 
 def make_driver(
-    folder: Path, name: str, device: str, status: str = "tested", more: str = "", program: str = "go();\n"
+    folder: Path,
+    name: str,
+    device: str,
+    status: str = "tested",
+    more: str = "",
+    program: str = "go();\n",
+    bus: str = "usb",
+    vendor: str = "08e6",
 ) -> Path:
     driver = folder / name
     driver.mkdir(parents=True)
-    about = ABOUT.format(name=name, device=device, status=status, more=more)
+    rights = '"device", "device-memory"' if bus == "pci" else '"device"'
+    about = ABOUT.format(name=name, rights=rights, bus=bus, vendor=vendor, device=device, status=status, more=more)
     (driver / "driver.toml").write_text(about, encoding="utf-8")
-    report = REPORT.format(device=device, result=RESULTS[status])
+    report = REPORT.format(vendor=vendor, device=device, result=RESULTS[status])
     (driver / "REPORT.md").write_text(report, encoding="utf-8")
     # As Git writes it on Windows.
     (driver / "program.js").write_text(program, encoding="utf-8", newline="\r\n")
@@ -55,6 +63,20 @@ def the_list_says_what_the_folders_say(folder: Path) -> None:
     assert lines[3:9] == ["driver lamp", "version 1", "interface 1", "usb 08e6:0001", "rights device", "untested"]
     assert lines[10:16] == ["driver reader", "version 2", "interface 3", "usb 08e6:4433", "rights device", "tested 0.2.0"]
     assert lines[9] == lines[16] and lines[9].startswith("file 6 ") and len(lines[9].split()[2]) == 64
+
+
+def a_driver_for_a_device_inside_the_pc_says_so(folder: Path) -> None:
+    make_driver(folder / "pci", "card", "8139", bus="pci", vendor="10ec")
+    # The same numbers at USB are another device.
+    make_driver(folder / "usb", "adapter", "8139", vendor="10ec")
+    both = [driver for bus in drivers.BUSES for driver in drivers.drivers_in(folder / bus, bus)]
+    lines = drivers.list_text(both, 1).splitlines()
+    assert "usb 10ec:8139" in lines and "pci 10ec:8139" in lines
+    card = lines.index("driver card")
+    assert lines[card + 3 : card + 5] == ["pci 10ec:8139", "rights device device-memory"]
+    make_driver(folder / "usb", "card", "0001")
+    both = [driver for bus in drivers.BUSES for driver in drivers.drivers_in(folder / bus, bus)]
+    assert "the name card" in ends(drivers.list_text, both, 1)
 
 
 def a_driver_that_says_too_much_is_not_listed(folder: Path) -> None:
@@ -104,6 +126,7 @@ def a_signature_counts_only_for_drivers(folder: Path) -> None:
 if __name__ == "__main__":
     with tempfile.TemporaryDirectory() as tmp:
         the_list_says_what_the_folders_say(Path(tmp) / "good")
+        a_driver_for_a_device_inside_the_pc_says_so(Path(tmp) / "inside")
         a_driver_that_says_too_much_is_not_listed(Path(tmp) / "bad")
         a_list_never_goes_back(Path(tmp) / "next")
         a_signature_counts_only_for_drivers(Path(tmp))

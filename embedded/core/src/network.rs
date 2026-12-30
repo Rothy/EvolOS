@@ -66,13 +66,19 @@ impl Network {
         self.start_over();
     }
 
+    /// `turn` is the one that the radio works on. After a new wish, it reports
+    /// its old connection for a moment, which says nothing about the new one.
     /// `save` keeps the network for the next start and returns whether it could.
     pub fn connected(
         &mut self,
+        turn: u32,
         addresses: &Addresses,
         signal: i8,
         save: impl FnOnce(&Access) -> bool,
     ) {
+        if turn != self.turn {
+            return;
+        }
         if let Some(trial) = self.trial.take() {
             if !save(&trial) {
                 self.give_up(&trial, NetworkProblem::NotSaved);
@@ -91,7 +97,10 @@ impl Network {
     }
 
     /// The connection could not be made or is lost.
-    pub fn failed(&mut self, problem: NetworkProblem) {
+    pub fn failed(&mut self, turn: u32, problem: NetworkProblem) {
+        if turn != self.turn {
+            return;
+        }
         if self.target().is_some() {
             self.link = Link::Connecting(Some(problem));
         }

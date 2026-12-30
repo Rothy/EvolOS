@@ -22,6 +22,8 @@ const DISCONNECT: Duration = Duration::from_secs(3);
 /// Between two attempts.
 const PAUSE: Duration = Duration::from_secs(3);
 const LOOK: Duration = Duration::from_millis(200);
+/// So that the answer to the wish for another network still gets out.
+const FAREWELL: Duration = Duration::from_millis(500);
 const MEASURE: Duration = Duration::from_secs(2);
 /// The strongest transmit power that is allowed, in steps of 0.25 dBm: 20, 15
 /// and 8.5 dBm. Some boards cannot sign in with full power, see `SOURCES.md`.
@@ -35,10 +37,11 @@ pub async fn run(mut radio: WifiController<'_>, stack: Stack<'_>, node: &RefCell
     loop {
         let (turn, access) = node.borrow().network();
         if let Some(access) = access {
-            let stay = stay(&mut radio, stack, node, &access, &mut power);
+            let stay = stay(&mut radio, stack, node, turn, &access, &mut power);
             // Another wish ends whatever is going on.
-            if let Either::First(problem) = select(stay, changed(node, turn)).await {
-                node.borrow_mut().network_failed(problem);
+            match select(stay, changed(node, turn)).await {
+                Either::First(problem) => node.borrow_mut().network_failed(turn, problem),
+                Either::Second(()) => Timer::after(FAREWELL).await,
             }
         }
         let _ = with_timeout(DISCONNECT, radio.disconnect_async()).await;
@@ -81,6 +84,7 @@ async fn stay(
     radio: &mut WifiController<'_>,
     stack: Stack<'_>,
     node: &RefCell<Node<Chip>>,
+    turn: u32,
     access: &Access,
     power: &mut usize,
 ) -> NetworkProblem {
@@ -120,7 +124,8 @@ async fn stay(
             let addresses = [Some(own.into()), assigned.map(Into::into)];
             let addresses = addresses.into_iter().flatten().collect();
             let signal = radio.rssi().unwrap_or(0).clamp(-128, 0) as i8;
-            node.borrow_mut().network_connected(&addresses, signal);
+            node.borrow_mut()
+                .network_connected(turn, &addresses, signal);
             select(Timer::after(MEASURE), radio.wait_for_disconnect_async()).await;
         } else {
             Timer::after(LOOK).await;

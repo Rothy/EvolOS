@@ -344,15 +344,16 @@ impl<B: Board> Node<B> {
         (self.network.turn(), self.network.target().cloned())
     }
 
-    pub fn network_connected(&mut self, addresses: &Addresses, signal: i8) {
+    /// `turn` is the one of [`Self::network`] that the radio works on.
+    pub fn network_connected(&mut self, turn: u32, addresses: &Addresses, signal: i8) {
         let board = &mut self.board;
-        self.network.connected(addresses, signal, |access| {
+        self.network.connected(turn, addresses, signal, |access| {
             kept::save(board, Place::Network, &Some(access.clone()))
         });
     }
 
-    pub fn network_failed(&mut self, problem: NetworkProblem) {
-        self.network.failed(problem);
+    pub fn network_failed(&mut self, turn: u32, problem: NetworkProblem) {
+        self.network.failed(turn, problem);
     }
 
     fn leave(&mut self) -> Result<Reply, Refusal> {

@@ -16,6 +16,8 @@ pub mod fake;
 pub mod frames;
 pub mod hardware;
 pub mod image;
+#[cfg(any(test, target_env = "musl"))]
+mod packed;
 pub mod radio;
 pub mod registers;
 pub mod ring;

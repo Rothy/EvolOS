@@ -2,6 +2,7 @@
 //! the network sees one more network card.
 
 use crate::hardware::Host;
+use crate::packed::unpack;
 use crate::radio::{self, Radio};
 use crate::wake::is_switched_off;
 use alloc::{collections::BTreeMap, string::String, vec::Vec};
@@ -42,8 +43,8 @@ impl Host for Computer {
         Shared::new(&self.dma, bytes.div_ceil(4096)).ok()
     }
 
-    fn file(&self, name: &str) -> Option<&'static [u8]> {
-        self.files.get(name).copied()
+    fn file(&self, name: &str) -> Option<Vec<u8>> {
+        unpack(self.files.get(name)?)
     }
 }
 

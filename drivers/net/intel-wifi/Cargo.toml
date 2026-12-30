@@ -9,3 +9,4 @@ description = "What the drivers for the Wi-Fi cards of Intel have in common"
 [dependencies]
 evolos-cell = { path = "../../../sdk/cell" }
 evolos-protocol = { path = "../../../sdk/protocol" }
+miniz_oxide = "0.9.1"

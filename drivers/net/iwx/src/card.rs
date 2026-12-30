@@ -109,7 +109,7 @@ impl<R: Memory, H: Host> Card<R, H> {
         let program = chip.program(device)?;
         let file = hardware.host.file(program.file);
         let file = file.ok_or_else(|| format!("needs the file {}", program.file))?;
-        let image = Image::read(file)?;
+        let image = Image::read(&file)?;
         boot::start_program(hardware, settings, &self.exchange.rings, &image)?;
         let alive = self.exchange.wait(commands::RUNS, ANSWER)?;
         let alive = Alive::read(&alive).ok_or("does not accept its program")?;
@@ -127,7 +127,8 @@ impl<R: Memory, H: Host> Card<R, H> {
     fn give_extra(&mut self, chip: Chip, program: Program, number: [u32; 3]) -> Result<(), String> {
         let hardware = &self.exchange.hardware;
         let file = program.extra.and_then(|name| hardware.host.file(name));
-        let pieces = file.and_then(|file| extra(file, number, chip.kind, chip.radio));
+        let pieces = file.as_deref();
+        let pieces = pieces.and_then(|file| extra(file, number, chip.kind, chip.radio));
         let pieces = pieces.unwrap_or_default();
         hardware.hold()?;
         let result = boot::give_extra(hardware, &self.exchange.rings, &pieces)

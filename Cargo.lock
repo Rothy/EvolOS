@@ -1910,6 +1910,7 @@ version = "0.1.0"
 dependencies = [
  "evolos-cell",
  "evolos-protocol",
+ "miniz_oxide",
 ]
 
 [[package]]
@@ -1921,6 +1922,15 @@ dependencies = [
  "evolos-protocol",
  "postcard",
  "serde",
+]
+
+[[package]]
+name = "evolos-iwm"
+version = "0.1.0"
+dependencies = [
+ "evolos-cell",
+ "evolos-intel-wifi",
+ "evolos-protocol",
 ]
 
 [[package]]

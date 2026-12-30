@@ -1,7 +1,7 @@
 """Downloads the programs that Wi-Fi cards need from their maker, see docs/adr/0066-wi-fi.md."""
 
+import gzip
 import hashlib
-import shutil
 import sys
 import urllib.error
 import urllib.request
@@ -10,7 +10,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 FIRMWARE = ROOT / "firmware"
 REPOSITORY = "https://gitlab.com/kernel-firmware/linux-firmware"
-# The last one with version 77 for all cards.
+# The last one with version 77 for all cards since the AX200.
 REVISION = "fe666e9bba6ff276756a8ea02e8fb4393f0f5b2a"
 LICENSE = "IWX.TXT"
 # The name on the stick, the file in the repository and its SHA-256.
@@ -18,6 +18,26 @@ FILES = {
     LICENSE: (
         "LICENSES/LICENCE.iwlwifi-firmware",
         "16d5040c7cf851fc693b7542e20870935b99802533ea1bfd231c377a2305e5c5",
+    ),
+    "IWM3160.FW": (
+        "intel/iwlwifi/iwlwifi-3160-17.ucode",
+        "0e893c1ed74c3186047508e93442b2d71a07dd5fac00d9dbdb68f34407d7be14",
+    ),
+    "IWM3168.FW": (
+        "intel/iwlwifi/iwlwifi-3168-29.ucode",
+        "3afae7bf4bb5fbb83a895ec7ad097b9fd20b7d8794f405c2823cbea5284e65c3",
+    ),
+    "IWM7260.FW": (
+        "intel/iwlwifi/iwlwifi-7260-17.ucode",
+        "5d81a6003df0228a497ad27f916ba2c979614b4c439b0f45a5f2873dc0607fe8",
+    ),
+    "IWM7265.FW": (
+        "intel/iwlwifi/iwlwifi-7265-17.ucode",
+        "91f699308f102a9ed90217d813bfdb355464ece958a4f8ac96bba5e9d77fe870",
+    ),
+    "IWM7265D.FW": (
+        "intel/iwlwifi/iwlwifi-7265D-29.ucode",
+        "c52bcaa0595f64d5fb32b7db3dd4b832ea7bf78f1037bcafc19d9c0f5c5c617e",
     ),
     "IWXCC.FW": (
         "intel/iwlwifi/iwlwifi-cc-a0-77.ucode",
@@ -87,10 +107,11 @@ def fetch() -> None:
 
 
 def place(folder: Path) -> list[str]:
-    """Puts all files into a folder and returns their names."""
+    """Puts all files into a folder and returns their names. The programs are packed, which saves more than half."""
     fetch()
     for name in FILES:
-        shutil.copyfile(FIRMWARE / name, folder / name)
+        content = (FIRMWARE / name).read_bytes()
+        (folder / name).write_bytes(content if name == LICENSE else gzip.compress(content, 9, mtime=0))
     return list(FILES)
 
 

@@ -98,7 +98,7 @@ status = "tested"                       # tested, reported or untested
 
 `bus` is `pci`, `virtio` with an `id`, or `platform` for fixed devices such as PS/2. Shared drivers have `usb` or `pci` with `vendor` and `device`. `radio` is for Wi-Fi: the cell [`wifi`](../services/wifi) tells the driver which network to join. If several drivers match a device, the most exact match wins. If two are equally exact, the check fails. New buses and services need a change in the [manager](../services/manager/build.rs).
 
-Some devices need a program of their maker, which they lose with the power. `files = ["IWXCC.FW"]` names the files on the stick that the cell can read. [`firmware.py`](../tools/firmware.py) loads them for the build and is the place for a new one. Its license has to allow passing the file on, see [ADR 0066](../docs/adr/0066-wi-fi.md).
+Some devices need a program of their maker, which they lose with the power. `files = ["IWXCC.FW"]` names the files on the stick that the cell can read. [`firmware.py`](../tools/firmware.py) loads them for the build, packs them with gzip and is the place for a new one. The driver unpacks the one that its device needs, as [`intel-wifi`](net/intel-wifi/src/packed.rs) does. Its license has to allow passing the file on, see [ADR 0066](../docs/adr/0066-wi-fi.md).
 
 A shared driver can also have these two lines before `[[match]]`, which count as 1 if they are missing:
 

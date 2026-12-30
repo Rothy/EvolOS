@@ -1,7 +1,7 @@
 //! Access to the registers of the card and to the computer around it.
 
 use crate::registers::*;
-use alloc::string::String;
+use alloc::{string::String, vec::Vec};
 use core::time::Duration;
 use evolos_cell::{DeviceMemory, Memory};
 
@@ -16,7 +16,7 @@ pub trait Host {
     /// New memory in one piece that the card reaches as well. It is zero.
     fn memory(&self, bytes: usize) -> Option<Self::Memory>;
     /// A program for the card.
-    fn file(&self, name: &str) -> Option<&'static [u8]>;
+    fn file(&self, name: &str) -> Option<Vec<u8>>;
 }
 
 pub const fn millis(count: u64) -> Duration {
@@ -108,6 +108,14 @@ impl<R: Memory, H: Host> Hardware<R, H> {
 
     pub fn release(&self) {
         self.clear(CONTROL, CONTROL_STAY_AWAKE);
+    }
+
+    /// Does something for which the card has to stay awake.
+    pub fn awake<T>(&self, work: impl FnOnce(&Self) -> T) -> Result<T, String> {
+        self.hold()?;
+        let result = work(self);
+        self.release();
+        Ok(result)
     }
 
     pub fn read_part(&self, address: u32) -> u32 {

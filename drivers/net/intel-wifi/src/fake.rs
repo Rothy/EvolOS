@@ -84,8 +84,8 @@ impl Host for Computer {
         Some(ram)
     }
 
-    fn file(&self, name: &str) -> Option<&'static [u8]> {
-        self.files.borrow().get(name).copied()
+    fn file(&self, name: &str) -> Option<Vec<u8>> {
+        self.files.borrow().get(name).map(|file| file.to_vec())
     }
 }
 

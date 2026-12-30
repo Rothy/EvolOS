@@ -40,6 +40,15 @@ impl Tag {
         is_part(&self.value) && group.is_none_or(|group| is_part(group) && !is_same(group, TYPE))
     }
 
+    /// Whether both say the same. Large and small letters are no difference.
+    pub fn is(&self, other: &Tag) -> bool {
+        self.replaces(other) && is_same(&self.value, &other.value)
+    }
+
+    pub fn is_in(&self, group: &str) -> bool {
+        self.group.as_deref().is_some_and(|own| is_same(own, group))
+    }
+
     /// A device has one value of each group, so it is in one folder only.
     fn replaces(&self, other: &Tag) -> bool {
         match (&self.group, &other.group) {

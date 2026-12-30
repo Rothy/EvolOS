@@ -42,6 +42,7 @@ The boot loader creates both files once with the help of the firmware, and only 
 | `install` | It runs only during an installation, and nothing is replaced then |
 | `chat`, and the programs for web pages and made views | Only while nobody uses the chat: no conversation, nothing typed, no page, no view and no settings open |
 | `web` | It is the same program as `fetcher`, so both wait until no page is open |
+| [`remote`](0073-operate-another-evolos.md) | It ends with its session, so a new version never has to replace it. The next session starts the new one. A new `network` ends a session, which can begin again at once |
 
 | Waits for the next start | Why |
 |---|---|

@@ -1,6 +1,6 @@
 # ADR 0073: The managers of a unit operate all its computers
 
-- **Status:** What the maintainer decided is marked. The way to it is proposed. The first step, state and orders, is built and has passed its tests, also in QEMU. It has not run on real PCs yet. The screen, mouse and keyboard are not built
+- **Status:** What the maintainer decided is marked. The way to it is proposed. State and orders are built and have passed their tests, also in QEMU. The screen is built and has passed its tests in memory. Its test in QEMU is written, but has not run yet. Nothing of both has run on real PCs. Mouse and keyboard are not built
 - **Date:** 2026-12-29
 - **Builds on:** [ADR 0027](0027-device-management.md), [ADR 0051](0051-units.md)
 
@@ -44,7 +44,7 @@ The maintainer decided on 2026-12-29 (translated):
 | | What a person has afterwards | State |
 |---|---|---|
 | 1 | See how another computer is, restart it and update it, from every manager | Built, see [what is tested](#what-is-tested) |
-| 2 | See its screen | Planned |
+| 2 | See its screen | Built, see [the screen](#the-screen) and [what is tested](#what-is-tested) |
 | 3 | Use its mouse and keyboard, also with nobody there | Planned |
 
 An order needs the choice for mouse and keyboard, because whoever uses these can do the same. A question on that computer waits for 60 seconds, and then the answer is no. If its chat hangs, the cell `devices` restarts the computer by itself. The orders and the messages are in [`remote.rs`](../../sdk/protocol/src/remote.rs), the direct call in [`direct.rs`](../../sdk/unit/src/direct.rs). Each computer keeps its choice in a file of its own, `UNIT.DAT`, so an older EvolOS can still read its list of devices.
@@ -56,22 +56,36 @@ How it works in the code:
 - The chat tells `devices` how its computer is, shows the question and the ten seconds, these also above the [question for the passphrase](0070-keys-at-the-start.md), and installs a new version. Each time a manager looks, `devices` asks the chat first. If it says nothing for five seconds, the page says that its chat may hang and does not repeat what was true before. So installing needs a chat that works. A restart does not: if the chat has not shown it after five seconds, `devices` restarts the computer.
 - Both computers need this version. For an older one, the page says that it needs a newer version.
 
-### The screen, planned
+### The screen
 
-Nothing of this works yet. The messages are fixed, so that several people can build it at the same time: [`session.rs`](../../sdk/protocol/src/session.rs), [`show.rs`](../../sdk/protocol/src/show.rs) and [`talk.rs`](../../sdk/remote/src/talk.rs).
+The messages are in [`session.rs`](../../sdk/protocol/src/session.rs), [`show.rs`](../../sdk/protocol/src/show.rs) and [`talk.rs`](../../sdk/remote/src/talk.rs).
+
+1. A click on **See the screen** opens a view with the cell `afar`. The cell `devices` calls the other computer.
+2. The cell `devices` there [decides](../../services/devices/src/remote/session/shown.rs) by the choice of that computer, and asks the person if it says so. Then the manager of the cells starts `remote` there.
+3. The [display](../../services/display/src/stage.rs) there draws the frame and the sign, and only then makes a copy of the picture and gives it to `remote`.
+4. Both sides hand their end of the open connection to the small cell. `afar` speaks first, both prove the secret, and the picture follows in [tiles](../../sdk/remote/src/tiles.rs).
+
+What holds for it:
 
 - Each computer shows its screen to one manager at a time, and looks at one other computer at a time. It can do both at once: whoever operates it from elsewhere may look at a third computer from there. But a computer that looks lets nobody new in, so nobody can look in a circle. Whoever takes over an empty computer that looks at a third one closes that view first.
-- The small cell of the shown computer is `remote`, and the one of the manager is `afar`. Both have no rights. `remote` can only read the copy of the screen, and `afar` runs in the cell of a view.
+- The small cell of the shown computer is [`remote`](../../services/remote), and the one of the manager is [`afar`](../../views/afar). Both have no rights. `remote` can only read the copy of the screen, and `afar` runs in the cell of a view.
+- The copy never contains the frame, the sign or the pointer. The place of the pointer travels apart, and `afar` draws it.
+- A stop there needs only the display and the manager of the cells. The cells `chat`, `remote` and `devices` can hang.
+- If the line falls silent, both sides end the session after ten seconds. A slow line gets fewer pictures and no end.
 - Both sides of a session prove one secret. The manager makes a new one for each session and sends it with its call.
 - A session ends with a reason, so each side can say who ended it. The names in it come from the other computer, so they are cut and never go to a model.
-- After the end, the view keeps the last picture until the person closes it.
+- After the end, the view keeps the last picture until the person closes it. **Connect again** opens the next session.
 - Of what the cell `afar` says, the chat takes only the picture and its size. So whoever takes over that cell from the other computer can press nothing and name nothing here.
-- A screen can have up to 4096 x 2304 points.
+- A question to the model below the view gets no picture and no text from it. The model reads only that this is the screen of another computer.
+- A screen can have up to 4096 x 2304 points. If there is no memory for the copy, the manager reads that this screen is too large, and the display goes on.
 
 ### What is tested
 
 - The tests of [`services/devices`](../../services/devices/src/operating_tests.rs) and of the [chat](../../views/chat/src/remote/whole_tests.rs) let two and three computers operate each other in memory, with the real calls, rules, files and views, and with the keys that a person presses. This includes a chat that hangs, an active manager that is off, one that was removed, lost messages, and "never" while a page is open.
 - `tests/qemu/boot_test.py "restarts another computer"` does this with three virtual PCs. It passed on 2026-12-30. Updating another computer is not in it.
+- For the screen, the same tests of the [chat](../../views/chat/src/remote/whole_tests/sees.rs) go the whole way from the click to the picture, with the real chat, rules, small cells and display. Both screens are compared point for point. They stop a session there with a chat that hangs, break the line and connect again, let two managers want the same computer, and let one computer be seen while it looks at a third one.
+- [`tests/session`](../../tests/session/src/tests.rs) runs the main programs of `display`, `remote` and `afar` on a small kernel in memory, and [`tests/devices`](../../tests/devices/src/session.rs) the one of `devices`. There, nobody can write into the copy, and nothing of it is left after a stop.
+- `tests/qemu/boot_test.py "sees another computer"` does it with two virtual PCs, also over a slow line, with a chat that hangs and without a screen. **It has not run yet.**
 - Two real PCs have not been tested.
 
 ## Alternatives

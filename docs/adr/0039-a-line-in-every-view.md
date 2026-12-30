@@ -22,6 +22,8 @@ Whoever opened a view left the conversation. To ask something about it, they wen
 
 **The model on this PC only reads.** It calls abilities wrongly too often. EvolOS recognizes a clear wish such as "make the button bigger" by itself, so views can still be changed.
 
+**The line gives no way to another computer.** The view with [the screen of another computer](0073-operate-another-evolos.md) has the line like every view. But the model reads only that it is such a screen, never what is on it, and no wish in the line reaches that computer.
+
 **In the views of EvolOS itself, nothing new is possible.** There the model has the same abilities as in the chat, with the same questions to the person.
 
 ## Alternatives

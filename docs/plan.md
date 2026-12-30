@@ -424,7 +424,7 @@ The order is not strict. The local model of phase 4 came before the network of p
 
 ### Remote operation, decided on 2026-12-29
 
-Every manager of a [unit](adr/0051-units.md) will see the state of its computers, update and restart them, show their screens and operate them completely. [ADR 0073](adr/0073-operate-another-evolos.md) says how. State and orders are built and [tested in memory](adr/0073-operate-another-evolos.md#what-is-tested). The screens, mouse and keyboard are not built.
+Every manager of a [unit](adr/0051-units.md) will see the state of its computers, update and restart them, show their screens and operate them completely. [ADR 0073](adr/0073-operate-another-evolos.md) says how. State, orders and the screens are built, and [this is what is tested](adr/0073-operate-another-evolos.md#what-is-tested). Mouse and keyboard are not built.
 
 - **Joining is the only hurdle.** After that, nobody types or confirms anything, unless the computer wants to be asked.
 - **Several managers work at the same time.** In a company, most computers are only operated.

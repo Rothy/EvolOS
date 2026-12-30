@@ -30,6 +30,7 @@ A view can also be assigned to a group of devices. What [ADR 0052](0052-automati
 
 - **It comes back by itself.** If it crashes, it starts again. If the network is gone, it says so and shows how old its values are.
 - **It can do only what it shows.** It switches the things that it names and nothing else.
+- **It shows nothing else, except that somebody watches.** If a manager of the unit [sees this screen](0073-operate-another-evolos.md), the frame, the sign and a line with the name are above the forced view too, and whoever stands there can end it.
 - **There is always a way out for whoever manages it,** and not for others: from Automation at any time, and at the device itself for the case that the network is gone. The second way needs a proof, such as the passphrase of the device. Without it, a wrong setting would lock a screen on the wall forever.
 
 This is an exception to [ADR 0036](0036-web-pages-as-views.md), where Escape always leads out of a view. It holds only for forced views.

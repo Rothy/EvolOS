@@ -1071,3 +1071,21 @@ pub enum DeviceProblem {
     /// A function of the first device, or something that it uses, has this name.
     NameTaken,
 }
+
+/// The first firmware that says that it joined another Wi-Fi only if it did.
+const TRIES_WIFI: [u32; 3] = [0, 9, 1];
+
+/// To compare versions of firmware such as "0.10.0". Others have no order.
+pub fn firmware_number(version: &str) -> Option<[u32; 3]> {
+    let mut parts = version.split('.');
+    let mut next = || parts.next()?.parse().ok();
+    let number = [next()?, next()?, next()?];
+    parts.next().is_none().then_some(number)
+}
+
+/// Whether a connected device with this firmware can get another Wi-Fi. An older one
+/// can take the old connection for the new one. Then it keeps a Wi-Fi that does not
+/// work, and only the cable helps.
+pub fn can_change_wifi(firmware: &str) -> bool {
+    firmware_number(firmware).is_some_and(|number| number >= TRIES_WIFI)
+}

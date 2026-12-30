@@ -81,7 +81,11 @@ impl App {
     }
 
     fn driver_offer(&mut self, ids: DeviceIds) -> Option<DriverOffer> {
-        let driver = self.kept.driver_for(ids)?.clone();
+        let mut driver = self.kept.driver_for(ids)?.clone();
+        if driver.device.evolos.is_empty() {
+            // An older EvolOS did not note it. The driver runs with this one now.
+            driver.device.evolos = self.setup.computer.version.clone();
+        }
         match driver.files() {
             Ok(files) => Some(DriverOffer { driver, files }),
             Err(problem) => {

@@ -664,7 +664,7 @@ impl Setup {
 
     /// Lies above everything else.
     pub(crate) fn draw_question(&mut self, scene: &mut Scene) {
-        let mut facts = None;
+        let (mut facts, mut risk) = (None, None);
         let (title, text, button, look) = match &self.question {
             None => return,
             Some(Question::Load(id)) => {
@@ -721,7 +721,7 @@ impl Setup {
                 let Some(load) = self.load_question(ids) else {
                     return;
                 };
-                facts = Some(load.facts);
+                (facts, risk) = (Some(load.facts), load.risk);
                 (load.title, load.text, load.yes.into(), Look::Strong)
             }
         };
@@ -735,6 +735,9 @@ impl Setup {
                 flow.add(|at| scene.facts(at, &facts));
             }
             flow.add(|at| scene.body(at, &text));
+            if let Some(risk) = risk {
+                flow.near(|at| scene.note(at, risk));
+            }
             let agree = Button::new(Some(Action::Agree), &button, look);
             let buttons = [agree, outlined(Some(Action::Cancel), "Cancel")];
             flow.add(|at| scene.buttons(at, &buttons));

@@ -66,6 +66,7 @@ impl App {
                     self.show(View::Chat);
                 }
                 self.line.is_full = false;
+                self.before_menu = None;
                 let chat = self.cells.iter().position(|cell| cell.name == "chat");
                 let cell = chat.unwrap_or(0);
                 self.panel_scroll = Scroll::default();
@@ -73,10 +74,7 @@ impl App {
                 self.shown = Some(cell);
                 self.focus = Some(Action::SelectCell(cell));
             }
-            Action::ToggleCells | Action::ClosePanel => {
-                self.shown = None;
-                self.focus = None;
-            }
+            Action::ToggleCells | Action::ClosePanel => self.close_menu(),
             Action::ShowViews => {
                 if self.shown.is_none() {
                     self.act(Action::ToggleCells);
@@ -86,7 +84,10 @@ impl App {
                 self.focus = first.or(Some(Action::OpenChat));
             }
             Action::OpenKept(id) => self.open_kept(id),
-            Action::OpenChat if self.view == View::Chat => self.act(Action::ClosePanel),
+            Action::OpenChat if self.view == View::Chat => {
+                self.before_menu = None;
+                self.close_menu();
+            }
             Action::OpenChat => self.leave_view(),
             Action::OpenDevices => self.show_devices(""),
             Action::OpenAutomation => self.show(View::Automation),

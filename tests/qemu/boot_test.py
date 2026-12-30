@@ -405,6 +405,14 @@ class Person:
         self.guest.key("ret")
         self.guest.expect_power_off(REPLY_TIMEOUT)
 
+    def use_menu_key(self) -> None:
+        """The Windows key opens the menu, and the one at the right closes it again."""
+        self.look()
+        self.guest.key("meta_l")
+        self.wait("the menu", Picture.shows_menu)
+        self.guest.key("meta_r")
+        self.wait("the chat", lambda now: now.shows_chat() and not now.shows_panel())
+
     def open_cells(self) -> None:
         """Chooses the chat, whose last button crashes it."""
         self.type("show cells\n")
@@ -459,6 +467,7 @@ def driver_as_program(guest: Guest, person: Person) -> None:
     person.wait("a warning", Picture.has_warning)
     person.check_typing()
     person.switch_keyboard()
+    person.use_menu_key()
     before = person.look()
     guest.do("mouse_move 60 40")
     person.wait("the mouse pointer", lambda now: now != before)
@@ -506,6 +515,7 @@ def talking(guest: Guest, person: Person) -> None:
     person.check_typing()
     person.ask("Hello, who are you?")
     person.wait("the answer", lambda now: now.answer_lines() == len(LIST))
+    person.use_menu_key()
 
     before = person.look()
     log = len(guest.output)
@@ -1083,6 +1093,7 @@ def build_inside(
     person.ask("show hardware")
     person.wait("EvolOS Setup", Picture.shows_setup)
     person.press("right")
+    person.press("tab")  # Past "Look for a driver"
     person.press("ret")  # Build a driver
     log = guest.expect("[workshop] Question\n", REPLY_TIMEOUT, log)
     person.look()

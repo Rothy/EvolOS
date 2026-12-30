@@ -1,69 +1,29 @@
-use super::*;
-use crate::boot::is_switched_off;
+use crate::card::Card;
 use crate::commands::*;
-use crate::fake::{ERROR, Fake, NEW, OLD, OWN};
-use crate::frames::tests::{POINT, frame, received};
+use crate::fake::{ERROR, Fake, NEW, OLD};
+use crate::frames::tests::received;
 use crate::registers::{CARD_FAILED, PROGRAM_FAILED, part};
-use evolos_protocol::RadioKey;
-
-const HOME: &[u8] = b"Home";
-const OTHER: [u8; 6] = [2, 0, 0, 0, 0, 5];
-const WHOLE: u32 = 3;
-const OPENED: u32 = WHOLE | 1 << 6 | 2 << 8 | 1 << 11;
+use evolos_intel_wifi::bytes::u32_at;
+use evolos_intel_wifi::fake::{
+    Computer, HOME, OPENED, OTHER, OWN, POINT, WHOLE, beacon, data, ethernet, frame, key, noise,
+    random, station,
+};
+use evolos_intel_wifi::radio::{Card as _, LAST_WORD, MISSING, Radio, SCAN_LIMIT};
+use evolos_intel_wifi::station::PATIENCE;
+use evolos_intel_wifi::wake::is_switched_off;
+use evolos_protocol::{RadioEvent, RadioKeyKind, RadioRequest, split_frame};
+use std::time::Duration;
 
 struct Room {
     fake: Fake,
-    radio: Radio<Fake, Fake>,
-}
-
-fn station(channel: u8) -> Station {
-    Station {
-        address: POINT,
-        channel,
-        interval: 100,
-        rates: [0x82, 0x84, 12, 108].into(),
-        short_preamble: false,
-        short_slot: true,
-        protect: false,
-        safe_farewells: false,
-    }
-}
-
-fn beacon() -> Vec<u8> {
-    let mut body = vec![0; 12];
-    body.extend([0, 4]);
-    body.extend(HOME);
-    body.extend([5, 4, 0, 1, 0, 0]);
-    frame([0x80, 0], [0xff; 6], 1, &body)
-}
-
-fn key(kind: RadioKeyKind, id: u8) -> RadioRequest {
-    RadioRequest::Key(RadioKey {
-        kind,
-        id,
-        key: [7; 16],
-        counter: [0; 6],
-    })
-}
-
-/// Data for the network, with a number if it is encrypted.
-fn data(to: [u8; 6], number: Option<(u8, u8)>, kind: u16, content: &[u8]) -> (u32, Vec<u8>) {
-    let typed = [&[0xaa, 0xaa, 3, 0, 0, 0], &kind.to_be_bytes()[..], content].concat();
-    match number {
-        None => (WHOLE, frame([8, 2], to, 1, &typed)),
-        Some((id, number)) => {
-            let number = [number, 0, 0, id << 6 | 0x20, 0, 0, 0, 0];
-            let content = [&number[..], &typed].concat();
-            (OPENED, frame([8, 0x42], to, 1, &content))
-        }
-    }
+    radio: Radio<Card<Fake, Computer>>,
 }
 
 impl Room {
     fn new(device: u16) -> Room {
         let fake = Fake::new(device);
-        let radio = Radio::start(fake.clone(), fake.clone(), device);
-        let radio = radio.unwrap_or_else(|reason| panic!("the card {reason}"));
+        let card = start(&fake).unwrap_or_else(|reason| panic!("the card {reason}"));
+        let radio = Radio::new(card);
         let room = Room { fake, radio };
         room.fake.commands();
         room
@@ -107,8 +67,8 @@ impl Room {
     }
 }
 
-fn start(fake: &Fake) -> Result<(), String> {
-    Radio::start(fake.clone(), fake.clone(), fake.device()).map(drop)
+fn start(fake: &Fake) -> Result<Card<Fake, Computer>, String> {
+    Card::start(fake.clone(), fake.computer().clone(), fake.device())
 }
 
 fn both(mut test: impl FnMut(Room)) {
@@ -117,15 +77,11 @@ fn both(mut test: impl FnMut(Room)) {
     }
 }
 
-fn ethernet(to: [u8; 6]) -> Vec<u8> {
-    [&to[..], &OWN, &[8, 0], b"hello"].concat()
-}
-
 #[test]
 fn a_card_starts() {
     for device in [OLD, NEW] {
         let room = Room::new(device);
-        assert_eq!(room.radio.address(), OWN);
+        assert_eq!(room.radio.card.address(), OWN);
         let channels = &room.radio.card.channels;
         assert_eq!(channels.len(), 50);
         assert!(!channels.contains(&13), "forbidden in this country");
@@ -138,20 +94,23 @@ fn a_card_that_does_not_start_says_why() {
     let reason = |change: fn(&Fake)| {
         let fake = Fake::new(NEW);
         change(&fake);
-        let reason = start(&fake).unwrap_err();
+        let reason = start(&fake).err().unwrap();
         assert_eq!(fake.part(part::RECEIVE_NEW), 0);
         reason
     };
-    assert_eq!(reason(Fake::remove_files), "needs the file IWXTY.FW");
+    assert_eq!(
+        reason(|fake| fake.computer().remove_files()),
+        "needs the file IWXTY.FW"
+    );
     let off = Fake::new(NEW);
     off.switch_radio(true);
-    let text = start(&off).unwrap_err();
+    let text = start(&off).err().unwrap();
     assert_eq!(text, "is switched off with a switch or a key of this PC");
     assert!(is_switched_off(&off));
     off.switch_radio(false);
     assert!(!is_switched_off(&off));
-    assert_eq!(start(&off), Ok(()));
-    let damaged = reason(|fake| fake.put_file("IWXTY.FW", vec![0; 500]));
+    assert!(start(&off).is_ok());
+    let damaged = reason(|fake| fake.computer().put_file("IWXTY.FW", vec![0; 500]));
     assert!(!damaged.is_empty());
     assert!(reason(Fake::go_away).starts_with("does not"));
     let silent = reason(|fake| fake.be_silent(true));
@@ -165,8 +124,8 @@ fn a_card_that_does_not_start_says_why() {
 #[test]
 fn a_new_card_without_extra_settings_still_starts() {
     let fake = Fake::new(NEW);
-    fake.put_file("IWXTYP.FW", vec![1; 30]);
-    assert_eq!(start(&fake), Ok(()));
+    fake.computer().put_file("IWXTYP.FW", vec![1; 30]);
+    assert!(start(&fake).is_ok());
 }
 
 #[test]
@@ -192,14 +151,14 @@ fn a_scan_tells_what_it_heard() {
 fn a_scan_always_ends() {
     let mut room = Room::new(NEW);
     room.ask(RadioRequest::Scan { name: vec![] });
-    room.fake.wait(SCAN_LIMIT);
+    room.fake.computer().wait(SCAN_LIMIT);
     room.radio.work().unwrap();
     assert_eq!(room.events(), [RadioEvent::ScanDone]);
     room.ask(RadioRequest::Scan { name: vec![] });
     room.fake.tell(SCAN_ROUND_DONE, &[]);
     room.radio.work().unwrap();
     assert_eq!(room.events(), []);
-    room.fake.wait(LAST_WORD);
+    room.fake.computer().wait(LAST_WORD);
     room.radio.work().unwrap();
     assert_eq!(room.events(), [RadioEvent::ScanDone]);
     room.ask(RadioRequest::Scan { name: vec![0; 33] });
@@ -311,7 +270,7 @@ fn leaving_undoes_everything() {
             let mut last = commands.iter().rev();
             let command = last.find(|it| (it.0, it.1) == (name.0, name.1));
             let content = &command.expect("it is undone").2;
-            crate::bytes::u32_at(content, if name == KEY { 0 } else { 4 })
+            u32_at(content, if name == KEY { 0 } else { 4 })
         };
         for name in [KEY, MAC, BINDING, PHY] {
             assert_eq!(ends(name), Some(REMOVE), "{name:?}");
@@ -373,7 +332,7 @@ fn a_lost_access_point_is_told() {
     room.ask(RadioRequest::Tune(station(6)));
     room.ask(RadioRequest::Associated { number: 1 });
     room.events();
-    room.fake.wait(PATIENCE);
+    room.fake.computer().wait(PATIENCE);
     room.radio.work().unwrap();
     assert_eq!(room.events(), [RadioEvent::Lost], "no beacon came");
 }
@@ -420,7 +379,7 @@ fn frames_that_never_go_out_are_noticed() {
     let count = (0..300).take_while(|_| room.radio.send(&ethernet(OTHER)));
     assert_eq!(count.count(), 224, "then the ring is full");
     room.radio.work().unwrap();
-    room.fake.wait(Duration::from_secs(15));
+    room.fake.computer().wait(Duration::from_secs(15));
     let reason = room.radio.work().unwrap_err();
     assert_eq!(reason, "does not send any more");
 }
@@ -473,27 +432,14 @@ fn an_old_card_puts_packets_together() {
 
 #[test]
 fn nothing_from_the_air_breaks_the_driver() {
-    let mut seed = 1u32;
-    let mut random = move || {
-        seed ^= seed << 13;
-        seed ^= seed >> 17;
-        seed ^= seed << 5;
-        seed
-    };
+    let mut random = random();
     both(|mut room| {
         room.open();
-        for round in 0..20_000 {
-            let length = random() as usize % 200;
-            let mut packet: Vec<u8> = (0..length).map(|_| random() as u8).collect();
-            if round % 2 == 0 && length > 70 {
-                let frame = &packet[70..];
-                let is_new = room.fake.device() == NEW;
-                let mut bytes = frame.to_vec();
-                if bytes.len() > 24 {
-                    bytes[10..16].copy_from_slice(&POINT);
-                    bytes[0] &= 0x8c;
-                }
-                packet = received(is_new, random() as u8, random() | WHOLE, &bytes);
+        let is_new = room.fake.device() == NEW;
+        for _ in 0..20_000 {
+            let mut packet = noise(&mut random);
+            if random().is_multiple_of(2) {
+                packet = received(is_new, random() as u8, random() | WHOLE, &packet);
             }
             room.fake.tell(RECEIVED, &packet);
             room.radio.work().unwrap();

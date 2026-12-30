@@ -6,6 +6,8 @@ no QEMU."""
 
 from __future__ import annotations
 
+from functools import partial
+from operator import ne
 from typing import TYPE_CHECKING
 
 from fake_network import FakeNetwork
@@ -45,6 +47,10 @@ SCREEN = (1920, 1080)
 # The view shows all of the other screen, a little smaller. It begins below the header and
 # ends where the strip at the bottom begins.
 VIEW = (1920, 1080 - 2 * HEADER)
+# How far apart the places are where both screens are compared, and at how many of them there
+# may be a pointer.
+STEP = 30
+POINTERS = 4
 # In elements/src/style.rs.
 AMBER = b"\xf2\xc1\x4e"
 PINK = b"\xf2\x87\x9b"
@@ -77,7 +83,7 @@ def operate_another_computer(guest: Guest, person: Person, network: FakeNetwork)
         open_page(person, 3, failed="0")
         begin(person, second)
         assert kitchen.look().color(*AT_THE_FRAME) == SIGN
-        to_the_chat(person)
+        close_the_unit(person, kitchen)
         open_setup(person, kitchen)
         write_with_another_keyboard(person, kitchen)
         meet_a_card(person, kitchen, network)
@@ -113,15 +119,52 @@ def leave(person: Person, there: Guest) -> None:
     person.look()
 
 
+def close_the_unit(person: Person, kitchen: Person) -> None:
+    """As `to_the_chat`, but there. No key is pressed twice, so one that gets lost is still
+    an error."""
+    for what in ["the list there", "the chat there"]:
+        before = kitchen.look()
+        person.guest.key("esc")
+        kitchen.wait(what, partial(ne, before))
+        see_the_same(person, kitchen)
+
+
+def see_the_same(person: Person, kitchen: Person) -> None:
+    """A click or a key counts only for what the person saw. On a busy PC, the picture needs
+    seconds, and until then the screen of the person rests too. So before the next one, wait
+    until it is there."""
+    there = kitchen.look()
+    places = [
+        (x, y)
+        for x in range(STEP, SCREEN[0] - STEP, STEP)
+        for y in range(STEP, SCREEN[1] - STEP, STEP)
+        if is_plain(there, x, y)
+    ]
+    assert len(places) > POINTERS
+
+    def is_same(now: Picture) -> bool:
+        different = (now.color(*in_view(place)) != there.color(*place) for place in places)
+        return sum(different) <= POINTERS
+
+    person.wait("what the other computer shows", is_same)
+    person.look()
+
+
+def is_plain(picture: Picture, x: int, y: int) -> bool:
+    """Only there, a smaller picture has exactly the same color."""
+    around = {picture.color(x + dx, y + dy) for dx in (-4, 0, 4) for dy in (-4, 0, 4)}
+    return len(around) == 1
+
+
 def open_setup(person: Person, kitchen: Person) -> None:
     """With the mouse, and closes it with a key."""
     assert not shows_setup(kitchen.look())
     click(person, GEAR)
     kitchen.wait("EvolOS Setup there", shows_setup)
-    person.look()
+    see_the_same(person, kitchen)
     person.press("esc")
     kitchen.wait("the chat there", lambda now: not shows_setup(now))
-    person.look()
+    see_the_same(person, kitchen)
 
 
 def write_with_another_keyboard(person: Person, kitchen: Person) -> None:
@@ -157,6 +200,7 @@ def meet_a_card(person: Person, kitchen: Person, network: FakeNetwork) -> None:
     middle = middle_of(shut_down)
     person.press("esc")
     kitchen.wait("no card there", lambda now: pink_button(now) is None)
+    see_the_same(person, kitchen)
     point(person, middle)
     person.type("shut down")
     before = person.look()
@@ -169,7 +213,7 @@ def meet_a_card(person: Person, kitchen: Person, network: FakeNetwork) -> None:
     person.wait("why the click did nothing", lambda now: AMBER in now.header())
     network.be_fast()
     # By now the click is there, and the person has seen the card.
-    person.look()
+    see_the_same(person, kitchen)
     assert pink_button(kitchen.look()) == shut_down, "the card is still there"
     assert kitchen.guest.is_running()
     person.press("esc")
@@ -238,7 +282,7 @@ def ask_for_power(person: Person, kitchen: Person) -> tuple[int, int, int, int]:
     """The card is open there. Returns where its button to shut down is."""
     person.ask("restart")
     kitchen.wait("the card there", lambda now: pink_button(now) is not None)
-    person.look()
+    see_the_same(person, kitchen)
     button = pink_button(kitchen.look())
     assert button is not None
     return button

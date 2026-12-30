@@ -681,10 +681,4 @@ fn sign(firmware: &Firmware, publisher: &Publisher) -> Offer {
     }
 }
 
-/// To compare versions such as "0.10.0". Others have no order.
-pub fn number(version: &str) -> Option<[u32; 3]> {
-    let mut parts = version.split('.');
-    let mut next = || parts.next()?.parse().ok();
-    let number = [next()?, next()?, next()?];
-    parts.next().is_none().then_some(number)
-}
+pub use evolos_protocol::firmware_number as number;

@@ -3,7 +3,7 @@
 
 use alloc::{format, string::String, vec::Vec};
 use evolos_protocol::{
-    DriverNews, DriverProblem, DriverWish, ListedDriver, MAX_SOURCE, UpdateOrder,
+    Bus, DeviceIds, DriverNews, DriverProblem, DriverWish, ListedDriver, MAX_SOURCE, UpdateOrder,
 };
 use evolos_release::{
     DRIVERS_NAMESPACE, DriverEntry, DriverList, MAX_PROGRAM, PublicKey, Refusal, open,
@@ -64,7 +64,7 @@ impl DriverOffer {
         &mut self,
         data: Result<&[u8], DriverProblem>,
         trusted: &[PublicKey],
-        devices: impl Iterator<Item = (u16, u16)>,
+        devices: impl Iterator<Item = DeviceIds>,
     ) -> Vec<DriverNews> {
         let news = match (self.wish.take(), data) {
             (None, _) => return Vec::new(),
@@ -88,18 +88,30 @@ impl DriverOffer {
     fn found(
         &mut self,
         list: DriverList,
-        devices: impl Iterator<Item = (u16, u16)>,
+        devices: impl Iterator<Item = DeviceIds>,
     ) -> Vec<DriverNews> {
-        let mut devices: Vec<_> = devices.collect();
-        devices.sort_unstable();
-        devices.dedup();
+        let mut known = Vec::new();
         let mut news = Vec::new();
-        for (vendor, product) in devices {
-            if let Some(entry) = list.for_device((vendor, product)) {
+        for ids in devices {
+            if known.contains(&ids) {
+                continue;
+            }
+            known.push(ids);
+            let DeviceIds {
+                bus,
+                vendor,
+                product,
+            } = ids;
+            let entry = match bus {
+                Bus::Usb => list.for_usb((vendor, product)),
+                Bus::Pci => list.for_pci((vendor, product)),
+            };
+            if let Some(entry) = entry {
                 news.push(DriverNews::Found(ListedDriver {
                     name: entry.name.clone(),
                     version: entry.version,
                     publisher: list.publisher.clone(),
+                    bus,
                     vendor,
                     product,
                     bytes: entry.bytes,
@@ -150,13 +162,15 @@ mod tests {
     const LIST: &[u8] = include_bytes!("../tests/drivers.txt");
     const AS_VERSION: &[u8] = include_bytes!("../tests/drivers-as-version.txt");
     const OF_OTHERS: &[u8] = include_bytes!("../tests/drivers-of-others.txt");
-    const READER: (u16, u16) = (0x08E6, 0x4433);
-    const LAMP: (u16, u16) = (0x08E6, 1);
+    const READER: DeviceIds = DeviceIds::usb(0x08E6, 0x4433);
+    const LAMP: DeviceIds = DeviceIds::usb(0x08E6, 1);
 
     fn find(offer: &mut DriverOffer, seen: u32, data: &[u8]) -> Vec<DriverNews> {
         let order = offer.wish(DriverWish::Find { seen });
         assert_eq!(order, Ok(UpdateOrder::Drivers));
-        let devices = [READER, LAMP, (1, 1), READER];
+        // The same numbers inside of the PC are another device.
+        let inside = DeviceIds::pci(READER.vendor, READER.product);
+        let devices = [LAMP, READER, DeviceIds::usb(1, 1), READER, inside];
         offer.fetched(Ok(data), &keys(), devices.into_iter())
     }
 
@@ -185,11 +199,30 @@ mod tests {
         else {
             panic!("{news:?}");
         };
-        assert_eq!((reader.vendor, reader.product), READER);
+        assert_eq!(reader.ids(), READER);
         assert_eq!((&*reader.name, &*reader.publisher), ("reader", "EvolOS"));
         assert_eq!(reader.tested.as_deref(), Some("0.1.0"));
         assert!(!reader.needs_newer && lamp.needs_newer);
         assert_eq!(lamp.tested, None);
+    }
+
+    #[test]
+    fn a_device_inside_the_pc_gets_its_driver_too() {
+        let sum = "0".repeat(64);
+        let list = format!(
+            "EvolOS drivers 1\nnumber 6\npublisher EvolOS\ndriver card\nversion 1\n\
+             interface 1\npci 08e6:4433\nrights device device-memory\nuntested\nfile 4 {sum}\n"
+        );
+        let list = DriverList::read(&list).unwrap();
+        let mut offer = DriverOffer::default();
+        let inside = DeviceIds::pci(READER.vendor, READER.product);
+        let news = offer.found(list, [READER, inside].into_iter());
+        let [DriverNews::Found(card), DriverNews::Checked { number: 6 }] = &news[..] else {
+            panic!("{news:?}");
+        };
+        assert_eq!(card.ids(), inside);
+        assert!(!card.needs_newer);
+        assert!(offer.wish(load("card", 1)).is_ok());
     }
 
     #[test]

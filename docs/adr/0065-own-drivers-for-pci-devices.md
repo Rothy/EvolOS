@@ -2,7 +2,7 @@
 
 - **Status:** Proposed. The maintainer asked for drivers for PCI devices on 2026-12-28
 - **Date:** 2026-12-29
-- **Changed by:** [ADR 0069](0069-drivers-for-pci-without-vt-d.md). VT-d is no longer a condition, and more kinds of devices are offered
+- **Changed by:** [ADR 0069](0069-drivers-for-pci-without-vt-d.md). VT-d is no longer a condition, and more kinds of devices are offered. With [ADR 0075](0075-listed-drivers-for-pci.md), the signed list has drivers for PCI too
 - **Builds on:** [ADR 0037](0037-drivers-that-stay.md), [ADR 0060](0060-devices-reach-only-their-memory.md), [ADR 0062](0062-reviewer-for-drivers.md), [ADR 0064](0064-several-lines-at-once.md)
 
 ## Context
@@ -102,7 +102,6 @@ A driver that works is kept and starts with its device. A driver for USB and one
 
 ## Open
 
-- The [signed list](0054-drivers-from-a-signed-list.md) has only drivers for USB. A shared one for PCI lies in the repository, but nobody can load it from the list yet.
 - PCs with a processor from AMD, because EvolOS does not know AMD-Vi yet.
 - A kept driver for a network card works only after a restart. To hand it over at once, the cell of the try would need a way to the network.
 - Sound needs a way from a driver to the programs that play something.

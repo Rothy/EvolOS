@@ -12,4 +12,5 @@ test = false
 
 [dependencies]
 evolos-cell = { path = "../../../sdk/cell" }
+evolos-intel-wifi = { path = "../intel-wifi" }
 evolos-protocol = { path = "../../../sdk/protocol" }

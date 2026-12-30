@@ -197,12 +197,21 @@ impl<P: Points, V: Viewer> Stage<P, V> {
     /// The next [`WindowEvent::Far`] for the window, as soon as it has answered the last one
     /// with [`Stage::took`]. So a stop leaves at most one on its way. Ask only while the
     /// window reads, because what comes out here is not kept. While somebody here uses mouse
-    /// or keyboard, there is none, and the viewer hears why.
+    /// or keyboard, there is none, and the viewer hears why. That lasts at least as long as a
+    /// button here is down, or the next place from far away would say that it is up.
+    ///
+    /// The pointer goes to a place from far away when that comes out here, and not when it
+    /// arrives. The main program asks before it hands on what [`Stage::event`] returns. So
+    /// if somebody here takes over, [`evolos_protocol::Hand::LetGo`] comes first, and their
+    /// click is a new one. That one waits for no answer. After it, a button that is still
+    /// held far away does nothing until it was up once, also if that was dropped here.
     pub fn next_far(&mut self, _now: Duration) -> Option<WindowEvent> {
         None
     }
 
-    /// From the window, `WindowRequest::Took`.
+    /// From the window, `WindowRequest::Took`: one for each [`Stage::next_far`], in the same
+    /// order. The numbers begin anew with each session, so one for the last session must not
+    /// reach the viewer of this one, who never sent it.
     pub fn took(&mut self, _count: u32, _missed: Option<Missed>) {}
 
     /// The window has ended or hangs, or a new one has come. Whoever operates this computer
@@ -211,6 +220,7 @@ impl<P: Points, V: Viewer> Stage<P, V> {
 
     /// Until then, [`Stage::next_far`] has nothing more to do by itself: let go of a button
     /// that was held far away, or say that nobody here uses mouse and keyboard any more.
+    /// What only waits for the window does not count, because the window wakes the display.
     pub fn rest(&self, _now: Duration) -> Option<Duration> {
         None
     }

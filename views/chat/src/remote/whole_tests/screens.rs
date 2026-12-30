@@ -454,7 +454,7 @@ impl Home {
             let copy = copy.as_ref().expect("the display has given it");
             copy.read(start, line);
         };
-        while let Some(request) = remote.logic.next_request(now) {
+        while let Some(request) = remote.logic.next_request(now, read) {
             show.requests.borrow_mut().push_back(request);
             is_new = true;
         }

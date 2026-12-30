@@ -89,7 +89,7 @@ What holds for it:
 
 **The way of a click.** The chat of the manager gives it to `afar`, which gives it a number and the number of the picture that the person saw. `remote` finds the scene of that picture, the display puts the click into the row for the window, and the chat there decides whether it counts. The answer goes the same way back. It comes from that chat and not from the display, so the person notices a chat that hangs. No number changes on the way, and nothing is sent twice: if the line breaks, what is on its way is gone. The display gives the chat one after the other and waits for each answer, so after a stop at most one click is still on its way.
 
-**Which picture counts.** Nobody reacts within a tenth of a second, so a click in the first moment of a picture is for the one before. For a card that came by itself, this moment is half a second long. It begins again when the view was covered.
+**Which picture counts.** Nobody reacts within a tenth of a second, so a click in the first moment of a picture is for the one before. For a card that came by itself, this moment is half a second long. It ends also if a newer picture comes meanwhile, so a screen on which something moves can be used. It begins again when the view was covered.
 
 **What is at that place** is decided by the chat that is operated. It keeps what could be clicked in its last scenes, and compares the place in the scene that the person saw with the same place now: which action it is, and what it is about. A row in a list is about its entry and not about its number.
 
@@ -97,16 +97,16 @@ What holds for it:
 |---|---|
 | A click on something of EvolOS | The same action about the same thing is there in both scenes |
 | A click in a view with a cell of its own, such as a web page or a camera | The same view is there in both scenes, and the picture below the pointer did not change all of a sudden: calm for a second, then new after the person saw it, with the pointer already there |
-| Enter, Space, Tab, Escape and the arrows | The same view, dialog and question are open in both scenes. For Enter and Space, the last key or click also has to have chosen what they press now |
-| Letters and all other keys, the wheel | Always |
+| Enter, Space, Tab, Escape and the arrows | The same view, dialog and question are open in both scenes. For Enter and Space, what they press now also has to be what the last key or click chose, or what was chosen when this dialog opened |
+| Letters and all other keys, a space that only writes, the wheel | Always |
 
 An unknown scene counts for no click. A refused click takes its release with it. The person reads "The screen there has just changed. Please click again."
 
 What else holds for it:
 
-- **A slow line collects no clicks.** If something has no answer for a second, `afar` sends no click and none of the keys in the third row of the table. Letters wait, at most 64. Movements are only sent after the last one was answered.
-- **No key and no button can stay down.** Each press of a key is one message, and the manager repeats a held key. The place of a held button comes each half second. After two seconds without it, or at the end of the session, the display lets go, and nothing is pressed.
-- **A hand there goes first.** After a key, a button, the wheel or a movement of more than 40 points there, everything from far away is dropped for two seconds. A mouse that only trembles does not count. The person reads "Somebody at Kitchen is using it. Your mouse and keyboard wait."
+- **A slow line collects no clicks.** If something has no answer for a second, `afar` sends no click and none of the keys in the third row of the table. Letters and the spaces between them wait, at most 64. Movements are only sent after the last one was answered.
+- **No key and no button can stay down.** Each press of a key is one message, and the manager repeats a held key. The place of a held button comes each half second. After two seconds without it, or at the end of the session, the display lets go, and nothing is pressed. A button that was let go does nothing until it was up once.
+- **A hand there goes first.** After a key, a button, the wheel or a movement of more than 40 points there, everything from far away is dropped for two seconds, and as long as a button is down there. A button that was held far away is up before the one there goes down, so the click there always counts. A mouse that only trembles does not count. The person reads "Somebody at Kitchen is using it. Your mouse and keyboard wait."
 - **Every key belongs to the other computer,** also Tab and Escape. Only Control + Escape stays here and closes the view. A question of this computer goes before both. If this computer is itself operated or seen, its display takes Control + Escape first, and the arrow in the header is the way back.
 - **The letters are those on the keys of the person.** The name of the layout travels with the call. If that computer does not know it, its own layout counts.
 - **The sign is only for a hand there.** It is not in the picture, and a click from far away at its place does nothing. The X in the bar is in the picture. From far away it closes the session as if the person had closed the view. So nobody reads that somebody there stopped it, and that computer does not ask what should be allowed from now on.

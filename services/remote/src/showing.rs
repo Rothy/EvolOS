@@ -177,7 +177,15 @@ impl Showing {
     /// The next thing for the display that the person far away did, in its order. Only in a
     /// session with `What::Operate`, which `SessionRequest::Start` says. Ask only while the
     /// display reads.
-    pub fn next_request(&mut self, _now: Duration) -> Option<ShowRequest> {
+    ///
+    /// `copy` is the one of [`Showing::next`]. On a slow line, the tile below a new press can
+    /// be new since a while and still wait for its turn. So whoever says `moved` has to look
+    /// at the screen as it is now, and not only at what has left.
+    pub fn next_request(
+        &mut self,
+        _now: Duration,
+        _copy: impl FnMut(usize, &mut [u32]),
+    ) -> Option<ShowRequest> {
         None
     }
 

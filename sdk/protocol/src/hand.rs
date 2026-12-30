@@ -22,12 +22,17 @@ pub enum Hand {
     /// stay down.
     Key(Key),
     /// Where the pointer is, and whether the left button is down. As long as it is down,
-    /// this comes again after half a second without a movement.
+    /// this comes again after half a second without a movement. So a press that never left,
+    /// or that was refused, takes all of these with it until the button is up. Otherwise one
+    /// of them would be a click that nobody made.
     Pointer { x: u32, y: u32, pressed: bool },
-    /// Positive numbers scroll up.
+    /// Positive numbers scroll up. It is for the place of the last pointer, so a movement
+    /// that still waits goes first.
     Wheel(i32),
     /// The button is up again, and what it was held for does not happen: the view is
-    /// covered, or nobody knows any more whether it is still down.
+    /// covered, or nobody knows any more whether it is still down. After it, `pressed` does
+    /// nothing until the button was up once. That holds for whoever says it, and for
+    /// everybody on the way.
     LetGo,
 }
 
@@ -56,7 +61,8 @@ pub enum Hands {
     /// See [`Missed::HandThere`]. It stays until nobody there does anything for a moment.
     HandThere,
     /// The last one did nothing, see [`Missed::Click`]. It comes again for each, and
-    /// [`Hands::Fine`] as soon as another one worked.
+    /// [`Hands::Fine`] as soon as another click or key worked. A movement is neither, or
+    /// the person could never read it.
     MissedClick,
     /// See [`Missed::Key`].
     MissedKey,
@@ -64,7 +70,9 @@ pub enum Hands {
 
 impl Key {
     /// Whether it answers a question or chooses something, so that it counts only for what
-    /// the person sees. All others write, or do no harm anywhere.
+    /// the person sees. All others write, or do no harm anywhere. Only the window knows
+    /// whether a space would press something or just write. If it writes, it is a letter
+    /// like all others, or the words of a quick person would lose it.
     pub fn is_aimed(self) -> bool {
         matches!(
             self.usage,

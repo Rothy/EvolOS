@@ -63,7 +63,8 @@ pub enum ToView {
     },
     /// Positive numbers scroll up.
     Wheel(i32),
-    /// The keys go somewhere else.
+    /// The keys go somewhere else. For the screen of another computer, a button that was
+    /// held in it is up as well, and it was no click: something here covers the view now.
     Leave,
     /// When this PC started, in milliseconds since 1970 on the clock on the wall.
     Started(u64),

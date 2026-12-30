@@ -77,6 +77,16 @@ fn wait_for_the_end() -> ! {
     }
 }
 
+/// Reads points of the copy, from the one with this number on.
+fn points_of(copy: Option<Registers<'static>>) -> impl FnMut(usize, &mut [u32]) {
+    move |start, line| {
+        let Some(copy) = &copy else { return };
+        for (index, point) in line.iter_mut().enumerate() {
+            *point = copy.read(4 * (start + index));
+        }
+    }
+}
+
 impl Cell {
     /// Fails only if `devices` is gone.
     fn round(&mut self) -> Result<(), Error> {
@@ -161,7 +171,7 @@ impl Cell {
         let mut sent = self.display.flush();
         while sent.is_ok()
             && !self.display.is_behind()
-            && let Some(request) = self.showing.next_request(now())
+            && let Some(request) = self.showing.next_request(now(), points_of(self.copy))
         {
             sent = self.display.send(&request);
         }
@@ -182,18 +192,11 @@ impl Cell {
             self.lose_line();
             return false;
         }
-        let copy = self.copy;
-        let read = |start: usize, line: &mut [u32]| {
-            let Some(copy) = &copy else { return };
-            for (index, point) in line.iter_mut().enumerate() {
-                *point = copy.read(4 * (start + index));
-            }
-        };
         for _ in 0..TILES {
             if self.line.is_behind() {
                 return false;
             }
-            match self.showing.next(now(), read) {
+            match self.showing.next(now(), points_of(self.copy)) {
                 Next::Bytes(bytes) => {
                     let mut pieces = bytes.chunks(MAX_TEXT);
                     let send = |piece: &[u8]| self.line.send(&PassedRequest::Send(piece.into()));

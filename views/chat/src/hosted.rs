@@ -15,7 +15,7 @@ use evolos_elements::{
 };
 use evolos_protocol::{Area, FromView, Key, MAX_TEXT, MAX_VIEW, ToView, ViewKind, keys, parts};
 
-use crate::kept::one_line;
+use crate::{app::input::NOWHERE, kept::one_line};
 use elements::Elements;
 pub use places::Order;
 pub(crate) use places::Places;
@@ -415,6 +415,10 @@ impl Hosted {
     pub fn point(&mut self, (x, y): (i32, i32), pressed: bool) -> bool {
         let is_inside = self.area.contains((x, y));
         let was_held = self.is_held;
+        if self.kind == ViewKind::Remote && was_held && !pressed && (x, y) == NOWHERE {
+            // A place outside of it would be the end of a movement there.
+            self.leave();
+        }
         self.is_held = pressed && (is_inside || was_held);
         let place = (is_inside || was_held).then_some((x - self.area.x, y - self.area.y));
         if place.is_some() || self.pointer.is_some() {

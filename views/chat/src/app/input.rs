@@ -10,7 +10,8 @@ use evolos_elements::{
 use evolos_protocol::{Key, WindowEvent, keys};
 use evolos_setup::keyboard;
 
-const NOWHERE: (i32, i32) = (-1, -1);
+/// The real pointer is never there. A button that goes up here was no click.
+pub(crate) const NOWHERE: (i32, i32) = (-1, -1);
 
 /// Joins movements of the pointer, so that only the last place of many has to
 /// be drawn. Never loses where a button went down or up.

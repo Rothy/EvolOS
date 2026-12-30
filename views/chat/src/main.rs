@@ -397,11 +397,11 @@ impl Chat {
     /// Whoever operates this computer from another one waits for it, so it comes before
     /// the picture.
     fn answer_display(&mut self) {
-        if let Some(took) = self.app.take_took()
-            && let Some(window) = &mut self.window
-        {
-            // Without a display, `serve_window` notices it.
-            let _ = window.link.send(&took);
+        while let Some(took) = self.app.take_took() {
+            if let Some(window) = &mut self.window {
+                // Without a display, `serve_window` notices it.
+                let _ = window.link.send(&took);
+            }
         }
     }
 

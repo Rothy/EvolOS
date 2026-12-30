@@ -18,7 +18,7 @@ use evolos_display::{
     stage::{Done, Stage, Viewer},
 };
 use evolos_protocol::{
-    FromManager, InputEvent, Link, MANAGER, ROUND, Screen, Service, ShowEvent, ShowRequest,
+    FromManager, Hand, InputEvent, Link, MANAGER, ROUND, Screen, Service, ShowEvent, ShowRequest,
     ToManager, VERSION, What, WindowEvent, WindowRequest,
 };
 
@@ -248,7 +248,12 @@ impl Display {
             return;
         };
         stage.serve_viewer(now());
-        // Somebody far away never loses anything because the window is behind.
+    }
+
+    /// What somebody did far away. It comes before everything that a person here does,
+    /// because a button that was held far away has to be up before one here goes down.
+    /// While the window is behind, all of it waits in the stage and nothing gets lost.
+    fn tell_far(&mut self) {
         while self.window.as_ref().is_some_and(|it| !it.is_behind())
             && let Some(event) = self.stage().and_then(|stage| stage.next_far(now()))
         {
@@ -281,6 +286,7 @@ impl Display {
     }
 
     fn pass_on(&mut self, done: Done) {
+        self.tell_far();
         match done {
             Done::Window(event) => self.tell(event),
             Done::Stopped => {
@@ -337,8 +343,10 @@ impl Display {
         }
     }
 
-    /// Tells only the last state, however often it changed.
+    /// Tells only the last state, however often it changed. By now the window may have
+    /// answered, so the next thing from far away goes first.
     fn show_state(&mut self) {
+        self.tell_far();
         let Some(stage) = self.stage() else {
             return;
         };
@@ -362,10 +370,26 @@ impl Display {
         if window.is_behind() {
             return;
         }
-        match (window.send(&event), event) {
-            (Err(_), _) => self.window = None,
-            (Ok(()), WindowEvent::Pointer { .. }) => self.told_pointer = Some(event),
-            (Ok(()), WindowEvent::Devices { .. }) => self.told_devices = Some(event),
+        if window.send(&event).is_err() {
+            self.window = None;
+            if let Some(stage) = self.stage() {
+                stage.window_is_gone();
+            }
+            return;
+        }
+        match event {
+            WindowEvent::Pointer { .. } => self.told_pointer = Some(event),
+            WindowEvent::Devices { .. } => self.told_devices = Some(event),
+            // The pointer is there now, and no button here is down. Said as an ordinary
+            // event, that would end the click of the person far away.
+            WindowEvent::Far {
+                hand: Hand::Pointer { .. },
+                ..
+            } => self.told_pointer = self.stage().map(|stage| stage.input().pointer_event()),
+            // The window learns anew what the mouse here does.
+            WindowEvent::Far {
+                hand: Hand::LetGo, ..
+            } => self.told_pointer = None,
             _ => {}
         }
     }

@@ -708,7 +708,8 @@ pub enum WindowEvent {
     /// From somebody who operates this computer from another one, in their order. After
     /// each, the program says [`WindowRequest::Took`], and only then comes the next one. The
     /// others wait in the display. So at most one is still on its way after a person here
-    /// stopped the session. Only [`Hand::LetGo`] waits for no answer.
+    /// stopped the session. Only [`Hand::LetGo`] waits for no answer, but it never
+    /// overtakes another one.
     Far {
         /// See [`Hand`]. If the display lets the button go by itself, the last number
         /// comes a second time.
@@ -732,8 +733,9 @@ pub enum WindowRequest {
     /// [`WindowRequest::Damage`] that shows it. If no point changes with it, that one
     /// has the area of one point.
     Scene(Scene),
-    /// Every [`WindowEvent::Far`] up to this number is done. It comes at once, and not
-    /// only when the picture is ready: the person far away reads that the connection is
+    /// Every [`WindowEvent::Far`] up to this number is done. There is one for each, in
+    /// their order, because the numbers of the next session begin anew. It comes at once, and
+    /// not only when the picture is ready: the person far away reads that the connection is
     /// slow if it does not come for a second.
     Took {
         count: u32,

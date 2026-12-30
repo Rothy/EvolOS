@@ -29,15 +29,20 @@ pub const ALIVE: Duration = Duration::from_secs(2);
 /// After so long without a message, the session is over with [`RemoteEnd::Line`].
 pub const SILENCE: Duration = Duration::from_secs(10);
 /// Nobody reacts faster than this. So a click in the first moment of a picture is still
-/// for the one before.
+/// for the one before. The moment begins when the picture comes in front of the person, and
+/// a newer picture does not end it. Otherwise no click would ever count while something
+/// moves on that screen.
 pub const SEEN: Duration = Duration::from_millis(100);
 /// The same for a picture with a new scene that `asks`: a card came by itself, perhaps
-/// right below the pointer.
+/// right below the pointer. It begins with the first picture of that scene.
 pub const SEEN_CARD: Duration = Duration::from_millis(500);
 /// Without an answer for so long, only letters go on, and at most [`MOST_WAITING`] wait.
+/// A space right after a letter is one too. What the button does after a press that did not
+/// leave stays here as well. The end of one that did leave always goes on.
 pub const SLOW: Duration = Duration::from_secs(1);
 pub const MOST_WAITING: usize = 64;
-/// As long as the button is down, its place comes again after this time.
+/// As long as the button is down, its place comes again after this time, also without an
+/// answer to the last one. The other side lets go if nothing comes for four times as long.
 pub const HELD: Duration = Duration::from_millis(500);
 
 /// From the computer that is shown. New ones only at the end.
@@ -99,9 +104,10 @@ pub enum ToShown {
     Hand {
         /// See [`Hand`].
         count: u32,
-        /// The number of the newest picture that the person has had in front long enough to
-        /// mean it, see [`SEEN`] and [`SEEN_CARD`]. 0: there is none. Said with each,
-        /// because the picture that the other side has sent last can be newer.
+        /// The number of the newest picture that came in front of the person long enough ago
+        /// to mean it, see [`SEEN`] and [`SEEN_CARD`]. 0: there is none. Said with each,
+        /// because the picture that the other side has sent last can be newer. While
+        /// something moves there, it can be dozens of pictures behind.
         picture: u32,
         hand: Hand,
     },

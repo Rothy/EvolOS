@@ -8,6 +8,8 @@ mod card_tests;
 mod guess;
 mod input;
 #[cfg(test)]
+mod steps_tests;
+#[cfg(test)]
 pub(crate) mod tests;
 mod view;
 mod words;
@@ -448,8 +450,13 @@ impl App {
 impl App {
     /// Whether the card should be on the screen, if no other one is.
     pub(crate) fn waits_for_arrival(&mut self) -> bool {
-        // The page itself says what the board is good for.
-        if self.unlock.is_open() || self.asks_for_helper() || self.has_dialog_of_view() {
+        if self.asks_for_helper() {
+            // What is connected now measures for the open page, and stays a helper.
+            let ports = self.arriving.met.iter().map(|met| met.port).collect();
+            self.arriving.done = ports;
+            return false;
+        }
+        if self.unlock.is_open() || self.has_dialog_of_view() {
             return false;
         }
         if let Some(card) = &self.arriving.card

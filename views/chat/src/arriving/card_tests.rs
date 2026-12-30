@@ -1,14 +1,14 @@
 //! What was not meant for the card must do nothing, and everybody has to be able to use it.
 
 use super::{
-    tests::{meets, plugged, ready_for, sent, settle, tell_keys, thermometer},
+    tests::{PORT, meets, plugged, ready_for, sent, settle, tell_keys, thermometer},
     *,
 };
 use crate::{
     app::{Action, tests::*},
     automation::tests::{asked, pass},
 };
-use evolos_protocol::{WindowEvent, keys};
+use evolos_protocol::{AnalysisEvent, AnalysisState, AnalysisStep, WindowEvent, keys};
 use std::{boxed::Box, vec};
 
 /// The device has said what it is, and the card is not on the screen yet.
@@ -229,4 +229,25 @@ fn a_space_belongs_to_a_field_and_presses_a_button() {
     press(&mut app, keys::ESCAPE);
     assert_eq!(app.question, None);
     assert!(app.arriving.passphrase.letters().is_empty());
+}
+
+/// The board measures for the page of an old device. Nobody wants to pair it after that.
+#[test]
+fn a_helper_needs_no_card() {
+    let mut app = ready_for(&[], KeysState::NoFile);
+    app.show(View::Analysis);
+    app.analysis(AnalysisEvent::State(AnalysisState {
+        step: AnalysisStep::Measure,
+        ..AnalysisState::default()
+    }));
+    assert!(app.asks_for_helper());
+    meets(&mut app, thermometer(1));
+    assert_eq!(app.question, None);
+    app.show(View::Chat);
+    settle(&mut app);
+    assert_eq!(app.question, None);
+    // It is a device like any other once it is plugged in again.
+    app.device(DevicesEvent::Unplugged(PORT));
+    meets(&mut app, thermometer(2));
+    assert_eq!(app.question, Some(Question::Device));
 }

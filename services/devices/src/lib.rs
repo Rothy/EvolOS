@@ -67,6 +67,7 @@ mod unit_tests;
 mod updating;
 #[cfg(test)]
 mod updating_tests;
+mod wire;
 
 pub use evolos_unit::Unreadable;
 

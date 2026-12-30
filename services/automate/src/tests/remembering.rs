@@ -5,7 +5,7 @@ use crate::memory::MOST_NOTES;
 
 impl Home {
     /// Automation starts again, or runs on another EvolOS from now on.
-    fn another(state: Option<&[u8]>, things: &[(&str, Option<bool>)]) -> Home {
+    pub(super) fn another(state: Option<&[u8]>, things: &[(&str, Option<bool>)]) -> Home {
         let mut home = Home::empty();
         home.automation.devices_connected(home.time);
         home.tell_all(state, things);

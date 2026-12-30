@@ -11,7 +11,7 @@ use evolos_automate::{Automation, Note};
 use evolos_cell::{Handle, api::Error, log, now, wait};
 use evolos_protocol::{
     AutomationEvent, AutomationRequest, ControlEvent, ControlRequest, FromManager, Link, MANAGER,
-    ROUND, Service, TaskEvent, TaskRequest, ToManager, VERSION,
+    ROUND, Service, TaskEvent, TaskRequest, TimeEvent, TimeRequest, ToManager, VERSION,
 };
 
 evolos_cell::main!(main, heap: 8 << 20);
@@ -27,6 +27,7 @@ struct Cell {
     devices: Option<Link<ControlRequest, ControlEvent>>,
     chat: Option<Link<AutomationEvent, AutomationRequest>>,
     tasks: Option<Link<TaskRequest, TaskEvent>>,
+    clock: Option<Link<TimeRequest, TimeEvent>>,
     /// Since when somebody has read nothing of what waits for them.
     behind_since: Option<Duration>,
 }
@@ -38,6 +39,7 @@ fn main() {
         devices: None,
         chat: None,
         tasks: None,
+        clock: None,
         behind_since: None,
     };
     loop {
@@ -45,6 +47,7 @@ fn main() {
         cell.serve_devices();
         cell.serve_chat();
         cell.serve_tasks();
+        cell.serve_clock();
         // First, because it can have something for the others, and then all sleep.
         write(cell.automation.look(now()));
         cell.ask_devices();
@@ -84,6 +87,7 @@ impl Cell {
                     self.tasks = Some(Link::new(channel));
                     self.automation.tasks_connected();
                 }
+                Service::Time => self.clock = Some(Link::new(channel)),
                 _ => {}
             }
         }
@@ -117,6 +121,19 @@ impl Cell {
             match self.tasks.as_mut().map(Link::receive) {
                 Some(Ok(Some((event, _)))) => self.automation.tasks(event),
                 Some(Err(_)) => self.tasks = None,
+                _ => break,
+            }
+        }
+    }
+
+    /// Without it, the time goes on as it was known last.
+    fn serve_clock(&mut self) {
+        for _ in 0..ROUND {
+            match self.clock.as_mut().map(Link::receive) {
+                Some(Ok(Some((TimeEvent::Time { started, .. }, _)))) => {
+                    self.automation.set_clock(started, now());
+                }
+                Some(Err(_)) => self.clock = None,
                 _ => break,
             }
         }
@@ -162,7 +179,7 @@ impl Cell {
             return;
         };
         let mut result = chat.flush();
-        // A group is never cut in two, and all of it has room in the link.
+        // A group or a net is never cut in two, and all of it has room in the link.
         while result.is_ok()
             && (!chat.is_behind() || self.automation.is_telling_group())
             && let Some(event) = self.automation.next_for_chat(now())
@@ -204,6 +221,7 @@ impl Cell {
         handles.extend(self.devices.as_ref().map(Link::handle));
         handles.extend(self.chat.as_ref().filter(|_| !is_telling).map(Link::handle));
         handles.extend(self.tasks.as_ref().map(Link::handle));
+        handles.extend(self.clock.as_ref().map(Link::handle));
         match wait(&handles, limit) {
             Ok(_) | Err(Error::TimedOut) => {}
             Err(error) => panic!("cannot wait: {error:?}"),

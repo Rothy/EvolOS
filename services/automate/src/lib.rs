@@ -6,17 +6,24 @@
 extern crate alloc;
 
 mod answers;
+mod around;
 mod automation;
 mod chores;
 mod contact;
+mod devices;
 mod groups;
 mod kept;
+mod lasting;
 mod memory;
+mod nets;
 mod note;
+mod planned;
 mod proof;
 mod purpose;
+mod running;
 #[cfg(test)]
 mod tests;
+mod times;
 mod watch;
 mod watching;
 mod windows;

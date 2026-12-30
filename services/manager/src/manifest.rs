@@ -730,6 +730,10 @@ const BETWEEN_SERVICES: &[Connection] = &[
         service: Service::TasksOf(TaskPart::AUTOMATION),
     },
     Connection {
+        cells: ["automate", "clock"],
+        service: Service::Time,
+    },
+    Connection {
         cells: ["chat", "workshop"],
         service: Service::Workshop,
     },
@@ -960,7 +964,9 @@ mod tests {
             ),
             (
                 "clock",
-                &["chat", "fetcher", "network", "devices", "tasks", "web"],
+                &[
+                    "chat", "fetcher", "network", "devices", "tasks", "automate", "web",
+                ],
             ),
             ("web", &["chat", "network", "clock"]),
         ];
@@ -1106,7 +1112,7 @@ mod tests {
         let automate = CELLS.iter().find(|cell| cell.name == "automate").unwrap();
         assert!(automate.grants.is_empty() && !automate.essential);
         let around: Vec<_> = neighbours("automate").collect();
-        assert_eq!(around, ["devices", "chat", "tasks"]);
+        assert_eq!(around, ["devices", "chat", "tasks", "clock"]);
         let between = |it: &&Connection| it.cells == ["automate", "devices"];
         let mut all = CONNECTIONS.iter().filter(between);
         assert_eq!(all.next().unwrap().service, Service::Control);

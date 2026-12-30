@@ -40,6 +40,13 @@ impl Kept {
         }
     }
 
+    /// Whether its device has the same name and is in the same room.
+    pub fn is_from(&self, told: &DeviceThing) -> bool {
+        let room = |room: &Option<String>| room.clone().map(|room| short(room, MAX_TAG));
+        self.thing.from == short(told.device.clone(), MAX_NAME)
+            && self.thing.room == room(&told.room)
+    }
+
     /// Takes the news and keeps what only Automation knows.
     pub fn learn(&mut self, told: DeviceThing) {
         let mut new = Kept::new(told);

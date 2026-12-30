@@ -1,5 +1,5 @@
-//! What was wanted last from each thing, what each sensor is for, and the groups. Device
-//! management saves it and gives it back after a restart or on another EvolOS. It is
+//! What was wanted last from each thing, what each sensor is for, the groups, the nets and
+//! their plans. Device management saves it and gives it back after a restart or on another EvolOS. It is
 //! only compared and switches nothing.
 
 use alloc::{
@@ -14,6 +14,7 @@ use serde::{Deserialize, Serialize, de::DeserializeOwned};
 
 use crate::{
     groups::{self, MOST_TURNED, Numbered},
+    planned::{self, Planned, bytes},
     purpose::Purpose,
     watching::MOST_PURPOSES,
 };
@@ -22,6 +23,7 @@ use crate::{
 const FORM: u8 = STATE_FORM;
 /// What a state does not have is left out as before there was any, so an older EvolOS
 /// beside this one can read it too.
+const FORM_WITHOUT_NETS: u8 = 3;
 const FORM_WITHOUT_GROUPS: u8 = 2;
 const FORM_WITHOUT_PURPOSES: u8 = 1;
 /// More are left out, and still more if there are many purposes and groups.
@@ -52,6 +54,9 @@ const _: () = assert!(room_for_notes(MOST_PURPOSES, 0) >= 600);
 /// they switched last are remembered. Usually, there are far fewer groups.
 const _: () = assert!(room_for_notes(0, MOST_GROUPS_BYTES) >= 498);
 const _: () = assert!(room_for_notes(MOST_PURPOSES, MOST_GROUPS_BYTES) >= 112);
+/// Nets and plans are counted as they are written, together with all the rest that a person
+/// said. What would leave room for fewer notes than this gets a no.
+const LEAST_NOTES: usize = 100;
 
 /// Part of what is saved, so it keeps its form.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -73,12 +78,44 @@ pub struct Saved {
     /// The last number that a group got, or 0. It never gets another one, also if none
     /// is left.
     pub last_group: u32,
+    pub planned: Planned,
 }
 
 impl Saved {
     fn has_groups(&self) -> bool {
         !self.groups.is_empty() || self.last_group > 0
     }
+
+    /// The length of all that a person said, apart from nets and plans.
+    fn other_bytes(&self) -> usize {
+        let purposes: Vec<&Purpose> = self.purposes.values().collect();
+        FRAME_BYTES + bytes(&purposes) + bytes(&(&self.groups, self.last_group))
+    }
+
+    fn said_bytes(&self) -> usize {
+        self.other_bytes() + self.planned.said_bytes()
+    }
+
+    /// How many notes have room beside the rest.
+    fn room(&self) -> usize {
+        if self.planned.is_worth_saving() {
+            let said = self.other_bytes() + self.planned.bytes();
+            (MOST_BYTES.saturating_sub(said) / NOTE_BYTES).min(MOST_NOTES)
+        } else {
+            room_for_notes(self.purposes.len(), write_groups(self).len())
+        }
+    }
+}
+
+/// Whether so much may be saved.
+fn fits(said_bytes: usize) -> bool {
+    said_bytes + LEAST_NOTES * NOTE_BYTES <= MOST_BYTES
+}
+
+/// Whether a person can say this. What makes it shorter is always possible.
+pub fn has_room(before: &Saved, after: &Saved) -> bool {
+    let after = after.said_bytes();
+    fits(after) || after <= before.said_bytes()
 }
 
 /// Purposes and groups are something that a person said, so the notes make room for
@@ -174,8 +211,12 @@ impl Memory {
         };
         for (id, purpose) in own.purposes {
             let has_room = all.purposes.len() < MOST_PURPOSES || all.purposes.contains_key(&id);
-            if has_room && is_newer(&id) {
-                all.purposes.insert(id, purpose);
+            if has_room && is_newer(&id) && all.purposes.get(&id) != Some(&purpose) {
+                let old = all.purposes.insert(id.clone(), purpose);
+                if !fits(all.said_bytes()) {
+                    all.purposes.remove(&id);
+                    all.purposes.extend(old.map(|old| (id, old)));
+                }
             }
         }
         // The same, but not more than there is room for.
@@ -183,15 +224,18 @@ impl Memory {
             let theirs = state.groups.get(&number);
             let is_newer =
                 is_late || theirs.is_some_and(|one| self.kept.groups.get(&number) == Some(one));
-            if is_newer {
+            if is_newer && theirs != Some(&group) {
                 let old = all.groups.insert(number, group);
-                if !groups::have_room(&all.groups) {
+                if !groups::have_room(&all.groups) || !fits(all.said_bytes()) {
                     all.groups.remove(&number);
                     all.groups.extend(old.map(|old| (number, old)));
                 }
             }
         }
         all.last_group = state.last_group.max(own.last_group);
+        let others = all.other_bytes();
+        let fits = |planned: &Planned| fits(others + planned.said_bytes());
+        (all.planned).take(own.planned, &self.kept.planned, is_late, fits);
         self.kept = state;
         // What was sent before this came can have replaced it, so all of it goes again.
         self.is_lost |= core::mem::take(&mut self.has_sent);
@@ -222,13 +266,30 @@ impl Memory {
 
     /// Sends it on its way if it is something else than the last time, or if somebody
     /// waits to hear that it is saved. Returns whether it did.
+    ///
+    /// Only what a person waits for is saved at once. All else can take ten seconds until
+    /// it is on the stick, also that a plan switched something on for a while: if the power
+    /// fails before that, nobody knows its end after the restart, and it stays on. That is
+    /// on purpose, because plans start often, and device management saves only a few states
+    /// in a row at once, which are for what a person wrote.
     pub fn keep(&mut self, mut new: Saved, is_awaited: bool) -> bool {
         self.is_stale = false;
         if core::mem::take(&mut self.is_unsure) {
             self.kept = Saved::default();
         }
-        let groups = write_groups(&new);
-        while new.notes.len() > room_for_notes(new.purposes.len(), groups.len()) {
+        let still = &mut new.planned.still;
+        if !still.is_empty() {
+            // It is worth more than a note, because nobody else would switch it off.
+            let still = core::mem::take(still);
+            let said = new.other_bytes() + new.planned.bytes();
+            new.planned.still = planned::first(still, MOST_BYTES.saturating_sub(said));
+        }
+        if !new.planned.is_worth_saving() {
+            // It is not written then, so it is no news either.
+            new.planned.zone.clear();
+        }
+        let room = new.room();
+        while new.notes.len() > room {
             new.notes.pop_last();
         }
         let is_lost = core::mem::take(&mut self.is_lost);
@@ -261,8 +322,11 @@ impl Memory {
 
 fn write(saved: &Saved) -> Vec<u8> {
     let purposes: Vec<&Purpose> = saved.purposes.values().collect();
-    let written = if saved.has_groups() {
+    let has_nets = saved.planned.is_worth_saving();
+    let written = if has_nets {
         postcard::to_allocvec(&(FORM, &saved.notes, purposes))
+    } else if saved.has_groups() {
+        postcard::to_allocvec(&(FORM_WITHOUT_NETS, &saved.notes, purposes))
     } else if !purposes.is_empty() {
         postcard::to_allocvec(&(FORM_WITHOUT_GROUPS, &saved.notes, purposes))
     } else {
@@ -270,12 +334,16 @@ fn write(saved: &Saved) -> Vec<u8> {
     };
     let mut data = written.expect("it can always be written");
     data.extend(write_groups(saved));
+    if has_nets {
+        let written = postcard::to_allocvec(&saved.planned);
+        data.extend(written.expect("it can always be written"));
+    }
     data
 }
 
-/// The end of a state, if it has any.
+/// What follows after the purposes, if there is anything.
 fn write_groups(saved: &Saved) -> Vec<u8> {
-    if !saved.has_groups() {
+    if !saved.has_groups() && !saved.planned.is_worth_saving() {
         return Vec::new();
     }
     let written = postcard::to_allocvec(&(&saved.groups, saved.last_group));
@@ -299,8 +367,12 @@ fn read(data: &[u8]) -> Result<Saved, Unreadable> {
         _ => read_all::<Purpose>(rest, MOST_PURPOSES)?,
     };
     let (groups, last_group, rest) = match *form {
-        FORM => read_groups(rest)?,
+        FORM_WITHOUT_NETS | FORM => read_groups(rest)?,
         _ => (Numbered::new(), 0, rest),
+    };
+    let (planned, rest) = match *form {
+        FORM => planned::read(rest)?,
+        _ => (Planned::default(), rest),
     };
     let is_good = notes.iter().all(|(id, _)| id.name.len() <= MAX_NAME)
         && purposes.iter().all(|one| one.check().is_ok())
@@ -311,6 +383,7 @@ fn read(data: &[u8]) -> Result<Saved, Unreadable> {
         purposes: purposes.collect(),
         groups,
         last_group,
+        planned,
     };
     is_good.then(saved).ok_or(Unreadable::Damaged)
 }
@@ -332,7 +405,10 @@ fn read_groups(data: &[u8]) -> Result<(Numbered, u32, &[u8]), Unreadable> {
 }
 
 /// One after the other, because the number before them can say anything.
-fn read_all<T: DeserializeOwned>(data: &[u8], most: usize) -> Result<(Vec<T>, &[u8]), Unreadable> {
+pub fn read_all<T: DeserializeOwned>(
+    data: &[u8],
+    most: usize,
+) -> Result<(Vec<T>, &[u8]), Unreadable> {
     let damaged = |_| Unreadable::Damaged;
     let (count, mut data) = postcard::take_from_bytes::<usize>(data).map_err(damaged)?;
     if count > most {
@@ -440,6 +516,33 @@ mod tests {
         assert_eq!(read(&data), Ok(saved));
     }
 
+    #[test]
+    fn a_zone_alone_changes_no_byte() {
+        let notes = Notes::from([(thing("light"), wanted(true, true))]);
+        let states = [
+            only(notes.clone()),
+            with_purposes(notes.clone(), [freezer("5F")]),
+            with_groups([(2, group("Garden", [thing("door")]))]),
+        ];
+        for (form, without) in (1..).zip(states) {
+            let mut with = without.clone();
+            with.planned.zone = "Europe/Berlin".into();
+            let data = write(&without);
+            assert_eq!(data[0], form);
+            assert_eq!(write(&with), data);
+            // It is no news either.
+            let mut memory = Memory::default();
+            assert!(memory.keep(without.clone(), false));
+            assert!(!memory.keep(with.clone(), false));
+
+            with.planned.last_plan = 1;
+            let data = write(&with);
+            assert_eq!(data[0], FORM);
+            assert_eq!(read(&data), Ok(with.clone()));
+            assert!(memory.keep(with, false));
+        }
+    }
+
     fn group(name: impl Into<String>, members: impl IntoIterator<Item = ThingId>) -> Group {
         Group {
             name: name.into(),
@@ -544,7 +647,7 @@ mod tests {
 
         // The same number twice.
         let twice: Vec<(u32, Group)> = [1, 1].map(|one| (one, group("Same", two()))).into();
-        let mut data = vec![FORM, 0, 0];
+        let mut data = vec![FORM_WITHOUT_NETS, 0, 0];
         data.extend(postcard::to_allocvec(&(twice, 1u32)).unwrap());
         assert_eq!(read(&data), Err(Unreadable::Damaged));
     }

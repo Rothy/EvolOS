@@ -29,6 +29,32 @@ mod tests {
     use evolos_protocol::{AnalysisEvent, AnalysisStep as Step};
     use std::collections::BTreeSet;
 
+    /// A new step has to get a place here, and then the test below misses it in the list.
+    fn after(step: Option<Step>) -> Option<Step> {
+        Some(match step {
+            None => Step::Empty,
+            Some(Step::Empty) => Step::Thinking,
+            Some(Step::Thinking) => Step::Photo,
+            Some(Step::Photo) => Step::Choice,
+            Some(Step::Choice) => Step::Task,
+            Some(Step::Task) => Step::End,
+            Some(Step::End) => Step::Failed,
+            Some(Step::Failed) => Step::Question,
+            Some(Step::Question) => Step::Measure,
+            Some(Step::Measure) => Step::Listen,
+            Some(Step::Listen) => return None,
+        })
+    }
+
+    #[test]
+    fn the_list_has_every_step() {
+        let mut all = Vec::new();
+        while let Some(step) = after(all.last().copied()) {
+            all.push(step);
+        }
+        assert_eq!(all, STEPS);
+    }
+
     #[test]
     fn each_step_that_waits_for_the_person_is_another_question() {
         let mut keys = BTreeSet::new();

@@ -19,7 +19,7 @@ evolos_cell::main!(main, heap: 4 << 20);
 
 const RETRY: Duration = Duration::from_millis(10);
 /// More only come if the manager has gone mad.
-const MOST_PROGRAMS: usize = 4;
+const MOST_PROGRAMS: usize = 8;
 
 struct Cell {
     clock: Clock,

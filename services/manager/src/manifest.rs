@@ -678,6 +678,11 @@ const BETWEEN_SERVICES: &[Connection] = &[
         cells: ["devices", "storage"],
         service: Service::DeviceList,
     },
+    // So it can say when a manager saw this screen, also if the chat hangs.
+    Connection {
+        cells: ["devices", "clock"],
+        service: Service::Time,
+    },
     Connection {
         cells: ["automate", "devices"],
         service: Service::Control,
@@ -897,7 +902,7 @@ mod tests {
                     "chat", "network", "clock", "library", "sharing", "keys", "workshop", "updates",
                 ],
             ),
-            ("clock", &["chat", "fetcher", "network", "web"]),
+            ("clock", &["chat", "fetcher", "network", "devices", "web"]),
             ("web", &["chat", "network", "clock"]),
         ];
         for (name, all) in around {
@@ -1014,7 +1019,8 @@ mod tests {
         assert_eq!(devices.grants, [Grant::Random, firmware, Grant::Remote]);
         assert!(!devices.essential);
         let around: Vec<_> = neighbours("devices").collect();
-        assert_eq!(around, ["chat", "network", "storage", "automate", "usb"]);
+        let expected = ["chat", "network", "storage", "clock", "automate", "usb"];
+        assert_eq!(around, expected);
         let mut ports = CONNECTIONS
             .iter()
             .filter(|it| it.service == Service::Serial);

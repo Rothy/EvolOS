@@ -28,3 +28,8 @@ pub const LEFT_ALT: u8 = 0xE2;
 pub const RIGHT_CONTROL: u8 = 0xE4;
 pub const RIGHT_SHIFT: u8 = 0xE5;
 pub const RIGHT_ALT: u8 = 0xE6;
+/// The Windows key, which is the Command key on keyboards by Apple.
+pub const LEFT_COMMAND: u8 = 0xE3;
+pub const RIGHT_COMMAND: u8 = 0xE7;
+/// What a window hears of both, after somebody pressed one of them alone.
+pub const MENU: u8 = LEFT_COMMAND;

@@ -3,6 +3,7 @@
 mod actions;
 mod conversation;
 pub mod input;
+mod menu_key;
 #[cfg(test)]
 pub(crate) mod tests;
 
@@ -283,6 +284,8 @@ pub struct App {
     pub(crate) view: View,
     /// Where Setup leads back to.
     pub(crate) before_setup: View,
+    /// Counts only while the menu is open.
+    pub(crate) before_menu: Option<menu_key::Before>,
     pub setup: Setup,
     /// Comes before every view.
     pub(crate) unlock: Unlock,
@@ -429,6 +432,7 @@ impl App {
             cells: Vec::new(),
             view: View::default(),
             before_setup: View::default(),
+            before_menu: None,
             setup: Setup::default(),
             unlock: Unlock::default(),
             before_devices: View::default(),

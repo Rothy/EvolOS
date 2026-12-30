@@ -164,8 +164,9 @@ fn nth_key(number: usize) -> Key {
     }
 }
 
-/// A picture in front of the person far away: its scene, and since when.
-type Front = (u64, Duration);
+/// A picture in front of the person far away: its scene, and since when. `None`: parts of it
+/// are of a newer one, so nobody can say what the person means.
+type Front = (Option<u64>, Duration);
 
 struct Both {
     dice: u64,
@@ -186,6 +187,8 @@ struct Both {
     fronts: Vec<Front>,
     is_visible: bool,
     is_down: bool,
+    /// The button went down in the view, and nothing has covered it since.
+    is_down_there: bool,
     /// Each press has a place of its own, and what the person means with it.
     presses: Vec<(Place, Option<u64>)>,
     chosen: Vec<(Key, Option<u64>)>,
@@ -231,6 +234,7 @@ impl Both {
             fronts: Vec::new(),
             is_visible: true,
             is_down: false,
+            is_down_there: false,
             presses: Vec::new(),
             chosen: Vec::new(),
             typed: Vec::new(),
@@ -267,11 +271,12 @@ impl Both {
     /// What the person far away means at this moment, by what they really had in front.
     fn meant(&self) -> Option<u64> {
         let is_old_enough = |(scene, since): &&Front| {
-            let time = if self.window.asks[scene] { 500 } else { 100 };
+            let asks = scene.is_some_and(|scene| self.window.asks[&scene]);
+            let time = if asks { 500 } else { 100 };
             self.now >= *since + at(time)
         };
         let meant = self.fronts.iter().rfind(is_old_enough);
-        meant.map(|(scene, _)| action(*scene))
+        meant.and_then(|(scene, _)| scene.map(action))
     }
 
     fn point(&mut self, (x, y): Place, pressed: bool) {
@@ -286,10 +291,9 @@ impl Both {
             self.looking.take(ToView::Leave, self.now);
             self.looking.take(ToView::Visible(false), self.now);
             self.fronts.clear();
+            let is_held = core::mem::take(&mut self.is_down_there);
             // What is held now is let go, and that is no click.
-            if self.is_down
-                && let Some((_, meant)) = self.presses.last_mut()
-            {
+            if is_held && let Some((_, meant)) = self.presses.last_mut() {
                 *meant = None;
             }
         } else {
@@ -374,19 +378,18 @@ impl Both {
         self.looking.take(ToView::Shown, self.now);
         let scene = self.color_there();
         let is_new = self.fronts.last().is_none_or(|last| last.0 != scene);
-        if self.is_visible && is_new && scene != 0 {
+        if self.is_visible && is_new && scene != Some(0) {
             self.fronts.push((scene, self.now));
         }
     }
 
     /// The scene in the window of the one far away. Only the pointer can be above it, and its
     /// colors are far from those of all scenes.
-    fn color_there(&self) -> u64 {
-        let scene = *self.memory.iter().min().unwrap();
+    fn color_there(&self) -> Option<u64> {
         let is_pointer = |point: u32| point > 0x10_0000;
-        let mut all = self.memory.iter();
-        assert!(all.all(|point| *point == scene || is_pointer(*point)));
-        scene.into()
+        let mut all = self.memory.iter().filter(|point| !is_pointer(**point));
+        let scene = *all.next().unwrap();
+        all.all(|point| *point == scene).then_some(scene.into())
     }
 
     /// One thing that somebody does, or time that passes.
@@ -398,7 +401,8 @@ impl Both {
         match self.below(40) {
             0..6 => {
                 self.is_down = !self.is_down;
-                if self.is_down && self.is_visible {
+                self.is_down_there = self.is_down && self.is_visible;
+                if self.is_down_there {
                     let meant = self.meant();
                     self.presses.push((own, meant));
                 }
@@ -479,7 +483,8 @@ impl Both {
 #[test]
 fn whatever_two_people_do_nothing_happens_that_nobody_meant() {
     let (mut clicks, mut chose, mut refused, mut letters) = (0, 0, 0, 0);
-    for seed in 1..=60 {
+    // The last one clicks on a picture with parts of two scenes.
+    for seed in (1..=60).chain([3708]) {
         let mut both = Both::new(seed);
         both.change();
         for _ in 0..1500 {
@@ -520,7 +525,7 @@ fn whatever_two_people_do_nothing_happens_that_nobody_meant() {
         let last = both.said.last();
         let is_calm = !matches!(last, Some(Hands::Slow | Hands::HandThere));
         assert!(is_calm, "{seed}: {last:?}");
-        assert_eq!(both.color_there(), both.window.scene);
+        assert_eq!(both.color_there(), Some(both.window.scene));
 
         // And now it works, at the first click.
         both.point((210, 150), true);

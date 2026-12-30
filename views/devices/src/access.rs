@@ -242,13 +242,14 @@ impl Devices {
                 let text = self.joined_text(unit);
                 flow.add(|at| scene.alert(at, Tone::Success, "", &text));
             }
-            let text = "Somebody at another computer can then help with this one from there. You \
-                        can change this at any time, but only here.";
-            flow.add(|at| scene.body(at, text));
             if self.is_operated() {
                 let text = "If you allow less than now, this connection ends. After that, only \
                             somebody who sits at this computer can allow more again.";
                 flow.add(|at| scene.alert(at, Tone::Warning, "", text));
+            } else {
+                let text = "Somebody at another computer can then help with this one from there. \
+                            You can change this at any time, but only here.";
+                flow.add(|at| scene.body(at, text));
             }
             flow.add(|at| draw(scene, at, What::Operate, access.operate));
             let text = "They use mouse and keyboard here and can do all that you can do, also \

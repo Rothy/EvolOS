@@ -110,8 +110,8 @@ pub use remote::{
 pub use seed::Seed;
 pub use serial::{MAX_SERIAL, MAX_WRITES, SerialEvent, SerialRequest};
 pub use session::{
-    MAX_LAYOUT, MOST_VISITS, RemoteAway, RemoteEnd, RemoteSecret, RemoteSession, SessionEvent,
-    SessionRequest, SessionStart, VISITS_PER_MESSAGE, Visit,
+    MAX_LAYOUT, MOST_VISITS, RemoteAway, RemoteEnd, RemoteSecret, RemoteSession, RemoteSide,
+    SessionEvent, SessionRequest, SessionStart, VISITS_PER_MESSAGE, Visit,
 };
 pub use settings::{MAX_SETTING_NAME, MAX_SETTING_VALUE, Saving, SettingsEvent, SettingsRequest};
 pub use sharing::{
@@ -320,11 +320,11 @@ pub enum Service {
     Mixer,
     /// The small cell of a session sends [`PassedRequest`], the network answers with
     /// [`PassedEvent`]. The manager connects them for one session, with
-    /// [`Service::Session`].
-    PassedLine,
+    /// [`Service::Session`]. The side keeps both apart if this computer has two.
+    PassedLine(RemoteSide),
     /// The cell `devices` sends [`SessionRequest`], the small cell of a session
     /// answers with [`SessionEvent`].
-    Session,
+    Session(RemoteSide),
     /// The display sends [`ShowEvent`] to the cell `remote` and expects nothing.
     Show,
 }
@@ -439,8 +439,8 @@ pub enum FromManager {
     /// Asks a cell without which nobody can use the PC whether it still works. It
     /// answers with [`ToManager::Alive`] and this number.
     Check(u32),
-    /// For the cell `devices`: a person here stopped the session. The cell `remote` is
-    /// gone already.
+    /// For the cell `devices`: a person here stopped the session. It comes before the
+    /// cell `remote` ends. So whoever sees that end finds this message here already.
     RemoteStopped,
 }
 
@@ -554,12 +554,13 @@ pub enum ToManager {
     Alive(u32),
     /// Only from the cell `devices`: a manager of the unit may see this screen. The
     /// cell `remote` starts anew and gets [`Service::Session`], [`Service::PassedLine`]
-    /// and [`Service::Show`]. If it cannot start, the channel for `Session` closes.
+    /// and [`Service::Show`]. `devices` gets its channel for `Session` in any case. If
+    /// `remote` cannot start, that one closes at once.
     OpenRemote,
     /// Only from the cell `devices`: ends the cell `remote`.
     CloseRemote,
-    /// Only from the display: a person here stopped the session. Ends the cell
-    /// `remote`, and `devices` hears [`FromManager::RemoteStopped`].
+    /// Only from the display: a person here stopped the session. `devices` hears
+    /// [`FromManager::RemoteStopped`], and then the cell `remote` ends.
     StopRemote,
 }
 

@@ -51,10 +51,16 @@ pub enum UnitConnectionRequest {
     /// network cell has to be told again.
     Listen(bool),
     /// From now on, this connection belongs to whoever has the channel for
-    /// [`crate::Service::PassedLine`]. What was sent on it before still leaves first,
-    /// and what arrives goes there and not here. `Close` still ends it, and its end
-    /// still comes here as `Closed`. If the channel is not there yet, it has two
-    /// seconds to come.
+    /// [`crate::Service::PassedLine`]: that of [`crate::RemoteSide::Shown`] if somebody
+    /// else opened it, so with a number from [`FIRST_ACCEPTED`] on, and that of
+    /// [`crate::RemoteSide::Looker`] otherwise. A channel is for one connection. A new
+    /// one waits for the next `Pass` of its side, and of two that wait, the newer one
+    /// counts. If none is there yet, it has two seconds to come, or the connection ends.
+    ///
+    /// What was sent on it before still leaves first, and what arrives goes there and
+    /// not here. Its end still comes here as `Closed`. `Close` ends it at once, so a
+    /// goodbye that is still on its way gets lost. It is only for a small cell that does
+    /// not end by itself.
     Pass {
         id: u32,
     },
@@ -78,8 +84,9 @@ pub enum UnitConnectionEvent {
 
 /// The small cell of a session has one connection and knows neither its number nor
 /// where it leads. The channel can be there long before the connection, and what is
-/// sent waits until then. If one of both ends, the other one ends too, after what was
-/// sent has left.
+/// sent waits until then. If one of both ends, the other one ends too. Before that, what
+/// was sent still leaves, and what arrived is still handed on, because the last message
+/// is the goodbye. Whoever does not take it within two seconds gets no more.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum PassedRequest {
     /// At most [`crate::MAX_TEXT`] bytes. The network takes no more from the channel

@@ -22,7 +22,9 @@ pub enum ViewKind {
     /// The live picture of a camera, which the view hears of by itself.
     Camera,
     /// The screen of another computer of the unit. The view gets
-    /// [`crate::Service::PassedLine`] and [`crate::Service::Session`] as well.
+    /// [`crate::Service::PassedLine`] and [`crate::Service::Session`] as well. What it
+    /// shows comes from a stranger, so of [`FromView`] only `Engine`, `Alive`, `Drawn` and
+    /// `RealSize` count, and nothing of it is for a model.
     Remote,
 }
 

@@ -15,7 +15,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::{
     PcOrder, PcSays, PcState, RemoteAnswer, RemoteAway, RemoteChoice, RemoteQuestion,
-    RemoteRefusal, RemoteSession, Saving, Tag, ThingId, UpdateRequest, Visit, What,
+    RemoteRefusal, RemoteSession, RemoteSide, Saving, Tag, ThingId, UpdateRequest, Visit, What,
 };
 
 /// Many homes and offices have hundreds.
@@ -399,9 +399,12 @@ pub enum DevicesRequest {
     },
     /// A person here wants to see the screen of another computer of the unit. Works on
     /// every manager. The answers are [`DevicesEvent::Away`]. Right before it, the chat
-    /// opens a [`crate::ViewKind::Remote`], a new one for each of these. A session that
-    /// this computer still has with another one ends.
+    /// opens a [`crate::ViewKind::Remote`], a new one for each of these. If somebody here
+    /// still looks at another computer, that ends as [`crate::RemoteEnd::Closed`].
+    /// Whoever sees this screen goes on.
     OpenRemote {
+        /// Another one each time. It comes back with the answers.
+        id: u32,
         to: PublicKey,
         what: What,
         /// The keyboard layout here, at most [`crate::MAX_LAYOUT`] bytes.
@@ -410,11 +413,12 @@ pub enum DevicesRequest {
         /// [`RemoteRefusal::Elsewhere`]. The own last session never needs it.
         instead: bool,
     },
-    /// Ends the session, as [`crate::RemoteEnd::Closed`] on the side that looks, and as
-    /// [`crate::RemoteEnd::StoppedThere`] on the side that is shown. The one that looks
+    /// Ends the session on this side, as [`crate::RemoteEnd::Closed`] for
+    /// [`RemoteSide::Looker`], also while the other computer is still asked, and as
+    /// [`crate::RemoteEnd::StoppedThere`] for [`RemoteSide::Shown`]. The one that looks
     /// closes its view after [`RemoteAway::Ended`], which comes within a second, so that
-    /// the other side hears a goodbye.
-    CloseRemote,
+    /// the other side hears a goodbye. Without a session, nothing happens.
+    CloseRemote(RemoteSide),
     /// Who was at this computer. The answers are [`DevicesEvent::Visits`].
     ReadVisits,
 }
@@ -754,9 +758,10 @@ pub enum DevicesEvent {
     /// A manager sees this screen now, or does not any more. A new chat hears it again
     /// if it goes on. Without a session since the start, it does not come.
     Session(RemoteSession),
-    /// How far the [`DevicesRequest::OpenRemote`] for this computer is.
+    /// How far the [`DevicesRequest::OpenRemote`] with this number is. If this cell ends,
+    /// the session is over, and nobody says so any more.
     Away {
-        to: PublicKey,
+        id: u32,
         state: RemoteAway,
     },
     /// The newest one comes first. At most [`crate::VISITS_PER_MESSAGE`] in one

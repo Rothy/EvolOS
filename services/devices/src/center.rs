@@ -498,7 +498,7 @@ impl Center {
             }
             // There is no session yet, and no visit.
             DevicesRequest::OpenRemote { .. }
-            | DevicesRequest::CloseRemote
+            | DevicesRequest::CloseRemote(_)
             | DevicesRequest::ReadVisits => Vec::new(),
             request => self.asked(request, now),
         };

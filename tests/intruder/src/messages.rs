@@ -7,7 +7,7 @@ use evolos_device::{PublicKey, Rights};
 use evolos_protocol::{
     AutomationEvent, AutomationRequest, Choice, ControlEvent, ControlProblem, ControlRequest,
     DeviceThing, DevicesEvent, DevicesRequest, DevicesState, FromManager, Harm, MAX_TEXT, PcOrder,
-    Question, RemoteAnswer, RemoteChoice, RemoteSecret, Seed, Service, SessionEvent,
+    Question, RemoteAnswer, RemoteChoice, RemoteSecret, RemoteSide, Seed, Service, SessionEvent,
     SessionRequest, SessionStart, Thing, ThingId, ThingKind, ToManager, VERSION, What,
 };
 use serde::Serialize;
@@ -111,12 +111,14 @@ pub fn foreign() -> Vec<Vec<u8>> {
         }),
         encode(&DevicesRequest::WatchPc(Some(device))),
         encode(&DevicesRequest::OpenRemote {
+            id: 7,
             to: device,
             what: What::Operate,
             layout: "us".into(),
             instead: true,
         }),
-        encode(&DevicesRequest::CloseRemote),
+        encode(&DevicesRequest::CloseRemote(RemoteSide::Shown)),
+        encode(&DevicesRequest::CloseRemote(RemoteSide::Looker)),
         encode(&DevicesRequest::ReadVisits),
         encode(&SessionRequest::Start(SessionStart {
             secret: RemoteSecret([7; 32]),

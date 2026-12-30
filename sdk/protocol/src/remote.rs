@@ -9,7 +9,7 @@
 use alloc::{string::String, vec::Vec};
 use serde::{Deserialize, Serialize};
 
-use crate::{UpdateProblem, UpdateState};
+use crate::{MAX_UNIT_NAME, UpdateProblem, UpdateState};
 
 /// Names in [`PcState::failed`].
 pub const MOST_FAILED: usize = 8;
@@ -147,6 +147,19 @@ pub fn version_text(text: &str) -> String {
     plain(text, ".-", MAX_VERSION)
 }
 
+/// The name of a manager that another computer says, as it may be shown: at most
+/// [`MAX_UNIT_NAME`] bytes, and nothing that changes the text around it.
+pub(crate) fn name_text(text: &str) -> String {
+    let is_fine = |one: &char| {
+        // The second ones turn the direction of the text around.
+        !one.is_control()
+            && !matches!(one, '\u{200E}'..='\u{200F}' | '\u{2028}'..='\u{202E}' | '\u{2066}'..='\u{2069}')
+    };
+    let mut name: String = text.chars().filter(is_fine).take(MAX_UNIT_NAME).collect();
+    name.truncate(name.floor_char_boundary(MAX_UNIT_NAME));
+    name
+}
+
 fn plain(text: &str, others: &str, most: usize) -> String {
     let is_fine = |one: &char| one.is_ascii_alphanumeric() || others.contains(*one);
     text.chars().filter(is_fine).take(most).collect()
@@ -189,6 +202,17 @@ pub enum RemoteRefusal {
     Unreachable,
     /// Somebody at that computer looks at another one, the one with this name.
     Elsewhere(String),
+}
+
+impl RemoteRefusal {
+    /// As the other computer said it, with a name that is short and harmless to show.
+    pub fn heard(self) -> RemoteRefusal {
+        match self {
+            RemoteRefusal::Busy(name) => RemoteRefusal::Busy(name_text(&name)),
+            RemoteRefusal::Elsewhere(name) => RemoteRefusal::Elsewhere(name_text(&name)),
+            other => other,
+        }
+    }
 }
 
 /// What a person at this computer does with a question of a manager.

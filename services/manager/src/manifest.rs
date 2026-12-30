@@ -1105,11 +1105,14 @@ mod tests {
         let around: Vec<_> = neighbours("remote").collect();
         assert_eq!(around, ["display", "network", "devices"]);
         // Nobody has these channels all the time.
-        let for_a_session = [Service::PassedLine, Service::Session, Service::Show];
+        let is_for_a_session = |service| {
+            matches!(
+                service,
+                Service::PassedLine(_) | Service::Session(_) | Service::Show
+            )
+        };
         let mut all = CONNECTIONS.iter();
-        assert!(
-            all.all(|it| { !for_a_session.contains(&it.service) && !it.cells.contains(&"remote") })
-        );
+        assert!(all.all(|it| !is_for_a_session(it.service) && !it.cells.contains(&"remote")));
         assert_eq!(
             program_of_view(ViewKind::Remote),
             ("AFAR.ELF", 64 * MIB),

@@ -6,10 +6,13 @@
 #![no_std]
 #![no_main]
 
+extern crate alloc;
+
+use alloc::vec;
 use evolos_cell::{Handle, api::Error, log, wait};
 use evolos_protocol::{
-    FromManager, FromView, Link, MANAGER, PassedEvent, PassedRequest, ROUND, RemoteEnd, Service,
-    SessionEvent, SessionRequest, ToManager, ToView, VERSION,
+    FromManager, FromView, Link, MANAGER, PassedEvent, PassedRequest, ROUND, RemoteEnd, RemoteSide,
+    Service, SessionEvent, SessionRequest, ToManager, ToView, VERSION,
 };
 
 type Program = Link<FromView, ToView>;
@@ -21,8 +24,9 @@ evolos_cell::main!(main, heap: 48 << 20);
 
 struct Cell {
     program: Program,
-    devices: Devices,
-    line: Line,
+    /// Both are `None` after the end.
+    devices: Option<Devices>,
+    line: Option<Line>,
 }
 
 /// Waits for all three connections. The manager gives nothing else.
@@ -36,8 +40,8 @@ fn connect() -> Cell {
             {
                 match service {
                     Service::View => program = Some(channel),
-                    Service::Session => devices = Some(channel),
-                    Service::PassedLine => line = Some(channel),
+                    Service::Session(RemoteSide::Looker) => devices = Some(channel),
+                    Service::PassedLine(RemoteSide::Looker) => line = Some(channel),
                     _ => {}
                 }
             }
@@ -52,14 +56,14 @@ fn connect() -> Cell {
     }
     Cell {
         program: Link::new(program.expect("it is there")),
-        devices: Link::new(devices.expect("it is there")),
-        line: Link::new(line.expect("it is there")),
+        devices: devices.map(Link::new),
+        line: line.map(Link::new),
     }
 }
 
 impl Cell {
-    /// Returns why the session is over, as soon as it is.
-    fn round(&mut self) -> Result<Option<RemoteEnd>, Error> {
+    /// Fails as soon as the chat has closed the view.
+    fn round(&mut self) -> Result<(), Error> {
         for _ in 0..ROUND {
             match self.program.receive()? {
                 Some((ToView::Check(number), _)) => self.program.send(&FromView::Alive(number))?,
@@ -67,25 +71,43 @@ impl Cell {
                 None => break,
             }
         }
-        for _ in 0..ROUND {
-            match self.devices.receive()? {
-                Some((SessionRequest::End(end), _)) => return Ok(Some(end)),
-                Some((SessionRequest::Start(_), _)) => {}
-                None => break,
-            }
+        if let Some(end) = self.end() {
+            self.over(end);
         }
-        for _ in 0..ROUND {
-            if self.line.receive()?.is_none() {
-                break;
-            }
-        }
-        let handles = [
-            self.program.handle(),
-            self.devices.handle(),
-            self.line.handle(),
-        ];
+        let mut handles = vec![self.program.handle()];
+        handles.extend(self.devices.as_ref().map(Link::handle));
+        handles.extend(self.line.as_ref().map(Link::handle));
         wait(&handles, None)?;
-        Ok(None)
+        Ok(())
+    }
+
+    /// Why the session is over, as soon as it is.
+    fn end(&mut self) -> Option<RemoteEnd> {
+        for _ in 0..ROUND {
+            match self.devices.as_mut()?.receive() {
+                Ok(Some((SessionRequest::End(end), _))) => return Some(end),
+                Ok(Some((SessionRequest::Start(_), _))) => {}
+                Ok(None) => break,
+                Err(_) => return Some(RemoteEnd::Fault),
+            }
+        }
+        for _ in 0..ROUND {
+            match self.line.as_mut()?.receive() {
+                Ok(Some(_)) => {}
+                Ok(None) => break,
+                Err(_) => return Some(RemoteEnd::Line),
+            }
+        }
+        None
+    }
+
+    /// The last picture stays until the chat closes the view.
+    fn over(&mut self, end: RemoteEnd) {
+        log!("over: {end:?}");
+        self.line = None;
+        if let Some(mut devices) = self.devices.take() {
+            let _ = devices.send(&SessionEvent::Ended(end));
+        }
     }
 }
 
@@ -93,18 +115,7 @@ fn main() {
     let mut cell = connect();
     // The chat waits for it, or it takes the view for one that did not start.
     let engine = FromView::Engine("EvolOS".into());
-    let end = match cell.program.send(&engine) {
-        Err(_) => RemoteEnd::Fault,
-        Ok(()) => loop {
-            match cell.round() {
-                Ok(None) => {}
-                Ok(Some(end)) => break end,
-                Err(error) => {
-                    log!("a neighbour is gone: {error:?}");
-                    break RemoteEnd::Fault;
-                }
-            }
-        },
-    };
-    let _ = cell.devices.send(&SessionEvent::Ended(end));
+    if cell.program.send(&engine).is_ok() {
+        while cell.round().is_ok() {}
+    }
 }

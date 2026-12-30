@@ -1,5 +1,5 @@
-//! A session: a manager of the unit sees the screen of another computer. There is
-//! one at a time on each computer, on either side:
+//! A session: a manager of the unit sees the screen of another computer. Each
+//! computer has at most one on each [`RemoteSide`]:
 //! docs/adr/0073-operate-another-evolos.md
 //!
 //! [`RemoteEnd`] and [`RemoteSecret`] travel between two EvolOS that can have
@@ -11,7 +11,7 @@ use core::fmt;
 use evolos_device::PublicKey;
 use serde::{Deserialize, Serialize};
 
-use crate::{RemoteRefusal, Seed, What};
+use crate::{RemoteRefusal, Seed, What, remote::name_text};
 
 /// Bytes in the name of a keyboard layout, such as "german".
 pub const MAX_LAYOUT: usize = 16;
@@ -19,6 +19,17 @@ pub const MAX_LAYOUT: usize = 16;
 pub const MOST_VISITS: usize = 50;
 /// Visits in one [`crate::DevicesEvent::Visits`].
 pub const VISITS_PER_MESSAGE: usize = 6;
+
+/// What a computer is in a session. It can be both at the same time, in two sessions:
+/// whoever uses it from elsewhere may look at a third one from there. But a computer
+/// that looks lets nobody new in without `instead`, so nobody can look in a circle.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum RemoteSide {
+    /// Its screen is shown, by the cell `remote`.
+    Shown,
+    /// Somebody at it looks, at the cell `afar` in a view.
+    Looker,
+}
 
 /// Why a session is over.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -38,6 +49,18 @@ pub enum RemoteEnd {
     Line,
     /// Something in one of both did not work.
     Fault,
+}
+
+impl RemoteEnd {
+    /// As the other computer said it. Whatever its name was, it is short now and harmless
+    /// to show. Both small cells do this before they pass it on, because a long one would
+    /// not fit into a message.
+    pub fn heard(self) -> RemoteEnd {
+        match self {
+            RemoteEnd::Replaced(name) => RemoteEnd::Replaced(name_text(&name)),
+            other => other,
+        }
+    }
 }
 
 /// Only the two small cells of one session know it, and the cells `devices` that made
@@ -65,11 +88,12 @@ pub struct RemoteSession {
     pub end: Option<RemoteEnd>,
 }
 
-/// How far a session is at the manager that asked for it.
+/// How far a session is at the manager that asked for it. Each
+/// [`crate::DevicesRequest::OpenRemote`] gets one `Refused` or one `Ended`, and nothing
+/// after it. If the chat is slow, only the newest state comes.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum RemoteAway {
-    /// The other computer is called now. It is the first one for each
-    /// [`crate::DevicesRequest::OpenRemote`].
+    /// The other computer is called now.
     Calls,
     /// Somebody there has to agree first. It can take a minute.
     Asks,
@@ -77,7 +101,9 @@ pub enum RemoteAway {
     Open(What),
     /// The end: there was no session.
     Refused(RemoteRefusal),
-    /// The end.
+    /// The end. After [`RemoteEnd::Line`], the cell `devices` first asks the other
+    /// computer why. If it does not know it within two seconds, this says `Line`. So the
+    /// view can show its last picture for a moment before this comes.
     Ended(RemoteEnd),
 }
 
@@ -86,7 +112,8 @@ pub enum RemoteAway {
 pub struct Visit {
     /// Seconds since 1970 on the clock on the wall. `None` without a clock.
     pub began: Option<u64>,
-    /// How long it was. `None`: it goes on, or the computer lost its power.
+    /// How long it was. `None`: it goes on, or the computer lost its power, or the cell
+    /// that writes this ended before.
     pub seconds: Option<u32>,
     pub who: PublicKey,
     /// Its name in the unit at that time, empty for the one that started it.
@@ -99,9 +126,16 @@ pub struct Visit {
 /// From the cell `devices` to the small cell of a session, on
 /// [`crate::Service::Session`]: `remote` at the computer that is shown, or `afar` in
 /// the view of the one that looks.
+///
+/// The channel and the wish for the session come from two cells and have no common
+/// order, so `devices` waits up to two seconds for the channel. A new channel is for the
+/// next session of its side and never touches one that has begun. Of two that wait, the
+/// newer one counts.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum SessionRequest {
-    /// Comes first and once.
+    /// Comes first and once. `remote` gets it to find out whether it
+    /// [`SessionEvent::Works`], and `afar` only after the yes of the other computer,
+    /// because it speaks at once and then waits only a few seconds for an answer.
     Start(SessionStart),
     /// Say goodbye to the other side with this reason. Then comes
     /// [`SessionEvent::Ended`]. Whoever sends this waits for it a second at most.
@@ -118,14 +152,22 @@ pub struct SessionStart {
     pub what: What,
 }
 
-/// The answer to [`SessionRequest`]. A channel that closes before `Ended` or
-/// `TooLarge` means [`RemoteEnd::Fault`].
+/// The answer to [`SessionRequest`].
+///
+/// If the channel closes before `Ended` or `TooLarge`, the small cell is gone. At the
+/// computer that is shown, `devices` then first reads what the manager has said: after
+/// [`crate::FromManager::RemoteStopped`], a person stopped it. Otherwise it is
+/// [`RemoteEnd::Fault`].
+///
+/// These events say how a session ended. That the connection is `Closed` can arrive
+/// before them, and then they still have a second to come.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum SessionEvent {
     /// From `remote`: it has the copy of the screen, so the manager may hear a yes.
     /// From `afar`: the other side has proved that it knows the secret.
     Works,
-    /// The end.
+    /// The end, see [`RemoteEnd::heard`]. `remote` ends after it. `afar` goes on and
+    /// shows the last picture until the chat closes its view, also if `devices` is gone.
     Ended(RemoteEnd),
     /// The end, only from `remote` and in place of `Works`: there is no copy of a
     /// screen of this size.
@@ -195,6 +237,24 @@ mod tests {
     }
 
     #[test]
+    fn a_name_from_another_computer_is_short_and_harmless() {
+        let heard = |name: String| match RemoteEnd::Replaced(name).heard() {
+            RemoteEnd::Replaced(name) => name,
+            other => panic!("{other:?}"),
+        };
+        assert_eq!(heard("Büro 2".into()), "Büro 2");
+        assert_eq!(heard("a\nb\u{7}\u{202E}c".into()), "abc");
+        let long = heard("ä".repeat(9000));
+        assert_eq!(long, "ä".repeat(MAX_UNIT_NAME / 2));
+        assert!(encode(&SessionEvent::Ended(RemoteEnd::Replaced(long))).len() <= MAX_MESSAGE);
+        assert_eq!(RemoteEnd::Choice.heard(), RemoteEnd::Choice);
+        for refusal in [RemoteRefusal::Busy, RemoteRefusal::Elsewhere] {
+            assert_eq!(refusal("a\nb".into()).heard(), refusal("ab".into()));
+        }
+        assert_eq!(RemoteRefusal::No.heard(), RemoteRefusal::No);
+    }
+
+    #[test]
     fn nobody_reads_the_secret_in_a_log() {
         let start = SessionRequest::Start(SessionStart {
             secret: RemoteSecret([77; 32]),
@@ -217,7 +277,10 @@ mod tests {
             layout: "x".repeat(MAX_LAYOUT),
             end: Some(RemoteEnd::Replaced(name())),
         };
-        let away = |state| DevicesEvent::Away { to: KEY, state };
+        let away = |state| DevicesEvent::Away {
+            id: u32::MAX,
+            state,
+        };
         let events = [
             visits,
             DevicesEvent::Session(session),
@@ -229,6 +292,7 @@ mod tests {
             assert!(encode(&event).len() <= MAX_MESSAGE, "{event:?}");
         }
         let open = DevicesRequest::OpenRemote {
+            id: u32::MAX,
             to: KEY,
             what: What::Operate,
             layout: "x".repeat(MAX_LAYOUT),

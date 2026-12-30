@@ -8,7 +8,7 @@
 
 use evolos_cell::{Handle, api::Error, log, wait};
 use evolos_protocol::{
-    FromManager, Link, MANAGER, PassedEvent, PassedRequest, ROUND, RemoteEnd, Service,
+    FromManager, Link, MANAGER, PassedEvent, PassedRequest, ROUND, RemoteEnd, RemoteSide, Service,
     SessionEvent, SessionRequest, ShowEvent, ToManager, VERSION,
 };
 
@@ -21,7 +21,8 @@ evolos_cell::main!(main, heap: 8 << 20);
 struct Cell {
     devices: Devices,
     line: Line,
-    display: Display,
+    /// `None` after a person at this computer stopped the session.
+    display: Option<Display>,
 }
 
 /// Waits for all three connections. The manager gives nothing else.
@@ -34,8 +35,8 @@ fn connect() -> Cell {
                 if version == VERSION =>
             {
                 match service {
-                    Service::Session => devices = Some(channel),
-                    Service::PassedLine => line = Some(channel),
+                    Service::Session(RemoteSide::Shown) => devices = Some(channel),
+                    Service::PassedLine(RemoteSide::Shown) => line = Some(channel),
                     Service::Show => display = Some(channel),
                     _ => {}
                 }
@@ -52,7 +53,7 @@ fn connect() -> Cell {
     Cell {
         devices: Link::new(devices.expect("it is there")),
         line: Link::new(line.expect("it is there")),
-        display: Link::new(display.expect("it is there")),
+        display: display.map(Link::new),
     }
 }
 
@@ -66,21 +67,29 @@ impl Cell {
                 None => break,
             }
         }
+        // The manager ends this cell in a moment, and only it knows why.
+        let Some(display) = &mut self.display else {
+            wait(&[self.devices.handle()], None)?;
+            return Ok(None);
+        };
         for _ in 0..ROUND {
-            if self.line.receive()?.is_none() {
-                break;
+            match display.receive() {
+                Ok(Some(_)) => {}
+                Ok(None) => break,
+                Err(_) => {
+                    self.display = None;
+                    return Ok(None);
+                }
             }
         }
         for _ in 0..ROUND {
-            if self.display.receive()?.is_none() {
-                break;
+            match self.line.receive() {
+                Ok(Some(_)) => {}
+                Ok(None) => break,
+                Err(_) => return Ok(Some(RemoteEnd::Line)),
             }
         }
-        let handles = [
-            self.devices.handle(),
-            self.line.handle(),
-            self.display.handle(),
-        ];
+        let handles = [self.devices.handle(), self.line.handle(), display.handle()];
         wait(&handles, None)?;
         Ok(None)
     }

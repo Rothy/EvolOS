@@ -20,9 +20,10 @@ pub struct Scene {
     pub asks: bool,
 }
 
-/// From the display, on [`crate::Service::Show`]. It expects nothing. The channel
-/// means that the frame and the sign are on the screen, and it closes as soon as a
-/// person here stops the session.
+/// From the display, on [`crate::Service::Show`]. It expects nothing. The first message
+/// means that the frame and the sign are on the screen. The channel closes as soon as a
+/// person here stops the session. Then `remote` says no more to anybody and waits for its
+/// end, which comes from the manager: only that one knows whether a person stopped it.
 ///
 /// If `remote` does not read, the display joins what it did not say yet: one area
 /// around all, with the newest scene. So nothing gets lost, and nobody waits here.

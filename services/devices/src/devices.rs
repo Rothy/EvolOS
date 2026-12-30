@@ -483,7 +483,7 @@ impl Devices {
             | DevicesRequest::OrderPc { .. }
             | DevicesRequest::AnswerRemote { .. }
             | DevicesRequest::OpenRemote { .. }
-            | DevicesRequest::CloseRemote
+            | DevicesRequest::CloseRemote(_)
             | DevicesRequest::ReadVisits
             // See `Automation`.
             | DevicesRequest::StartAutomationOver => Vec::new(),

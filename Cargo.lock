@@ -2113,6 +2113,7 @@ dependencies = [
 name = "evolos-remote-sdk"
 version = "0.1.0"
 dependencies = [
+ "blake2",
  "evolos-protocol",
  "evolos-secure",
  "getrandom 0.4.4",

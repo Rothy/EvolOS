@@ -14,3 +14,9 @@ test = false
 [dependencies]
 evolos-cell = { path = "../../sdk/cell" }
 evolos-protocol = { path = "../../sdk/protocol" }
+evolos-random = { path = "../../sdk/random" }
+evolos-remote-sdk = { path = "../../sdk/remote" }
+
+[dev-dependencies]
+evolos-afar = { path = "../../views/afar" }
+getrandom = "0.4.4"

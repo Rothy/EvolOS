@@ -1,16 +1,18 @@
 //! Sends a copy of this screen to a manager of the unit, as long as one looks. It has
 //! no rights: the display gives it a copy that it can only read, and the network one
 //! connection. The cell `devices` decided that it may start.
-//!
-//! It only connects and ends so far, and sends nothing.
 #![no_std]
 #![no_main]
 
-use evolos_cell::{Handle, api::Error, log, wait};
+use core::time::Duration;
+
+use evolos_cell::{Handle, Registers, api::Error, log, now, sleep, wait};
 use evolos_protocol::{
-    FromManager, Link, MANAGER, PassedEvent, PassedRequest, ROUND, RemoteEnd, RemoteSide, Service,
-    SessionEvent, SessionRequest, ShowEvent, ToManager, VERSION,
+    FromManager, Link, MANAGER, MAX_TEXT, PassedEvent, PassedRequest, ROUND, RemoteEnd, RemoteSide,
+    Service, SessionEvent, SessionRequest, ShowEvent, ToManager, VERSION,
 };
+use evolos_random::{fill, use_seed};
+use evolos_remote::{Next, Showing};
 
 type Devices = Link<SessionEvent, SessionRequest>;
 type Line = Link<PassedRequest, PassedEvent>;
@@ -18,11 +20,18 @@ type Display = Link<(), ShowEvent>;
 
 evolos_cell::main!(main, heap: 8 << 20);
 
+/// While the other side does not read.
+const RETRY: Duration = Duration::from_millis(1);
+/// Tiles between two looks at the channels, so a stop never has to wait.
+const TILES: usize = 4;
+
 struct Cell {
+    showing: Showing,
     devices: Devices,
     line: Line,
-    /// `None` after a person at this computer stopped the session.
-    display: Option<Display>,
+    display: Display,
+    /// `None` until the display has made it.
+    copy: Option<Registers<'static>>,
 }
 
 /// Waits for all three connections. The manager gives nothing else.
@@ -51,61 +60,147 @@ fn connect() -> Cell {
         }
     }
     Cell {
+        showing: Showing::new(fill),
         devices: Link::new(devices.expect("it is there")),
         line: Link::new(line.expect("it is there")),
-        display: display.map(Link::new),
+        display: Link::new(display.expect("it is there")),
+        copy: None,
+    }
+}
+
+/// The display ended the copy, for example because a person here stopped the session. From
+/// now on, nobody hears anything from this cell. The manager ends it in a moment, and
+/// only it knows why.
+fn wait_for_the_end() -> ! {
+    loop {
+        sleep(Duration::from_secs(60));
     }
 }
 
 impl Cell {
-    /// Returns why the session is over, as soon as it is.
-    fn round(&mut self) -> Result<Option<RemoteEnd>, Error> {
+    /// Fails only if `devices` is gone.
+    fn round(&mut self) -> Result<(), Error> {
+        self.look_at_display();
         for _ in 0..ROUND {
-            match self.devices.receive()? {
-                Some((SessionRequest::End(end), _)) => return Ok(Some(end)),
-                Some((SessionRequest::Start(_), _)) => {}
-                None => break,
+            let Some((request, _)) = self.devices.receive()? else {
+                break;
+            };
+            if let SessionRequest::Start(start) = &request {
+                use_seed(Some(start.seed.clone()));
             }
+            self.showing.request(request, now());
         }
-        // The manager ends this cell in a moment, and only it knows why.
-        let Some(display) = &mut self.display else {
-            wait(&[self.devices.handle()], None)?;
-            return Ok(None);
+        self.look_at_line();
+        let has_more = self.send();
+        while let Some(event) = self.showing.next_event(self.line.is_behind(), now()) {
+            self.devices.send(&event)?;
+        }
+        if self.showing.is_over() {
+            return self.devices.flush();
+        }
+        let is_behind = self.line.is_behind() || self.devices.is_behind();
+        let limit = if has_more {
+            Some(Duration::ZERO)
+        } else if is_behind {
+            Some(RETRY)
+        } else {
+            self.showing.rest(now())
         };
+        let handles = [
+            self.devices.handle(),
+            self.display.handle(),
+            self.line.handle(),
+        ];
+        // What it says before a session waits in the channel, and must not wake this up.
+        let count = if self.showing.can_hear() { 3 } else { 2 };
+        match wait(&handles[..count], limit) {
+            Ok(_) | Err(Error::TimedOut) => self.devices.flush(),
+            Err(error) => Err(error),
+        }
+    }
+
+    fn look_at_display(&mut self) {
         for _ in 0..ROUND {
-            match display.receive() {
-                Ok(Some(_)) => {}
+            let (event, memory) = match self.display.receive() {
+                Ok(Some(message)) => message,
                 Ok(None) => break,
-                Err(_) => {
-                    self.display = None;
-                    return Ok(None);
+                Err(_) => wait_for_the_end(),
+            };
+            if let ShowEvent::Screen { width, height } = event {
+                let copy = memory.and_then(|memory| Registers::map_to_read(&memory).ok());
+                let bytes = 4 * u64::from(width) * u64::from(height);
+                self.copy = copy.filter(|copy| copy.bytes() as u64 >= bytes);
+                if self.copy.is_none() {
+                    log!("the copy of the screen is missing or too small");
+                    let end = SessionRequest::End(RemoteEnd::Fault);
+                    return self.showing.request(end, now());
                 }
             }
+            self.showing.show(event, now());
         }
+    }
+
+    fn look_at_line(&mut self) {
         for _ in 0..ROUND {
+            if !self.showing.can_hear() {
+                break;
+            }
             match self.line.receive() {
-                Ok(Some(_)) => {}
+                Ok(Some((PassedEvent::Data(bytes), _))) => self.showing.arrived(&bytes, now()),
                 Ok(None) => break,
-                Err(_) => return Ok(Some(RemoteEnd::Line)),
+                Err(_) => return self.showing.line_is_gone(now()),
             }
         }
-        let handles = [self.devices.handle(), self.line.handle(), display.handle()];
-        wait(&handles, None)?;
-        Ok(None)
+    }
+
+    /// The last thing that the other computer said can still be in the channel.
+    fn lose_line(&mut self) {
+        self.look_at_line();
+        self.showing.line_is_gone(now());
+    }
+
+    /// Returns whether there may be more to do at once.
+    fn send(&mut self) -> bool {
+        if self.line.flush().is_err() {
+            self.lose_line();
+            return false;
+        }
+        let copy = self.copy;
+        let read = |start: usize, line: &mut [u32]| {
+            let Some(copy) = &copy else { return };
+            for (index, point) in line.iter_mut().enumerate() {
+                *point = copy.read(4 * (start + index));
+            }
+        };
+        for _ in 0..TILES {
+            if self.line.is_behind() {
+                return false;
+            }
+            match self.showing.next(now(), read) {
+                Next::Bytes(bytes) => {
+                    let mut pieces = bytes.chunks(MAX_TEXT);
+                    let send = |piece: &[u8]| self.line.send(&PassedRequest::Send(piece.into()));
+                    if pieces.try_for_each(send).is_err() {
+                        self.lose_line();
+                        return false;
+                    }
+                }
+                Next::Again => {}
+                Next::Nothing => return false,
+            }
+        }
+        true
     }
 }
 
 fn main() {
     let mut cell = connect();
-    let end = loop {
-        match cell.round() {
-            Ok(None) => {}
-            Ok(Some(end)) => break end,
-            Err(error) => {
-                log!("a neighbour is gone: {error:?}");
-                break RemoteEnd::Fault;
-            }
+    while !cell.showing.is_over() {
+        if let Err(error) = cell.round() {
+            log!("device management is gone: {error:?}");
+            break;
         }
-    };
-    let _ = cell.devices.send(&SessionEvent::Ended(end));
+    }
+    let (pictures, bytes) = cell.showing.sent();
+    log!("sent {pictures} pictures, {} KB", bytes / 1000);
 }

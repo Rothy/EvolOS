@@ -1,0 +1,190 @@
+//! One session at the computer that is shown. It gets what the cells around it say, and
+//! says what has to leave. It knows no channel, so tests can play all of them.
+
+use alloc::{collections::VecDeque, vec::Vec};
+use core::time::Duration;
+use evolos_protocol::{RemoteEnd, RemoteSecret, SessionEvent, SessionRequest, ShowEvent};
+use evolos_remote_sdk::{Grid, Random, Sender, Session, Step, ToLooker, ToShown};
+
+/// What [`Showing::next`] did.
+#[derive(Debug, PartialEq, Eq)]
+pub enum Next {
+    /// Goes to the other computer.
+    Bytes(Vec<u8>),
+    /// There may be more to do.
+    Again,
+    /// There is nothing to do until something happens, or until [`Showing::rest`].
+    Nothing,
+}
+
+pub struct Showing {
+    random: Random,
+    /// Waits here for the copy of the screen.
+    secret: Option<RemoteSecret>,
+    /// `None` until the copy is there.
+    sender: Option<Sender>,
+    session: Option<Session<ToLooker, ToShown>>,
+    events: VecDeque<SessionEvent>,
+    is_over: bool,
+    pictures: u32,
+    bytes: u64,
+}
+
+impl Showing {
+    pub fn new(random: Random) -> Showing {
+        Showing {
+            random,
+            secret: None,
+            sender: None,
+            session: None,
+            events: VecDeque::new(),
+            is_over: false,
+            pictures: 0,
+            bytes: 0,
+        }
+    }
+
+    /// From `devices`.
+    pub fn request(&mut self, request: SessionRequest, now: Duration) {
+        match (request, &mut self.session) {
+            // Only the first one counts.
+            (SessionRequest::Start(_), Some(_)) => {}
+            (SessionRequest::Start(start), None) => {
+                self.secret.get_or_insert(start.secret);
+                self.begin(now);
+            }
+            (SessionRequest::End(end), Some(session)) => session.end(end, now),
+            (SessionRequest::End(end), None) => self.finish(SessionEvent::Ended(end)),
+        }
+    }
+
+    /// From the display.
+    pub fn show(&mut self, event: ShowEvent, now: Duration) {
+        match (event, &mut self.sender) {
+            (ShowEvent::Screen { width, height }, None) => match Grid::new(width, height) {
+                Some(grid) => {
+                    self.sender = Some(Sender::new(grid));
+                    self.begin(now);
+                }
+                None => self.finish(SessionEvent::TooLarge),
+            },
+            (ShowEvent::TooLarge, None) => self.finish(SessionEvent::TooLarge),
+            (ShowEvent::Drawn { area, scene }, Some(sender)) => sender.drawn(area, scene),
+            (ShowEvent::Pointer { x, y }, Some(sender)) => sender.pointer(x, y),
+            _ => {}
+        }
+    }
+
+    fn begin(&mut self, now: Duration) {
+        if !self.is_over
+            && self.sender.is_some()
+            && let Some(secret) = self.secret.take()
+        {
+            self.session = Some(Session::show(secret, self.random, now));
+            self.events.push_back(SessionEvent::Works);
+        }
+    }
+
+    /// There is no session yet, so there is nobody to say goodbye to.
+    fn finish(&mut self, event: SessionEvent) {
+        if self.session.is_none() && !self.is_over {
+            self.is_over = true;
+            self.events.push_back(event);
+        }
+    }
+
+    /// From the other computer.
+    pub fn arrived(&mut self, bytes: &[u8], now: Duration) {
+        let (Some(session), Some(sender)) = (&mut self.session, &mut self.sender) else {
+            return;
+        };
+        session.arrived(bytes);
+        while let Some(message) = session.hear(now) {
+            // It cannot confirm what it never got.
+            if sender.hear(&message, now).is_err() {
+                session.end(RemoteEnd::Fault, now);
+            }
+        }
+    }
+
+    pub fn line_is_gone(&mut self, now: Duration) {
+        match &mut self.session {
+            Some(session) => session.lost(now),
+            None => self.finish(SessionEvent::Ended(RemoteEnd::Line)),
+        }
+    }
+
+    /// One small step. Only while the connection is not behind, or it would send what is
+    /// old by then. `copy` reads points of the screen, from the one with this number on.
+    pub fn next(&mut self, now: Duration, copy: impl FnMut(usize, &mut [u32])) -> Next {
+        let (Some(session), Some(sender)) = (&mut self.session, &mut self.sender) else {
+            return Next::Nothing;
+        };
+        session.tick(now);
+        if let Some(bytes) = session.next_bytes() {
+            return self.leaves(bytes, now);
+        }
+        if !session.is_open() {
+            return Next::Nothing;
+        }
+        let message = match sender.next(now, copy) {
+            Step::Say(message) => message,
+            Step::Again => return Next::Again,
+            Step::Nothing => return Next::Nothing,
+        };
+        if matches!(message, ToLooker::Picture { .. }) {
+            self.pictures += 1;
+        }
+        session.say(&message, now);
+        match session.next_bytes() {
+            Some(bytes) => self.leaves(bytes, now),
+            None => Next::Again,
+        }
+    }
+
+    /// Everything counts, also what is no picture, because the other side counts it too.
+    fn leaves(&mut self, bytes: Vec<u8>, now: Duration) -> Next {
+        if let (Some(session), Some(sender)) = (&self.session, &mut self.sender) {
+            sender.sent(session.sent(), now);
+        }
+        self.bytes += bytes.len() as u64;
+        Next::Bytes(bytes)
+    }
+
+    /// The next message to `devices`. `is_behind`: the connection has not taken
+    /// everything yet.
+    pub fn next_event(&mut self, is_behind: bool, now: Duration) -> Option<SessionEvent> {
+        if let Some(event) = self.events.pop_front() {
+            return Some(event);
+        }
+        let end = self.session.as_mut()?.ended(is_behind, now)?;
+        self.is_over = true;
+        Some(SessionEvent::Ended(end))
+    }
+
+    /// After the last message to `devices`, the cell ends.
+    pub fn is_over(&self) -> bool {
+        self.is_over && self.events.is_empty()
+    }
+
+    /// Whether what the other computer says can be read already.
+    pub fn can_hear(&self) -> bool {
+        self.session.is_some()
+    }
+
+    /// How long [`Showing::next`] may wait after [`Next::Nothing`] if nothing happens.
+    pub fn rest(&self, now: Duration) -> Option<Duration> {
+        let session = self.session.as_ref()?;
+        let pointer = self.sender.as_ref().filter(|_| session.is_open());
+        let pointer = pointer.and_then(|sender| sender.rest(now));
+        [session.rest(now), pointer].into_iter().flatten().min()
+    }
+
+    /// Pictures and bytes that have left.
+    pub fn sent(&self) -> (u32, u64) {
+        (self.pictures, self.bytes)
+    }
+}
+
+#[cfg(test)]
+mod tests;

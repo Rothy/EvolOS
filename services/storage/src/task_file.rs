@@ -55,9 +55,11 @@ impl TaskFile {
 
     /// The next message, so that a long content never has to wait in a channel.
     pub fn next_event(&mut self) -> Option<TaskFileEvent> {
-        self.0.next_news().map(|news| match news {
-            News::Content { data, last } => TaskFileEvent::Content { data, last },
-            News::Saving(saving) => TaskFileEvent::Saving(saving),
+        self.0.next_news().and_then(|news| match news {
+            News::Content { data, last } => Some(TaskFileEvent::Content { data, last }),
+            News::Saving(saving) => Some(TaskFileEvent::Saving(saving)),
+            // Nobody asks for that here.
+            News::Confirmed(_) => None,
         })
     }
 

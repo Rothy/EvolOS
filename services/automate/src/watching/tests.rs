@@ -109,6 +109,37 @@ fn an_answer_counts_once_it_is_saved() {
 }
 
 #[test]
+fn an_answer_without_a_word_from_the_storage_is_a_no_after_a_minute() {
+    let mut home = Home::default();
+    home.measure(1, COLD, 0);
+    home.measure(2, COLD, 0);
+    let sensor = id(1, "5F:temperature");
+    assert!(home.watching.choose(1, sensor, Some(Use::Freezer)));
+    home.watching.sent();
+    assert!(!home.watching.give_up(at(0)));
+    let sensor = id(2, "5F:temperature");
+    assert!(home.watching.choose(2, sensor, Some(Use::Freezer)));
+    home.watching.sent();
+    assert!(!home.watching.give_up(at(1) - Duration::from_secs(1)));
+    assert!(home.watching.give_up(at(1)));
+    home.listen(1);
+    assert_eq!(home.answers, [(1, false)]);
+    assert_eq!(
+        home.watching.purposes().len(),
+        1,
+        "the next state has no trace"
+    );
+
+    // The words that come after all still belong to the right state.
+    assert_eq!(home.watching.kept(true, at(1)), 0);
+    assert_eq!(home.watching.kept(true, at(1)), 1);
+    home.listen(1);
+    assert_eq!(home.answers, [(1, false), (2, true)]);
+    assert_eq!(home.sensor(1).what_for, None);
+    assert_eq!(home.sensor(2).what_for, Some(Use::Freezer));
+}
+
+#[test]
 fn each_state_answers_only_what_it_contains() {
     let mut home = Home::default();
     home.measure(1, COLD, 0);

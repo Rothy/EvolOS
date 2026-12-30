@@ -89,6 +89,9 @@ pub struct SavedFile {
     /// Which half holds the newest copy.
     half: usize,
     newest: Record,
+    /// A write failed, and nobody knows how much of it is in the other half. The next
+    /// start may take that for the newest one.
+    is_unsure: bool,
 }
 
 impl SavedFile {
@@ -105,11 +108,17 @@ impl SavedFile {
             place,
             half,
             newest,
+            is_unsure: false,
         })
     }
 
     pub fn content(&self) -> &[u8] {
         &self.newest.content
+    }
+
+    /// Whether this is what the next start finds.
+    pub fn has(&self, content: &[u8]) -> bool {
+        !self.is_unsure && self.newest.content == content
     }
 
     /// Writes over the older copy and checks the result.
@@ -120,7 +129,9 @@ impl SavedFile {
             counter: self.newest.counter.checked_add(1)?,
             content,
         };
+        self.is_unsure = true;
         self.copies.write(disk, &self.place, half, &record)?;
+        self.is_unsure = false;
         self.half = half;
         self.newest = record;
         Some(())

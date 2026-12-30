@@ -3,6 +3,7 @@ resolver = "3"
 members = [
     "abilities/time/*",
     "boot",
+    "drivers/audio/*",
     "drivers/disk/*",
     "drivers/input/*",
     "drivers/net/*",

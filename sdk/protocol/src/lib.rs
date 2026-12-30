@@ -31,6 +31,7 @@ mod seed;
 mod serial;
 mod settings;
 mod sharing;
+mod sound;
 mod tags;
 mod tasks;
 mod time;
@@ -67,8 +68,8 @@ pub use cloud::{
     has_room, is_cloud, is_project,
 };
 pub use control::{
-    ControlEvent, ControlProblem, ControlRequest, DeviceSensor, DeviceThing, MAX_WISHES,
-    STATE_FORM, ThingId, ThingKind,
+    ControlEvent, ControlProblem, ControlRequest, DeviceSensor, DeviceThing, MAX_WISHES, NotKept,
+    OLDEST_STATE_FORM, STATE_FORM, ThingId, ThingKind,
 };
 pub use devices::{
     Board, BoardProblem, BoardStep, ChangeProblem, Changing, Contact, DeviceDetails, DeviceInfo,
@@ -111,6 +112,10 @@ pub use sharing::{
     DriverPart, MAX_ISSUE, MAX_POST, MAX_POST_WITH_PHOTO, MAX_SHARING, PostEvent, PostPlace,
     PostRequest, SIGN_IN_ADDRESS, SharingEvent, SharingProblem, SharingRequest, SignIn,
     TriedDevice,
+};
+pub use sound::{
+    MixerRequest, MixerState, SOUND_FRAMES, SOUND_RATE, SoundEvent, SoundRequest, SpeakerEvent,
+    SpeakerRequest,
 };
 pub use tags::{MAX_TAG, MAX_TAGS, TYPE, Tag, add_tag, read_tags, tags_text};
 pub use tasks::{
@@ -302,6 +307,15 @@ pub enum Service {
     /// The cell `analysis` sends [`PhotosRequest`], the storage answers with
     /// [`PhotosEvent`].
     Photos,
+    /// The driver of a sound device sends [`SpeakerEvent`], the cell `sound`
+    /// answers with [`SpeakerRequest`].
+    Speakers,
+    /// A program sends [`SoundRequest`], the cell `sound` answers with
+    /// [`SoundEvent`].
+    Sound,
+    /// The program sends [`MixerRequest`], the cell `sound` answers with
+    /// [`MixerState`].
+    Mixer,
     /// The program sends [`TasksRequest`], the cell `tasks` answers with
     /// [`TasksEvent`].
     Tasks,
@@ -1108,6 +1122,7 @@ mod tests {
         let keep = ControlRequest::Keep {
             data: data.clone(),
             last,
+            at_once: true,
         };
         assert!(link::encode(&keep).len() <= MAX_MESSAGE);
         let saved = DeviceListEvent::Automation {

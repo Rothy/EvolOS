@@ -7,7 +7,7 @@ use evolos_protocol::{
 };
 use evolos_zones::{Zone, find};
 
-use crate::{Consent, Effect, Part, network::hardware_address, updates::MODES};
+use crate::{Consent, Effect, Part, network::hardware_address, sound::Loudness, updates::MODES};
 
 const KEYBOARD: &str = "keyboard";
 const ADDRESS: &str = "address";
@@ -15,6 +15,9 @@ const ZONE: &str = "zone";
 const SETUP: &str = "setup";
 const FINISHED: &str = "finished";
 const UPDATES: &str = "updates";
+const SOUND: &str = "sound";
+/// Behind the volume.
+const MUTED: &str = " muted";
 /// The number of the last list of drivers.
 const DRIVERS: &str = "drivers";
 /// With the place in the list behind it, beginning with 1.
@@ -37,6 +40,7 @@ pub enum Setting {
     Share(Part, Consent),
     Updates(UpdateMode),
     DriverList(u32),
+    Sound(Loudness),
 }
 
 /// Remembers what was set since the start. That counts more than what was
@@ -86,6 +90,11 @@ impl Settings {
     pub fn updates(&mut self, mode: UpdateMode) -> Vec<Effect> {
         let word = MODES.iter().find(|one| one.0 == mode);
         self.set(UPDATES.into(), word.map_or("", |one| one.2).into())
+    }
+
+    pub fn sound(&mut self, Loudness { volume, is_muted }: Loudness) -> Vec<Effect> {
+        let muted = if is_muted { MUTED } else { "" };
+        self.set(SOUND.into(), format!("{volume}{muted}"))
     }
 
     pub fn driver_list(&mut self, number: u32) -> Vec<Effect> {
@@ -145,6 +154,12 @@ impl Settings {
             UPDATES => {
                 let mode = MODES.iter().find(|one| one.2 == value)?;
                 Some(Setting::Updates(mode.0))
+            }
+            SOUND => {
+                let volume = value.strip_suffix(MUTED);
+                let is_muted = volume.is_some();
+                let volume = volume.unwrap_or(value).parse().ok()?;
+                (volume <= 100).then_some(Setting::Sound(Loudness { volume, is_muted }))
             }
             DRIVERS => value.parse().ok().map(Setting::DriverList),
             SETUP => (value == FINISHED).then_some(Setting::Finished),
@@ -276,6 +291,11 @@ mod tests {
         for (mode, ..) in MODES {
             saved.extend(lines(settings.updates(mode)));
             expected.push(Setting::Updates(mode));
+        }
+        for (volume, is_muted) in [(0, false), (100, true)] {
+            let loudness = Loudness { volume, is_muted };
+            saved.extend(lines(settings.sound(loudness)));
+            expected.push(Setting::Sound(loudness));
         }
         saved.extend(lines(settings.driver_list(u32::MAX)));
         expected.push(Setting::DriverList(u32::MAX));

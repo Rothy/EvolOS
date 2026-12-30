@@ -102,7 +102,7 @@ impl Home {
                 ControlRequest::Switch { id, thing, on } => {
                     self.asked.push((id, thing.name, on));
                 }
-                ControlRequest::Keep { data, last } => {
+                ControlRequest::Keep { data, last, .. } => {
                     self.keeping.extend(data);
                     if last {
                         self.unsaved += 1;

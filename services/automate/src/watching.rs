@@ -22,6 +22,8 @@ pub const MOST_PURPOSES: usize = 200;
 const LOOK: Duration = Duration::from_secs(10);
 /// Answers that wait to be saved. A person never gives more at once.
 const MOST_ANSWERS: usize = 32;
+/// If nothing says by then whether an answer was saved, the person hears a no.
+const PATIENCE: Duration = Duration::from_secs(60);
 /// A value that nobody watches is an old one after this time.
 const OLD: Duration = Duration::from_secs(30 * 60);
 /// It measures only how warm its own chip is.
@@ -46,6 +48,8 @@ struct Answer {
     /// `None` ends the automation.
     purpose: Option<Purpose>,
     is_sent: bool,
+    /// Set at the first look after it came.
+    since: Option<Duration>,
 }
 
 #[derive(Default)]
@@ -351,6 +355,27 @@ impl Watching {
         count
     }
 
+    /// The stick may still get it. But then the next state takes it back, because
+    /// the person heard that it does not count. Returns whether there is one.
+    pub fn give_up(&mut self, now: Duration) -> bool {
+        for answer in &mut self.answers {
+            answer.since.get_or_insert(now);
+        }
+        let is_late = |answer: &Answer| answer.since.is_some_and(|at| now >= at + PATIENCE);
+        let late = self.answers.iter().take_while(|answer| is_late(answer));
+        let count = late.count();
+        for _ in 0..count {
+            let answer = self.answers.remove(0);
+            if answer.is_sent
+                && let Some(count) = self.sent.iter_mut().find(|count| **count > 0)
+            {
+                *count -= 1;
+            }
+            self.not_saved(answer.asked);
+        }
+        count > 0
+    }
+
     fn not_saved(&mut self, id: u32) {
         self.for_chat.push_back(AutomationEvent::NotChosen { id });
     }
@@ -461,6 +486,7 @@ impl Watching {
             sensor,
             purpose,
             is_sent: false,
+            since: None,
         });
         true
     }

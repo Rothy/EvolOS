@@ -5,7 +5,11 @@ use std::collections::BTreeMap;
 
 use super::*;
 use evolos_automate::{Automation, Note};
-use evolos_protocol::{AutomationEvent, AutomationRequest, DevicesState, Thing};
+use evolos_device::{Function, Functions, Kind};
+use evolos_fake_device::THERMOMETER;
+use evolos_protocol::{
+    AutomationEvent, AutomationRequest, DevicesState, Sensor, Thing, Use, Watched,
+};
 
 use crate::apart::ToLeader;
 
@@ -16,6 +20,9 @@ struct Whole {
     /// What the views there show.
     lists: Vec<BTreeMap<ThingId, Thing>>,
     ends: Vec<Vec<Result<bool, ControlProblem>>>,
+    sensors: Vec<BTreeMap<ThingId, Sensor>>,
+    /// Whether each choice of a person was saved.
+    chosen: Vec<Vec<bool>>,
 }
 
 impl Whole {
@@ -27,6 +34,8 @@ impl Whole {
             log: vec![Vec::new(); pcs],
             lists: vec![BTreeMap::new(); pcs],
             ends: vec![Vec::new(); pcs],
+            sensors: vec![BTreeMap::new(); pcs],
+            chosen: vec![Vec::new(); pcs],
         };
         for thing in 0..things {
             let device = whole.home.things[thing].0.key();
@@ -58,6 +67,7 @@ impl Whole {
         self.cells[at].devices_connected(now);
         self.cells[at].chat_connected(now);
         self.lists[at].clear();
+        self.sensors[at].clear();
         let effects = self.home.pcs[at].center.control_connected();
         self.home.follow(at, effects);
     }
@@ -77,7 +87,7 @@ impl Whole {
         let is_seen = |effect: &Effect| matches!(effect, Effect::Chat(_) | Effect::Note(_));
         is_new |= !effects.iter().all(is_seen);
         self.home.follow(at, effects);
-        self.home.read_files(at);
+        is_new |= self.home.read_files(at);
         while let Some(event) = self.home.pcs[at].center.next_control() {
             is_new = true;
             self.log[at].extend(cell.devices(event, now));
@@ -89,7 +99,7 @@ impl Whole {
             let effects = self.home.pcs[at].center.control(request, now);
             self.home.follow(at, effects);
         }
-        while let Some(event) = cell.next_for_chat() {
+        while let Some(event) = cell.next_for_chat(now) {
             match event {
                 AutomationEvent::Devices(_) | AutomationEvent::Waiting { .. } => {}
                 AutomationEvent::Thing(thing) => {
@@ -100,9 +110,17 @@ impl Whole {
                 }
                 AutomationEvent::Switched { on, .. } => self.ends[at].push(Ok(on)),
                 AutomationEvent::Failed { problem, .. } => self.ends[at].push(Err(problem)),
+                AutomationEvent::Sensor(sensor) => {
+                    self.sensors[at].insert(sensor.id.clone(), sensor);
+                }
+                AutomationEvent::SensorGone(id) => {
+                    self.sensors[at].remove(&id);
+                }
+                AutomationEvent::Chosen { .. } => self.chosen[at].push(true),
+                AutomationEvent::NotChosen { .. } => self.chosen[at].push(false),
             }
         }
-        self.log[at].extend(cell.count(now));
+        self.log[at].extend(cell.look(now));
         is_new
     }
 
@@ -153,7 +171,8 @@ impl Whole {
     fn press(&mut self, at: usize, thing: usize, on: bool) -> u32 {
         self.home.pcs[at].events.clear();
         let thing = self.light(thing);
-        let note = self.cells[at].chat(AutomationRequest::Switch { id: 1, thing, on });
+        let now = self.home.now_of(at);
+        let note = self.cells[at].chat(AutomationRequest::Switch { id: 1, thing, on }, now);
         assert_eq!(note, None);
         self.settle();
         let events = self.home.pcs[at].events.iter();
@@ -240,7 +259,7 @@ fn another_computer_runs_automation_and_is_switched_off() {
     whole.switch_on(1);
     whole.pass(60);
     let log = whole.log(1);
-    let order = [Note::Remembers(1), Note::ChangedElsewhere, READY];
+    let order = [Note::Remembers(1, 0), Note::ChangedElsewhere, READY];
     let known: Vec<_> = log.iter().filter(|note| order.contains(note)).collect();
     assert_eq!(known, order.iter().collect::<Vec<_>>(), "{log:?}");
     assert!(!log.contains(&Note::Waiting), "it only compares");
@@ -252,7 +271,7 @@ fn another_computer_runs_automation_and_is_switched_off() {
     whole.log(0);
     whole.run_on(0, 0);
     let log = whole.log(0);
-    assert!(matches!(log[..], [READY, Note::Remembers(_)]), "{log:?}");
+    assert!(matches!(log[..], [READY, Note::Remembers(..)]), "{log:?}");
     assert!(!whole.is_on(0));
     whole.switch(0, 0, true, true);
     assert_eq!(whole.ends(0), [Ok(true)]);
@@ -340,7 +359,11 @@ impl Whole {
     fn keep(&mut self, at: usize, data: &[u8]) {
         let now = self.home.now_of(at);
         let data = data.into();
-        let keep = ControlRequest::Keep { data, last: true };
+        let keep = ControlRequest::Keep {
+            data,
+            last: true,
+            at_once: false,
+        };
         let effects = self.home.pcs[at].center.control(keep, now);
         self.home.follow(at, effects);
         self.pass(15);
@@ -365,6 +388,8 @@ impl Whole {
     }
 }
 
+/// The form of a version that this one cannot read.
+const NEWER: u8 = STATE_FORM + 1;
 const WANTED: (Option<bool>, Option<bool>, bool) = (Some(true), Some(true), false);
 
 /// The storage tries again for as long as the stick is there, and a person does not
@@ -418,16 +443,16 @@ fn a_late_record_that_names_another_evolos_keeps_its_notes() {
 #[test]
 fn a_taken_over_automation_cannot_keep_the_next_one_from_remembering() {
     let mut whole = Whole::new(2, 1);
-    whole.keep(0, &[2]);
+    whole.keep(0, &[NEWER]);
     whole.assert_remembers(0);
     whole.run_on(0, 1);
-    whole.keep(1, &[2, 0]);
+    whole.keep(1, &[NEWER, 0]);
     whole.assert_remembers(1);
 }
 
-/// The way out of a member that lies is to remove it.
+/// The way out of a member that lies is to remove it, and then a person starts over.
 #[test]
-fn without_the_member_that_lies_automation_remembers_again() {
+fn a_member_that_lied_cannot_block_automation_for_ever() {
     for is_moved_first in [false, true] {
         let mut whole = Whole::new(2, 1);
         whole.run_on(0, 1);
@@ -436,7 +461,7 @@ fn without_the_member_that_lies_automation_remembers_again() {
         let number = seat.follower().unwrap().number();
         let stream = 700;
         whole.claim(1, &ToLeader::Begin { number, stream });
-        let data = vec![2];
+        let data = vec![NEWER];
         let last = true;
         whole.claim(1, &ToLeader::State { stream, data, last });
         whole.pass(15);
@@ -447,16 +472,34 @@ fn without_the_member_that_lies_automation_remembers_again() {
         let kitchen = whole.home.own_key(1);
         whole.ask(0, DevicesRequest::RemoveManager(kitchen));
         whole.pass(5);
+        let state = |whole: &Whole| {
+            let seat = whole.home.pcs[0].center.devices.seat();
+            seat.follower().unwrap().state().to_vec()
+        };
+        whole.switch(0, 0, true, true);
+        whole.pass(15);
+        assert_eq!(state(&whole), [NEWER], "nobody has given it up");
+        whole.switch(0, 0, false, true);
+        whole.ask(0, DevicesRequest::StartAutomationOver);
+        assert_ne!(state(&whole), [NEWER]);
         whole.assert_remembers(0);
+        // What can be read is not thrown away by that.
+        let before = state(&whole);
+        whole.ask(0, DevicesRequest::StartAutomationOver);
+        assert_eq!(state(&whole), before);
+        whole.restart(0);
+        assert_eq!(whole.shown(0, 0), WANTED);
     }
 }
 
-/// It can be from an EvolOS that is only newer, and that still belongs to the unit.
+/// It can be from an EvolOS that is only newer, and it is needed once this one is
+/// updated.
 #[test]
-fn a_state_of_a_newer_version_stays_while_all_members_do() {
+fn a_state_of_a_newer_version_stays_also_if_a_member_leaves() {
     let mut whole = Whole::new(3, 1);
+    let attic = whole.home.own_key(2);
     whole.home.switch_off(1);
-    let newer = [&[1, 0, 0][..], &[2, 2, 9]].concat();
+    let newer = [&[1, 0, 0][..], &[2, NEWER, 9]].concat();
     whole.home.switch_off(0);
     let list = whole.home.pcs[0].center.devices.save();
     whole.home.switch_on_from(0, &list, &newer);
@@ -466,4 +509,106 @@ fn a_state_of_a_newer_version_stays_while_all_members_do() {
     whole.switch(0, 0, true, true);
     whole.pass(15);
     assert_eq!(whole.home.record(0), newer);
+    whole.ask(0, DevicesRequest::RemoveManager(attic));
+    whole.switch(0, 0, false, true);
+    whole.pass(15);
+    assert_eq!(whole.home.record(0), newer);
+}
+
+const COLD: i32 = -18_000;
+
+impl Whole {
+    /// A person puts the first device into the freezer and accepts its sensor.
+    fn with_thermometer(pcs: usize) -> Whole {
+        let mut whole = Whole::new(pcs, 1);
+        let bus = Function {
+            name: "sensors".try_into().unwrap(),
+            pin: 4,
+            kind: Kind::Bus { clock: 5 },
+        };
+        let functions = vec![crate::tests::output(LIGHT, PIN), bus];
+        let thing = &mut whole.home.things[0].0;
+        let described = Functions::from_slice(&functions).unwrap();
+        thing.over_cable(Request::Describe(described));
+        thing.board.set_firmware("0.8.0");
+        thing.board.plug(THERMOMETER);
+        thing.board.warm(COLD);
+        thing.node.work();
+        thing.node.work();
+        let device = thing.key();
+        whole.pass(15);
+        whole.ask(0, DevicesRequest::Accept { device, functions });
+        whole.pass(35);
+        whole
+    }
+
+    fn sensor(&self, at: usize) -> &Sensor {
+        let mut asked = self.sensors[at].values().filter(|one| one.is_asked);
+        let sensor = asked.next().expect("a sensor");
+        assert!(asked.next().is_none(), "one question for a device");
+        sensor
+    }
+
+    /// The driver of the sensor rounds.
+    fn is_cold(&self, at: usize) -> bool {
+        let value = self.sensor(at).thousandths;
+        value.is_some_and(|value| value.abs_diff(COLD) <= 10)
+    }
+
+    /// Returns what the person hears within the seconds.
+    fn choose(&mut self, at: usize, what_for: Option<Use>, seconds: u64) -> Vec<bool> {
+        let sensor = self.sensor(at).id.clone();
+        let choose = AutomationRequest::Choose {
+            id: 7,
+            sensor,
+            what_for,
+        };
+        self.cells[at].chat(choose, self.home.now_of(at));
+        self.pass(seconds);
+        core::mem::take(&mut self.chosen[at])
+    }
+}
+
+/// From the answer of a person to the stick and back, and to another EvolOS.
+#[test]
+fn what_a_sensor_is_for_is_saved_and_goes_along() {
+    let mut whole = Whole::with_thermometer(2);
+    assert!(whole.is_cold(0));
+    assert_eq!(whole.sensor(0).what_for, None);
+    assert_eq!(whole.choose(0, Some(Use::Freezer), 3), [true], "at once");
+    assert_eq!(whole.sensor(0).what_for, Some(Use::Freezer));
+    whole.restart(0);
+    whole.pass(35);
+    assert_eq!(whole.sensor(0).what_for, Some(Use::Freezer));
+    assert_eq!(whole.sensor(0).watched, Watched::Well);
+
+    whole.run_on(0, 1);
+    whole.pass(35);
+    assert_eq!(whole.sensor(1).what_for, Some(Use::Freezer));
+    assert!(whole.is_cold(1));
+    assert_eq!(whole.choose(1, None, 5), [true]);
+    whole.restart(1);
+    whole.pass(35);
+    assert_eq!(whole.sensor(1).what_for, None);
+}
+
+#[test]
+fn a_freezer_that_thaws_is_seen_from_the_other_evolos_too() {
+    let mut whole = Whole::with_thermometer(2);
+    whole.run_on(0, 1);
+    whole.pass(35);
+    assert_eq!(whole.choose(1, Some(Use::Freezer), 5), [true]);
+    whole.home.things[0].0.board.warm(4_000);
+    let minutes = (0..60).find(|_| {
+        let device = &mut whole.home.things[0].0;
+        for _ in 0..6 {
+            device.board.pass(Duration::from_secs(10));
+            device.node.work();
+        }
+        whole.pass(60);
+        matches!(whole.sensor(1).watched, Watched::Alert { .. })
+    });
+    // The value has to stay for 20 minutes.
+    let minutes = minutes.expect("an alert");
+    assert!((19..=22).contains(&minutes), "{minutes}");
 }

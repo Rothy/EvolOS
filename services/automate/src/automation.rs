@@ -126,6 +126,10 @@ impl Automation {
             self.memory.not_kept();
         }
         self.look_at_chores(now);
+        if self.watching.give_up(now) {
+            self.memory.changed();
+            return Some(Note::NotSaved);
+        }
         self.count(now)
             .or_else(|| self.watching.count().map(Note::Sensors))
             .or_else(|| self.watching.look(now).map(Note::Needs))
@@ -232,6 +236,7 @@ impl Automation {
                 self.watching.bus(owner, is_accepted, now);
                 None
             }
+            ControlEvent::Kept(result) => self.saved(result.is_ok(), now),
         }
     }
 

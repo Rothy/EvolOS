@@ -18,8 +18,13 @@ pub struct Lines {
 
 /// What the user of this service hears about one file.
 pub enum News {
-    Content { data: Vec<u8>, last: bool },
+    Content {
+        data: Vec<u8>,
+        last: bool,
+    },
     Saving(Saving),
+    /// The stick has what came before the question with this number.
+    Confirmed(u32),
 }
 
 /// One of the files.
@@ -40,6 +45,12 @@ pub struct Kept {
     /// There is no stick with this file, as far as anybody knows.
     pub is_missing: bool,
     saving: Option<Saving>,
+    /// What the user of this service sent last does not count, so nothing says that the
+    /// stick has it.
+    was_dropped: bool,
+    /// A question that waits until the stick has it.
+    asked: Option<u32>,
+    confirmed: Option<u32>,
 }
 
 impl Kept {
@@ -54,6 +65,9 @@ impl Kept {
             told: None,
             is_missing: false,
             saving: None,
+            was_dropped: false,
+            asked: None,
+            confirmed: None,
         }
     }
 
@@ -65,6 +79,23 @@ impl Kept {
         self.parts.clear();
         self.told = self.content.is_some().then_some(0);
         self.saving = self.is_failing().then_some(Saving::Fails);
+        (self.was_dropped, self.asked, self.confirmed) = (false, None, None);
+    }
+
+    pub fn confirm(&mut self, number: u32) {
+        if !self.was_dropped {
+            self.asked = Some(number);
+            self.look_at_question();
+        }
+    }
+
+    /// Only a copy that was read back from the stick answers it.
+    fn look_at_question(&mut self) {
+        if let (Some(file), Some(content)) = (&self.file, &self.content)
+            && file.has(content)
+        {
+            self.confirmed = self.asked.take().or(self.confirmed);
+        }
     }
 
     /// What is new now would not get to the stick, as far as anybody knows.
@@ -109,7 +140,8 @@ impl Kept {
             let data = content[start..end].into();
             return Some(News::Content { data, last });
         }
-        self.saving.take().map(News::Saving)
+        let saving = self.saving.take().map(News::Saving);
+        saving.or_else(|| self.confirmed.take().map(News::Confirmed))
     }
 
     pub fn save(&mut self, data: Vec<u8>, last: bool) {
@@ -117,9 +149,11 @@ impl Kept {
         if self.parts.len() > self.layout.most {
             // Only a cell that has gone mad sends so much.
             self.parts.clear();
+            (self.was_dropped, self.asked) = (true, None);
             self.saving = Some(Saving::Fails);
         } else if last {
             let content = core::mem::take(&mut self.parts);
+            self.was_dropped = self.content.is_none();
             if self.content.is_none() {
                 self.saving = Some(Saving::Fails);
                 return;
@@ -179,13 +213,14 @@ impl Kept {
             }
         }
         let (file, content) = (self.file.as_mut()?, self.content.as_ref()?);
-        if file.content() != content && file.save(disk, content.clone()).is_none() {
+        if !file.has(content) && file.save(disk, content.clone()).is_none() {
             if self.try_again(attempt, now) {
                 self.saving = Some(Saving::Fails);
             }
             return (!attempt.is_slow()).then_some(lines.is_not_taken);
         }
         self.saving = Some(Saving::Done);
+        self.look_at_question();
         Some(lines.was_saved)
     }
 }

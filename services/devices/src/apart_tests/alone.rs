@@ -130,7 +130,7 @@ impl Alone {
         let said = self.wish(stream, id, thing);
         let mut questions = said.iter().filter_map(|message| match message {
             FromLeader::Question { question, .. } => question.as_ref(),
-            FromLeader::Event { .. } | FromLeader::Taken { .. } => None,
+            _ => None,
         });
         questions.next().expect("a question").number
     }

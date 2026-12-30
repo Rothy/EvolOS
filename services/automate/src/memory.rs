@@ -176,6 +176,7 @@ impl Memory {
             .map(|(at, part)| ControlRequest::Keep {
                 data: part.to_vec(),
                 last: at + 1 == count,
+                at_once: is_awaited,
             })
             .collect();
         self.kept = new;
@@ -329,8 +330,13 @@ mod tests {
             let (mut from, mut to) = (Memory::default(), Memory::default());
             assert!(from.keep(with_purposes(notes().collect(), purposes(count)), false));
             let (mut arrived, mut length) = (None, 0);
-            while let Some(ControlRequest::Keep { data, last }) = from.next() {
-                assert!(arrived.is_none() && data.len() <= MAX_TEXT);
+            while let Some(ControlRequest::Keep {
+                data,
+                last,
+                at_once,
+            }) = from.next()
+            {
+                assert!(!at_once && arrived.is_none() && data.len() <= MAX_TEXT);
                 length += data.len();
                 arrived = to.receive(&data, last);
             }

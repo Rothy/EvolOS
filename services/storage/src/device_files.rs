@@ -57,14 +57,17 @@ impl DeviceFiles {
 
     /// The next message, so that a long content never has to wait in a channel.
     pub fn next_event(&mut self) -> Option<DeviceListEvent> {
-        let list = self.list.next_news().map(|news| match news {
-            News::Content { data, last } => DeviceListEvent::Content { data, last },
-            News::Saving(saving) => DeviceListEvent::Saving(saving),
+        let list = self.list.next_news().and_then(|news| match news {
+            News::Content { data, last } => Some(DeviceListEvent::Content { data, last }),
+            News::Saving(saving) => Some(DeviceListEvent::Saving(saving)),
+            // Nobody asks for it.
+            News::Confirmed(_) => None,
         });
         list.or_else(|| {
             self.automation.next_news().map(|news| match news {
                 News::Content { data, last } => DeviceListEvent::Automation { data, last },
                 News::Saving(saving) => DeviceListEvent::SavingAutomation(saving),
+                News::Confirmed(number) => DeviceListEvent::AutomationConfirmed(number),
             })
         })
     }
@@ -77,6 +80,11 @@ impl DeviceFiles {
     /// Takes a part of what the other file gets.
     pub fn save_automation(&mut self, data: Vec<u8>, last: bool) {
         self.automation.save(data, last);
+    }
+
+    /// Somebody wants to know when the stick has what came last.
+    pub fn confirm_automation(&mut self, number: u32) {
+        self.automation.confirm(number);
     }
 
     /// Returns lines for the log.
@@ -187,6 +195,7 @@ pub(crate) mod tests {
         Automation(Vec<u8>),
         Saving(Saving),
         SavingAutomation(Saving),
+        Confirmed(u32),
     }
 
     fn all_heard(files: &mut DeviceFiles) -> Vec<Heard> {
@@ -209,6 +218,7 @@ pub(crate) mod tests {
                 }
                 DeviceListEvent::Saving(state) => Heard::Saving(state),
                 DeviceListEvent::SavingAutomation(state) => Heard::SavingAutomation(state),
+                DeviceListEvent::AutomationConfirmed(number) => Heard::Confirmed(number),
                 DeviceListEvent::Firmware { .. } => panic!("nobody asked for it"),
             });
         }
@@ -222,7 +232,7 @@ pub(crate) mod tests {
             match one {
                 Heard::List(content) => list = Some(content),
                 Heard::Saving(state) => saving.push(state),
-                Heard::Automation(_) | Heard::SavingAutomation(_) => {}
+                Heard::Automation(_) | Heard::SavingAutomation(_) | Heard::Confirmed(_) => {}
             }
         }
         (list, saving)
@@ -513,6 +523,107 @@ pub(crate) mod tests {
             all_heard(&mut files),
             [Heard::SavingAutomation(Saving::Done)]
         );
+    }
+
+    const DONE: Heard = Heard::SavingAutomation(Saving::Done);
+    const FAILS: Heard = Heard::SavingAutomation(Saving::Fails);
+
+    #[test]
+    fn it_is_confirmed_only_once_the_stick_has_it() {
+        let mut stick = new_stick();
+        let mut files = opened(&mut stick);
+        all_heard(&mut files);
+        files.confirm_automation(1);
+        assert_eq!(all_heard(&mut files), [Heard::Confirmed(1)], "it is there");
+        save_automation(&mut files, b"one");
+        files.confirm_automation(2);
+        save_automation(&mut files, b"two");
+        files.confirm_automation(3);
+        assert_eq!(all_heard(&mut files), []);
+        work(&mut files, &mut stick);
+        assert_eq!(all_heard(&mut files), [DONE, Heard::Confirmed(3)]);
+        assert_eq!(all_heard(&mut files), []);
+
+        // The stick fails, and a try later it works.
+        stick.writes_left = Some(0);
+        save_automation(&mut files, b"three");
+        files.confirm_automation(4);
+        let mut now = NOW;
+        work_until(&mut files, &mut stick, &mut now, NOW + TRIES * PAUSE);
+        assert_eq!(all_heard(&mut files), [FAILS]);
+        stick.writes_left = None;
+        let end = now + 2 * SLOW_PAUSE;
+        work_until(&mut files, &mut stick, &mut now, end);
+        assert_eq!(all_heard(&mut files), [DONE, Heard::Confirmed(4)]);
+        let expected = Heard::Automation(b"three".into());
+        assert_eq!(all_heard(&mut opened(&mut stick))[1], expected);
+
+        // Another stick, which gets it too.
+        files.stick_gone();
+        files.confirm_automation(5);
+        let both = [Heard::Saving(Saving::Fails), FAILS];
+        assert_eq!(all_heard(&mut files), both);
+        files.stick_opened();
+        work(&mut files, &mut new_stick());
+        let both = [Heard::Saving(Saving::Done), DONE, Heard::Confirmed(5)];
+        assert_eq!(all_heard(&mut files), both);
+    }
+
+    /// All of a new one is on the stick, but the check fails. The next start would find it.
+    #[test]
+    fn what_was_before_a_write_that_failed_is_not_there_any_more() {
+        let mut stick = new_stick();
+        let mut files = opened(&mut stick);
+        save_automation(&mut files, b"one");
+        work(&mut files, &mut stick);
+        all_heard(&mut files);
+        stick.fails_after = Some(0);
+        save_automation(&mut files, b"two");
+        work(&mut files, &mut stick);
+        let on_stick = |stick: &mut Stick| all_heard(&mut opened(stick)).remove(1);
+        let mut later = stick.clone();
+        later.fails_after = None;
+        assert_eq!(on_stick(&mut later), Heard::Automation(b"two".into()));
+        save_automation(&mut files, b"one");
+        files.confirm_automation(1);
+        assert_eq!(all_heard(&mut files), []);
+        stick.fails_after = None;
+        work(&mut files, &mut stick);
+        assert_eq!(all_heard(&mut files), [DONE, Heard::Confirmed(1)]);
+        assert_eq!(on_stick(&mut stick), Heard::Automation(b"one".into()));
+        // Now it is known again.
+        let before = stick.writes;
+        save_automation(&mut files, b"one");
+        work(&mut files, &mut stick);
+        assert_eq!(stick.writes, before);
+    }
+
+    #[test]
+    fn what_was_dropped_is_never_confirmed() {
+        let mut stick = new_stick();
+        let mut files = opened(&mut stick);
+        save_automation(&mut files, &vec![0; AUTOMATE.most + 1]);
+        files.confirm_automation(1);
+        work(&mut files, &mut stick);
+        assert!(!all_heard(&mut files).contains(&Heard::Confirmed(1)));
+        save_automation(&mut files, b"next");
+        files.confirm_automation(2);
+        // The next cell asks for itself.
+        files.user_connected();
+        work(&mut files, &mut stick);
+        let all = all_heard(&mut files);
+        assert!(all.contains(&DONE) && !all.contains(&Heard::Confirmed(2)));
+
+        let mut files = opened(&mut old_stick());
+        save_automation(&mut files, b"no place for it");
+        files.confirm_automation(3);
+        work(&mut files, &mut old_stick());
+        assert_eq!(all_heard(&mut files), [Heard::List(vec![]), FAILS]);
+        // Nobody has read what is there.
+        files.stick_opened();
+        work(&mut files, &mut stick);
+        let next = Heard::Automation(b"next".into());
+        assert_eq!(all_heard(&mut files), [Heard::Saving(Saving::Done), next]);
     }
 
     #[test]

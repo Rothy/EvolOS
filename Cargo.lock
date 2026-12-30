@@ -1857,6 +1857,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "evolos-hda"
+version = "0.2.0"
+dependencies = [
+ "evolos-cell",
+ "evolos-protocol",
+]
+
+[[package]]
 name = "evolos-igc"
 version = "0.2.0"
 dependencies = [
@@ -2139,6 +2147,15 @@ dependencies = [
  "rustls-rustcrypto",
  "serde",
  "serde_json",
+]
+
+[[package]]
+name = "evolos-sound"
+version = "0.1.0"
+dependencies = [
+ "evolos-cell",
+ "evolos-protocol",
+ "libm",
 ]
 
 [[package]]

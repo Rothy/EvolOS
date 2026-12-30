@@ -519,6 +519,25 @@ impl Registers<'_> {
         // SAFETY: `place` checked the address.
         unsafe { value.store(self.place(offset)) }
     }
+
+    /// See [`DeviceMemory::flush`].
+    fn flush(&self, offset: usize, bytes: usize) {
+        /// Every processor with 64 bits has lines of this size or larger ones.
+        const LINE: usize = 64;
+        for at in (offset / LINE * LINE..offset + bytes).step_by(LINE) {
+            let _place: *mut u8 = self.place(at);
+            // SAFETY: `place` checked the address. This changes no memory.
+            #[cfg(target_arch = "x86_64")]
+            unsafe {
+                asm!("clflush [{}]", in(reg) _place, options(nostack, preserves_flags))
+            };
+        }
+        // SAFETY: Only waits until all lines are in the memory.
+        #[cfg(target_arch = "x86_64")]
+        unsafe {
+            asm!("mfence", options(nostack, preserves_flags))
+        };
+    }
 }
 
 /// What one access can move. The instructions are fixed, because the compiler

@@ -594,7 +594,7 @@ fn a_state_leaves_as_a_whole() {
     let mut parts = 0;
     loop {
         let request = automation.next_for_devices();
-        let Some(ControlRequest::Keep { data, last }) = request else {
+        let Some(ControlRequest::Keep { data, last, .. }) = request else {
             panic!("{request:?}");
         };
         // Whatever happens, the rest comes first.

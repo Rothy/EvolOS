@@ -86,6 +86,8 @@ def compile_cell(program: str, for_test: dict[str, str] | None = None) -> Path:
     return blitz.build()
 
 
+# One turn for all parts. Otherwise a build of another copy could come between any two of them.
+@turn.turn("build of the whole system")
 def build_system(
     folder: Path,
     model: Path | None = MODEL,
@@ -113,6 +115,7 @@ def build_system(
         shutil.copy2(model, target)
 
 
+@turn.turn("build of the kernel and its cells")
 def build_folder(folder: Path, cells: dict[str, str], for_test: dict[str, str] | None = None) -> None:
     """Fills a folder with the kernel and with cells, named by their file name."""
     first = folder / "EFI" / "BOOT" / "BOOTX64.EFI"

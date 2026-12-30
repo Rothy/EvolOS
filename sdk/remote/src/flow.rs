@@ -55,8 +55,10 @@ impl Flow {
 
     /// Something has left. `total` is what [`crate::Talk::sent`] says.
     pub fn sent(&mut self, total: u32, now: Duration) {
-        self.sent = total;
-        self.parts.push_back((total, now));
+        if total != self.sent {
+            self.sent = total;
+            self.parts.push_back((total, now));
+        }
     }
 
     /// Everything up to this byte is there. Fails if it was never sent, or if it was

@@ -32,16 +32,6 @@ fn random(bytes: &mut [u8]) -> bool {
     getrandom::fill(bytes).is_ok()
 }
 
-fn joined(one: Area, other: Area) -> Area {
-    let (x, y) = (one.x.min(other.x), one.y.min(other.y));
-    Area {
-        x,
-        y,
-        width: one.right().max(other.right()) - x,
-        height: one.bottom().max(other.bottom()) - y,
-    }
-}
-
 /// The copy that the display makes, and what it has not said about it yet.
 struct Display {
     dice: Dice,
@@ -82,7 +72,7 @@ impl Display {
             width: width as u32,
             height: height as u32,
         };
-        self.unsaid = Some(self.unsaid.map_or(area, |unsaid| joined(unsaid, area)));
+        self.unsaid = Some(self.unsaid.map_or(area, |unsaid| unsaid.union(area)));
         if !self.has_few_colors {
             self.past.insert(self.scene, self.points.clone());
         }

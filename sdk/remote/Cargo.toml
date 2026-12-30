@@ -1,0 +1,17 @@
+[package]
+name = "evolos-remote-sdk"
+version = "0.1.0"
+edition = "2024"
+license = "Apache-2.0"
+publish = false
+description = "The screen of a computer on its way to another one: what both sides say, only what changed, and never too much at once"
+
+[dependencies]
+evolos-protocol = { path = "../protocol" }
+evolos-secure = { path = "../secure" }
+postcard = { version = "1.1", default-features = false, features = ["alloc"] }
+serde = { version = "1.0", default-features = false, features = ["alloc", "derive"] }
+
+[dev-dependencies]
+getrandom = "0.4.4"
+miniz_oxide = "0.9.1"

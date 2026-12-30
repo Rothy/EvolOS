@@ -31,6 +31,8 @@ PAGE = "page"
 MADE = "made"
 # A camera has two cells, which only run while a person looks at it.
 CAMERA = ("camera", "viewer")
+# One sends this screen to another computer, one shows the screen of another one. They only run during a session.
+REMOTE = ("remote", "afar")
 
 
 def find_cargo() -> str:
@@ -85,7 +87,7 @@ def build_system(
 ) -> None:
     """Fills a folder with everything a stick needs. It works without a model too, and without the firmware
     for microcontrollers, which tests do not need."""
-    cells = {f"{cell.upper()}.ELF": cell for cell in (*CELLS, INTERPRETER, PAGE, MADE, *CAMERA)}
+    cells = {f"{cell.upper()}.ELF": cell for cell in (*CELLS, INTERPRETER, PAGE, MADE, *CAMERA, *REMOTE)}
     build_folder(folder, cells, for_test)
     firmware = place(folder / "EVOLOS")
     if has_embedded:

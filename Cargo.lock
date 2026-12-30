@@ -1536,6 +1536,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "evolos-afar"
+version = "0.1.0"
+dependencies = [
+ "evolos-cell",
+ "evolos-protocol",
+]
+
+[[package]]
 name = "evolos-analysis"
 version = "0.1.0"
 dependencies = [
@@ -2090,6 +2098,26 @@ dependencies = [
  "evolos-saved",
  "evolos-secure",
  "sha2",
+]
+
+[[package]]
+name = "evolos-remote"
+version = "0.1.0"
+dependencies = [
+ "evolos-cell",
+ "evolos-protocol",
+]
+
+[[package]]
+name = "evolos-remote-sdk"
+version = "0.1.0"
+dependencies = [
+ "evolos-protocol",
+ "evolos-secure",
+ "getrandom 0.4.4",
+ "miniz_oxide",
+ "postcard",
+ "serde",
 ]
 
 [[package]]

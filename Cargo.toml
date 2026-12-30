@@ -50,6 +50,19 @@ opt-level = 3
 [profile.release.package.zune-jpeg]
 opt-level = 3
 
+# The screen of another computer has to follow what happens there.
+[profile.release.package.evolos-afar]
+opt-level = 3
+
+[profile.release.package.evolos-remote]
+opt-level = 3
+
+[profile.release.package.evolos-remote-sdk]
+opt-level = 3
+
+[profile.release.package.miniz_oxide]
+opt-level = 3
+
 [profile.release.package.fontdue]
 opt-level = 3
 

@@ -9,10 +9,10 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import blitz  # noqa: E402
 import connector2  # noqa: E402
-from build import CAMERA, CELL_TARGET, CELLS, INTERPRETER, KERNEL_TARGET, MADE, MODEL, ROOT, find_cargo, host_target  # noqa: E402
+from build import CAMERA, CELL_TARGET, CELLS, INTERPRETER, KERNEL_TARGET, MADE, MODEL, REMOTE, ROOT, find_cargo, host_target  # noqa: E402
 from embedded import CHIPS, cargo as firmware, has_compiler  # noqa: E402
 
-HOST = ("actions", "cell", "handbook", "protocol", "random", "release", "saved", "search", "zones", "setup", "kernel", "api", "elements", "views", "script", "view-parts", "driver-files", "made", "catalog", "device", "devices-view", "automation-view", "workshop-view", "analysis-view", "secure", "unit", "embedded", "parts", "recognize", "cable", "fake-device", "ti", "devices-cell", INTERPRETER, *CAMERA, *CELLS)
+HOST = ("actions", "cell", "handbook", "protocol", "random", "release", "saved", "search", "zones", "setup", "kernel", "api", "elements", "views", "script", "view-parts", "driver-files", "made", "catalog", "device", "devices-view", "automation-view", "workshop-view", "analysis-view", "secure", "unit", "embedded", "parts", "recognize", "cable", "fake-device", "ti", "devices-cell", INTERPRETER, "remote-sdk", *CAMERA, *REMOTE, *CELLS)
 VENDORED = ("nr-tensor", "nr-token", "nr-model")
 BOOT = "qemu/boot_test.py"
 SCRIPTS = ("website_test.py", "upcycling_test.py", "connector2_test.py", "blitz_test.py", "shared_test.py", "release_test.py", "drivers_test.py", "fat32/files_test.py", "qemu/probe_test.py", BOOT, "qemu/update_test.py")
@@ -51,7 +51,7 @@ def check_code(with_model: bool) -> None:
     # Together, they would share the features of their libraries.
     for program in ("start", "boot"):
         clippy(KERNEL_TARGET, "--release", *packages((program,)))
-    clippy(CELL_TARGET, "--release", *packages((*CELLS, INTERPRETER, MADE, *CAMERA, "probe", "flood", "intruder", "stuck")))
+    clippy(CELL_TARGET, "--release", *packages((*CELLS, INTERPRETER, MADE, *CAMERA, *REMOTE, "probe", "flood", "intruder", "stuck")))
     for chip in CHIPS:
         if has_compiler(chip):
             firmware(chip, "clippy", "--no-deps", "--", "-D", "warnings")

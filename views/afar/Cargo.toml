@@ -1,0 +1,16 @@
+[package]
+name = "evolos-afar"
+version = "0.1.0"
+edition = "2024"
+license = "GPL-3.0-or-later"
+publish = false
+description = "Shows the screen of another computer of the unit"
+
+[[bin]]
+name = "afar"
+path = "src/main.rs"
+test = false
+
+[dependencies]
+evolos-cell = { path = "../../sdk/cell" }
+evolos-protocol = { path = "../../sdk/protocol" }

@@ -10,7 +10,7 @@ use evolos_protocol::{
 use evolos_secure::Random;
 use evolos_unit::Answer;
 
-use super::{CHANNEL, ForRemote, GOODBYE, end_word};
+use super::{CHANNEL, ForRemote, GOODBYE};
 use crate::remote::{Rules, Step, here::refuse};
 
 /// Until the cell `remote` has its copy of the screen. Whoever asked waits for eight
@@ -397,7 +397,7 @@ impl Shown {
                 id: session.wanted.id,
                 has_goodbye,
             },
-            Step::Log(format!("remote: over: {}", end_word(&end))),
+            Step::Log(format!("remote: over: {}", end.word())),
             Step::VisitEnds {
                 seconds: seconds.try_into().unwrap_or(u32::MAX),
                 end: end.clone(),

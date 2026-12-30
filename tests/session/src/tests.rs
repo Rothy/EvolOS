@@ -466,6 +466,19 @@ fn both_sides_hear_a_goodbye() {
     }
 }
 
+/// Whoever is there chooses its name, and the log is for everybody.
+#[test]
+fn no_name_from_the_other_computer_gets_into_the_log() {
+    let mut world = World::seen();
+    let why = RemoteEnd::Replaced("Study".into());
+    world.tell(Shown, &SessionRequest::End(why.clone()));
+    let expected = [SessionEvent::Works, ended(why)];
+    world.until("the end", |world| world.side(Looker).events == expected);
+    let log = kernel::log();
+    assert!(log.iter().any(|line| line == "over: Replaced"), "{log:?}");
+    assert!(log.iter().all(|line| !line.contains("Study")), "{log:?}");
+}
+
 #[test]
 fn a_view_that_closes_says_goodbye_by_itself() {
     let mut world = World::seen();

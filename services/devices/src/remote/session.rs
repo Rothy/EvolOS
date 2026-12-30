@@ -10,7 +10,7 @@ mod shown;
 
 use alloc::string::String;
 use core::time::Duration;
-use evolos_protocol::{MAX_LAYOUT, RemoteEnd, RemoteRefusal, RemoteSide, SessionRequest};
+use evolos_protocol::{MAX_LAYOUT, RemoteRefusal, RemoteSide, SessionRequest};
 
 pub use looker::{Looker, Wish};
 pub use shown::{Shown, Wanted};
@@ -39,19 +39,6 @@ pub enum ForRemote {
 pub fn short_layout(mut layout: String) -> String {
     layout.truncate(layout.floor_char_boundary(MAX_LAYOUT));
     layout
-}
-
-/// For the log, so without the name.
-pub fn end_word(end: &RemoteEnd) -> &'static str {
-    match end {
-        RemoteEnd::Closed => "Closed",
-        RemoteEnd::StoppedThere => "StoppedThere",
-        RemoteEnd::Replaced(_) => "Replaced",
-        RemoteEnd::Choice => "Choice",
-        RemoteEnd::Unit => "Unit",
-        RemoteEnd::Line => "Line",
-        RemoteEnd::Fault => "Fault",
-    }
 }
 
 /// For the log, so without the name.

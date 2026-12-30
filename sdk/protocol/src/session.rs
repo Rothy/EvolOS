@@ -61,6 +61,19 @@ impl RemoteEnd {
             other => other,
         }
     }
+
+    /// For the log, so without the name.
+    pub fn word(&self) -> &'static str {
+        match self {
+            RemoteEnd::Closed => "Closed",
+            RemoteEnd::StoppedThere => "StoppedThere",
+            RemoteEnd::Replaced(_) => "Replaced",
+            RemoteEnd::Choice => "Choice",
+            RemoteEnd::Unit => "Unit",
+            RemoteEnd::Line => "Line",
+            RemoteEnd::Fault => "Fault",
+        }
+    }
 }
 
 /// Only the two small cells of one session know it, and the cells `devices` that made

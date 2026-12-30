@@ -162,7 +162,7 @@ impl Cell {
                 break;
             };
             if let SessionEvent::Ended(end) = &event {
-                log!("over: {end:?}");
+                log!("over: {}", end.word());
             }
             if let Some(devices) = &mut self.devices {
                 let _ = devices.send(&event);

@@ -10,7 +10,7 @@ use evolos_protocol::{
 use evolos_secure::Random;
 use evolos_unit::{Answer, Call};
 
-use super::{CHANNEL, ForRemote, GOODBYE, end_word, refusal_word, short_layout};
+use super::{CHANNEL, ForRemote, GOODBYE, refusal_word, short_layout};
 use crate::remote::Step;
 
 /// For the answer to [`Call::Why`]. A person waits for it in front of the last picture.
@@ -343,7 +343,7 @@ impl Looker {
         };
         let mut steps = Vec::from([Step::Cells(ForRemote::Drop(SIDE))]);
         steps.extend(session.end_call(true));
-        steps.push(Step::Log(format!("remote: over: {}", end_word(&end))));
+        steps.push(Step::Log(format!("remote: over: {}", end.word())));
         steps.extend(session.tell(RemoteAway::Ended(end)));
         steps.extend(self.start_next());
         steps

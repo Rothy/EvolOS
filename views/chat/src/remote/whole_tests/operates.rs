@@ -9,10 +9,10 @@ use crate::{
     unlock::Unlock,
 };
 use evolos_actions::Layout;
-use evolos_elements::paint::Shape;
+use evolos_elements::paint::{Rect, Shape};
 use evolos_protocol::{
-    AutomationEvent, Choice, DevicesState, KeysEvent, KeysRequest, KeysState, RemoteChoice, Safety,
-    Watched, WifiEvent, WifiNetwork, WifiRequest, WifiState,
+    AutomationEvent, Choice, Contact, DevicesState, KeysEvent, KeysRequest, KeysState,
+    RemoteChoice, Safety, Watched, WifiEvent, WifiNetwork, WifiRequest, WifiState,
 };
 use evolos_setup::Effect as Request;
 
@@ -94,6 +94,18 @@ impl Home {
         app.window(WindowEvent::Key(key));
         self.settle();
         self.pass(1);
+    }
+
+    /// Without a moment for the picture.
+    fn press_at_once(&mut self, at: usize, (usage, shift): (u8, bool)) {
+        let app = &mut self.all[at].app;
+        app.view();
+        app.window(WindowEvent::Key(Key {
+            usage,
+            shift,
+            ..Key::default()
+        }));
+        self.settle();
     }
 
     fn may(&mut self, at: usize, choice: Choice) {
@@ -499,4 +511,208 @@ fn from_the_operated_computer_a_third_one_can_be_operated() {
     home.assert_quiet(2);
     home.write(0, "x");
     home.assert_sees(0, "You operate kitchen.");
+}
+
+/// A chat that hangs answers nothing, so clicks for it do not pile up.
+#[test]
+fn a_chat_that_hangs_looks_like_a_slow_connection() {
+    let mut home = Home::operated(2);
+    home.all[1].hangs = true;
+    home.click_there(0, GEAR);
+    home.pass(1);
+    let slow = "The connection is slow. Your last click or key has not arrived yet.";
+    home.assert_sees(0, slow);
+    for _ in 0..10 {
+        home.click_there(0, GEAR);
+    }
+    assert!(
+        home.all[0].app.is_afar(),
+        "and nothing happens here instead"
+    );
+    home.key(0, CONTROL_ESCAPE);
+    home.assert_quiet(0);
+    home.assert_quiet(1);
+    // Its page is there, and a restart needs no chat.
+    home.pass(12);
+    // The button to operate it is still selected.
+    home.press(0, &[TAB, TAB, TAB, ENTER]);
+    home.assert_logged(0, "remote: Restart was accepted");
+    home.pass(6);
+    assert_eq!(home.all[1].restarts, 1);
+}
+
+/// As in `tests/qemu/operates.py`.
+const PINK: u32 = 0xF2_879B;
+const AMBER: u32 = 0xF2_C14E;
+const RAISED: u32 = 0x18_302D;
+const TEXT: u32 = 0xE9_F1EC;
+/// So many points beside each other, four apart.
+const WIDE: usize = 8;
+const HIGH: i32 = 6;
+
+impl Home {
+    fn color(&mut self, at: usize, (x, y): (i32, i32)) -> u32 {
+        let picture = self.picture(at);
+        picture.pixels[(y * picture.width + x) as usize]
+    }
+
+    /// Left, top, right and bottom of the button that agrees, in a card in the middle. It
+    /// is as bright as text while the pointer is above it, but no letter is as wide,
+    /// and the line around the selected button is not as high.
+    fn pink_button(&mut self, at: usize) -> Option<(u32, u32, u32, u32)> {
+        self.draw(at);
+        let (x, y) = (SIZE.0 / 2, SIZE.1 / 2);
+        let mut found = Vec::new();
+        for y in y - 150..y + 150 {
+            let row = (x - 220..x + 220).step_by(4).collect::<Vec<_>>();
+            let mut color = |x: u32| self.color(at, (x as i32, y as i32));
+            let colors = row.iter().map(|x| color(*x)).collect::<Vec<_>>();
+            for (places, colors) in row.windows(WIDE).zip(colors.windows(WIDE)) {
+                let first = colors[0];
+                let is_wide = colors.iter().all(|one| *one == first);
+                let below = (places[WIDE / 2] as i32, y as i32 + HIGH);
+                if [PINK, TEXT].contains(&first) && is_wide && self.color(at, below) == first {
+                    found.push((places[0], y, places[WIDE - 1]));
+                }
+            }
+        }
+        Some((
+            found.iter().map(|one| one.0).min()?,
+            found.iter().map(|one| one.1).min()?,
+            found.iter().map(|one| one.2).max()?,
+            found.iter().map(|one| one.1).max()?,
+        ))
+    }
+
+    /// Whether the unit there has a connection to another computer.
+    fn is_connected(&self, at: usize) -> bool {
+        let unit = self.all[at].app.devices.unit().expect("a unit");
+        let mut others = unit.managers.iter().filter(|one| !one.is_me);
+        others.any(|one| one.contact == Contact::Connected)
+    }
+
+    fn shows_setup(&mut self, at: usize) -> bool {
+        self.draw(at);
+        self.color(at, (SIZE.0 as i32 / 2, 8)) == RAISED
+    }
+
+    /// Whether the header says that something is wrong.
+    fn warns(&mut self, at: usize) -> bool {
+        self.draw(at);
+        let mut header = (0..56).flat_map(|y| (0..SIZE.0 as i32).map(move |x| (x, y)));
+        header.any(|place| self.color(at, place) == AMBER)
+    }
+
+    /// Where the button to shut down is in the card that opens there.
+    fn ask_for_power(&mut self) -> Place {
+        self.write(0, "restart\n");
+        let (left, top, _, bottom) = self.pink_button(1).expect("the card there");
+        (left + 20, u32::midpoint(top, bottom))
+    }
+}
+
+/// Every key and every click of `tests/qemu/operates.py`, in the same order. The place of a
+/// button there comes from the picture as well.
+#[test]
+fn the_keys_of_the_test_in_qemu_lead_through_it() {
+    let written = |home: &Home| home.all[1].app.editor.text();
+    let mut home = Home::together(2);
+    home.open_page(0, 3);
+    home.operate(0);
+    // The part of the screen that `in_view` in the test takes for the view.
+    let area = home.all[0].app.open.last().expect("a view").content.area;
+    let (width, height) = (SIZE.0 as i32, SIZE.1 as i32);
+    assert_eq!(area, Rect::new(0, 56, width, height - 2 * 56));
+    home.press(0, &[ESCAPE, ESCAPE]);
+    assert_eq!(home.all[1].app.view, View::Chat);
+
+    assert!(!home.shows_setup(1));
+    home.click_there(0, GEAR);
+    assert!(home.shows_setup(1));
+    home.press(0, &[ESCAPE]);
+    assert!(!home.shows_setup(1));
+
+    home.press(0, &[(keys::A + 23, false), (keys::BACKSPACE, false)]);
+    let (y, z, two) = (keys::A + 24, keys::A + 25, keys::A + 27);
+    let (e, s, q) = (keys::A + 4, keys::A + 18, keys::A + 16);
+    let us = [(y, false), (e, false), (s, false), (two, true), (z, false)];
+    home.press(0, &us);
+    assert_eq!(written(&home), "yes@z");
+    home.press(0, &[(keys::BACKSPACE, false)].repeat(5));
+    assert_eq!(written(&home), "");
+    home.key(0, CONTROL_ESCAPE);
+    home.press(0, &[ESCAPE, ESCAPE]);
+    home.write(0, "switch keyboard to german\n");
+    assert_eq!(home.all[0].app.setup.layout, Layout::German);
+    home.write(0, "show unit\n");
+    // The log names the version only once.
+    home.press(0, &[BACK, BACK, BACK]);
+    home.press_at_once(0, ENTER);
+    home.operate(0);
+    home.press(0, &[(z, false), (e, false), (s, false)]);
+    let at = Key {
+        usage: q,
+        alt_graph: true,
+        ..Key::default()
+    };
+    home.key(0, at);
+    home.press(0, &[(y, false)]);
+    assert_eq!(written(&home), "yes@z", "the same letters");
+    home.press(0, &[(keys::BACKSPACE, false)].repeat(5));
+
+    // The card opens there while the click is on its way.
+    let shut_down = home.ask_for_power();
+    home.press(0, &[ESCAPE]);
+    assert_eq!(home.pink_button(1), None);
+    home.release(0, shut_down);
+    home.write(0, "shut down");
+    assert!(!home.warns(0));
+    home.be_late(0);
+    home.press_at_once(0, ENTER);
+    home.hold(0, shut_down);
+    home.release(0, shut_down);
+    home.arrive();
+    home.pass(1);
+    home.assert_sees(0, CLICK_AGAIN);
+    assert!(home.warns(0));
+    let (left, top, _, bottom) = home.pink_button(1).expect("the card there");
+    assert_eq!(shut_down, (left + 20, u32::midpoint(top, bottom)));
+    home.press(0, &[ESCAPE]);
+    assert_eq!(home.pink_button(1), None);
+    assert!(!home.warns(0));
+
+    // The network is gone with the button down.
+    let shut_down = home.ask_for_power();
+    home.hold(0, shut_down);
+    home.is_cut = true;
+    home.pass(15);
+    home.assert_logged(0, "remote: over: Line");
+    home.assert_logged(1, "remote: over: Line");
+    home.release(0, shut_down);
+    home.pass(45);
+    assert!(!home.is_connected(0) && !home.is_connected(1));
+    home.is_cut = false;
+    home.pass(60);
+    assert!(home.is_connected(0) && home.is_connected(1));
+    assert!(home.pink_button(1).is_some());
+
+    // And now a click agrees.
+    home.press(0, &[TAB, ENTER]);
+    home.assert_logged(0, OPERATE);
+    home.pass(1);
+    let (left, top, _, bottom) = home.pink_button(1).expect("the card there");
+    home.click_there(0, (left - 40, u32::midpoint(top, bottom)));
+    assert_eq!(home.all[1].restarts_from_afar, 1);
+    home.switch_off(1);
+    home.pass(1);
+    home.switch_on(1);
+    home.press(0, &[TAB, ENTER]);
+    home.assert_logged(0, OPERATE);
+    home.pass(1);
+    home.press(0, &[(keys::A + 23, false)]);
+    assert_eq!(written(&home), "x");
+    home.press(0, &[(keys::BACKSPACE, false)]);
+    home.key(0, CONTROL_ESCAPE);
+    home.assert_logged(1, "remote: over: Closed");
+    home.assert_sees(0, "All parts work.");
 }

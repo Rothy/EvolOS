@@ -98,6 +98,7 @@ class FakeNetwork:
         # What the guest sent to its neighbors.
         self.passed: list[bytes] = []
         self.slow: SlowLine | None = None
+        self.is_cut = False
         self.github = internet(ANSWER)
         self.has_internet = True
         # Who sent IPv4 packets, and where to.
@@ -150,6 +151,16 @@ class FakeNetwork:
         for one in (self, *self.neighbors):
             one.slow = None
 
+    def cut(self) -> None:
+        """No guest reaches a neighbor any more. The router and the internet stay, so nobody
+        is told about it."""
+        for one in (self, *self.neighbors):
+            one.is_cut = True
+
+    def mend(self) -> None:
+        for one in (self, *self.neighbors):
+            one.is_cut = False
+
     def _send(self, frame: bytes) -> None:
         self.socket.sendto(frame, ("127.0.0.1", self.port))
 
@@ -190,7 +201,7 @@ class FakeNetwork:
             except OSError:
                 return
             self.guest = frame[6:12]
-            if self.neighbors and frame[:6] != self.mac:
+            if self.neighbors and frame[:6] != self.mac and not self.is_cut:
                 self.passed.append(frame)
                 slow = self.slow
                 for neighbor in self.neighbors:

@@ -1,6 +1,9 @@
 //! The handshake that gives each connection its own keys, as IEEE 802.11-2020
 //! has it in 12.7.
 
+#[cfg(any(test, feature = "fake"))]
+pub mod fake;
+
 use alloc::vec::Vec;
 use evolos_protocol::{RadioKey, RadioKeyKind};
 use zeroize::Zeroizing;
@@ -337,4 +340,4 @@ impl<'a> Message<'a> {
 }
 
 #[cfg(test)]
-pub mod tests;
+mod tests;

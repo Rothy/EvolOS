@@ -129,7 +129,7 @@ impl Home {
             for output in waiting {
                 match output {
                     Output::Chat(event) => self.events.push(event),
-                    Output::Disconnect(_) | Output::Measured(_) => {}
+                    Output::Disconnect(_) | Output::Leave { .. } | Output::Measured(_) => {}
                     Output::Control { .. } => panic!("Automation asked for nothing"),
                     Output::Send {
                         device,
@@ -681,7 +681,11 @@ fn a_removed_device_is_forgotten() {
         outputs,
         [
             Output::Chat(DevicesEvent::Removed(KEY)),
-            Output::Disconnect(KEY)
+            // The connection ends after the device forgot its Wi-Fi.
+            Output::Leave {
+                device: KEY,
+                number: 6
+            }
         ]
     );
     home.requests.clear();

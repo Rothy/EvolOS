@@ -59,6 +59,9 @@ struct Line {
     /// Since when a request has no answer.
     asked: Option<Duration>,
     pulse: Duration,
+    /// The number of the last request. The device is not in the list any more, and the
+    /// line ends with the answer or when it takes too long.
+    goodbye: Option<u16>,
 }
 
 struct Visit {
@@ -164,6 +167,13 @@ impl Lines {
                 return false;
             };
             line.received.drain(..2 + length);
+            if let Some(number) = line.goodbye {
+                let is_over = frame.number == number;
+                if is_over {
+                    self.end(id, true, now, steps);
+                }
+                return !is_over;
+            }
             line.asked = None;
             // Only an answer shows that it works.
             let mut visits = self.visits.iter_mut();
@@ -281,6 +291,20 @@ impl Lines {
         steps
     }
 
+    /// The device left the list and forgets its Wi-Fi. The network ends a line at once
+    /// and takes along what is not sent yet, so this one stays for a moment. Often there
+    /// is no answer, because the device leaves the Wi-Fi.
+    pub fn say_goodbye(&mut self, device: PublicKey, number: u16, now: Duration) -> Vec<Step> {
+        self.visits.retain(|visit| visit.device != device);
+        let mut steps = self.send(device, number, &Request::Leave, now);
+        let line = self.all.iter_mut().find(|line| line.device == device);
+        match line.filter(|line| matches!(line.state, State::Open(_))) {
+            Some(line) => (line.goodbye, line.asked) = (Some(number), Some(now)),
+            None => steps.extend(self.forget(device)),
+        }
+        steps
+    }
+
     /// The device left the list.
     pub fn forget(&mut self, device: PublicKey) -> Vec<Step> {
         self.visits.retain(|visit| visit.device != device);
@@ -311,7 +335,8 @@ impl Lines {
             self.end(id, true, now, &mut steps);
         }
         for line in &mut self.all {
-            if matches!(line.state, State::Open(_)) && now >= line.pulse {
+            let is_open = matches!(line.state, State::Open(_)) && line.goodbye.is_none();
+            if is_open && now >= line.pulse {
                 line.pulse = now + PULSE;
                 steps.push(Step::Device(Input::Look(line.device)));
             }
@@ -361,6 +386,7 @@ impl Lines {
                 received: Vec::new(),
                 asked: None,
                 pulse: now,
+                goodbye: None,
             });
             let open = DeviceConnectionRequest::Open { id, to: address };
             steps.push(Step::Network(open));
@@ -377,6 +403,7 @@ impl Lines {
     ) -> bool {
         let can_leave = |line: &&Line| {
             matches!(line.state, State::Open(_))
+                && line.goodbye.is_none()
                 && now >= line.since + STAY
                 && devices.can_leave(line.device, for_needed)
         };
@@ -401,6 +428,7 @@ impl Lines {
     /// When [`Lines::go_on`] has something to do at the latest.
     pub fn deadline(&self, devices: &Devices, now: Duration) -> Option<Duration> {
         let lines = self.all.iter().map(|line| match line.state {
+            State::Open(_) if line.goodbye.is_some() => line.asked.unwrap_or(now) + ANSWER,
             State::Open(_) => line
                 .asked
                 .map_or(line.pulse, |asked| line.pulse.min(asked + ANSWER)),

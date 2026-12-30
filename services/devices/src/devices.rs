@@ -61,6 +61,12 @@ pub enum Output {
     },
     /// The connection to a removed device has to end.
     Disconnect(PublicKey),
+    /// A removed device is still connected. Before that ends, it hears this request to
+    /// forget its Wi-Fi.
+    Leave {
+        device: PublicKey,
+        number: u16,
+    },
     /// What became of a wish of Automation.
     Control {
         number: u32,
@@ -585,10 +591,15 @@ impl Devices {
                 let Some(index) = self.all.iter().position(|one| one.key == device) else {
                     return Vec::new();
                 };
-                let mut outputs = told(self.all.remove(index).end());
+                let mut removed = self.all.remove(index);
+                let goodbye = removed.goodbye();
+                let mut outputs = told(removed.end());
                 outputs.push(Output::Chat(DevicesEvent::Removed(device)));
                 outputs.extend(self.end_introductions_of(device));
-                outputs.push(Output::Disconnect(device));
+                outputs.push(match goodbye {
+                    Some(number) => Output::Leave { device, number },
+                    None => Output::Disconnect(device),
+                });
                 outputs
             }
         }

@@ -23,6 +23,8 @@ mod control;
 mod control_tests;
 mod device;
 mod devices;
+#[cfg(test)]
+mod goodbye_tests;
 mod guest;
 mod host;
 mod installing;

@@ -290,7 +290,7 @@ impl Center {
                 }
                 Output::Control { number, result } => self.automation.answered(number, result),
                 Output::Measured(device) => self.automation.measured(device),
-                Output::Send { .. } | Output::Disconnect(_) => {}
+                Output::Send { .. } | Output::Disconnect(_) | Output::Leave { .. } => {}
             }
         }
         effects
@@ -843,6 +843,7 @@ impl Center {
                 request,
             } => self.lines.send(device, number, &request, now),
             Output::Disconnect(device) => self.lines.forget(device),
+            Output::Leave { device, number } => self.lines.say_goodbye(device, number, now),
         }
     }
 }

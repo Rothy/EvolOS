@@ -1253,6 +1253,11 @@ impl Device {
             .eq(self.known.iter().map(|known| &known.function))
     }
 
+    /// The number for a last request, if it is connected now.
+    pub fn goodbye(&self) -> Option<u16> {
+        self.has_line.then(|| self.number.wrapping_add(1))
+    }
+
     /// Before it leaves the list.
     pub fn end(&mut self) -> Outcome {
         let mut outcome = Outcome::default();

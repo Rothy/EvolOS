@@ -1,12 +1,16 @@
 //! What the keyboard means while the card for a new device is open. It is the only card
 //! with fields.
 
+use core::time::Duration;
 use evolos_elements::editor::{Edit, Editor};
 use evolos_protocol::{Key, keys};
 use evolos_setup::keyboard;
 
 use super::{Act, Arriving, Field, Stage};
 use crate::app::{Action, App, Question};
+
+/// Somebody who types from a piece of paper makes no longer pause.
+const PAUSE: Duration = Duration::from_secs(3);
 
 impl Arriving {
     fn editor(&mut self, field: Field) -> &mut Editor {
@@ -55,6 +59,29 @@ impl App {
         let place = self.pointer;
         self.arriving.editor(field).point(&mut self.fonts, place);
         self.focus = Some(Action::Device(Act::Write(field)));
+    }
+
+    /// A person who clicks looks at the screen.
+    pub(crate) fn notices(&mut self) {
+        self.arriving.writes_on = None;
+    }
+
+    /// The card goes while somebody writes a password in it.
+    pub(super) fn notice_later(&mut self) {
+        self.arriving.writes_on = Some(self.now + PAUSE + self.late);
+    }
+
+    /// Whether the key belongs to a field that is gone. The rest of a password must not end
+    /// up in the conversation, where Enter gives it to a model.
+    pub(crate) fn writes_on_without_card(&mut self) -> bool {
+        let writes_on = self.arriving.writes_on;
+        let is_late = self.question.is_none() && writes_on.is_some_and(|until| self.now < until);
+        if is_late {
+            self.notice_later();
+        } else {
+            self.arriving.writes_on = None;
+        }
+        is_late
     }
 
     /// Returns whether the key meant a field, or nothing at all.

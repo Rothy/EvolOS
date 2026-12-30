@@ -71,6 +71,42 @@ fn letters_for_something_else_do_not_end_up_in_a_field() {
     assert_eq!(app.editor.text(), "turn on ", "it is still there");
 }
 
+/// Where Enter gives it to a model.
+#[test]
+fn the_rest_of_a_password_does_not_end_up_in_the_conversation() {
+    let gone: [fn(&mut App); 2] = [
+        |app| app.device(DevicesEvent::Unplugged(PORT)),
+        App::devices_lost,
+    ];
+    for state in [KeysState::Locked, KeysState::NoFile] {
+        for go in gone {
+            let mut app = ready_for(&[], state);
+            write(&mut app, "turn on ");
+            meets(&mut app, thermometer(1));
+            write(&mut app, "sec");
+            go(&mut app);
+            settle(&mut app);
+            for letter in ["r", "e", "t", "\n"] {
+                pass(&mut app, 1000);
+                write(&mut app, letter);
+            }
+            assert_eq!(app.editor.text(), "turn on ");
+            assert_eq!(sent(&mut app), []);
+            let hint = app.hint.clone().unwrap().0;
+            assert_eq!(hint, "The device is not connected any more.");
+            pass(&mut app, 3000);
+            write(&mut app, "the light");
+            assert_eq!(app.editor.text(), "turn on the light");
+        }
+    }
+    // Whoever leaves the card knows that it is gone.
+    let mut app = ready_for(&[], KeysState::NoFile);
+    meets(&mut app, thermometer(1));
+    press(&mut app, keys::ESCAPE);
+    write(&mut app, "hello");
+    assert_eq!(app.editor.text(), "hello");
+}
+
 /// The button that agrees must not come below a finger by itself either.
 #[test]
 fn every_new_text_begins_the_time_again() {

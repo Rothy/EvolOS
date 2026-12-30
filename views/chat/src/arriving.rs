@@ -137,6 +137,8 @@ pub(crate) struct Arriving {
     network: Editor,
     password: Editor,
     passphrase: Editor,
+    /// Until when letters are still meant for a field that is gone.
+    writes_on: Option<Duration>,
 }
 
 impl Default for Arriving {
@@ -149,6 +151,7 @@ impl Default for Arriving {
             network: Editor::line(32),
             password: Editor::secret(63),
             passphrase: Editor::secret(LONGEST_PASSPHRASE),
+            writes_on: None,
         }
     }
 }
@@ -313,7 +316,7 @@ impl App {
                 Stage::Pairing { .. } | Stage::Waiting(_) | Stage::Works { .. }
             )
         }) {
-            self.drop_card();
+            self.take_card_away();
         }
     }
 
@@ -321,7 +324,7 @@ impl App {
     pub(crate) fn forget_arrivals(&mut self) {
         self.arriving.met.clear();
         self.arriving.done.clear();
-        self.drop_card();
+        self.take_card_away();
     }
 
     pub fn keys(&mut self, event: KeysEvent) {
@@ -557,6 +560,15 @@ impl App {
             (card.stage, card.problem) = (stage, problem);
             self.card_says_something_else(self.focus_of_arrival());
         }
+    }
+
+    /// Nobody at the keyboard wanted this.
+    fn take_card_away(&mut self) {
+        if self.writes_on_card() {
+            self.notice_later();
+            self.hint = Some((not_paired(&PairingProblem::Unplugged), true));
+        }
+        self.drop_card();
     }
 
     fn drop_card(&mut self) {

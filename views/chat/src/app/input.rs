@@ -169,6 +169,7 @@ impl App {
         self.peek();
         let above = hit_at(&self.hits, place);
         if button && !self.button {
+            self.notices();
             self.is_in_view = above.is_none();
             self.began_on = self.question;
             // The person still saw another picture.
@@ -278,6 +279,9 @@ impl App {
     }
 
     fn key(&mut self, key: Key) {
+        if self.writes_on_without_card() {
+            return;
+        }
         if self.leads_back(key) || self.goes_there(key) {
             return;
         }

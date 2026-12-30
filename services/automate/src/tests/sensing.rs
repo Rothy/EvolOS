@@ -70,15 +70,6 @@ impl Home {
         note
     }
 
-    /// Device management answers each state that it got until now.
-    fn save(&mut self, is_saved: bool) -> Option<Note> {
-        let states = 0..core::mem::take(&mut self.unsaved);
-        let notes = states.map(|_| self.automation.saved(is_saved, self.time));
-        let note = notes.fold(None, Option::or);
-        self.go_on();
-        note
-    }
-
     fn wait_a_minute(&mut self) {
         self.time += Duration::from_secs(60);
         self.automation.look(self.time);
@@ -87,16 +78,6 @@ impl Home {
 
     fn what_for(&self) -> Option<Use> {
         self.sensors[&sensor()].what_for
-    }
-
-    /// Each answer to a choice, and whether it was a yes.
-    fn answers(&self) -> Vec<(u32, bool)> {
-        let answers = self.heard.iter().filter_map(|event| match event {
-            AutomationEvent::Chosen { id } => Some((*id, true)),
-            AutomationEvent::NotChosen { id } => Some((*id, false)),
-            _ => None,
-        });
-        answers.collect()
     }
 }
 

@@ -1,3 +1,4 @@
+mod grouping;
 mod remembering;
 mod sensing;
 
@@ -6,8 +7,8 @@ use core::time::Duration;
 use evolos_device::MAX_NAME;
 use evolos_protocol::{
     AutomationEvent, AutomationRequest, ControlEvent, ControlProblem, ControlRequest, DeviceThing,
-    DevicesState, Harm, MAX_SAID, MAX_TAG, MAX_TEXT, MAX_THINGS, MAX_WISHES, Sensor, Thing,
-    ThingId, ThingKind,
+    DevicesState, Harm, KnownGroup, MAX_SAID, MAX_TAG, MAX_TEXT, MAX_THINGS, MAX_WISHES, Parts,
+    STATE_FORM, Sensor, Thing, ThingId, ThingKind,
 };
 use std::{collections::BTreeMap, format, string::String, vec, vec::Vec};
 
@@ -19,6 +20,9 @@ struct Home {
     state: Option<DevicesState>,
     things: BTreeMap<ThingId, Thing>,
     sensors: BTreeMap<ThingId, Sensor>,
+    groups: BTreeMap<u32, KnownGroup>,
+    /// The parts of the next one.
+    arriving: Parts,
     /// All that the chat heard since a test looked.
     heard: Vec<AutomationEvent>,
     /// What device management was asked for.
@@ -61,6 +65,8 @@ impl Home {
             state: None,
             things: BTreeMap::new(),
             sensors: BTreeMap::new(),
+            groups: BTreeMap::new(),
+            arriving: Parts::default(),
             heard: Vec::new(),
             asked: Vec::new(),
             kept: Vec::new(),
@@ -84,6 +90,8 @@ impl Home {
         self.state = None;
         self.things.clear();
         self.sensors.clear();
+        self.groups.clear();
+        self.arriving = Parts::default();
         self.go_on();
     }
 
@@ -120,8 +128,21 @@ impl Home {
                 }
             }
         }
+        let mut is_telling = false;
         while let Some(event) = self.automation.next_for_chat(self.time) {
+            let is_group = matches!(event, AutomationEvent::Group { .. });
+            assert!(is_group || !is_telling, "nothing comes in between");
             match &event {
+                AutomationEvent::Group { data, last } => {
+                    assert!(data.len() <= MAX_TEXT);
+                    if let Some(group) = self.arriving.add::<KnownGroup>(data, *last) {
+                        let group = group.expect("a group");
+                        self.groups.insert(group.number, group);
+                    }
+                }
+                AutomationEvent::GroupGone(number) => {
+                    assert!(self.groups.remove(number).is_some(), "the chat knew it");
+                }
                 AutomationEvent::Devices(state) => self.state = Some(*state),
                 AutomationEvent::Thing(thing) => {
                     self.things.insert(thing.id.clone(), thing.clone());
@@ -138,6 +159,7 @@ impl Home {
                 _ => {}
             }
             self.heard.push(event);
+            is_telling = self.automation.is_telling_group();
         }
     }
 
@@ -172,6 +194,25 @@ impl Home {
         let id = self.want(1, name, on);
         self.measure(name, Some(on));
         self.tell(ControlEvent::Switched { id, on });
+    }
+
+    /// Device management answers each state that it got until now.
+    fn save(&mut self, is_saved: bool) -> Option<Note> {
+        let states = 0..core::mem::take(&mut self.unsaved);
+        let notes = states.map(|_| self.automation.saved(is_saved, self.time));
+        let note = notes.fold(None, Option::or);
+        self.go_on();
+        note
+    }
+
+    /// Each answer to a choice, and whether it was a yes.
+    fn answers(&self) -> Vec<(u32, bool)> {
+        let answers = self.heard.iter().filter_map(|event| match event {
+            AutomationEvent::Chosen { id } => Some((*id, true)),
+            AutomationEvent::NotChosen { id } => Some((*id, false)),
+            _ => None,
+        });
+        answers.collect()
     }
 
     fn fail(&mut self, id: u32, problem: ControlProblem) {

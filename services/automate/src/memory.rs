@@ -1,4 +1,4 @@
-//! What was wanted last from each thing, and what each sensor is for. Device
+//! What was wanted last from each thing, what each sensor is for, and the groups. Device
 //! management saves it and gives it back after a restart or on another EvolOS. It is
 //! only compared and switches nothing.
 
@@ -7,28 +7,51 @@ use alloc::{
     vec::Vec,
 };
 use evolos_device::MAX_NAME;
-use evolos_protocol::{ControlRequest, MAX_TEXT, STATE_FORM, ThingId};
+use evolos_protocol::{
+    ControlRequest, Group, MAX_GROUP_NAME, MAX_GROUPS, MAX_MEMBERS, MAX_TEXT, STATE_FORM, ThingId,
+};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 
-use crate::{purpose::Purpose, watching::MOST_PURPOSES};
+use crate::{
+    groups::{self, MOST_TURNED, Numbered},
+    purpose::Purpose,
+    watching::MOST_PURPOSES,
+};
 
 /// The first byte. Another one belongs to a version that this one cannot read.
 const FORM: u8 = STATE_FORM;
-/// Without purposes, it is written as before there were any, so an older EvolOS
+/// What a state does not have is left out as before there was any, so an older EvolOS
 /// beside this one can read it too.
+const FORM_WITHOUT_GROUPS: u8 = 2;
 const FORM_WITHOUT_PURPOSES: u8 = 1;
-/// More are left out, and still more if there are many purposes.
+/// More are left out, and still more if there are many purposes and groups.
 pub const MOST_NOTES: usize = 1000;
 const NOTE_BYTES: usize = 16 + 1 + MAX_NAME + 2;
 /// The sensor, five numbers of up to three bytes, five single bytes and the name of
 /// the device.
 const PURPOSE_BYTES: usize = 16 + 1 + MAX_NAME + 4 * 3 + 5 + 1 + MAX_NAME;
+/// The number of up to five bytes, the name, how many members and contacts follow, and
+/// the two bytes of the answer.
+const GROUP_BYTES: usize = 5 + 1 + MAX_GROUP_NAME + 2 + 2 + 2;
+const TURNED_BYTES: usize = 16 + 1 + MAX_NAME;
+/// One more byte says that it is a thing. A whole device is shorter.
+const MEMBER_BYTES: usize = 1 + TURNED_BYTES;
+/// How many groups there are, and the last number that was given.
+const GROUPS_FRAME_BYTES: usize = 1 + 5;
+const MOST_GROUPS_BYTES: usize = GROUPS_FRAME_BYTES
+    + MAX_GROUPS * GROUP_BYTES
+    + MAX_MEMBERS * MEMBER_BYTES
+    + MOST_TURNED * TURNED_BYTES;
 /// Device management drops what is longer. `Follower::MOST_STATE` in `sdk/unit`.
 pub const MOST_BYTES: usize = 44_000;
 /// The form and two numbers that say how many follow.
 const FRAME_BYTES: usize = 1 + 2 + 2;
 const _: () = assert!(FRAME_BYTES + MOST_NOTES * NOTE_BYTES <= MOST_BYTES);
-const _: () = assert!(room_for_notes(MOST_PURPOSES) >= 600);
+const _: () = assert!(room_for_notes(MOST_PURPOSES, 0) >= 600);
+/// If a person has said all that there is room for, only so many of the things that
+/// they switched last are remembered. Usually, there are far fewer groups.
+const _: () = assert!(room_for_notes(0, MOST_GROUPS_BYTES) >= 498);
+const _: () = assert!(room_for_notes(MOST_PURPOSES, MOST_GROUPS_BYTES) >= 112);
 
 /// Part of what is saved, so it keeps its form.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -46,11 +69,23 @@ pub type Purposes = BTreeMap<ThingId, Purpose>;
 pub struct Saved {
     pub notes: Notes,
     pub purposes: Purposes,
+    pub groups: Numbered,
+    /// The last number that a group got, or 0. It never gets another one, also if none
+    /// is left.
+    pub last_group: u32,
 }
 
-/// A purpose is something that a person said, so the notes make room for it.
-pub const fn room_for_notes(purposes: usize) -> usize {
-    let room = (MOST_BYTES - FRAME_BYTES - purposes * PURPOSE_BYTES) / NOTE_BYTES;
+impl Saved {
+    fn has_groups(&self) -> bool {
+        !self.groups.is_empty() || self.last_group > 0
+    }
+}
+
+/// Purposes and groups are something that a person said, so the notes make room for
+/// them. Those of the groups are counted as they are written.
+const fn room_for_notes(purposes: usize, group_bytes: usize) -> usize {
+    let room = MOST_BYTES - FRAME_BYTES - purposes * PURPOSE_BYTES - group_bytes;
+    let room = room / NOTE_BYTES;
     if room < MOST_NOTES { room } else { MOST_NOTES }
 }
 
@@ -129,6 +164,20 @@ impl Memory {
         };
         all.purposes
             .extend(own.purposes.into_iter().filter(|(id, _)| is_newer(id)));
+        // The same, but not more than there is room for.
+        for (number, group) in own.groups {
+            let theirs = state.groups.get(&number);
+            let is_newer =
+                is_late || theirs.is_some_and(|one| self.kept.groups.get(&number) == Some(one));
+            if is_newer {
+                let old = all.groups.insert(number, group);
+                if !groups::have_room(&all.groups) {
+                    all.groups.remove(&number);
+                    all.groups.extend(old.map(|old| (number, old)));
+                }
+            }
+        }
+        all.last_group = state.last_group.max(own.last_group);
         self.kept = state;
         self.is_unsure = false;
         self.is_stale = true;
@@ -162,7 +211,8 @@ impl Memory {
         if core::mem::take(&mut self.is_unsure) {
             self.kept = Saved::default();
         }
-        while new.notes.len() > room_for_notes(new.purposes.len()) {
+        let groups = write_groups(&new);
+        while new.notes.len() > room_for_notes(new.purposes.len(), groups.len()) {
             new.notes.pop_last();
         }
         let is_lost = core::mem::take(&mut self.is_lost);
@@ -193,12 +243,25 @@ impl Memory {
 }
 
 fn write(saved: &Saved) -> Vec<u8> {
-    let written = if saved.purposes.is_empty() {
-        postcard::to_allocvec(&(FORM_WITHOUT_PURPOSES, &saved.notes))
-    } else {
-        let purposes: Vec<&Purpose> = saved.purposes.values().collect();
+    let purposes: Vec<&Purpose> = saved.purposes.values().collect();
+    let written = if saved.has_groups() {
         postcard::to_allocvec(&(FORM, &saved.notes, purposes))
+    } else if !purposes.is_empty() {
+        postcard::to_allocvec(&(FORM_WITHOUT_GROUPS, &saved.notes, purposes))
+    } else {
+        postcard::to_allocvec(&(FORM_WITHOUT_PURPOSES, &saved.notes))
     };
+    let mut data = written.expect("it can always be written");
+    data.extend(write_groups(saved));
+    data
+}
+
+/// The end of a state, if it has any.
+fn write_groups(saved: &Saved) -> Vec<u8> {
+    if !saved.has_groups() {
+        return Vec::new();
+    }
+    let written = postcard::to_allocvec(&(&saved.groups, saved.last_group));
     written.expect("it can always be written")
 }
 
@@ -207,7 +270,7 @@ fn read(data: &[u8]) -> Result<Saved, Unreadable> {
     let Some((form, rest)) = data.split_first() else {
         return Ok(Saved::default());
     };
-    if ![FORM, FORM_WITHOUT_PURPOSES].contains(form) {
+    if !(FORM_WITHOUT_PURPOSES..=FORM).contains(form) {
         return Err(Unreadable::Foreign);
     }
     if data.len() > MOST_BYTES {
@@ -215,8 +278,12 @@ fn read(data: &[u8]) -> Result<Saved, Unreadable> {
     }
     let (notes, rest) = read_all::<(ThingId, Wanted)>(rest, MOST_NOTES)?;
     let (purposes, rest) = match *form {
-        FORM => read_all::<Purpose>(rest, MOST_PURPOSES)?,
-        _ => (Vec::new(), rest),
+        FORM_WITHOUT_PURPOSES => (Vec::new(), rest),
+        _ => read_all::<Purpose>(rest, MOST_PURPOSES)?,
+    };
+    let (groups, last_group, rest) = match *form {
+        FORM => read_groups(rest)?,
+        _ => (Numbered::new(), 0, rest),
     };
     let is_good = notes.iter().all(|(id, _)| id.name.len() <= MAX_NAME)
         && purposes.iter().all(|one| one.check().is_ok())
@@ -225,8 +292,26 @@ fn read(data: &[u8]) -> Result<Saved, Unreadable> {
     let saved = || Saved {
         notes: notes.into_iter().collect(),
         purposes: purposes.collect(),
+        groups,
+        last_group,
     };
     is_good.then(saved).ok_or(Unreadable::Damaged)
+}
+
+fn read_groups(data: &[u8]) -> Result<(Numbered, u32, &[u8]), Unreadable> {
+    let (all, rest) = read_all::<(u32, Group)>(data, MAX_GROUPS)?;
+    let (last, rest) = postcard::take_from_bytes(rest).map_err(|_| Unreadable::Damaged)?;
+    let is_good =
+        |(number, group): &(u32, Group)| (1..=last).contains(number) && groups::is_good(group);
+    let count = all.len();
+    let are_good = all.iter().all(is_good);
+    let groups: Numbered = all.into_iter().collect();
+    // None may come twice.
+    let is_whole = groups.len() == count && groups::have_room(&groups);
+    match are_good && is_whole {
+        true => Ok((groups, last, rest)),
+        false => Err(Unreadable::Damaged),
+    }
 }
 
 /// One after the other, because the number before them can say anything.
@@ -248,7 +333,7 @@ fn read_all<T: DeserializeOwned>(data: &[u8], most: usize) -> Result<(Vec<T>, &[
 #[cfg(test)]
 mod tests {
     use super::*;
-    use evolos_protocol::Use;
+    use evolos_protocol::{Member, Tells, Use};
     use std::{format, string::String, vec};
 
     fn thing(name: impl Into<String>) -> ThingId {
@@ -266,7 +351,7 @@ mod tests {
     fn only(notes: Notes) -> Saved {
         Saved {
             notes,
-            purposes: Purposes::new(),
+            ..Saved::default()
         }
     }
 
@@ -275,6 +360,7 @@ mod tests {
         Saved {
             notes,
             purposes: purposes.collect(),
+            ..Saved::default()
         }
     }
 
@@ -308,7 +394,166 @@ mod tests {
         // The freezer, above -12 degrees until -14 for 1200 seconds, silent for 1800.
         data.extend(b"\x025F\x00\x01\x00\xBF\xBB\x01\xDF\xDA\x01\xB0\x09\x88\x0E\x01\x00\x05Board");
         assert_eq!(write(&saved), data);
+        assert_eq!(read(&data), Ok(saved.clone()));
+
+        // The last number that was given stays, also without any group.
+        let mut saved = Saved {
+            last_group: 300,
+            ..saved
+        };
+        data[0] = 3;
+        let without = [&data[..], b"\x00\xAC\x02"].concat();
+        assert_eq!(write(&saved), without);
+        assert_eq!(read(&without), Ok(saved.clone()));
+        let group = Group {
+            name: "Garden".into(),
+            members: vec![Member::Thing(thing("door")), Member::Device([0xFE; 16])],
+            tells: Some(Tells::AtOnce),
+            turned: vec![thing("door")],
+        };
+        saved.groups.insert(9, group);
+        data.extend(b"\x01\x09\x06Garden\x02\x00");
+        data.extend([0xFF; 16]);
+        data.extend(b"\x04door\x01");
+        data.extend([0xFE; 16]);
+        data.extend(b"\x01\x02\x01");
+        data.extend([0xFF; 16]);
+        data.extend(b"\x04door\xAC\x02");
+        assert_eq!(write(&saved), data);
         assert_eq!(read(&data), Ok(saved));
+    }
+
+    fn group(name: impl Into<String>, members: impl IntoIterator<Item = ThingId>) -> Group {
+        Group {
+            name: name.into(),
+            members: members.into_iter().map(Member::Thing).collect(),
+            tells: Some(Tells::AfterAWhile),
+            turned: Vec::new(),
+        }
+    }
+
+    fn with_groups(all: impl IntoIterator<Item = (u32, Group)>) -> Saved {
+        let groups: Numbered = all.into_iter().collect();
+        Saved {
+            last_group: groups.keys().last().copied().unwrap_or_default(),
+            groups,
+            ..Saved::default()
+        }
+    }
+
+    /// As many of everything as a person can say.
+    #[test]
+    fn the_longest_groups_fit_and_leave_room_for_notes() {
+        let long = |number: usize| thing(format!("{number:0>MAX_NAME$}"));
+        let each = MAX_MEMBERS / MAX_GROUPS;
+        let groups = (0..MAX_GROUPS).map(|at| {
+            let members = (at * each..(at + 1) * each).map(long);
+            let mut group = group("x".repeat(MAX_GROUP_NAME), members.clone());
+            group.turned = members.take(MOST_TURNED / MAX_GROUPS).collect();
+            assert!(groups::is_good(&group));
+            (u32::MAX - at as u32, group)
+        });
+        let groups = with_groups(groups);
+        assert!(groups::have_room(&groups.groups));
+        let purposes = (0..MOST_PURPOSES).map(|number| {
+            let mut purpose = freezer(long(number).name);
+            purpose.from = long(0).name;
+            purpose
+        });
+        let notes = (0..MOST_NOTES).map(|number| (long(number), wanted(true, true)));
+        let all = Saved {
+            groups: groups.groups,
+            last_group: u32::MAX,
+            ..with_purposes(notes.collect(), purposes)
+        };
+        assert!(write_groups(&all).len() <= MOST_GROUPS_BYTES);
+        let mut memory = Memory::default();
+        assert!(memory.keep(all.clone(), true));
+        let data = write(&memory.kept);
+        assert!(data.len() <= MOST_BYTES, "{}", data.len());
+        let saved = read(&data).unwrap();
+        assert!(saved.notes.len() >= 112, "{}", saved.notes.len());
+        assert_eq!(saved.purposes, all.purposes);
+        assert_eq!((saved.groups, saved.last_group), (all.groups, u32::MAX));
+    }
+
+    #[test]
+    fn groups_that_nobody_could_have_said_are_not_believed() {
+        let two = || [thing("a"), thing("b")];
+        let good = with_groups([(1, group("Windows", two())), (4, group("Doors", two()))]);
+        let data = write(&good);
+        assert_eq!(read(&data), Ok(good.clone()));
+        for end in 1..data.len() {
+            assert_eq!(read(&data[..end]), Err(Unreadable::Damaged), "{end}");
+        }
+        let long = || "x".repeat(MAX_NAME + 1);
+        let broken: [fn(&mut Group); 9] = [
+            |one| one.name.clear(),
+            |one| one.name = " Windows".into(),
+            |one| one.name = "Win\ndows".into(),
+            |one| one.name = "x".repeat(MAX_GROUP_NAME + 1),
+            |one| one.members.clear(),
+            |one| one.members.reverse(),
+            |one| one.members.push(one.members[1].clone()),
+            |one| one.turned = vec![thing("c")],
+            |one| one.turned = vec![thing("a"), thing("a")],
+        ];
+        let change = |change: &dyn Fn(&mut Saved)| {
+            let mut saved = good.clone();
+            change(&mut saved);
+            assert_eq!(read(&write(&saved)), Err(Unreadable::Damaged), "{saved:?}");
+        };
+        for broken in broken {
+            change(&|saved| broken(saved.groups.get_mut(&1).unwrap()));
+        }
+        change(&|saved| _ = saved.groups.insert(2, group("Long", [thing(long())])));
+        change(&|saved| saved.last_group = 3);
+        change(&|saved| _ = saved.groups.insert(0, group("None", two())));
+        let many = |saved: &mut Saved, count| {
+            saved.last_group = 1000;
+            let new = (0..count).map(|number| (number + 10, group("Many", two())));
+            saved.groups.extend(new);
+        };
+        change(&|saved| many(saved, MAX_GROUPS as u32 - 1));
+        let full = (0..MAX_MEMBERS).map(|number| thing(format!("{number:0>4}")));
+        change(&|saved| _ = saved.groups.insert(3, group("Full", full.clone())));
+        change(&|saved| {
+            let mut full = group("Turned", full.clone().take(MOST_TURNED + 1));
+            full.turned = (0..=MOST_TURNED)
+                .map(|number| thing(format!("{number:0>4}")))
+                .collect();
+            saved.groups.insert(3, full);
+        });
+
+        // The same number twice.
+        let twice: Vec<(u32, Group)> = [1, 1].map(|one| (one, group("Same", two()))).into();
+        let mut data = vec![FORM, 0, 0];
+        data.extend(postcard::to_allocvec(&(twice, 1u32)).unwrap());
+        assert_eq!(read(&data), Err(Unreadable::Damaged));
+    }
+
+    #[test]
+    fn groups_of_two_evolos_become_one_list_as_purposes_do() {
+        let of = |name: &str| group(name, [thing("a")]);
+        let first = with_groups([(1, of("Old")), (2, of("Mine"))]);
+        let mut memory = Memory::default();
+        memory.take(first.clone(), Saved::default(), false);
+        // One is newer here, one was changed there, one ended there, and one is new.
+        let own = with_groups([(1, of("Here")), (2, of("Mine")), (3, of("Ended"))]);
+        let theirs = with_groups([(1, of("Old")), (2, of("There")), (7, of("New"))]);
+        let all = memory.take(theirs, own.clone(), false);
+        let expected = [(1, of("Here")), (2, of("There")), (7, of("New"))];
+        assert_eq!(all, with_groups(expected));
+
+        // The stick was slow. What was said since then is newer, but only so much.
+        let many = (1..=MAX_GROUPS as u32).map(|number| (number, of("Theirs")));
+        let mut own = own;
+        own.groups.insert(60, of("Too many"));
+        own.last_group = 60;
+        let all = Memory::default().take(with_groups(many), own, true);
+        assert_eq!((all.groups.len(), all.last_group), (MAX_GROUPS, 60));
+        assert_eq!(all.groups[&1], of("Here"));
+        assert_eq!(all.groups[&50], of("Theirs"));
     }
 
     #[test]
@@ -382,7 +627,7 @@ mod tests {
         let mut other = good.clone();
         *other.last_mut().unwrap() = 2;
         assert_eq!(read(&other), Err(Unreadable::Damaged), "no yes and no no");
-        for form in [0, 3, u8::MAX] {
+        for form in [0, FORM + 1, u8::MAX] {
             other[0] = form;
             assert_eq!(read(&other), Err(Unreadable::Foreign));
         }
@@ -427,7 +672,13 @@ mod tests {
         };
         let names = (0..5).map(|number| (thing(format!("{number}")), wanted(true, false)));
         let purposes = (0..5).map(|number| freezer(format!("{number}")));
-        let good = write(&with_purposes(names.collect(), purposes));
+        let groups = (1..5).map(|number| (number, group("Doors", [thing("a"), thing("b")])));
+        let groups = with_groups(groups);
+        let good = write(&Saved {
+            groups: groups.groups,
+            last_group: groups.last_group,
+            ..with_purposes(names.collect(), purposes)
+        });
         for _ in 0..20_000 {
             let mut data = good.clone();
             for _ in 0..=random() % 4 {
@@ -438,6 +689,8 @@ mod tests {
                 assert!(saved.notes.len() <= MOST_NOTES);
                 assert!(saved.notes.keys().all(|id| id.name.len() <= MAX_NAME));
                 assert!(saved.purposes.values().all(|one| one.check().is_ok()));
+                assert!(saved.groups.values().all(groups::is_good));
+                assert!(groups::have_room(&saved.groups));
             }
             let length = random() % 200;
             let mut data: Vec<u8> = (0..length).map(|_| random() as u8).collect();

@@ -9,13 +9,13 @@ use core::time::Duration;
 use evolos_device::MAX_NAME;
 use evolos_protocol::{
     AutomationEvent, AutomationRequest, ControlEvent, ControlProblem, ControlRequest, DeviceThing,
-    DevicesState, MAX_THINGS, TaskEvent, TaskRequest, ThingId, ThingKind,
+    DevicesState, MAX_THINGS, Member, TaskEvent, TaskRequest, ThingId, ThingKind,
 };
 
 use crate::{
     Note,
     chores::Chores,
-    kept::Kept,
+    kept::{Kept, of_owner},
     memory::{Memory, Saved, Wanted},
     watching::Watching,
     wishes::{Wish, Wishes},
@@ -105,6 +105,7 @@ impl Automation {
 
     /// Device management has saved the oldest state that it was given, or it could not.
     pub fn saved(&mut self, is_saved: bool, now: Duration) -> Option<Note> {
+        let is_about_group = self.watching.is_about_group();
         let answers = self.watching.kept(is_saved, now);
         if !is_saved {
             self.save_again = Some(now + AGAIN);
@@ -114,27 +115,45 @@ impl Automation {
         }
         // The watch may know more by now than when it was sent.
         self.memory.changed();
-        Some(if is_saved {
-            Note::Watches(self.watching.known().len())
-        } else {
-            Note::NotSaved
+        Some(match is_saved {
+            true if is_about_group => Note::Groups(self.watching.groups.counted()),
+            true => Note::Watches(self.watching.known().len()),
+            false => not_saved(is_about_group),
         })
     }
 
     /// What only time brings: how many things there are, once their number has changed
-    /// and it is quiet, or how many sensors need a person.
+    /// and it is quiet, or how many sensors or groups need a person.
     pub fn look(&mut self, now: Duration) -> Option<Note> {
         if self.save_again.take_if(|at| now >= *at).is_some() {
             self.memory.not_kept();
         }
+        if self.watching.groups.is_due(now) {
+            self.reach_groups(now);
+        }
+        self.check_members();
         self.look_at_chores(now);
+        let is_about_group = self.watching.is_about_group();
         if self.watching.give_up(now) {
             self.memory.changed();
-            return Some(Note::NotSaved);
+            return Some(not_saved(is_about_group));
         }
         self.count(now)
             .or_else(|| self.watching.count().map(Note::Sensors))
+            .or_else(|| self.watching.groups.count().map(Note::Groups))
             .or_else(|| self.watching.look(now).map(Note::Needs))
+            .or_else(|| self.watching.groups.look(now).map(Note::GroupsNeed))
+    }
+
+    fn reach_groups(&mut self, now: Duration) {
+        let named = self.things.iter().filter(|(_, kept)| kept.is_named);
+        let reached = named.map(|(id, kept)| (id.owner, kept.thing.is_reached));
+        self.watching.reach_groups(reached, now);
+    }
+
+    fn check_members(&mut self) {
+        self.watching
+            .check_members(|member| has(&self.things, member));
     }
 
     pub fn tasks_connected(&mut self) {
@@ -157,7 +176,8 @@ impl Automation {
         }
         self.look_at_chores = Some(now + CHORES);
         if self.state() != DevicesState::Missing {
-            self.chores.look(self.watching.findings(now), now);
+            let groups = self.watching.groups.findings(now);
+            self.chores.look(self.watching.findings(now), groups, now);
         }
     }
 
@@ -173,7 +193,12 @@ impl Automation {
 
     /// When [`Automation::look`] has something to do.
     pub fn deadline(&self) -> Option<Duration> {
-        let times = [self.count_at, self.save_again, self.watching.deadline()];
+        let times = [
+            self.count_at,
+            self.save_again,
+            self.watching.deadline(),
+            self.watching.groups.deadline(),
+        ];
         times.into_iter().flatten().min()
     }
 
@@ -181,7 +206,10 @@ impl Automation {
         match event {
             ControlEvent::Active(is_active) => {
                 let before = self.state();
-                self.is_active = Some(is_active);
+                let was_active = self.is_active.replace(is_active);
+                if is_active && was_active == Some(false) {
+                    self.watching.groups.windows.begin(now);
+                }
                 if !is_active {
                     self.forget_wanted(now);
                 }
@@ -194,6 +222,7 @@ impl Automation {
                 self.memory.changed();
                 self.forget_unnamed();
                 self.watching.complete(now);
+                self.reach_groups(now);
                 self.note_state(before)
             }
             ControlEvent::Thing(told) => self.learn(told, now),
@@ -259,6 +288,11 @@ impl Automation {
         self.memory.is_leaving()
     }
 
+    /// The same for a group on its way to the chat.
+    pub fn is_telling_group(&self) -> bool {
+        self.watching.groups.is_telling()
+    }
+
     /// A new channel. The chat on it knows nothing yet.
     pub fn chat_connected(&mut self, now: Duration) {
         self.chat_lost(now);
@@ -310,6 +344,34 @@ impl Automation {
                 }
                 return None;
             }
+            AutomationRequest::SaveGroup {
+                id,
+                number,
+                data,
+                last,
+            } => {
+                let groups = &mut self.watching.groups;
+                let group = groups.receive(id, number, &data, last)?;
+                let group = group.ok().filter(|_| can_save);
+                let is_possible = match group {
+                    Some(group) => {
+                        let things = |member: &Member| has(&self.things, member);
+                        self.watching.save_group(id, number, group, things)
+                    }
+                    None => {
+                        self.watching.refuse(id);
+                        false
+                    }
+                };
+                return self.said_about_group(is_possible);
+            }
+            AutomationRequest::RemoveGroup { id, number } => {
+                let is_possible = can_save && self.watching.remove_group(id, number);
+                if !can_save {
+                    self.watching.refuse(id);
+                }
+                return self.said_about_group(is_possible);
+            }
         };
         let kind = self.things.get(&thing).map(|kept| kept.thing.kind);
         let problem = match (self.state(), kind) {
@@ -328,8 +390,20 @@ impl Automation {
         Some(Note::NotSwitched(problem))
     }
 
-    /// The state comes first, and an answer comes after what it changed.
+    fn said_about_group(&mut self, is_possible: bool) -> Option<Note> {
+        if is_possible {
+            self.memory.changed();
+        }
+        (!is_possible).then_some(Note::GroupNotSaved)
+    }
+
+    /// The state comes first, and an answer comes after what it changed. The parts of a
+    /// group follow each other directly.
     pub fn next_for_chat(&mut self, now: Duration) -> Option<AutomationEvent> {
+        if let Some(part) = self.watching.groups.next_part() {
+            return Some(part);
+        }
+        self.check_members();
         let state = self.state_for_chat();
         if self.told != Some(state) {
             self.told = Some(state);
@@ -399,12 +473,16 @@ impl Automation {
         let own = Saved {
             notes: own.chain(wanted(self.things.iter())).collect(),
             purposes: self.watching.known(),
+            groups: self.watching.groups.known(),
+            last_group: self.watching.groups.last(),
         };
         // Usually, it comes before all things are named. After a time without the
         // role, nothing own is left.
         let is_late = self.is_complete;
         let saved = self.memory.take(saved.unwrap_or_default(), own, is_late);
         self.watching.remember(saved.purposes, now);
+        let groups = &mut self.watching.groups;
+        groups.remember(saved.groups, saved.last_group);
         let mut notes = saved.notes;
         for (id, kept) in &mut self.things {
             let before = kept.thing.desired;
@@ -428,6 +506,7 @@ impl Automation {
     fn forget_wanted(&mut self, now: Duration) {
         self.memory.forget();
         self.watching.remember(BTreeMap::new(), now);
+        self.watching.groups.remember(BTreeMap::new(), 0);
         for (id, kept) in &mut self.things {
             let before = kept.thing.clone();
             kept.remember(None);
@@ -446,6 +525,8 @@ impl Automation {
         let all = Saved {
             notes: wanted(self.things.iter()).collect(),
             purposes: self.watching.purposes(),
+            groups: self.watching.all_groups(),
+            last_group: self.watching.groups.last(),
         };
         if self.memory.keep(all, self.watching.is_waiting()) {
             self.watching.sent();
@@ -461,6 +542,16 @@ impl Automation {
         }
         if told.on.is_some() && told.measured.is_none() {
             self.wishes.measured(&id);
+        }
+        let groups = &mut self.watching.groups;
+        if told.kind == ThingKind::Contact {
+            let on = told.on.filter(|_| told.is_reached);
+            groups.learn(&id, on, told.measured, now);
+        } else {
+            groups.forget(&id);
+        }
+        if !self.things.contains_key(&id) {
+            groups.members_changed();
         }
         let waiting = self.memory.waiting.remove(&id);
         let Some(kept) = self.things.get_mut(&id) else {
@@ -513,6 +604,8 @@ impl Automation {
         self.memory.waiting.remove(id);
         self.memory.changed();
         self.changed.remove(id);
+        self.watching.groups.forget(id);
+        self.watching.groups.members_changed();
         if self.things.remove(id).is_some_and(|kept| kept.is_told) {
             self.gone.insert(id.clone());
         }
@@ -576,6 +669,22 @@ impl Automation {
         if let Some(id) = asked {
             self.answers.push_back((thing, event(id)));
         }
+    }
+}
+
+fn not_saved(is_about_group: bool) -> Note {
+    if is_about_group {
+        Note::GroupNotSaved
+    } else {
+        Note::NotSaved
+    }
+}
+
+/// Whether this is one of the things, or a device that has some.
+fn has(things: &BTreeMap<ThingId, Kept>, member: &Member) -> bool {
+    match member {
+        Member::Thing(id) => things.contains_key(id),
+        Member::Device(owner) => of_owner(things, *owner).next().is_some(),
     }
 }
 

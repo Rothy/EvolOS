@@ -1,4 +1,4 @@
-//! Makes tasks of what is wrong with a sensor. One cause makes one task, and it
+//! Makes tasks of what is wrong with a sensor or a group. One cause makes one task, and it
 //! closes by itself, see docs/adr/0059-monitoring-and-tasks.md
 
 use alloc::{
@@ -6,9 +6,12 @@ use alloc::{
     format,
     string::String,
     vec,
+    vec::Vec,
 };
 use core::time::Duration;
 use evolos_protocol::{NewTask, TaskEvent, TaskRequest, TaskTag, ThingId, Use, Watched};
+
+use crate::groups::GroupFinding;
 
 /// A router that starts again makes no work for a person.
 const AWAY: Duration = Duration::from_secs(30 * 60);
@@ -30,6 +33,67 @@ enum Kind {
     Silent,
     Unproven,
     Gone,
+}
+
+/// What the findings say about all tasks.
+#[derive(Default)]
+struct Causes {
+    wanted: BTreeMap<String, NewTask>,
+    /// Nobody can say whether these are gone.
+    unclear: BTreeSet<String>,
+}
+
+impl Causes {
+    /// Without anything reached, this is the cause and nothing else.
+    fn away(&mut self, since: Duration, now: Duration) {
+        let ago = now.saturating_sub(since);
+        if ago >= AWAY {
+            let key = NOTHING_REACHED.into();
+            self.wanted.insert(key, nothing_reached(ago));
+        } else {
+            self.unclear.insert(NOTHING_REACHED.into());
+        }
+    }
+
+    fn sensor(&mut self, finding: &Finding, now: Duration) {
+        for kind in [Kind::Value, Kind::Silent, Kind::Unproven, Kind::Gone] {
+            let key = key(finding.sensor, kind);
+            match since(kind, finding.watched, now) {
+                Some(ago) => {
+                    let task = task(key.clone(), kind, finding, ago);
+                    self.wanted.insert(key, task);
+                }
+                None if is_over(kind, finding.watched) => {}
+                None => _ = self.unclear.insert(key),
+            }
+        }
+        if let Watched::Away { since } = finding.watched {
+            self.away(since, now);
+        }
+    }
+
+    /// That something is open is no task, because its alert ends by itself.
+    fn group(&mut self, finding: &GroupFinding, now: Duration) {
+        let health = &finding.health;
+        let key = format!("group/{}/silent", finding.number);
+        if let Some(since) = health.silent {
+            let ago = now.saturating_sub(since);
+            let task = group_task(key.clone(), &finding.name, SILENT_CONTACT, ago);
+            self.wanted.insert(key, task);
+        } else if !health.is_seen {
+            self.unclear.insert(key);
+        }
+        let key = format!("group/{}/gone", finding.number);
+        if finding.is_gone {
+            let task = group_task(key.clone(), &finding.name, GONE_MEMBER, Duration::ZERO);
+            self.wanted.insert(key, task);
+        } else if !finding.is_complete {
+            self.unclear.insert(key);
+        }
+        if let Some(since) = health.away {
+            self.away(since, now);
+        }
+    }
 }
 
 #[derive(Default)]
@@ -65,30 +129,19 @@ impl Chores {
 
     /// Compares the tasks with how it goes. Without a proof that a reason is gone,
     /// such as right after a start, its task stays.
-    pub fn look<'a>(&mut self, findings: impl Iterator<Item = Finding<'a>>, now: Duration) {
+    pub fn look<'a>(
+        &mut self,
+        sensors: impl Iterator<Item = Finding<'a>>,
+        groups: Vec<GroupFinding>,
+        now: Duration,
+    ) {
         if !self.is_ready {
             return;
         }
-        let mut wanted: BTreeMap<String, NewTask> = BTreeMap::new();
-        let mut unclear: BTreeSet<String> = BTreeSet::new();
-        for finding in findings {
-            for kind in [Kind::Value, Kind::Silent, Kind::Unproven, Kind::Gone] {
-                let key = key(finding.sensor, kind);
-                match since(kind, finding.watched, now) {
-                    Some(ago) => _ = wanted.insert(key.clone(), task(key, kind, &finding, ago)),
-                    None if is_over(kind, finding.watched) => {}
-                    None => _ = unclear.insert(key),
-                }
-            }
-            if let Watched::Away { since } = finding.watched {
-                let ago = now.saturating_sub(since);
-                if ago >= AWAY {
-                    wanted.insert(NOTHING_REACHED.into(), nothing_reached(ago));
-                } else {
-                    unclear.insert(NOTHING_REACHED.into());
-                }
-            }
-        }
+        let mut causes = Causes::default();
+        sensors.for_each(|finding| causes.sensor(&finding, now));
+        groups.iter().for_each(|finding| causes.group(finding, now));
+        let Causes { wanted, unclear } = causes;
         let is_needed = |key: &String| wanted.contains_key(key) || unclear.contains(key);
         let over = self.open.iter().filter(|key| !is_needed(key));
         for key in over.cloned().collect::<VecDeque<_>>() {
@@ -187,6 +240,32 @@ fn task(key: String, kind: Kind, finding: &Finding, ago: Duration) -> NewTask {
 
 type Words = (&'static str, &'static str, &'static str);
 
+/// The name of the group stands beside it.
+const SILENT_CONTACT: Words = (
+    "Check a contact of a group",
+    "EvolOS has not heard from it for a while. Nobody notices now if something is open there.",
+    "Open the group in Automation to see which one it is. Has it power, and does the Wi-Fi reach \
+     it?",
+);
+const GONE_MEMBER: Words = (
+    "Decide about a group that misses something",
+    "Something in it does not exist any more. EvolOS still watches the rest.",
+    "Open the group in Automation and take out what is gone.",
+);
+
+fn group_task(key: String, name: &str, (title, text, step): Words, ago: Duration) -> NewTask {
+    NewTask {
+        key,
+        title: title.into(),
+        text: text.into(),
+        step: step.into(),
+        thing: name.into(),
+        tags: vec![TaskTag::Operator],
+        ago,
+        until: None,
+    }
+}
+
 const fn about_value(what_for: Use) -> Words {
     match what_for {
         Use::Freezer => (
@@ -233,9 +312,10 @@ mod tests {
     use evolos_protocol::{
         MAX_TASK_KEY, MAX_TASK_STEP, MAX_TASK_TEXT, MAX_TASK_TITLE, TaskProblem, TaskState,
     };
-    use std::{string::ToString, vec::Vec};
+    use std::string::ToString;
 
     use super::*;
+    use crate::windows::Health;
 
     const fn at(minutes: u64) -> Duration {
         Duration::from_secs(minutes * 60)
@@ -247,6 +327,7 @@ mod tests {
     #[derive(Default)]
     struct Home {
         chores: Chores,
+        groups: Vec<GroupFinding>,
         titles: BTreeMap<String, String>,
     }
 
@@ -266,7 +347,7 @@ mod tests {
                 from: "Board",
                 watched: *watched,
             });
-            self.chores.look(findings, NOW);
+            self.chores.look(findings, self.groups.clone(), NOW);
             while let Some(request) = self.chores.next() {
                 match request {
                     TaskRequest::Put(task) => {
@@ -381,6 +462,82 @@ mod tests {
             home.titles.keys().next().unwrap(),
             &super::key(&id(1), Kind::Value)
         );
+    }
+
+    /// One group that is told.
+    fn group(is_gone: bool, health: Health) -> Vec<GroupFinding> {
+        let finding = GroupFinding {
+            number: 7,
+            name: "Downstairs".into(),
+            is_gone,
+            is_complete: true,
+            health,
+        };
+        vec![finding]
+    }
+
+    fn seen() -> Health {
+        Health {
+            is_seen: true,
+            ..Health::default()
+        }
+    }
+
+    #[test]
+    fn a_group_has_a_task_for_each_cause_and_none_for_an_open_window() {
+        let mut home = Home::ready();
+        let alert = Some(at(50));
+        home.groups = group(false, Health { alert, ..seen() });
+        assert!(home.look(&[]).is_empty(), "it ends by itself");
+        // One does not hide the other.
+        let silent = Health {
+            alert,
+            silent: alert,
+            ..Health::default()
+        };
+        home.groups = group(true, silent);
+        let both = [GONE_MEMBER.0, SILENT_CONTACT.0];
+        assert_eq!(home.look(&[]), both);
+
+        // Right after a start, nobody has looked yet.
+        let mut home = home.start_again();
+        home.groups = group(false, Health::default());
+        home.groups[0].is_complete = false;
+        assert_eq!(home.look(&[]), both);
+        home.groups = group(false, Health::default());
+        assert_eq!(home.look(&[]), [SILENT_CONTACT.0]);
+        home.groups = group(false, seen());
+        assert!(home.look(&[]).is_empty());
+
+        home.groups = group(true, seen());
+        assert_eq!(home.look(&[]).len(), 1);
+        home.groups.clear();
+        assert!(home.look(&[]).is_empty(), "nobody wants to hear of it");
+    }
+
+    #[test]
+    fn without_a_network_sensors_and_groups_are_one_task() {
+        let mut home = Home::ready();
+        let since = at(70);
+        let away = Some(since);
+        home.groups = group(false, Health { away, ..seen() });
+        let title = ["Find out why EvolOS reaches no device"];
+        assert_eq!(home.look(&[Watched::Away { since }]), title);
+        assert_eq!(home.look(&[]), title);
+        home.groups = group(false, seen());
+        assert!(home.look(&[]).is_empty());
+    }
+
+    #[test]
+    fn all_texts_of_groups_have_room() {
+        let name = "x".repeat(evolos_protocol::MAX_GROUP_NAME);
+        for words in [SILENT_CONTACT, GONE_MEMBER] {
+            let key = format!("group/{}/silent", u32::MAX);
+            let task = group_task(key, &name, words, NOW);
+            assert!(task.key.len() <= MAX_TASK_KEY && task.title.len() <= MAX_TASK_TITLE);
+            assert!(task.text.len() <= MAX_TASK_TEXT && task.step.len() <= MAX_TASK_STEP);
+            assert!(task.thing.len() <= evolos_protocol::MAX_TASK_THING);
+        }
     }
 
     #[test]

@@ -71,6 +71,8 @@ How it works inside:
 - **A contact that is on is a window that is closed,** because a magnet at a closed window closes the usual contact. EvolOS does not ask, but shows at once what it takes for open. If that is wrong, one button turns it round.
 - **A contact that is not reached for 30 minutes is no closed window.** The group says so, and an alert too.
 - **The chat asks for the whole group, and device management still decides about each thing.** The chat answers its questions with yes only for exactly the things that were on the card, and for this one time. So a group gives no right that a single switch does not have.
+- **When such a yes counts.** The question has to be about the same device, function and direction as on the card, and about the same name, device, room, connection and harm. Each thing counts once. The rest of the yes ends when the group is done, after a minute, after a no, after another wish of the person for one of these things, and when a connection or a device is lost. Whatever is different or came into the group later gets a card of its own.
+- **What needs a yes is switched one after the other,** because device management has one open question at a time. The others are switched up to four at a time.
 
 **We call it a group, not a unit,** because a [unit](0051-units.md) is already the name for several EvolOS that work together, and a person sees that word in the list of devices.
 
@@ -142,7 +144,7 @@ The [net](0057-the-net-of-automations.md) shows all of it, and [views](0058-view
 
 ## What is built
 
-Step 1 on 2026-12-28, and step 2 on 2026-12-29.
+Step 1 on 2026-12-28, step 2 on 2026-12-29, and [groups](#groups) on 2026-12-30.
 
 **One list of things.** The cell [`automate`](../../services/automate/src/lib.rs) keeps it, and `show automation` opens it as a [view](../../views/automation/src/lib.rs), sorted by room. It has every output and every contact of a paired device whose functions a person accepted, with the name, the device, the room, and the desired and the reported state. A person can switch an output there. What was not measured is shown as not known.
 
@@ -161,6 +163,15 @@ Step 1 on 2026-12-28, and step 2 on 2026-12-29.
 **Changed elsewhere is not a fault.** If something else is measured later than what Automation wanted, the list says "Changed, but not from here" and when EvolOS noticed it. If a wish did not happen at all, the list says what it should be and what is measured.
 
 **An old state says so.** If a state was measured more than a minute ago, the list says when. Without the right "observe", it says only what the device measured after a switch.
+
+### What we chose for groups
+
+- **Limits:** 50 groups, 300 members in all of them, and 150 contacts that are the other way round. A whole device counts as one member. So the state of Automation always fits, also with 200 sensors that are for something.
+- **A contact that trembles:** open or closed for less than two seconds is neither. *At once* tells at the first moment, and the alert ends once the contact was closed for two seconds. The 15 minutes, and the 30 for a contact that is not reached, are noticed up to ten seconds late.
+- **What nobody knows changes nothing.** While a contact is not reached, an alert stays, and the time does not go on.
+- **One group has one alert at a time.** The order is: something is open, something does not exist any more, no device is reached, a contact is not reached. [Tasks](0059-monitoring-and-tasks.md) look at each cause.
+- **An older EvolOS cannot read groups.** The state has form 3 as soon as there was a group. An EvolOS from before then offers to start Automation over, and leaves the state as it is until a person agrees.
+- **Not built:** automations that use a group, and groups that the AI proposes.
 
 ### Automation on another EvolOS
 

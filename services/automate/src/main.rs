@@ -161,8 +161,9 @@ impl Cell {
             return;
         };
         let mut result = chat.flush();
+        // A group is never cut in two, and all of it has room in the link.
         while result.is_ok()
-            && !chat.is_behind()
+            && (!chat.is_behind() || self.automation.is_telling_group())
             && let Some(event) = self.automation.next_for_chat(now())
         {
             result = chat.send(&event);

@@ -42,7 +42,8 @@ pub enum ShowEvent {
     /// This part of the copy is new. It can be even newer by the time it is read, and
     /// then another one follows. A new scene without a new point has an area of one.
     Drawn { area: Area, scene: Scene },
-    /// Where the pointer is now. Without a mouse, it never comes.
+    /// Where the pointer is now. It never comes without a mouse here, unless somebody far
+    /// away moves the pointer.
     Pointer { x: u32, y: u32 },
     /// Comes in place of `Screen`, and nothing follows: there is no memory for a copy.
     TooLarge,

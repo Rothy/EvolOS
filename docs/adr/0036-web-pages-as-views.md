@@ -16,7 +16,7 @@ People want to keep pages they use every day next to the views that a model buil
 
 **EvolOS always follows this fork.** The user decided that on 2026-12-27. Each new tag comes in through `tools/blitz.py update`, which builds and tests it. If a test fails, the last commit stays.
 
-**A page that crashes takes nothing with it.** Each open view has a cell of its own, at most four at a time. It has no rights and one channel, to the chat. If it crashes or does not answer for 20 seconds, only this view ends, and the chat offers to open it again. The chat keeps the header and Escape for itself, so there is always a way out.
+**A page that crashes takes nothing with it.** Each open view has a cell of its own, at most four at a time. It has no rights and one channel, to the chat. If it crashes or does not answer for 20 seconds, only this view ends, and the chat offers to open it again. The chat keeps the header and Escape for itself, so there is always a way out. Only while a person [operates another computer](0073-operate-another-evolos.md#mouse-and-keyboard), Escape goes to that computer, and Control + Escape leads out.
 
 **The contract does not know the engine.** The messages in [`view.rs`](../../sdk/protocol/src/view.rs) carry an address, files, a size and input to the cell. Back come a picture in shared memory, a title, an icon, text with links, and wishes: "load this file", "open this link". The cell cannot do any of that by itself.
 

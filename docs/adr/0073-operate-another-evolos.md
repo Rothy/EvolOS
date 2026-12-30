@@ -1,6 +1,6 @@
 # ADR 0073: The managers of a unit operate all its computers
 
-- **Status:** What the maintainer decided is marked. The way to it is proposed. State, orders and the screen are built and have passed their tests, also in QEMU. Nothing of it has run on real PCs. Mouse and keyboard are not built
+- **Status:** What the maintainer decided is marked. The way to it is proposed. State, orders and the screen are built and have passed their tests, also in QEMU. Mouse and keyboard are built and have passed their tests in memory, but have not run in QEMU yet. Nothing of it has run on real PCs
 - **Date:** 2026-12-29
 - **Builds on:** [ADR 0027](0027-device-management.md), [ADR 0051](0051-units.md)
 
@@ -47,7 +47,7 @@ The maintainer decided on 2026-12-29 (translated):
 |---|---|---|
 | 1 | See how another computer is, restart it and update it, from every manager | Built, see [what is tested](#what-is-tested) |
 | 2 | See its screen | Built, see [the screen](#the-screen) and [what is tested](#what-is-tested) |
-| 3 | Use its mouse and keyboard, also with nobody there | Planned, see [mouse and keyboard](#mouse-and-keyboard) |
+| 3 | Use its mouse and keyboard, also with nobody there | Built, not yet run in QEMU, see [mouse and keyboard](#mouse-and-keyboard) and [what is tested](#what-is-tested) |
 
 An order needs the choice for mouse and keyboard, because whoever uses these can do the same. A question on that computer waits for 60 seconds, and then the answer is no. If its chat hangs, the cell `devices` restarts the computer by itself. The orders and the messages are in [`remote.rs`](../../sdk/protocol/src/remote.rs), the direct call in [`direct.rs`](../../sdk/unit/src/direct.rs). Each computer keeps its choice in a file of its own, `UNIT.DAT`, so an older EvolOS can still read its list of devices.
 
@@ -85,7 +85,7 @@ What holds for it:
 
 ### Mouse and keyboard
 
-**This is planned and not built.** The messages exist and do nothing yet. They are in [`hand.rs`](../../sdk/protocol/src/hand.rs), [`show.rs`](../../sdk/protocol/src/show.rs) and [`talk.rs`](../../sdk/remote/src/talk.rs).
+A click on **Operate** opens the same view as **See the screen**, and what the person does in it goes to the other computer. The messages are in [`hand.rs`](../../sdk/protocol/src/hand.rs), [`show.rs`](../../sdk/protocol/src/show.rs) and [`talk.rs`](../../sdk/remote/src/talk.rs). The two rules that can refuse a click are in the [chat](../../views/chat/src/hands.rs) that is operated and in [`afar`](../../views/afar/src/operating.rs), and the row for the window is in the [display](../../services/display/src/far.rs).
 
 **The way of a click.** The chat of the manager gives it to `afar`, which gives it a number and the number of the picture that the person saw. `remote` finds the scene of that picture, the display puts the click into the row for the window, and the chat there decides whether it counts. The answer goes the same way back. It comes from that chat and not from the display, so the person notices a chat that hangs. No number changes on the way, and nothing is sent twice: if the line breaks, what is on its way is gone. The display gives the chat one after the other and waits for each answer, so after a stop at most one click is still on its way.
 
@@ -106,7 +106,7 @@ What else holds for it:
 
 - **A slow line collects no clicks.** If something has no answer for a second, `afar` sends no click and none of the keys in the third row of the table. Letters and the spaces between them wait, at most 64. Movements are only sent after the last one was answered.
 - **No key and no button can stay down.** Each press of a key is one message, and the manager repeats a held key. The place of a held button comes each half second. After two seconds without it, or at the end of the session, the display lets go, and nothing is pressed. A button that was let go does nothing until it was up once.
-- **A hand there goes first.** After a key, a button, the wheel or a movement of more than 40 points there, everything from far away is dropped for two seconds, and as long as a button is down there. A button that was held far away is up before the one there goes down, so the click there always counts. A mouse that only trembles does not count. The person reads "Somebody at Kitchen is using it. Your mouse and keyboard wait."
+- **A hand there goes first.** After a key, a button, the wheel or a movement of more than 40 points there, everything from far away is dropped for two seconds, and as long as a button is down there. A button that was held far away is up before the one there goes down, so the click there always counts. A mouse that only trembles does not count, and a finger on a screen there presses where it is, not where the pointer from far away is. The person reads "Somebody at Kitchen is using it. Your mouse and keyboard wait."
 - **Every key belongs to the other computer,** also Tab and Escape. Only Control + Escape stays here and closes the view. A question of this computer goes before both. If this computer is itself operated or seen, its display takes Control + Escape first, and the arrow in the header is the way back.
 - **The letters are those on the keys of the person.** The name of the layout travels with the call. If that computer does not know it, its own layout counts.
 - **The sign is only for a hand there.** It is not in the picture, and a click from far away at its place does nothing. The X in the bar is in the picture. From far away it closes the session as if the person had closed the view. So nobody reads that somebody there stopped it, and that computer does not ask what should be allowed from now on.
@@ -146,6 +146,8 @@ The password of a Wi-Fi is in the [file of keys](0066-wi-fi.md), which nobody op
 - The tests of [`services/devices`](../../services/devices/src/operating_tests.rs) and of the [chat](../../views/chat/src/remote/whole_tests.rs) let two and three computers operate each other in memory, with the real calls, rules, files and views, and with the keys that a person presses. This includes a chat that hangs, an active manager that is off, one that was removed, lost messages, and "never" while a page is open.
 - `tests/qemu/boot_test.py "restarts another computer"` does this with three virtual PCs. It passed on 2026-12-30. Updating another computer is not in it.
 - For the screen, the same tests of the [chat](../../views/chat/src/remote/whole_tests/sees.rs) go the whole way from the click to the picture, with the real chat, rules, small cells and display. Both screens are compared point for point. They stop a session there with a chat that hangs, break the line and connect again, let two managers want the same computer, and let one computer be seen while it looks at a third one.
+- For mouse and keyboard, the tests of the [chat](../../views/chat/src/remote/whole_tests/operates.rs) go the whole way from the mouse here to the button there and back to the picture. They click, drag, write with another layout, answer the question for the passphrase and restart a computer that comes back. A card opens and a list moves while the click is on its way, somebody there takes the mouse, the line breaks with the button down, the chat there hangs, and one operates a third computer through a second one. Nothing is pressed by mistake in any of them.
+- `tests/qemu/boot_test.py "operates another computer"` does it with two virtual PCs and nobody at the second one. **It has not run yet.** The same keys and clicks run in memory, in the same order.
 - [`tests/session`](../../tests/session/src/tests.rs) runs the main programs of `display`, `remote` and `afar` on a small kernel in memory, and [`tests/devices`](../../tests/devices/src/session.rs) the one of `devices`. There, nobody can write into the copy, and nothing of it is left after a stop.
 - `tests/qemu/boot_test.py "sees another computer"` does it with two virtual PCs, also over a slow line, with a chat that hangs and without a screen. It passed on 2026-12-30.
 - [One test](../../services/wifi/src/wifi/tests/whole.rs) goes from the order at the manager of the cells to being in the Wi-Fi again, with the real code of `wifi`, `keys` and `storage`, a made-up access point and a stick in memory. It includes a new version that goes back, a stick that takes nothing, and a second start. QEMU has no Wi-Fi card that EvolOS knows, so the scenes there only show that a restart from far away, updates and the file of keys still work. The way of a password through the running cells was compiled, but never run.

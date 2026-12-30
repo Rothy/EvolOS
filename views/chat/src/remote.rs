@@ -72,6 +72,7 @@ impl App {
     pub fn wifi(&mut self, event: WifiEvent) {
         if let WifiEvent::State { state, .. } = &event {
             self.remote.wifi = state.clone();
+            self.note_wifi();
         }
         self.setup.wifi(event);
     }

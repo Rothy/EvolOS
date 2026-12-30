@@ -103,7 +103,8 @@ impl App {
         }
         let text = match &plugged.state {
             PluggedState::Embedded { .. } => {
-                "A device is connected by USB. Write \"show devices\" to pair it."
+                "EvolOS is looking at the device at USB. If no question comes, write \"show \
+                 devices\"."
             }
             PluggedState::Waiting => {
                 "Something is connected by USB. Write \"show devices\" to find out what it is."

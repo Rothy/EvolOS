@@ -212,15 +212,14 @@ def pair_over_usb(guest: Guest, person: Person, network: FakeNetwork) -> None:
     person.press("ret")  # Find out
     guest.expect(": EvolOS Embedded", REPLY_TIMEOUT, log)
     wait_for_card(person, before)
-    person.press("esc")  # The card for a new device asks for less, see arriving.py
+    person.press("esc")
     person.look()
+    # The list brings the card back.
     person.press("tab")
     person.press("ret")  # Pair
-    person.look()
-    person.type("balcony")
-    person.press("tab")
+    wait_for_card(person, before)
     person.type("home")
-    person.press("tab")
+    person.press("ret")
     person.type("a long password")
     assert network.device.visits == 0
     person.press("ret")

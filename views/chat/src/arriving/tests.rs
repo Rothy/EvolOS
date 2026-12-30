@@ -2,16 +2,18 @@
 
 use super::*;
 use crate::{
-    app::{Action, tests::*},
+    app::{Action, Effect, tests::*},
     automation::tests::{self as automation, pass},
     devices::tests::info,
 };
 use evolos_automation_view::Action as ThingChange;
 use evolos_device::{Change, NetworkStatus};
+use evolos_devices_view::access;
 use evolos_protocol::{
-    AutomationEvent, Contact, DevicesState, ForDevices, KeyFileFault, ManagerInfo, Measured,
-    Plugged, PluggedState, Safety, Sensor, ThingId, UnitInfo, Watched, WifiEvent, WifiState, keys,
+    AutomationEvent, Contact, DevicesRequest, DevicesState, KeyFileFault, KeysRequest, ManagerInfo,
+    Measured, Plugged, PluggedState, Safety, Sensor, ThingId, Watched, WifiEvent, keys,
 };
+use evolos_setup::{Effect as Request, Section};
 use std::{boxed::Box, format, vec};
 
 pub(crate) const PORT: u32 = 4;
@@ -133,7 +135,7 @@ pub(crate) fn assert_says(app: &mut App, text: &str) {
 }
 
 #[track_caller]
-fn assert_silent(app: &mut App, text: &str) {
+pub(crate) fn assert_silent(app: &mut App, text: &str) {
     let shown = texts(app);
     assert!(!shown.contains(text), "{text:?} is in: {shown}");
 }
@@ -212,7 +214,7 @@ pub(crate) fn sensor(from: &str, what: &str, unit: &str, value: i32) -> Automati
     })
 }
 
-fn joined(name: &str, for_devices: ForDevices, safety: Safety) -> WifiEvent {
+pub(crate) fn joined(name: &str, for_devices: ForDevices, safety: Safety) -> WifiEvent {
     WifiEvent::State {
         state: WifiState::Joined {
             name: name.into(),

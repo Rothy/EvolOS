@@ -9,11 +9,14 @@ use super::{
     *,
 };
 use crate::{
-    app::{Action, tests::*},
+    app::{Action, Effect, tests::*},
     automation::tests::pass,
 };
 use evolos_elements::{paint::Shape, style::TEXT};
-use evolos_protocol::{AutomationRequest, Plugged, PluggedState, Use, WindowEvent, keys};
+use evolos_protocol::{
+    AutomationRequest, DevicesRequest, KeysRequest, Plugged, PluggedState, Use, WindowEvent, keys,
+};
+use evolos_setup::Effect as Request;
 use std::vec;
 
 const WIDTH: i32 = 1920;
@@ -205,11 +208,15 @@ fn beside_a_keyboard_it_needs_another_port() {
     assert!(app.view() == list, "the list is there again");
 }
 
-/// As in `pair_over_usb` of `tests/qemu/devices.py`: the list can still pair with a name.
+/// As in `pair_over_usb` of `tests/qemu/devices.py`: the list brings the card back.
 #[test]
 fn whoever_leaves_the_card_can_pair_in_the_list() {
     let mut app = found_out(&[], KeysState::NoFile);
-    meets(&mut app, thermometer(1));
+    let steers = Met {
+        steers: true,
+        ..thermometer(1)
+    };
+    meets(&mut app, steers);
     assert_says(&mut app, "Your Wi-Fi");
     // The device there has no name.
     let DevicesEvent::Plugged(mut plugged) = plugged() else {
@@ -221,19 +228,18 @@ fn whoever_leaves_the_card_can_pair_in_the_list() {
     app.device(DevicesEvent::Plugged(plugged));
     tap(&mut app, keys::ESCAPE);
     tap_all(&mut app, &[keys::TAB, keys::ENTER]);
-    write(&mut app, "balcony");
-    tap(&mut app, keys::TAB);
-    write(&mut app, "home");
-    tap(&mut app, keys::TAB);
-    write(&mut app, "a long password\n");
-    let effects = sent(&mut app);
-    let [Effect::Devices(DevicesRequest::Pair { id, name, .. })] = &effects[..] else {
-        panic!("{effects:?}");
-    };
-    assert_eq!(name.as_deref(), Some("balcony"));
-    let id = *id;
-    is_paired(&mut app, id, "balcony");
-    assert_eq!(app.question, None);
+    settle(&mut app);
+    assert_says(&mut app, "Your Wi-Fi");
+    write(&mut app, "home\na long password");
+    assert!(button_is_seen(&mut app));
+    tap(&mut app, keys::ENTER);
+    let (id, name, _) = wanted_from_keys(&mut app);
+    assert_eq!(name, "home");
+    app.keys(KeysEvent::Let { id, is_let: true });
+    settle(&mut app);
+    let (id, _) = super::tests::pairs(&mut app);
+    is_paired(&mut app, id, "Device");
+    assert_eq!((app.view, app.question), (View::Devices, None));
     tap_all(&mut app, &[keys::ESCAPE, keys::ESCAPE]);
     assert_eq!(app.view, View::Chat);
 }

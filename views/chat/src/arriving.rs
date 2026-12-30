@@ -3,10 +3,14 @@
 //! nobody typed here.
 
 mod after;
+mod agree;
 #[cfg(test)]
 mod card_tests;
+#[cfg(test)]
+mod change_tests;
 mod guess;
 mod input;
+mod place;
 #[cfg(test)]
 mod steps_tests;
 #[cfg(test)]
@@ -16,17 +20,18 @@ mod words;
 
 use alloc::{string::String, vec::Vec};
 use core::time::Duration;
-use evolos_device::{Access, Link, NetworkProblem, PublicKey};
-use evolos_devices_view::{access, not_paired};
+use evolos_device::{Link, NetworkProblem, PublicKey};
+use evolos_devices_view::not_paired;
 use evolos_elements::editor::Editor;
 use evolos_protocol::{
-    DevicesEvent, DevicesRequest, KeysEvent, KeysRequest, KeysState, KnownWifi, MAX_NETWORKS, Met,
-    PairWifi, PairingProblem, UnitInfo,
+    DevicesEvent, ForDevices, KeysEvent, KeysState, KnownWifi, MAX_NETWORKS, Met, PairWifi,
+    PairingProblem, UnitInfo, WifiState,
 };
-use evolos_setup::{Effect as Request, LONGEST_PASSPHRASE, Section, key_of};
+use evolos_setup::{LONGEST_PASSPHRASE, key_of};
 
-use crate::app::{App, Effect, Question, View};
-use guess::{Around, Guess, Usable};
+use crate::app::{App, Question, View};
+use guess::{Around, Guess};
+use place::Place;
 
 /// The cell `keys` can be busy for seconds while it opens the file.
 const LETS: Duration = Duration::from_secs(60);
@@ -125,14 +130,27 @@ struct Card {
     problem: String,
     /// The person does something else meanwhile.
     is_hidden: bool,
+    /// The person chose this Wi-Fi. Otherwise EvolOS can still find a better one.
+    is_chosen: bool,
+}
+
+/// The newest talk with the device at one port.
+struct Talk {
+    met: Met,
+    /// If it is in a Wi-Fi, EvolOS should reach it there by then.
+    until: Duration,
+    /// The person has read that it is in the list.
+    is_told: bool,
 }
 
 pub(crate) struct Arriving {
-    /// The newest talk with the device at each port.
-    met: Vec<Met>,
+    talks: Vec<Talk>,
     /// The ports that need no card any more.
     done: Vec<u32>,
     networks: Vec<KnownWifi>,
+    /// The networks that allowed only WPA3 when this PC joined them, since the start.
+    /// Whoever joins one of these names with less gives the password to somebody else.
+    only_wpa3: Vec<String>,
     card: Option<Card>,
     network: Editor,
     password: Editor,
@@ -144,9 +162,10 @@ pub(crate) struct Arriving {
 impl Default for Arriving {
     fn default() -> Self {
         Arriving {
-            met: Vec::new(),
+            talks: Vec::new(),
             done: Vec::new(),
             networks: Vec::new(),
+            only_wpa3: Vec::new(),
             card: None,
             network: Editor::line(32),
             password: Editor::secret(63),
@@ -159,11 +178,13 @@ impl Default for Arriving {
 impl Arriving {
     /// Whether this program knows more about this port than that something is there.
     pub fn knows(&self, port: u32) -> bool {
-        self.done.contains(&port)
+        let mut talks = self.talks.iter();
+        self.done.contains(&port) || talks.any(|talk| talk.met.port == port && talk.is_told)
     }
 
     fn met(&self, port: u32) -> Option<&Met> {
-        self.met.iter().find(|met| met.port == port)
+        let mut mets = self.talks.iter().map(|talk| &talk.met);
+        mets.find(|met| met.port == port)
     }
 
     fn forget_secrets(&mut self) {
@@ -248,6 +269,7 @@ impl App {
                 self.is_paired(*device);
                 return true;
             }
+            DevicesEvent::Paired { id, .. } => self.is_paired_in_the_list(*id),
             DevicesEvent::NotPaired { id, problem } if self.is_pairing(*id) => {
                 self.is_not_paired(problem);
                 return true;
@@ -264,65 +286,52 @@ impl App {
 
     fn meet(&mut self, met: Met) {
         let port = met.port;
+        if let Some(key) = met.known {
+            self.devices.note_paired(port, key);
+            self.has_power_again(port, key);
+        }
         let arriving = &mut self.arriving;
-        let old = arriving.met(port).map(shown);
-        let is_other = old != Some(shown(&met));
-        arriving.met.retain(|one| one.port != port);
-        arriving.met.push(met);
+        let is_other = arriving.met(port).map(shown) != Some(shown(&met));
+        let is_told = arriving.knows(port);
+        if !arriving.done.contains(&port) {
+            // The card asks for less.
+            self.devices.leave_empty_pairing(port);
+        }
+        arriving.talks.retain(|talk| talk.met.port != port);
+        arriving.talks.push(Talk {
+            met,
+            until: self.now + after::REACHED_WITHIN,
+            is_told,
+        });
         let stage = arriving.card.as_ref().filter(|card| card.port == port);
         match stage.map(|card| &card.stage) {
             // The answer to what the person agreed to comes later.
             Some(Stage::Pairing { .. } | Stage::Waiting(_) | Stage::Works { .. }) => {}
-            Some(_) if is_other => self.begin(port, String::new()),
+            Some(_) if is_other => {
+                self.replaces_card();
+                self.begin(port, String::new());
+            }
             Some(_) => {}
-            None => _ = self.is_in_its_place(port),
+            None => _ = self.place_of(port),
         }
-    }
-
-    /// Whether the device is in the list and in its network, so nobody has to do anything.
-    fn is_in_its_place(&mut self, port: u32) -> bool {
-        let Some(met) = self.arriving.met(port) else {
-            return false;
-        };
-        let Some(key) = met.known else {
-            return false;
-        };
-        let is_there = match met.network.link {
-            Link::Connected { .. } => true,
-            Link::Connecting(None) => self.devices.is_connected(key),
-            Link::Off | Link::Connecting(Some(_)) => false,
-        };
-        let name = self.devices.name_of(key).filter(|_| is_there);
-        let Some(hint) = name.map(words::in_the_list) else {
-            return false;
-        };
-        if !self.arriving.done.contains(&port) {
-            self.arriving.done.push(port);
-            self.hint = Some((hint, false));
-        }
-        true
     }
 
     fn unplugged(&mut self, port: u32) {
-        self.arriving.met.retain(|met| met.port != port);
+        self.arriving.talks.retain(|talk| talk.met.port != port);
         self.arriving.done.retain(|&one| one != port);
-        let card = self.arriving.card.as_ref().filter(|card| card.port == port);
-        // A paired device needs the cable only for power, and what is being paired gets an
-        // answer.
-        if card.is_some_and(|card| {
-            let stage = &card.stage;
-            !matches!(
-                stage,
-                Stage::Pairing { .. } | Stage::Waiting(_) | Stage::Works { .. }
-            )
-        }) {
-            self.take_card_away();
+        let card = self.arriving.card.as_mut().filter(|card| card.port == port);
+        match card.map(|card| &mut card.stage) {
+            // What is being paired gets an answer, and after that a device needs the cable
+            // only for power.
+            None | Some(Stage::Pairing { .. } | Stage::Works { .. }) => {}
+            Some(Stage::Waiting(waiting)) => waiting.is_unplugged = true,
+            Some(_) => self.take_card_away(),
         }
     }
 
     /// Everything that was plugged in comes again with a new cell.
     pub(crate) fn forget_arrivals(&mut self) {
-        self.arriving.met.clear();
+        self.arriving.talks.clear();
         self.arriving.done.clear();
         self.take_card_away();
     }
@@ -367,6 +376,10 @@ impl App {
         let card = self.arriving.card.as_ref().filter(|_| is_known);
         if let Some(port) = card.and_then(|card| (card.stage == Stage::Unlock).then_some(card.port))
         {
+            if !self.arriving.passphrase.letters().is_empty() {
+                // They were opened somewhere else, while somebody still writes here.
+                self.replaces_card();
+            }
             self.begin(port, String::new());
         }
     }
@@ -379,7 +392,12 @@ impl App {
             return;
         }
         match &card.way {
-            Some(Way::Known(name)) if is_let => self.pair(PairWifi::Known(name.clone())),
+            Some(Way::Known(name)) if is_let => {
+                let name = name.clone();
+                if !self.refuses(&name) {
+                    self.pair(PairWifi::Known(name));
+                }
+            }
             _ => self.lacks_password(),
         }
     }
@@ -407,8 +425,52 @@ impl App {
         Around {
             wifi: self.wifi_of_pc(),
             networks: &self.arriving.networks,
+            only_wpa3: &self.arriving.only_wpa3,
             keys: self.setup.keys.state,
         }
+    }
+
+    /// The Wi-Fi of this PC is another one, or it says more about it.
+    pub(crate) fn note_wifi(&mut self) {
+        if let WifiState::Joined {
+            name, for_devices, ..
+        } = self.wifi_of_pc()
+        {
+            let (name, for_devices) = (name.clone(), *for_devices);
+            let all = &mut self.arriving.only_wpa3;
+            all.retain(|one| *one != name);
+            if for_devices == ForDevices::OnlyWpa3 {
+                all.truncate(MAX_NETWORKS - 1);
+                all.insert(0, name);
+            }
+        }
+        // Nobody chose what the card says, so it can say something better now.
+        let Some(card) = self.arriving.card.as_ref().filter(|card| !card.is_chosen) else {
+            return;
+        };
+        let is_guess = match card.stage {
+            Stage::Offer => true,
+            // Without a Wi-Fi, nobody has asked for the others yet.
+            Stage::Choose => card.way.is_none(),
+            _ => false,
+        };
+        if is_guess
+            && let Some((stage, way, _)) = self.propose(card.port)
+            && (&stage, &way) != (&card.stage, &card.way)
+        {
+            self.begin(card.port, String::new());
+        }
+    }
+
+    /// Whether a device must not get the password of this network. The card says why.
+    fn refuses(&mut self, name: &str) -> bool {
+        let is_refused = self.around().is_only_wpa3(name);
+        if is_refused && let Some(card) = &mut self.arriving.card {
+            card.is_chosen = false;
+            let port = card.port;
+            self.begin(port, words::only_wpa3(name));
+        }
+        is_refused
     }
 
     fn is_not_paired(&mut self, problem: &PairingProblem) {
@@ -430,7 +492,7 @@ impl App {
             }
             PairingProblem::Network(NetworkProblem::Password) => {
                 let around = self.around();
-                if around.is_mine(&name) && !around.is_own(&name) && !self.is_direct() {
+                if around.is_in(&name) && !around.is_own(&name) && !self.is_direct() {
                     return self.go(Stage::Failed, words::same_password(&name));
                 }
                 self.arriving.network.set(&name);
@@ -455,7 +517,8 @@ impl App {
     pub(crate) fn waits_for_arrival(&mut self) -> bool {
         if self.asks_for_helper() {
             // What is connected now measures for the open page, and stays a helper.
-            let ports = self.arriving.met.iter().map(|met| met.port).collect();
+            let ports = self.arriving.talks.iter().map(|talk| talk.met.port);
+            let ports = ports.collect();
             self.arriving.done = ports;
             return false;
         }
@@ -468,7 +531,7 @@ impl App {
             return !card.is_hidden;
         }
         let done = &self.arriving.done;
-        let ports = self.arriving.met.iter().map(|met| met.port);
+        let ports = self.arriving.talks.iter().map(|talk| talk.met.port);
         let ports: Vec<u32> = ports.filter(|port| !done.contains(port)).collect();
         let next = ports.into_iter().find(|&port| self.is_ready_for(port));
         let Some(port) = next else {
@@ -490,12 +553,15 @@ impl App {
     }
 
     fn is_ready_for(&mut self, port: u32) -> bool {
-        if self.is_in_its_place(port) {
-            return false;
+        match self.place_of(port) {
+            Place::Fine => return false,
+            Place::Unreached(_) => return true,
+            Place::Missing => {}
         }
         let met = self.arriving.met(port);
         met.is_some_and(|met| {
-            let waits = self.around().guess(&met.network) == Guess::Wait;
+            let guess = self.around().guess(&met.network, met.known.is_some());
+            let waits = guess == Guess::Wait;
             !waits || met.beside_input || self.is_passive()
         })
     }
@@ -504,17 +570,34 @@ impl App {
         self.devices.unit().is_some_and(UnitInfo::is_passive)
     }
 
-    /// Asks about the device at this port from the start.
-    fn begin(&mut self, port: u32, problem: String) {
-        if self.is_in_its_place(port) {
-            return self.drop_card();
-        }
-        let Some(met) = self.arriving.met(port) else {
-            return self.drop_card();
+    /// The person wants this port on the card, also if it was there before. Returns false
+    /// if nobody knows more about the device.
+    pub(crate) fn asks_about_port(&mut self, port: u32) -> bool {
+        let now = self.now;
+        let mut talks = self.arriving.talks.iter_mut();
+        let Some(talk) = talks.find(|talk| talk.met.port == port) else {
+            return false;
         };
-        let guess = self.around().guess(&met.network);
+        talk.until = now;
+        match &mut self.arriving.card {
+            Some(card) if card.port == port => card.is_hidden = false,
+            Some(_) => return false,
+            None => {
+                self.arriving.done.retain(|&one| one != port);
+                self.begin(port, String::new());
+            }
+        }
+        self.open_waiting_card();
+        self.question == Some(Question::Device)
+    }
+
+    /// What the card says first about a device, and the name of the Wi-Fi for its field.
+    fn propose(&self, port: u32) -> Option<(Stage, Option<Way>, String)> {
+        let met = self.arriving.met(port)?;
+        let guess = self.around().guess(&met.network, met.known.is_some());
         // What the person chose stays chosen, for example while they open their keys.
-        let chosen = self.arriving.card.as_ref().filter(|card| card.port == port);
+        let card = self.arriving.card.as_ref();
+        let chosen = card.filter(|card| card.port == port && card.is_chosen);
         let chosen = match chosen.map(|card| &card.way) {
             Some(Some(Way::Known(name))) => {
                 let usable = self.around().usable().into_iter();
@@ -536,11 +619,37 @@ impl App {
             Guess::Use(one) => (Stage::Offer, Some(Way::Known(one.name))),
             Guess::Choose => (Stage::Choose, None),
             Guess::Unlock | Guess::Wait => (Stage::Unlock, None),
-            Guess::Type(name) => {
-                self.arriving.network.set(&name);
-                (Stage::Type, None)
+            Guess::Type(name) => return Some((Stage::Type, None, name)),
+        };
+        Some((stage, way, String::new()))
+    }
+
+    /// Asks about the device at this port from the start.
+    fn begin(&mut self, port: u32, problem: String) {
+        let is_open = |card: &Card| card.port == port;
+        let is_open = self.arriving.card.as_ref().is_some_and(is_open);
+        let (stage, way) = match self.place_of(port) {
+            Place::Fine => return self.drop_card(),
+            Place::Unreached(name) if !is_open => {
+                let Some(device) = self.arriving.met(port).and_then(|met| met.known) else {
+                    return;
+                };
+                self.arriving.done.push(port);
+                let waiting = after::Waiting::unreached(device, self.now);
+                (Stage::Waiting(waiting), Some(Way::Stay(name)))
+            }
+            _ => {
+                let Some((stage, way, name)) = self.propose(port) else {
+                    return self.drop_card();
+                };
+                if stage == Stage::Type {
+                    self.arriving.network.set(&name);
+                }
+                (stage, way)
             }
         };
+        let old = self.arriving.card.as_ref().filter(|_| is_open);
+        let is_chosen = old.is_some_and(|old| old.is_chosen && old.way == way);
         self.arriving.forget_secrets();
         self.arriving.card = Some(Card {
             port,
@@ -548,6 +657,7 @@ impl App {
             way,
             problem,
             is_hidden: false,
+            is_chosen,
         });
         self.card_says_something_else(self.focus_of_arrival());
     }
@@ -564,8 +674,7 @@ impl App {
 
     /// Nobody at the keyboard wanted this.
     fn take_card_away(&mut self) {
-        if self.writes_on_card() {
-            self.notice_later();
+        if self.replaces_card() {
             self.hint = Some((not_paired(&PairingProblem::Unplugged), true));
         }
         self.drop_card();
@@ -599,178 +708,5 @@ impl App {
             self.arriving.done.push(card.port);
         }
         self.drop_card();
-    }
-}
-
-/// What the person wants.
-impl App {
-    /// The button that agrees.
-    pub(crate) fn agree_to_arrival(&mut self) {
-        let Some(card) = &self.arriving.card else {
-            return;
-        };
-        match (&card.stage, card.way.clone()) {
-            (Stage::Offer | Stage::Failed, Some(way)) => match way {
-                Way::Known(name) => self.let_devices(name, None),
-                Way::Stay(_) => self.pair(PairWifi::Keep),
-                Way::Open(name) => {
-                    if let Ok(access) = access(&name, "") {
-                        self.pair(PairWifi::Typed(access));
-                    }
-                }
-                Way::Direct(name) => {
-                    self.arriving.network.set(&name);
-                    self.go(Stage::Type, String::new());
-                }
-            },
-            (Stage::Type, _) => self.use_typed(),
-            (Stage::Unlock, _) => {
-                let passphrase = self.arriving.passphrase.text();
-                if self.setup.keys.can_try() && !passphrase.is_empty() {
-                    self.arriving.passphrase.clear();
-                    self.setup.try_passphrase(passphrase);
-                }
-            }
-            _ => {}
-        }
-    }
-
-    pub(crate) fn act_on_arrival(&mut self, act: Act) {
-        let is_beside = self.is_beside_input();
-        match act {
-            Act::OtherWifi if is_beside => self.go(Stage::Type, String::new()),
-            Act::OtherWifi => {
-                let is_unlocking = self.is_at(&Stage::Unlock);
-                let stage = if !self.around().usable().is_empty() {
-                    Stage::Choose
-                } else if self.setup.keys.state == KeysState::Locked && !is_unlocking {
-                    Stage::Unlock
-                } else {
-                    Stage::Type
-                };
-                self.go(stage, String::new());
-            }
-            Act::Choose(place) => {
-                if let Some(Usable { name, is_open }) =
-                    self.around().usable().into_iter().nth(place)
-                    && let Some(card) = &mut self.arriving.card
-                {
-                    let way = if is_open { Way::Open } else { Way::Known };
-                    card.way = Some(way(name));
-                    self.go(Stage::Offer, String::new());
-                }
-            }
-            Act::Type => {
-                self.arriving.network.clear();
-                self.go(Stage::Type, String::new());
-            }
-            Act::Unlock => self.go(Stage::Unlock, String::new()),
-            Act::Write(field) => self.write_in(field),
-            Act::Stop => {
-                self.tell_devices_about_arrival(DevicesRequest::StopPairing);
-                self.finish_card();
-            }
-            Act::Show => self.show_arrived(),
-            Act::Save => {
-                self.finish_card();
-                self.open(Section::Network);
-            }
-        }
-    }
-
-    fn is_at(&self, stage: &Stage) -> bool {
-        let card = self.arriving.card.as_ref();
-        card.is_some_and(|card| card.stage == *stage)
-    }
-
-    /// Whether the keys must not give this device a password.
-    fn is_beside_input(&self) -> bool {
-        let Some(card) = &self.arriving.card else {
-            return false;
-        };
-        let met = self.arriving.met(card.port);
-        card.stage == Stage::Beside || met.is_some_and(|met| met.beside_input)
-    }
-
-    /// Checks what was typed, and forgets the password at once.
-    fn use_typed(&mut self) {
-        let name = self.arriving.network.text();
-        if self.around().is_only_wpa3(&name) {
-            return self.complain(words::only_wpa3(&name));
-        }
-        let password = self.arriving.password.text();
-        let access = match access(&name, &password) {
-            Ok(access) => access,
-            Err(problem) => return self.complain(problem),
-        };
-        self.arriving.password.clear();
-        let is_beside = self.is_beside_input();
-        let Some(card) = &mut self.arriving.card else {
-            return;
-        };
-        let Access {
-            password: typed, ..
-        } = &access;
-        if typed.0.is_empty() {
-            card.way = Some(Way::Open(name));
-            self.pair(PairWifi::Typed(access));
-        } else if is_beside {
-            card.way = Some(Way::Direct(name));
-            self.pair(PairWifi::Typed(access));
-        } else {
-            card.way = Some(Way::Known(name.clone()));
-            self.let_devices(name, Some(password));
-        }
-    }
-
-    /// Something typed cannot be right. It stays there.
-    fn complain(&mut self, problem: String) {
-        if let Some(card) = &mut self.arriving.card {
-            card.problem = problem;
-        }
-    }
-
-    /// The keys give the password to the devices after this.
-    fn let_devices(&mut self, name: String, password: Option<String>) {
-        if self.setup.keys.state == KeysState::Unknown {
-            // Nobody is there who could answer.
-            return;
-        }
-        let id = self.next_order();
-        let request = KeysRequest::LetDevices { id, name, password };
-        self.effects.push(Effect::Setup(Request::Keys(request)));
-        let until = self.now + LETS;
-        self.go(Stage::Letting { id, until }, String::new());
-    }
-
-    fn pair(&mut self, wifi: PairWifi) {
-        let port = self.arriving.card.as_ref().map(|card| card.port);
-        let Some(met) = port.and_then(|port| self.arriving.met(port)) else {
-            return self.drop_card();
-        };
-        let (port, met, is_known) = (met.port, met.number, met.known.is_some());
-        let id = self.next_order();
-        let request = if is_known {
-            DevicesRequest::Rejoin {
-                id,
-                port,
-                wifi,
-                met,
-            }
-        } else {
-            DevicesRequest::Pair {
-                id,
-                port,
-                name: None,
-                wifi,
-                met: Some(met),
-            }
-        };
-        self.tell_devices_about_arrival(request);
-        self.go(Stage::Pairing { id }, String::new());
-    }
-
-    fn tell_devices_about_arrival(&mut self, request: DevicesRequest) {
-        self.effects.push(Effect::Devices(request));
     }
 }

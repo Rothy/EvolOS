@@ -105,8 +105,7 @@ impl Air {
             }
             RadioRequest::Eapol(part) => {
                 let other = self.handshake.as_mut().unwrap();
-                let is_second =
-                    self.keys.is_empty() && !self.is_open && part.data.len() > 99;
+                let is_second = self.keys.is_empty() && !self.is_open && part.data.len() > 99;
                 if is_second {
                     other.hear(&part.data);
                 }

@@ -75,13 +75,22 @@ impl fmt::Debug for Doubt {
 pub(super) struct Around<'a> {
     pub wifi: &'a WifiState,
     pub networks: &'a [KnownWifi],
+    /// Those that allowed only WPA3 when this PC was in them.
+    pub only_wpa3: &'a [String],
     pub keys: KeysState,
 }
 
 impl<'a> Around<'a> {
-    /// The network in which this PC is.
+    /// The network in which this PC is, or will be in a moment.
     fn mine(self) -> Option<(&'a str, ForDevices, bool)> {
         match self.wifi {
+            WifiState::Joining(name) if self.knows(name) => {
+                let fits = match self.only_wpa3.contains(name) {
+                    true => ForDevices::OnlyWpa3,
+                    false => ForDevices::Fits,
+                };
+                Some((name, fits, false))
+            }
             WifiState::Joined {
                 name,
                 safety,
@@ -92,21 +101,33 @@ impl<'a> Around<'a> {
         }
     }
 
-    pub fn is_mine(self, name: &str) -> bool {
-        self.mine().is_some_and(|(mine, ..)| mine == name)
+    fn knows(self, name: &str) -> bool {
+        self.networks.iter().any(|one| one.name == name)
+    }
+
+    pub fn is_in(self, name: &str) -> bool {
+        matches!(self.wifi, WifiState::Joined { name: mine, .. } if mine == name)
+    }
+
+    /// Whether this PC is about to find out if devices can join this network.
+    pub fn is_joining(self, name: &str) -> bool {
+        matches!(self.wifi, WifiState::Joining(mine) if mine == name)
     }
 
     pub fn doubt(self) -> Option<Doubt> {
-        match self.mine()? {
-            (_, ForDevices::Fits, _) => None,
-            (name, ForDevices::OnlyWpa3, _) => Some(Doubt::OnlyWpa3(name.to_string())),
-            (name, ForDevices::Unheard, _) => Some(Doubt::Unheard(name.to_string())),
+        let only_wpa3 = |name: &str| Some(Doubt::OnlyWpa3(name.to_string()));
+        match self.mine() {
+            Some((_, ForDevices::Fits, _)) => None,
+            Some((name, ForDevices::OnlyWpa3, _)) => only_wpa3(name),
+            Some((name, ForDevices::Unheard, _)) => Some(Doubt::Unheard(name.to_string())),
+            None => only_wpa3(self.only_wpa3.iter().find(|name| self.knows(name))?),
         }
     }
 
     /// Whether a device that joins this name would join somebody else.
     pub fn is_only_wpa3(self, name: &str) -> bool {
-        matches!(self.mine(), Some((mine, ForDevices::OnlyWpa3, _)) if mine == name)
+        self.only_wpa3.iter().any(|one| one == name)
+            || matches!(self.mine(), Some((mine, ForDevices::OnlyWpa3, _)) if mine == name)
     }
 
     /// Whether the password was typed for devices, and can differ from the one of this PC.
@@ -122,9 +143,11 @@ impl<'a> Around<'a> {
         let mine = self
             .mine()
             .filter(|(_, fits, _)| *fits != ForDevices::OnlyWpa3);
-        let known = |name: &str| self.networks.iter().any(|one| one.name == name);
-        let mine = mine.filter(|&(name, _, is_open)| is_open || known(name));
-        let others = self.networks.iter().filter(|one| !self.is_mine(&one.name));
+        let mine = mine.filter(|&(name, _, is_open)| is_open || self.knows(name));
+        let others = self.networks.iter().filter(|one| {
+            let is_mine = mine.is_some_and(|(mine, ..)| mine == one.name);
+            !is_mine && !self.is_only_wpa3(&one.name)
+        });
         let mut all: Vec<Usable> = others
             .map(|one| Usable {
                 name: one.name.clone(),
@@ -143,8 +166,11 @@ impl<'a> Around<'a> {
         all
     }
 
-    pub fn guess(self, status: &NetworkStatus) -> Guess {
-        if let Link::Connected { name, .. } = &status.link {
+    /// Nobody asks about a device in the list while it is well where it is.
+    pub fn guess(self, status: &NetworkStatus, is_in_the_list: bool) -> Guess {
+        if let Link::Connected { name, .. } = &status.link
+            && !is_in_the_list
+        {
             return Guess::Stay(name.as_str().into());
         }
         let mut usable = self.usable();
@@ -201,6 +227,16 @@ mod tests {
 
     /// Those with a star were typed for devices.
     fn guess(wifi: &WifiState, networks: &[&str], keys: KeysState) -> Guess {
+        guess_without(&[], wifi, networks, keys)
+    }
+
+    /// The first ones allowed only WPA3 before.
+    fn guess_without(
+        only_wpa3: &[&str],
+        wifi: &WifiState,
+        networks: &[&str],
+        keys: KeysState,
+    ) -> Guess {
         let networks: Vec<KnownWifi> = networks
             .iter()
             .map(|name| KnownWifi {
@@ -208,12 +244,15 @@ mod tests {
                 is_own: name.ends_with('*'),
             })
             .collect();
+        let only_wpa3: Vec<String> = only_wpa3.iter().map(|&name| name.into()).collect();
         let around = Around {
             wifi,
             networks: &networks,
+            only_wpa3: &only_wpa3,
             keys,
         };
-        around.guess(&status(Link::Connecting(Some(NetworkProblem::NotFound))))
+        let failed = Link::Connecting(Some(NetworkProblem::NotFound));
+        around.guess(&status(failed), false)
     }
 
     fn with(name: &str) -> Guess {
@@ -230,6 +269,7 @@ mod tests {
         let around = Around {
             wifi: &wifi,
             networks: &[],
+            only_wpa3: &[],
             keys: KeysState::Locked,
         };
         let link = Link::Connected {
@@ -237,7 +277,36 @@ mod tests {
             addresses: Default::default(),
             signal: -50,
         };
-        assert_eq!(around.guess(&status(link)), Guess::Stay("Garage".into()));
+        let link = status(link);
+        assert_eq!(around.guess(&link, false), Guess::Stay("Garage".into()));
+        assert_eq!(around.guess(&link, true), Guess::Unlock);
+    }
+
+    #[test]
+    fn the_network_that_this_pc_joins_counts_already() {
+        let (joining, open) = (WifiState::Joining("Home".into()), KeysState::Open);
+        let networks = ["Garage*", "Home", "Office"];
+        assert_eq!(guess(&joining, &networks, open), with("Home"));
+        // The keys do not know it, so it can be a mistake.
+        assert_eq!(guess(&joining, &["Garage*"], open), with("Garage"));
+        let guess = guess_without(&["Home"], &joining, &networks, open);
+        assert_eq!(guess, with("Garage"));
+    }
+
+    #[test]
+    fn a_network_that_had_only_wpa3_stays_away() {
+        for wifi in [
+            WifiState::NoCard,
+            WifiState::Idle,
+            WifiState::Joining("Home".into()),
+            joined("Garage", ForDevices::Unheard, Safety::Wpa2),
+        ] {
+            let guess = |networks| guess_without(&["Home"], &wifi, networks, KeysState::Open);
+            assert_eq!(guess(&["Garage", "Home*"]), with("Garage"), "{wifi:?}");
+        }
+        let wifi = WifiState::Idle;
+        let guess = guess_without(&["Home"], &wifi, &["Home"], KeysState::Open);
+        assert_eq!(guess, Guess::Type(String::new()));
     }
 
     #[test]
@@ -297,6 +366,7 @@ mod tests {
         let around = Around {
             wifi: &home,
             networks: &networks,
+            only_wpa3: &[],
             keys: open,
         };
         let names: Vec<String> = around.usable().into_iter().map(|one| one.name).collect();
@@ -319,6 +389,7 @@ mod tests {
         let around = Around {
             wifi: &home,
             networks: &networks,
+            only_wpa3: &[],
             keys: open,
         };
         let names: Vec<String> = around.usable().into_iter().map(|one| one.name).collect();

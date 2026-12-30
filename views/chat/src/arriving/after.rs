@@ -14,7 +14,7 @@ use crate::app::{App, View};
 /// A sensor sends its first value within seconds after it is in the Wi-Fi.
 const PATIENCE: Duration = Duration::from_secs(120);
 /// How long a device may take to answer over the network.
-const REACHED_WITHIN: Duration = Duration::from_secs(30);
+pub(super) const REACHED_WITHIN: Duration = Duration::from_secs(30);
 /// All values of a device come at about the same time, and one of them can have a question.
 const OTHER_VALUES: Duration = Duration::from_secs(3);
 
@@ -29,12 +29,35 @@ pub(super) struct Waiting {
     /// It says that it is in the Wi-Fi, but does not answer there.
     pub is_unreached: bool,
     pub is_late: bool,
+    /// Somebody pulled the cable, and it was not reached since then.
+    pub is_unplugged: bool,
 }
 
 impl Waiting {
+    fn new(device: PublicKey, since: Duration, is_known: bool) -> Self {
+        Waiting {
+            device,
+            since,
+            is_known,
+            first: None,
+            is_unreached: false,
+            is_late: false,
+            is_unplugged: false,
+        }
+    }
+
+    /// A device of the list that has had its time to answer.
+    pub fn unreached(device: PublicKey, now: Duration) -> Self {
+        let since = now.saturating_sub(REACHED_WITHIN);
+        Waiting {
+            is_unreached: true,
+            ..Waiting::new(device, since, true)
+        }
+    }
+
     pub fn key(&self) -> String {
-        let flags = (self.device, self.is_known, self.is_unreached, self.is_late);
-        alloc::format!("{:x}", key_of(&flags))
+        let news = (self.is_unreached, self.is_late, self.is_unplugged);
+        alloc::format!("{:x}", key_of(&(self.device, self.is_known, news)))
     }
 
     /// When it says something else, if nothing happens until then.
@@ -65,19 +88,51 @@ impl App {
             self.arriving.done.push(port);
         }
         self.hint = None;
-        if has_page && !is_known && !is_hidden {
-            return self.show_page_of(device);
+        if has_page && !is_known {
+            if !is_hidden {
+                return self.show_page_of(device);
+            }
+            // It does nothing before a person has looked at its page.
+            let hint = words::has_page(&self.called(device));
+            self.drop_card();
+            self.hint = Some((hint, false));
+            return;
         }
-        let waiting = Waiting {
-            device,
-            since: self.now,
-            is_known,
-            first: None,
-            is_unreached: false,
-            is_late: false,
-        };
+        let waiting = Waiting::new(device, self.now, is_known);
         self.go(Stage::Waiting(waiting), String::new());
         self.follow_arrival();
+    }
+
+    /// The list paired what is at the port of its dialog, so no card asks about it again.
+    pub(super) fn is_paired_in_the_list(&mut self, id: u32) {
+        let Some(port) = self.devices.port_of_pairing(id) else {
+            return;
+        };
+        self.arriving.talks.retain(|talk| talk.met.port != port);
+        if !self.arriving.done.contains(&port) {
+            self.arriving.done.push(port);
+        }
+    }
+
+    /// The device of the card is at this port now, perhaps after it was at another one.
+    pub(super) fn has_power_again(&mut self, port: u32, device: PublicKey) {
+        if let Some(card) = &mut self.arriving.card
+            && let Stage::Waiting(waiting) = &mut card.stage
+            && waiting.device == device
+        {
+            waiting.is_unplugged = false;
+            card.port = port;
+            if !self.arriving.done.contains(&port) {
+                self.arriving.done.push(port);
+            }
+        }
+    }
+
+    /// Whether the device of the card is at the cable, so that it can get another Wi-Fi.
+    pub(super) fn is_at_the_cable(&self, device: PublicKey) -> bool {
+        let card = self.arriving.card.as_ref();
+        let met = card.and_then(|card| self.arriving.met(card.port));
+        met.is_some_and(|met| met.known == Some(device))
     }
 
     pub(super) fn forget_removed(&mut self, device: PublicKey) {
@@ -102,7 +157,7 @@ impl App {
                 self.go(Stage::Failed, words::KEYS_ARE_SILENT.into());
             }
             Stage::Waiting(waiting) => self.follow_paired(waiting),
-            _ => {}
+            _ => self.close_if_reached(),
         }
     }
 
@@ -114,6 +169,7 @@ impl App {
         let is_connected = self.devices.is_connected(waiting.device);
         let waited = self.now.saturating_sub(waiting.since);
         waiting.is_unreached = !is_connected && waited >= REACHED_WITHIN;
+        waiting.is_unplugged &= !is_connected;
         let Some(name) = self.devices.name_of(waiting.device).map(String::from) else {
             // The list says it in a moment.
             return;
@@ -149,10 +205,10 @@ impl App {
             waiting.is_late = waited >= PATIENCE;
         }
         if is_hidden && (waiting.is_late || waiting.is_unreached && waiting.is_known) {
-            let hint = if waiting.is_late {
-                words::is_late(&name)
-            } else {
-                words::is_away(&name)
+            let hint = match (waiting.is_unplugged, waiting.is_late) {
+                (true, _) => words::has_no_power(&name),
+                (false, true) => words::is_late(&name),
+                (false, false) => words::is_away(&name),
             };
             self.hint = Some((hint, true));
             return self.drop_card();
@@ -168,11 +224,18 @@ impl App {
     }
 
     pub(crate) fn rest_of_arrival(&self) -> Option<Duration> {
-        match &self.arriving.card.as_ref()?.stage {
-            Stage::Letting { until, .. } => Some(until.saturating_sub(self.now)),
-            Stage::Waiting(waiting) => waiting.rest(self.now),
-            _ => None,
-        }
+        let rest = match self.arriving.card.as_ref().map(|card| &card.stage) {
+            Some(Stage::Letting { until, .. }) => Some(until.saturating_sub(self.now)),
+            Some(Stage::Waiting(waiting)) => waiting.rest(self.now),
+            Some(_) | None => None,
+        };
+        // Then a device of the list should have been reached.
+        let waiting = self.arriving.talks.iter().filter(|talk| {
+            let is_done = self.arriving.done.contains(&talk.met.port);
+            talk.met.known.is_some() && !is_done && talk.until > self.now
+        });
+        let untils = waiting.map(|talk| talk.until - self.now);
+        untils.chain(rest).min()
     }
 
     /// Whether the keys have a password that is gone when the PC is off.

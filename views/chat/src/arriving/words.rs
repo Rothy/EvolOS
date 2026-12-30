@@ -5,7 +5,7 @@ use alloc::{
     string::{String, ToString},
     vec::Vec,
 };
-use evolos_device::PublicKey;
+use evolos_device::{Link, PublicKey};
 use evolos_devices_view::manager_name;
 use evolos_protocol::{KeysState, Met};
 
@@ -20,6 +20,9 @@ pub(super) const NOT_SAVED: &str = "EvolOS forgets the Wi-Fi password when you s
                                     Write \"wifi\" to save it.";
 const FORGETS: &str = "EvolOS forgets the Wi-Fi password when you switch this PC off.";
 const UNREADABLE: &str = "EvolOS cannot read your file of keys. Type the Wi-Fi once.";
+const NO_POWER: &str =
+    "The device does not answer. It needs power, for example from a USB charger.";
+const ON_ITS_OWN: &str = "The cable is out. The device needs power from somewhere else now.";
 /// Most letters of a name in a sentence.
 const MOST: usize = 32;
 
@@ -41,6 +44,21 @@ pub(super) fn is_back(name: &str) -> String {
 pub(super) fn is_late(name: &str) -> String {
     let name = plain(name);
     format!("{name} is paired, but it has not sent a value yet.")
+}
+
+pub(super) fn has_page(name: &str) -> String {
+    let name = plain(name);
+    format!("{name} is paired. Write \"show devices\" to decide what EvolOS may use of it.")
+}
+
+pub(super) fn has_no_power(name: &str) -> String {
+    let name = plain(name);
+    format!("{name} has your Wi-Fi, but it needs power to answer.")
+}
+
+pub(super) fn is_joining(name: &str) -> String {
+    let name = plain(name);
+    format!("This computer is joining \"{name}\" right now. Try again in a few seconds.")
 }
 
 pub(super) fn is_away(name: &str) -> String {
@@ -160,7 +178,7 @@ const OTHER_WIFI: (Option<Action>, &str, Kind) = does(Act::OtherWifi, "Another W
 
 impl App {
     /// The name of a device in the list, for a sentence.
-    fn called(&self, device: PublicKey) -> String {
+    pub(super) fn called(&self, device: PublicKey) -> String {
         let name = self.devices.name_of(device).map(plain);
         name.filter(|name| !name.is_empty())
             .unwrap_or_else(|| "The device".into())
@@ -169,11 +187,14 @@ impl App {
     pub(super) fn words_of_arrival(&self) -> Option<Words> {
         let card = self.arriving.card.as_ref()?;
         let met = self.arriving.met(card.port);
-        let known = met.and_then(|met| met.known).map(|key| self.called(key));
+        let known = met.and_then(|met| Some(self.about_known(met, met.known?)));
         let name = plain_name(card.way.as_ref());
         let keys = self.setup.keys.state;
         // Without the keys, nobody could give the device a password now.
-        let may_agree = !matches!(card.way, Some(Way::Known(_))) || keys != KeysState::Unknown;
+        let may_agree = match &card.way {
+            Some(Way::Known(name)) => keys != KeysState::Unknown && !self.around().is_joining(name),
+            _ => true,
+        };
         let agree = |label| (may_agree.then_some(Action::Agree), label, Kind::First);
         let mut words = Words {
             title: String::new(),
@@ -184,10 +205,8 @@ impl App {
         };
         match &card.stage {
             Stage::Offer => {
-                let body = match &known {
-                    Some(known) => lost(known),
-                    None => met.map(about).unwrap_or_default(),
-                };
+                let about = || met.map(about).unwrap_or_default();
+                let body = known.clone().unwrap_or_else(about);
                 let had = met.and_then(|met| met.network.kept.as_ref());
                 let had_it = had.is_some_and(|kept| Some(kept.as_str()) == card.way_name());
                 words.body = Vec::from([body, self.wifi_sentence(card, known.is_some(), had_it)]);
@@ -196,6 +215,10 @@ impl App {
                     && mine == *wanted
                 {
                     words.note = unheard(&name);
+                } else if let Some(Way::Known(wanted)) = &card.way
+                    && self.around().is_joining(wanted)
+                {
+                    words.note = is_joining(wanted);
                 }
                 let (title, label) = match known {
                     Some(_) => ("Use this device again?", "Give it"),
@@ -207,7 +230,7 @@ impl App {
             Stage::Choose => {
                 words.title = "Which Wi-Fi?".into();
                 words.body = Vec::from([
-                    known.as_deref().map(lost).unwrap_or_default(),
+                    known.unwrap_or_default(),
                     "The device joins it and keeps its password.".into(),
                 ]);
                 words.note = self.doubt_in_words();
@@ -221,8 +244,8 @@ impl App {
                 }
                 words.buttons.push(NOT_NOW);
             }
-            Stage::Unlock => self.words_to_unlock(&mut words, known.as_deref()),
-            Stage::Type => self.words_to_type(&mut words, known.as_deref()),
+            Stage::Unlock => self.words_to_unlock(&mut words, known),
+            Stage::Type => self.words_to_type(&mut words, known),
             Stage::Beside => {
                 words.title = "Use another port".into();
                 words.body = Vec::from([
@@ -257,20 +280,28 @@ impl App {
             }
             Stage::Waiting(waiting) => {
                 let device = self.called(waiting.device);
-                words.title = match waiting.is_known {
-                    true => format!("{device} has your Wi-Fi again"),
-                    false => format!("{device} is paired"),
+                words.title = match (waiting.is_known, waiting.is_unreached) {
+                    (true, true) => format!("EvolOS does not reach {device}"),
+                    (true, false) => format!("{device} has your Wi-Fi again"),
+                    (false, _) => format!("{device} is paired"),
                 };
-                if waiting.is_unreached {
-                    words.alert = unreached(&name);
-                }
+                words.alert = match (waiting.is_unreached, waiting.is_unplugged) {
+                    (true, true) => NO_POWER.into(),
+                    (true, false) => unreached(&name),
+                    (false, _) => String::new(),
+                };
                 words.body = Vec::from([match (waiting.is_late, waiting.is_known) {
                     (true, _) => "It has not sent a value yet.".into(),
                     (false, true) => "EvolOS waits until it answers there.".into(),
                     (false, false) => "EvolOS waits for its first value.".into(),
                 }]);
+                if waiting.is_unplugged && !waiting.is_unreached {
+                    words.body.push(ON_ITS_OWN.into());
+                }
                 let show = does(Act::Show, "Show it", Kind::First);
+                let can_change = waiting.is_unreached && self.is_at_the_cable(waiting.device);
                 words.buttons = match waiting.is_late || waiting.is_unreached {
+                    true if can_change => Vec::from([show, OTHER_WIFI, CLOSE]),
                     true => Vec::from([show, CLOSE]),
                     false => Vec::from([MEANWHILE]),
                 };
@@ -302,10 +333,21 @@ impl App {
         }
     }
 
-    fn words_to_unlock(&self, words: &mut Words, known: Option<&str>) {
+    /// What a person has to know about a device of the list.
+    fn about_known(&self, met: &Met, device: PublicKey) -> String {
+        let name = self.called(device);
+        match met.network.link {
+            Link::Connected { .. } => {
+                format!("This says it is {name}. EvolOS does not reach it in its Wi-Fi.")
+            }
+            _ => format!("This says it is {name}. It is not in your Wi-Fi any more."),
+        }
+    }
+
+    fn words_to_unlock(&self, words: &mut Words, known: Option<String>) {
         words.title = "Open your keys".into();
         words.body = Vec::from([
-            known.map(lost).unwrap_or_default(),
+            known.unwrap_or_default(),
             "The Wi-Fi is in your file of keys. Open it with your passphrase.".into(),
         ]);
         let keys = &self.setup.keys;
@@ -323,7 +365,7 @@ impl App {
         words.buttons = Vec::from([(open, "Open your keys", Kind::First), OTHER_WIFI, NOT_NOW]);
     }
 
-    fn words_to_type(&self, words: &mut Words, known: Option<&str>) {
+    fn words_to_type(&self, words: &mut Words, known: Option<String>) {
         words.title = "Your Wi-Fi".into();
         let keys = self.setup.keys.state;
         if words.alert.is_empty() {
@@ -333,8 +375,9 @@ impl App {
                 _ => String::new(),
             };
         }
+        let label = if known.is_some() { "Give it" } else { "Use it" };
         words.body = Vec::from([
-            known.map(lost).unwrap_or_default(),
+            known.unwrap_or_default(),
             "The device joins this Wi-Fi and keeps its password.".into(),
         ]);
         let is_beside = self.is_beside_input();
@@ -354,7 +397,6 @@ impl App {
         .into();
         let has_name = !self.arriving.network.letters().is_empty();
         let is_ready = has_name && (is_beside || keys != KeysState::Unknown);
-        let label = if known.is_some() { "Give it" } else { "Use it" };
         let agree = is_ready.then_some(Action::Agree);
         words.buttons.push((agree, label, Kind::First));
         if !is_beside && !self.around().usable().is_empty() {
@@ -390,10 +432,6 @@ impl App {
             _ => "Another computer manages the devices. Plug it in there.".to_string(),
         }
     }
-}
-
-fn lost(name: &str) -> String {
-    format!("This says it is {name}. It is not in your Wi-Fi any more.")
 }
 
 impl Card {

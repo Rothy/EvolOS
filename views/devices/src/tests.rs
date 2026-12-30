@@ -166,7 +166,7 @@ fn other_functions_have_to_be_accepted_as_they_are_shown() {
     assert!(!actions(&mut view, SIZE).contains(&Action::Accept));
 }
 
-fn write(view: &mut Devices, field: Field, text: &str) {
+pub(crate) fn write(view: &mut Devices, field: Field, text: &str) {
     view.act(Action::Write(field));
     for letter in text.chars() {
         view.write(&mut Fonts::new(), letter);
@@ -468,7 +468,7 @@ fn a_failed_wish_is_explained_at_its_device() {
     assert_eq!(view.all[1].problem, None);
 }
 
-fn plugged(state: PluggedState) -> DevicesEvent {
+pub(crate) fn plugged(state: PluggedState) -> DevicesEvent {
     DevicesEvent::Plugged(Plugged {
         port: 3,
         name: "USB\u{202e} port\n".into(),
@@ -476,7 +476,7 @@ fn plugged(state: PluggedState) -> DevicesEvent {
     })
 }
 
-fn embedded(name: &str) -> PluggedState {
+pub(crate) fn embedded(name: &str) -> PluggedState {
     PluggedState::Embedded {
         name: name.into(),
         chip: "ESP32-C3".into(),

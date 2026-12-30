@@ -9,6 +9,7 @@ use crate::{
     automation::tests::{asked, pass},
 };
 use evolos_protocol::{AnalysisEvent, AnalysisState, AnalysisStep, WindowEvent, keys};
+use evolos_setup::Section;
 use std::{boxed::Box, vec};
 
 /// The device has said what it is, and the card is not on the screen yet.

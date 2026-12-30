@@ -52,10 +52,10 @@ impl Devices {
         let Some(one) = all.find(|one| one.port == port) else {
             return;
         };
-        let PluggedState::Embedded { name, .. } = &one.state else {
+        let PluggedState::Embedded { .. } = &one.state else {
             return;
         };
-        let name = String::from(if is_name(name) { name } else { "" });
+        let name = String::from(own_name(&one.state));
         self.draft = Draft::default();
         self.draft.name.set(&name);
         self.ask(Question::Pair(port));
@@ -120,6 +120,27 @@ impl Devices {
         true
     }
 
+    /// The port of the dialog that waits for the pairing with this number.
+    pub fn port_of_pairing(&self, id: u32) -> Option<u32> {
+        match self.question {
+            Some(Question::Pair(port)) if self.draft.saving == Some(id) => Some(port),
+            _ => None,
+        }
+    }
+
+    /// Closes the dialog for this port if nobody has written anything in it yet.
+    pub fn leave_empty_pairing(&mut self, port: u32) {
+        let mut all = self.plugged.iter();
+        let one = all.find(|one| one.port == port);
+        let own = one.map(|one| own_name(&one.state)).unwrap_or_default();
+        let draft = &self.draft;
+        let is_empty = draft.network.is_blank() && draft.password.is_blank();
+        let is_empty = is_empty && draft.saving.is_none() && draft.name.text() == own;
+        if is_empty && self.question == Some(Question::Pair(port)) {
+            self.close_dialog();
+        }
+    }
+
     /// The device at this port was paired outside of this view.
     pub fn note_paired(&mut self, port: u32, device: PublicKey) {
         self.paired.retain(|&(one, _)| one != port);
@@ -129,6 +150,14 @@ impl Devices {
     /// Whether there is anything to see: a paired device, or something at USB.
     pub fn has_any(&self) -> bool {
         self.unit.is_some() || !self.is_empty() || !self.plugged.is_empty()
+    }
+}
+
+/// What the device calls itself, if the list could take that.
+fn own_name(state: &PluggedState) -> &str {
+    match state {
+        PluggedState::Embedded { name, .. } if is_name(name) => name,
+        _ => "",
     }
 }
 
@@ -211,9 +240,13 @@ impl Devices {
 
 fn draw_one(scene: &mut Scene, at: At, one: &Plugged, device: Option<&Device>) -> i32 {
     let (title, text) = match device {
-        Some(device) => (
+        Some(device) if device.info.is_connected => (
             plain(&device.info.name),
             "Paired. You can unplug it and use it over your network.".into(),
+        ),
+        Some(device) => (
+            plain(&device.info.name),
+            "Paired. EvolOS does not reach it over your network.".into(),
         ),
         None => describe(one),
     };
@@ -223,13 +256,18 @@ fn draw_one(scene: &mut Scene, at: At, one: &Plugged, device: Option<&Device>) -
         PluggedState::Silent | PluggedState::Failed | PluggedState::Board(_) => {
             Some(look("Look again"))
         }
-        PluggedState::Embedded { .. } if let Some(device) = device => {
+        PluggedState::Embedded { .. }
+            if let Some(device) = device.filter(|one| one.info.is_connected) =>
+        {
             let open = Some(Action::Open(device.info.key));
             Some(Button::new(open, "Open", Look::Outlined))
         }
         PluggedState::Embedded { .. } => {
             let pair = Some(Action::AskPair(one.port));
-            Some(Button::new(pair, "Pair", Look::Strong).icon(Icon::Plus))
+            Some(match device {
+                Some(_) => Button::new(pair, "Another Wi-Fi", Look::Outlined),
+                None => Button::new(pair, "Pair", Look::Strong).icon(Icon::Plus),
+            })
         }
         PluggedState::Looking | PluggedState::Unsupported(_) | PluggedState::OtherVersion => None,
     };

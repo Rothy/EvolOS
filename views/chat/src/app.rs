@@ -952,6 +952,8 @@ impl App {
             DeviceChange::SeeScreen => self.see_screen(),
             DeviceChange::Operate => self.operate_screen(),
             _ if self.waits_for_a_hand(Deed::Devices(change)) => {}
+            // The card asks for less than the dialog of the list.
+            DeviceChange::AskPair(port) if self.asks_about_port(port) => {}
             _ => self.devices.act(change),
         }
     }

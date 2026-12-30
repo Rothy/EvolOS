@@ -181,3 +181,10 @@ name = "Take part"
 title = "Take part in EvolOS"
 description = "Ideas, hardware reports, ready-made views and code: how to contribute to EvolOS."
 source = "CONTRIBUTING.md"
+
+[[page]]
+address = "privacy"
+name = "Privacy"
+title = "Privacy on evolos.org"
+description = "No cookies, no tracking, no log of visits. What happens to your data when you open this website or write to us."
+source = "website/privacy.md"

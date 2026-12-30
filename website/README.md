@@ -48,6 +48,10 @@ python website/build.py
 
 Without `--go`, it only says which pictures are new. With it, it sends them and needs the key in the environment variables `APIZONE_KEY_ID` and `APIZONE_SECRET`. The versions stay in `target/website/pictures`, so each picture is sent only once.
 
-## Before it goes live
+## How it gets online
 
-`--live` lets search engines in. It needs an imprint in `website/imprint.md`. That file is not in the repository, because it names the person who runs evolos.org. Whoever publishes a copy of the website writes their own. The website is not online yet.
+[`website.yml`](../.github/workflows/website.yml) builds and publishes the website after each change to `main` or to the wiki. A new version is there after a few minutes. If a link leads nowhere, the build stops and the website stays as it was.
+
+The files are in a storage account at Azure, behind Azure Front Door. The workflow logs in without a password and can change only these files. New small pictures have to be made and stored by the maintainer. Until then, the website shows the pictures as they are.
+
+`--live` lets search engines in. It needs an imprint in `website/imprint.md`. That file is not in the repository, because it names the person who runs evolos.org. Whoever publishes a copy of the website writes their own, and changes [`privacy.md`](privacy.md) to what is true there.

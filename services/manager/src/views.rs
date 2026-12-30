@@ -54,6 +54,9 @@ impl Manager {
             version: VERSION,
         };
         self.give(index, connect, channel, ENDPOINT)?;
+        if kind == ViewKind::Remote {
+            self.connect_afar(index)?;
+        }
         self.set_state(index, CellState::Running);
         Ok(())
     }

@@ -420,7 +420,10 @@ fn refused(refusal: &RemoteRefusal, order: PcOrder, name: Name) -> String {
             "Nobody answered there.",
         ),
         RemoteRefusal::TooOld => too_old(name),
-        RemoteRefusal::Busy(_) | RemoteRefusal::TooLarge | RemoteRefusal::NotNow => busy(name),
+        RemoteRefusal::Busy(_)
+        | RemoteRefusal::Elsewhere(_)
+        | RemoteRefusal::TooLarge
+        | RemoteRefusal::NotNow => busy(name),
         RemoteRefusal::Unreachable => match order {
             PcOrder::Restart => "The connection ended before the answer, so nobody knows whether \
                                  it restarts. You see here how long it has been running."
@@ -484,6 +487,7 @@ fn part(cell: &str) -> &'static str {
         "web" => "web pages",
         "wifi" => "Wi-Fi",
         "camera" => "camera",
+        "remote" => "showing its screen to other computers",
         "install" => "installation",
         "driver 1" | "driver 2" | "driver 3" | "driver 4" => "a driver",
         "view 1" | "view 2" | "view 3" | "view 4" => "an open view",

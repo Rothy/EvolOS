@@ -11,6 +11,7 @@ mod grants;
 mod inner_disks;
 mod listed_drivers;
 mod own_drivers;
+mod remote;
 mod replacing;
 mod updating;
 mod versions;
@@ -555,6 +556,8 @@ impl Manager {
                 ToManager::Update(_) => grants.contains(&Grant::Updates),
                 ToManager::Alive(_) => CELLS[index].essential,
                 ToManager::Restart => may_restart(grants),
+                ToManager::OpenRemote | ToManager::CloseRemote => grants.contains(&Grant::Remote),
+                ToManager::StopRemote => grants.contains(&Grant::Screen),
                 _ => grants.contains(&Grant::Control),
             };
             if !is_allowed {
@@ -614,6 +617,9 @@ impl Manager {
                         self.run_model(next);
                     }
                 }
+                ToManager::OpenRemote => self.open_remote(),
+                ToManager::CloseRemote => self.close_remote(),
+                ToManager::StopRemote => self.stop_remote(),
             }
         }
     }
@@ -700,6 +706,7 @@ impl Manager {
         cell.health.ended();
         self.report.forget(index, now());
         self.end_views_of(index);
+        self.end_remote_of(index);
         if CELLS[index].grants.contains(&Grant::Updates) {
             self.driver_lost();
         }

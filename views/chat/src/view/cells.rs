@@ -80,10 +80,11 @@ impl App {
             }
             y - at.y
         });
-        // Only a program that a person approves or an open view starts these.
+        // Only a program that a person approves, an open view or a manager of the unit
+        // starts these.
         let is_running = cell.state == CellState::Running;
-        let is_empty =
-            (is_for_driver(cell) || is_camera(cell)) && cell.state == CellState::NotNeeded;
+        let is_empty = (is_for_driver(cell) || is_camera(cell) || is_for_others(cell))
+            && cell.state == CellState::NotNeeded;
         if is_empty || is_for_view(cell) && !is_running {
             return flow.height();
         }
@@ -117,11 +118,17 @@ fn is_camera(cell: &CellInfo) -> bool {
     cell.name == "camera"
 }
 
+/// Runs while a manager of the unit sees this screen.
+fn is_for_others(cell: &CellInfo) -> bool {
+    cell.name == "remote"
+}
+
 fn state_text(cell: &CellInfo) -> String {
     let state = match cell.state {
         CellState::NotNeeded if is_for_driver(cell) => "No driver in it",
         CellState::NotNeeded if is_for_view(cell) => "No view in it",
         CellState::NotNeeded if is_camera(cell) => "No camera is open",
+        CellState::NotNeeded if is_for_others(cell) => "Nobody sees this screen from elsewhere",
         CellState::Running => "Running",
         CellState::Restarting => "Starting again",
         CellState::Failed => "Failed",

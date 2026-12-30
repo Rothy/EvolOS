@@ -190,6 +190,9 @@ impl Here {
         let order = match call {
             Call::Look => return self.look(id, rules, now),
             Call::Order(order) => order,
+            // There is no session here yet.
+            Call::Open { .. } => return refuse(id, RemoteRefusal::TooOld),
+            Call::Why => return Vec::from([Step::Answer(id, Answer::Ended(None))]),
         };
         let mut steps = Vec::from([Step::Log(format!("remote: a manager wants {order:?}"))]);
         let cannot = match order {

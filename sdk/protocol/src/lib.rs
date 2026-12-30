@@ -29,8 +29,10 @@ mod radio;
 mod remote;
 mod seed;
 mod serial;
+mod session;
 mod settings;
 mod sharing;
+mod show;
 mod sound;
 mod tags;
 mod time;
@@ -102,17 +104,22 @@ pub use models::{
 };
 pub use radio::{MAX_NETWORK_NAME, RadioEvent, RadioKey, RadioKeyKind, RadioRequest, Station};
 pub use remote::{
-    Choice, MAX_CELL_NAME, MAX_VERSION, MOST_FAILED, PcOrder, PcSays, PcState, RemoteAnswer,
-    RemoteChoice, RemoteQuestion, RemoteRefusal, RemoteWish, What, version_text,
+    Choice, LEVEL_OF_SCREEN, MAX_CELL_NAME, MAX_VERSION, MOST_FAILED, PcOrder, PcSays, PcState,
+    RemoteAnswer, RemoteChoice, RemoteQuestion, RemoteRefusal, RemoteWish, What, version_text,
 };
 pub use seed::Seed;
 pub use serial::{MAX_SERIAL, MAX_WRITES, SerialEvent, SerialRequest};
+pub use session::{
+    MAX_LAYOUT, MOST_VISITS, RemoteAway, RemoteEnd, RemoteSecret, RemoteSession, SessionEvent,
+    SessionRequest, SessionStart, VISITS_PER_MESSAGE, Visit,
+};
 pub use settings::{MAX_SETTING_NAME, MAX_SETTING_VALUE, Saving, SettingsEvent, SettingsRequest};
 pub use sharing::{
     DriverPart, MAX_ISSUE, MAX_POST, MAX_POST_WITH_PHOTO, MAX_SHARING, PostEvent, PostPlace,
     PostRequest, SIGN_IN_ADDRESS, SharingEvent, SharingProblem, SharingRequest, SignIn,
     TriedDevice,
 };
+pub use show::{Scene, ShowEvent};
 pub use sound::{
     MixerRequest, MixerState, SOUND_FRAMES, SOUND_RATE, SoundEvent, SoundRequest, SpeakerEvent,
     SpeakerRequest,
@@ -122,7 +129,8 @@ pub use time::{
     MADE, TIME_SERVERS, TimeEvent, TimeRequest, TimeServerEvent, TimeServerRequest, TimeSource,
 };
 pub use units::{
-    Announcement, FIRST_ACCEPTED, UNIT_PORT, UnitConnectionEvent, UnitConnectionRequest,
+    Announcement, FIRST_ACCEPTED, PassedEvent, PassedRequest, UNIT_PORT, UnitConnectionEvent,
+    UnitConnectionRequest,
 };
 pub use updates::{
     NewVersion, RunningVersion, UpdateAnswer, UpdateMode, UpdateOrder, UpdateProblem,
@@ -310,6 +318,15 @@ pub enum Service {
     /// The program sends [`MixerRequest`], the cell `sound` answers with
     /// [`MixerState`].
     Mixer,
+    /// The small cell of a session sends [`PassedRequest`], the network answers with
+    /// [`PassedEvent`]. The manager connects them for one session, with
+    /// [`Service::Session`].
+    PassedLine,
+    /// The cell `devices` sends [`SessionRequest`], the small cell of a session
+    /// answers with [`SessionEvent`].
+    Session,
+    /// The display sends [`ShowEvent`] to the cell `remote` and expects nothing.
+    Show,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -422,6 +439,9 @@ pub enum FromManager {
     /// Asks a cell without which nobody can use the PC whether it still works. It
     /// answers with [`ToManager::Alive`] and this number.
     Check(u32),
+    /// For the cell `devices`: a person here stopped the session. The cell `remote` is
+    /// gone already.
+    RemoteStopped,
 }
 
 /// How to find the files that EvolOS may write.
@@ -532,6 +552,15 @@ pub enum ToManager {
     /// The answer to [`FromManager::Check`]. In the middle of long work, the number
     /// of the last answer again says that the cell does not hang.
     Alive(u32),
+    /// Only from the cell `devices`: a manager of the unit may see this screen. The
+    /// cell `remote` starts anew and gets [`Service::Session`], [`Service::PassedLine`]
+    /// and [`Service::Show`]. If it cannot start, the channel for `Session` closes.
+    OpenRemote,
+    /// Only from the cell `devices`: ends the cell `remote`.
+    CloseRemote,
+    /// Only from the display: a person here stopped the session. Ends the cell
+    /// `remote`, and `devices` hears [`FromManager::RemoteStopped`].
+    StopRemote,
 }
 
 /// The cells for the drivers that a person keeps.
@@ -639,6 +668,10 @@ pub enum WindowRequest {
     /// This part of the surface has new content. The next one has to wait for
     /// [`WindowEvent::Shown`].
     Damage(Area),
+    /// What a person can answer from now on. Comes right before the
+    /// [`WindowRequest::Damage`] that shows it. If no point changes with it, that one
+    /// has the area of one point.
+    Scene(Scene),
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]

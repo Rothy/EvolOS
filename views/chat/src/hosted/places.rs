@@ -66,7 +66,7 @@ impl App {
             (Some(FromView::Used { is_done, text }), _) => self.step_done(serial, is_done, &text),
             (Some(event), ViewKind::Page) => self.page_event(serial, event),
             (Some(event), ViewKind::Made) => self.made_event(serial, event),
-            (Some(_), ViewKind::Camera) => {}
+            (Some(_), ViewKind::Camera | ViewKind::Remote) => {}
             (None, _) => {}
         }
     }

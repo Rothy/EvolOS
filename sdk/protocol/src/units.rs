@@ -50,6 +50,14 @@ pub enum UnitConnectionRequest {
     /// others opened stays. `false` ends that too, unless a unit is announced. A new
     /// network cell has to be told again.
     Listen(bool),
+    /// From now on, this connection belongs to whoever has the channel for
+    /// [`crate::Service::PassedLine`]. What was sent on it before still leaves first,
+    /// and what arrives goes there and not here. `Close` still ends it, and its end
+    /// still comes here as `Closed`. If the channel is not there yet, it has two
+    /// seconds to come.
+    Pass {
+        id: u32,
+    },
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -66,4 +74,37 @@ pub enum UnitConnectionEvent {
     /// only if somebody else opened it. Messages about other connections can come
     /// between both. If no `Opened` follows, it means nothing.
     CameFrom { id: u32, at: IpAddr },
+}
+
+/// The small cell of a session has one connection and knows neither its number nor
+/// where it leads. The channel can be there long before the connection, and what is
+/// sent waits until then. If one of both ends, the other one ends too, after what was
+/// sent has left.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum PassedRequest {
+    /// At most [`crate::MAX_TEXT`] bytes. The network takes no more from the channel
+    /// than the connection can carry, so this also slows down whoever sends.
+    Send(Vec<u8>),
+}
+
+/// See [`PassedRequest`].
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum PassedEvent {
+    /// At most [`crate::MAX_TEXT`] bytes.
+    Data(Vec<u8>),
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{MAX_TEXT, link::encode};
+    use alloc::vec;
+    use evolos_cell::api::MAX_MESSAGE;
+
+    #[test]
+    fn the_longest_ones_fit_into_a_message() {
+        let data = vec![0xFF; MAX_TEXT];
+        assert!(encode(&PassedRequest::Send(data.clone())).len() <= MAX_MESSAGE);
+        assert!(encode(&PassedEvent::Data(data)).len() <= MAX_MESSAGE);
+    }
 }

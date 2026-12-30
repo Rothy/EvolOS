@@ -21,6 +21,9 @@ pub enum ViewKind {
     Made,
     /// The live picture of a camera, which the view hears of by itself.
     Camera,
+    /// The screen of another computer of the unit. The view gets
+    /// [`crate::Service::PassedLine`] and [`crate::Service::Session`] as well.
+    Remote,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -104,6 +107,11 @@ pub enum ToView {
         text: String,
         is_last: bool,
     },
+    /// For the screen of another computer. With `true`, each point of it is one point
+    /// here, and the view shows the part around the pointer. With `false`, it shows
+    /// all of it, smaller if needed and never larger. Until this comes, the view
+    /// chooses.
+    RealSize(bool),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -169,6 +177,10 @@ pub enum FromView {
     },
     /// A script in the page sets this cookie.
     Cookie(String),
+    /// How the screen of another computer is shown now, see [`ToView::RealSize`].
+    /// Before its first picture, and after each change. `None`: all of it fits in real
+    /// size, so there is nothing to choose.
+    RealSize(Option<bool>),
 }
 
 #[cfg(test)]

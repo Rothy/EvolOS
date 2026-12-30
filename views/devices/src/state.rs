@@ -524,6 +524,8 @@ impl Devices {
             | DevicesEvent::AskState
             | DevicesEvent::Update(_)
             | DevicesEvent::Restart { .. } => {}
+            // Nobody shows a session or a visit yet.
+            DevicesEvent::Session(_) | DevicesEvent::Away { .. } | DevicesEvent::Visits { .. } => {}
             // The analysis shows it.
             DevicesEvent::Probed { .. } | DevicesEvent::Installing { .. } => {}
             DevicesEvent::Remote {

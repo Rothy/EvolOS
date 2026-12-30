@@ -512,6 +512,8 @@ impl Home {
                     self.tell(other, connection(ConnectionEvent::Closed { id }));
                 }
             }
+            // A test finds it among the requests.
+            UnitConnectionRequest::Pass { .. } => {}
         }
     }
 

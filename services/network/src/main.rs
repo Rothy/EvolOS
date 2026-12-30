@@ -348,6 +348,8 @@ impl Cell {
                     log!("members can call: {is_wanted}");
                     network.listen(is_wanted);
                 }
+                // No session leads to it yet.
+                UnitConnectionRequest::Pass { .. } => {}
             }
         }
         network.poll(now());

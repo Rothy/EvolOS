@@ -470,6 +470,8 @@ impl Home {
                     self.line(other, ConnectionEvent::Closed { id: there });
                 }
             }
+            // No test has a session.
+            UnitConnectionRequest::Pass { .. } => {}
         }
     }
 

@@ -1,0 +1,246 @@
+//! A session: a manager of the unit sees the screen of another computer. There is
+//! one at a time on each computer, on either side:
+//! docs/adr/0073-operate-another-evolos.md
+//!
+//! [`RemoteEnd`] and [`RemoteSecret`] travel between two EvolOS that can have
+//! different versions, and [`Visit`] is on the stick. So their bytes stay, and new
+//! variants come at the end.
+
+use alloc::string::String;
+use core::fmt;
+use evolos_device::PublicKey;
+use serde::{Deserialize, Serialize};
+
+use crate::{RemoteRefusal, Seed, What};
+
+/// Bytes in the name of a keyboard layout, such as "german".
+pub const MAX_LAYOUT: usize = 16;
+/// Visits that a computer remembers.
+pub const MOST_VISITS: usize = 50;
+/// Visits in one [`crate::DevicesEvent::Visits`].
+pub const VISITS_PER_MESSAGE: usize = 6;
+
+/// Why a session is over.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum RemoteEnd {
+    /// The person who looked closed it.
+    Closed,
+    /// Somebody stopped it at the computer that was shown.
+    StoppedThere,
+    /// The manager with this name took over. Empty for the one that started the unit.
+    /// From another computer, it is content of a stranger.
+    Replaced(String),
+    /// The computer that was shown allows less now.
+    Choice,
+    /// Both are not in the same unit any more.
+    Unit,
+    /// The connection between both ended.
+    Line,
+    /// Something in one of both did not work.
+    Fault,
+}
+
+/// Only the two small cells of one session know it, and the cells `devices` that made
+/// it and passed it on. A new one for each session.
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RemoteSecret(pub [u8; 32]);
+
+/// Says nothing about the secret, wherever this is printed.
+impl fmt::Debug for RemoteSecret {
+    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
+        f.write_str("RemoteSecret")
+    }
+}
+
+/// A session at the computer that is shown. Its chat says so above everything.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RemoteSession {
+    /// The name of the manager in the unit, empty for the one that started it.
+    pub with: String,
+    pub what: What,
+    /// The keyboard layout there, at most [`MAX_LAYOUT`] bytes. No key comes from
+    /// there yet.
+    pub layout: String,
+    /// `None`: it goes on.
+    pub end: Option<RemoteEnd>,
+}
+
+/// How far a session is at the manager that asked for it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum RemoteAway {
+    /// The other computer is called now. It is the first one for each
+    /// [`crate::DevicesRequest::OpenRemote`].
+    Calls,
+    /// Somebody there has to agree first. It can take a minute.
+    Asks,
+    /// The other computer agreed. The picture follows in the view.
+    Open(What),
+    /// The end: there was no session.
+    Refused(RemoteRefusal),
+    /// The end.
+    Ended(RemoteEnd),
+}
+
+/// One session, as the computer that was shown remembers it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Visit {
+    /// Seconds since 1970 on the clock on the wall. `None` without a clock.
+    pub began: Option<u64>,
+    /// How long it was. `None`: it goes on, or the computer lost its power.
+    pub seconds: Option<u32>,
+    pub who: PublicKey,
+    /// Its name in the unit at that time, empty for the one that started it.
+    pub name: String,
+    pub what: What,
+    /// `None` as long as there are no [`Visit::seconds`].
+    pub end: Option<RemoteEnd>,
+}
+
+/// From the cell `devices` to the small cell of a session, on
+/// [`crate::Service::Session`]: `remote` at the computer that is shown, or `afar` in
+/// the view of the one that looks.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum SessionRequest {
+    /// Comes first and once.
+    Start(SessionStart),
+    /// Say goodbye to the other side with this reason. Then comes
+    /// [`SessionEvent::Ended`]. Whoever sends this waits for it a second at most.
+    End(RemoteEnd),
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SessionStart {
+    /// The same on both sides.
+    pub secret: RemoteSecret,
+    /// For the random numbers of this cell, which has no other source. Never the same
+    /// on both sides.
+    pub seed: Seed,
+    pub what: What,
+}
+
+/// The answer to [`SessionRequest`]. A channel that closes before `Ended` or
+/// `TooLarge` means [`RemoteEnd::Fault`].
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum SessionEvent {
+    /// From `remote`: it has the copy of the screen, so the manager may hear a yes.
+    /// From `afar`: the other side has proved that it knows the secret.
+    Works,
+    /// The end.
+    Ended(RemoteEnd),
+    /// The end, only from `remote` and in place of `Works`: there is no copy of a
+    /// screen of this size.
+    TooLarge,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{DevicesEvent, DevicesRequest, MAX_UNIT_NAME, link::encode, remote::RemoteRefusal};
+    use alloc::{format, vec, vec::Vec};
+    use evolos_cell::api::MAX_MESSAGE;
+
+    const KEY: PublicKey = PublicKey([0xFF; 32]);
+
+    fn name() -> String {
+        "x".repeat(MAX_UNIT_NAME)
+    }
+
+    fn longest() -> Visit {
+        Visit {
+            began: Some(u64::MAX),
+            seconds: Some(u32::MAX),
+            who: KEY,
+            name: name(),
+            what: What::Operate,
+            end: Some(RemoteEnd::Replaced(name())),
+        }
+    }
+
+    /// They are on their way to other versions.
+    #[test]
+    fn the_bytes_of_an_end_stay_as_they_are() {
+        let ends: [(RemoteEnd, &[u8]); 7] = [
+            (RemoteEnd::Closed, &[0]),
+            (RemoteEnd::StoppedThere, &[1]),
+            (RemoteEnd::Replaced("Study".into()), b"\x02\x05Study"),
+            (RemoteEnd::Choice, &[3]),
+            (RemoteEnd::Unit, &[4]),
+            (RemoteEnd::Line, &[5]),
+            (RemoteEnd::Fault, &[6]),
+        ];
+        for (end, expected) in ends {
+            assert_eq!(encode(&end), expected, "{end:?}");
+            assert_eq!(postcard::from_bytes(expected), Ok(end));
+        }
+    }
+
+    /// They are on the stick.
+    #[test]
+    fn the_bytes_of_a_visit_stay_as_they_are() {
+        let mut visit = Visit {
+            began: Some(300),
+            seconds: Some(7),
+            who: PublicKey([9; 32]),
+            name: "Study".into(),
+            what: What::See,
+            end: Some(RemoteEnd::Closed),
+        };
+        let who = [9; 32];
+        let expected = [&[1, 0xAC, 2, 1, 7], &who[..], b"\x05Study\x00\x01\x00"].concat();
+        assert_eq!(encode(&visit), expected);
+        (visit.began, visit.seconds, visit.end) = (None, None, None);
+        let expected = [&[0, 0], &who[..], b"\x05Study\x00\x00"].concat();
+        assert_eq!(encode(&visit), expected);
+        assert_eq!(postcard::from_bytes(&expected), Ok(visit));
+    }
+
+    #[test]
+    fn nobody_reads_the_secret_in_a_log() {
+        let start = SessionRequest::Start(SessionStart {
+            secret: RemoteSecret([77; 32]),
+            seed: Seed([78; 32]),
+            what: What::See,
+        });
+        let shown = format!("{start:?}");
+        assert!(!shown.contains("77") && !shown.contains("78"), "{shown}");
+    }
+
+    #[test]
+    fn the_longest_ones_fit_into_a_message() {
+        let visits = DevicesEvent::Visits {
+            visits: vec![longest(); VISITS_PER_MESSAGE],
+            last: true,
+        };
+        let session = RemoteSession {
+            with: name(),
+            what: What::Operate,
+            layout: "x".repeat(MAX_LAYOUT),
+            end: Some(RemoteEnd::Replaced(name())),
+        };
+        let away = |state| DevicesEvent::Away { to: KEY, state };
+        let events = [
+            visits,
+            DevicesEvent::Session(session),
+            away(RemoteAway::Refused(RemoteRefusal::Busy(name()))),
+            away(RemoteAway::Refused(RemoteRefusal::Elsewhere(name()))),
+            away(RemoteAway::Ended(RemoteEnd::Replaced(name()))),
+        ];
+        for event in events {
+            assert!(encode(&event).len() <= MAX_MESSAGE, "{event:?}");
+        }
+        let open = DevicesRequest::OpenRemote {
+            to: KEY,
+            what: What::Operate,
+            layout: "x".repeat(MAX_LAYOUT),
+            instead: true,
+        };
+        assert!(encode(&open).len() <= MAX_MESSAGE);
+    }
+
+    /// `UNIT.DAT` has room for 128 KiB.
+    #[test]
+    fn all_visits_need_little_room_on_the_stick() {
+        let all: Vec<Visit> = vec![longest(); MOST_VISITS];
+        assert_eq!(encode(&all).len(), 6_701);
+    }
+}

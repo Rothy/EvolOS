@@ -67,6 +67,8 @@ impl There {
                 Vec::new()
             }
             (Call::Order(order), None) => ended(to, *order, Err(RemoteRefusal::Unreachable)),
+            // Nobody asks for a session yet.
+            (Call::Open { .. } | Call::Why, _) => Vec::new(),
         }
     }
 
@@ -142,7 +144,10 @@ fn refusal(answer: Result<Answer, RemoteRefusal>) -> RemoteRefusal {
         // The other side cannot know the last one, and the others are for a session,
         // with a text that it chose.
         Ok(Answer::Refused(
-            RemoteRefusal::Busy(_) | RemoteRefusal::TooLarge | RemoteRefusal::Unreachable,
+            RemoteRefusal::Busy(_)
+            | RemoteRefusal::TooLarge
+            | RemoteRefusal::Unreachable
+            | RemoteRefusal::Elsewhere(_),
         )) => RemoteRefusal::NotNow,
         Ok(Answer::Refused(why)) => why,
         Ok(_) => RemoteRefusal::Unreachable,

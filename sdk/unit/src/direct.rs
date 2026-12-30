@@ -6,7 +6,7 @@
 use alloc::{string::String, vec::Vec};
 use core::net::SocketAddr;
 use evolos_device::PublicKey;
-use evolos_protocol::{PcOrder, RemoteChoice, RemoteRefusal};
+use evolos_protocol::{PcOrder, RemoteChoice, RemoteEnd, RemoteRefusal, RemoteSecret, What};
 use serde::{Deserialize, Serialize};
 
 use crate::unit::Version;
@@ -23,6 +23,23 @@ pub enum Call {
     /// The answer is [`Answer::Done`] or [`Answer::Refused`], perhaps with
     /// [`Answer::Asks`] before it.
     Order(PcOrder),
+    /// A session. The answer is [`Answer::Yes`] or [`Answer::Refused`], perhaps with
+    /// [`Answer::Asks`] before it. After a yes, both sides hand this connection on to
+    /// the small cell of the session, and the one that called speaks first.
+    Open {
+        what: What,
+        /// The keyboard layout of the caller, at most `MAX_LAYOUT` bytes, see
+        /// `sdk/protocol`. Content of a stranger.
+        layout: String,
+        /// For this session only.
+        secret: RemoteSecret,
+        /// Take over from whoever is there, and close what that computer itself looks
+        /// at. A manager always takes over from itself.
+        instead: bool,
+    },
+    /// How did the last session of the caller end there? Asked once, after a
+    /// connection that ended without a goodbye. The answer is [`Answer::Ended`].
+    Why,
 }
 
 /// New ones only at the end, as in [`Call`].
@@ -41,11 +58,13 @@ pub enum Answer {
     },
     /// A card is open there. One more answer follows.
     Asks,
-    /// The connection is passed on now. No [`Call`] leads to it yet.
+    /// The connection is passed on now, see [`Call::Open`].
     Yes,
     /// It does it now.
     Done,
     Refused(RemoteRefusal),
+    /// `None`: it goes on, or nobody there knows of one.
+    Ended(Option<RemoteEnd>),
 }
 
 impl Answer {
@@ -98,8 +117,8 @@ mod tests {
     use crate::{follower::PartName, talk::MOST_MESSAGE};
     use alloc::vec;
     use evolos_protocol::{
-        Choice, MAX_CELL_NAME, MAX_MANAGERS, MAX_UNIT_NAME, MAX_VERSION, MOST_FAILED, PcState,
-        UpdateState,
+        Choice, MAX_CELL_NAME, MAX_LAYOUT, MAX_MANAGERS, MAX_UNIT_NAME, MAX_VERSION, MOST_FAILED,
+        PcState, UpdateState,
     };
 
     const STUDY: PublicKey = PublicKey([1; 32]);
@@ -119,10 +138,20 @@ mod tests {
     /// Two EvolOS with different versions talk to each other.
     #[test]
     fn the_bytes_stay_as_they_are() {
-        let calls: [(Call, &[u8]); 3] = [
+        let secret = [9; 32];
+        let open = Call::Open {
+            what: What::See,
+            layout: "us".into(),
+            secret: RemoteSecret(secret),
+            instead: true,
+        };
+        let opens = [&[2, 0, 2, b'u', b's'], &secret[..], &[1]].concat();
+        let calls: [(Call, &[u8]); 5] = [
             (Call::Look, &[0]),
             (Call::Order(PcOrder::Install), &[1, 0]),
             (Call::Order(PcOrder::Restart), &[1, 1]),
+            (open, &opens),
+            (Call::Why, &[3]),
         ];
         for (call, expected) in calls {
             assert_eq!(bytes(&call), expected, "{call:?}");
@@ -134,13 +163,15 @@ mod tests {
             choice: RemoteChoice::new(Choice::Always, Choice::Ask),
             state: vec![7, 8],
         };
-        let answers: [(Answer, &[u8]); 6] = [
+        let answers: [(Answer, &[u8]); 8] = [
             (here, b"\x00\x01\x030.8\x02\x01\x02\x07\x08"),
             (Answer::Asks, &[1]),
             (Answer::Yes, &[2]),
             (Answer::Done, &[3]),
             (Answer::Refused(RemoteRefusal::Never), &[4, 0]),
             (Answer::Refused(RemoteRefusal::NoAnswer), &[4, 2]),
+            (Answer::Ended(None), &[5, 0]),
+            (Answer::Ended(Some(RemoteEnd::Choice)), &[5, 1, 3]),
         ];
         for (answer, expected) in answers {
             assert_eq!(bytes(&answer), expected, "{answer:?}");
@@ -202,8 +233,21 @@ mod tests {
             state: state.write(),
         };
         assert_eq!(bytes(&here).len(), 277);
-        let busy = Answer::Refused(RemoteRefusal::Busy("x".repeat(MAX_UNIT_NAME)));
-        assert!(bytes(&busy).len() <= MOST_MESSAGE);
+        let name = || "x".repeat(MAX_UNIT_NAME);
+        for answer in [
+            Answer::Refused(RemoteRefusal::Busy(name())),
+            Answer::Refused(RemoteRefusal::Elsewhere(name())),
+            Answer::Ended(Some(RemoteEnd::Replaced(name()))),
+        ] {
+            assert!(bytes(&answer).len() <= MOST_MESSAGE);
+        }
+        let open = Call::Open {
+            what: What::Operate,
+            layout: "x".repeat(MAX_LAYOUT),
+            secret: RemoteSecret([0xFF; 32]),
+            instead: true,
+        };
+        assert_eq!(bytes(&open).len(), 52);
         let place = Place {
             key: PublicKey([0xFF; 32]),
             name: "x".repeat(MAX_UNIT_NAME),

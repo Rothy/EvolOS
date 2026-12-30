@@ -496,6 +496,10 @@ impl Center {
                 let steps = self.here.answered(number, answer, &rules, now);
                 self.carry_out(steps, now)
             }
+            // There is no session yet, and no visit.
+            DevicesRequest::OpenRemote { .. }
+            | DevicesRequest::CloseRemote
+            | DevicesRequest::ReadVisits => Vec::new(),
             request => self.asked(request, now),
         };
         effects.extend(self.settle(now));

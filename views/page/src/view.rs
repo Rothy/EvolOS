@@ -197,7 +197,7 @@ impl View {
             }),
             ToView::Cookies { text, is_last } => self.wishes.add_cookies(&text, is_last),
             ToView::Started(started) => self.started = Duration::from_millis(started),
-            ToView::Begin | ToView::Parts { .. } | ToView::Value(_) => {}
+            ToView::Begin | ToView::Parts { .. } | ToView::Value(_) | ToView::RealSize(_) => {}
         }
         self.tell_cookies();
         if let Some(chosen) = self.wishes.take_chosen().filter(|_| is_from_person) {

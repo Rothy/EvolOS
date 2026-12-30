@@ -43,12 +43,12 @@ fn places(cells: &[CellInfo]) -> Vec<Option<(i32, i32)>> {
         .into_iter()
         .collect();
     let mut done = 0;
-    // These cells are there only with a driver of the person, an open view or an
-    // open camera.
+    // These cells are there only with a driver of the person, an open view, an open
+    // camera, or somebody who sees this screen from another computer.
     let is_empty = |cell: &CellInfo| {
         let comes_and_goes = DRIVER_CELLS.contains(&&*cell.name)
             || VIEW_CELLS.contains(&&*cell.name)
-            || cell.name == "camera";
+            || ["camera", "remote"].contains(&&*cell.name);
         comes_and_goes && cell.state == CellState::NotNeeded
     };
     while let Some(&(index, column)) = found.get(done) {
@@ -214,6 +214,14 @@ mod tests {
     #[test]
     fn a_camera_is_on_the_map_while_it_is_open() {
         let mut cells = [cell("chat", "none"), cell("camera", "none")];
+        assert!(places(&cells).iter().all(Option::is_some));
+        cells[1].state = CellState::NotNeeded;
+        assert_eq!(places(&cells), [Some((500, 500)), None]);
+    }
+
+    #[test]
+    fn whoever_shows_this_screen_is_on_the_map_during_a_session() {
+        let mut cells = [cell("chat", "none"), cell("remote", "none")];
         assert!(places(&cells).iter().all(Option::is_some));
         cells[1].state = CellState::NotNeeded;
         assert_eq!(places(&cells), [Some((500, 500)), None]);

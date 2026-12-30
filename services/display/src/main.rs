@@ -233,6 +233,8 @@ impl Display {
                 canvas.show(area, self.shown_pointer);
                 window.send(&WindowEvent::Shown).is_ok()
             }
+            // Nobody else sees the window yet.
+            Ok(Some((WindowRequest::Scene(_), _))) => true,
             Ok(None) => true,
             Err(_) => false,
         };

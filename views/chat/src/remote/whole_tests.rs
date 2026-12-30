@@ -247,6 +247,8 @@ impl Home {
                     self.tell(other, Event::Connection(ConnectionEvent::Closed { id }));
                 }
             }
+            // No test has a session.
+            Request::Pass { .. } => {}
         }
     }
 

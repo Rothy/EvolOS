@@ -482,6 +482,9 @@ impl Devices {
             | DevicesRequest::WatchPc(_)
             | DevicesRequest::OrderPc { .. }
             | DevicesRequest::AnswerRemote { .. }
+            | DevicesRequest::OpenRemote { .. }
+            | DevicesRequest::CloseRemote
+            | DevicesRequest::ReadVisits
             // See `Automation`.
             | DevicesRequest::StartAutomationOver => Vec::new(),
             DevicesRequest::RenameUnit(name) => {

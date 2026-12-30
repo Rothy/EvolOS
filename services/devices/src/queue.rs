@@ -97,6 +97,8 @@ enum Subject {
     Update,
     Restart,
     Pc(Key),
+    Session,
+    Away(Key),
     /// With its functions, which follow it.
     Device(Key),
     /// The details of its page, with the parts that follow.
@@ -121,6 +123,8 @@ fn subject(event: &DevicesEvent) -> Option<Subject> {
         DevicesEvent::Update(_) => Subject::Update,
         DevicesEvent::Restart { .. } => Subject::Restart,
         DevicesEvent::Pc { key, .. } => Subject::Pc(key.0),
+        DevicesEvent::Session(_) => Subject::Session,
+        DevicesEvent::Away { to, .. } => Subject::Away(to.0),
         DevicesEvent::Device(ref info) => Subject::Device(info.key.0),
         DevicesEvent::Function { device, .. } | DevicesEvent::Changed { device, .. } => {
             Subject::Device(device.0)
@@ -168,7 +172,8 @@ mod tests {
     use alloc::vec;
     use evolos_device::{PublicKey, Voltage};
     use evolos_protocol::{
-        BoardStep, FunctionInfo, PcOrder, ProbeProblem, RemoteQuestion, RemoteWish, Said,
+        BoardStep, FunctionInfo, PcOrder, ProbeProblem, RemoteAway, RemoteEnd, RemoteQuestion,
+        RemoteSession, RemoteWish, Said, What,
     };
 
     /// What the chat gets for one device.
@@ -242,6 +247,37 @@ mod tests {
             DevicesEvent::RemoteQuestion(None),
             DevicesEvent::AskState,
         ]);
+        assert_eq!(all(queue), expected);
+    }
+
+    /// A manager can come back again and again.
+    #[test]
+    fn of_all_sessions_only_the_last_one_matters() {
+        let session = |end| {
+            DevicesEvent::Session(RemoteSession {
+                with: "Study".into(),
+                what: What::See,
+                layout: "us".into(),
+                end,
+            })
+        };
+        let away = |to, state| DevicesEvent::Away {
+            to: device(to),
+            state,
+        };
+        let mut queue = Queue::default();
+        for _ in 0..1000 {
+            queue.extend([session(None), session(Some(RemoteEnd::Closed))]);
+            queue.extend([away(1, RemoteAway::Calls), away(2, RemoteAway::Calls)]);
+            queue.push(away(1, RemoteAway::Asks));
+            assert!(queue.events.len() <= 2 * LONG, "{}", queue.events.len());
+        }
+        queue.shorten();
+        let expected = [
+            session(Some(RemoteEnd::Closed)),
+            away(2, RemoteAway::Calls),
+            away(1, RemoteAway::Asks),
+        ];
         assert_eq!(all(queue), expected);
     }
 

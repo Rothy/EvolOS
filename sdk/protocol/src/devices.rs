@@ -14,8 +14,8 @@ use evolos_device::{
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    PcOrder, PcSays, PcState, RemoteAnswer, RemoteChoice, RemoteQuestion, RemoteRefusal, Saving,
-    Tag, ThingId, UpdateRequest,
+    PcOrder, PcSays, PcState, RemoteAnswer, RemoteAway, RemoteChoice, RemoteQuestion,
+    RemoteRefusal, RemoteSession, Saving, Tag, ThingId, UpdateRequest, Visit, What,
 };
 
 /// Many homes and offices have hundreds.
@@ -397,6 +397,26 @@ pub enum DevicesRequest {
         number: u32,
         answer: RemoteAnswer,
     },
+    /// A person here wants to see the screen of another computer of the unit. Works on
+    /// every manager. The answers are [`DevicesEvent::Away`]. Right before it, the chat
+    /// opens a [`crate::ViewKind::Remote`], a new one for each of these. A session that
+    /// this computer still has with another one ends.
+    OpenRemote {
+        to: PublicKey,
+        what: What,
+        /// The keyboard layout here, at most [`crate::MAX_LAYOUT`] bytes.
+        layout: String,
+        /// Take over from whoever is there, after a [`RemoteRefusal::Busy`] or
+        /// [`RemoteRefusal::Elsewhere`]. The own last session never needs it.
+        instead: bool,
+    },
+    /// Ends the session, as [`crate::RemoteEnd::Closed`] on the side that looks, and as
+    /// [`crate::RemoteEnd::StoppedThere`] on the side that is shown. The one that looks
+    /// closes its view after [`RemoteAway::Ended`], which comes within a second, so that
+    /// the other side hears a goodbye.
+    CloseRemote,
+    /// Who was at this computer. The answers are [`DevicesEvent::Visits`].
+    ReadVisits,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -731,6 +751,20 @@ pub enum DevicesEvent {
     /// [`DevicesRequest::MyState`], also if nothing has changed: a chat that hangs
     /// cannot say so, and what it said before is not true any more.
     AskState,
+    /// A manager sees this screen now, or does not any more. A new chat hears it again
+    /// if it goes on. Without a session since the start, it does not come.
+    Session(RemoteSession),
+    /// How far the [`DevicesRequest::OpenRemote`] for this computer is.
+    Away {
+        to: PublicKey,
+        state: RemoteAway,
+    },
+    /// The newest one comes first. At most [`crate::VISITS_PER_MESSAGE`] in one
+    /// message, and one message without any if there are none.
+    Visits {
+        visits: Vec<Visit>,
+        last: bool,
+    },
 }
 
 /// Names in one [`DevicesEvent::Overruled`].

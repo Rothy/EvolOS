@@ -17,6 +17,8 @@ pub const MOST_FAILED: usize = 8;
 pub const MAX_CELL_NAME: usize = 24;
 /// Characters in the version that another computer says.
 pub const MAX_VERSION: usize = 20;
+/// From this [`PcSays::level`] on, a computer can show its screen.
+pub const LEVEL_OF_SCREEN: u8 = 2;
 
 /// What managers may do at this computer without more. The order counts.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
@@ -185,6 +187,8 @@ pub enum RemoteRefusal {
     /// before the answer. Then an order was carried out once or not at all, and the
     /// next [`PcState`] shows which.
     Unreachable,
+    /// Somebody at that computer looks at another one, the one with this name.
+    Elsewhere(String),
 }
 
 /// What a person at this computer does with a question of a manager.
@@ -210,7 +214,7 @@ pub struct RemoteQuestion {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum RemoteWish {
-    /// Nobody can want it yet.
+    /// See its screen, or use its mouse and keyboard.
     Session(What),
     Order(PcOrder),
 }
@@ -281,7 +285,7 @@ mod tests {
         assert_eq!(bytes(&choice), [2, 1]);
         assert_eq!(bytes(&(choice, true)), [2, 1, 1]);
         assert_eq!(bytes(&[PcOrder::Install, PcOrder::Restart]), [0, 1]);
-        let refusals: [(RemoteRefusal, &[u8]); 8] = [
+        let refusals: [(RemoteRefusal, &[u8]); 9] = [
             (RemoteRefusal::Never, &[0]),
             (RemoteRefusal::No, &[1]),
             (RemoteRefusal::NoAnswer, &[2]),
@@ -290,6 +294,7 @@ mod tests {
             (RemoteRefusal::TooLarge, &[5]),
             (RemoteRefusal::NotNow, &[6]),
             (RemoteRefusal::Unreachable, &[7]),
+            (RemoteRefusal::Elsewhere("Attic".into()), b"\x08\x05Attic"),
         ];
         for (refusal, expected) in refusals {
             assert_eq!(bytes(&refusal), expected, "{refusal:?}");

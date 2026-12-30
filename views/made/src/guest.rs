@@ -228,7 +228,7 @@ impl Guest {
                 self.says.push_back(FromView::Used { is_done, text });
             }
             // It has only one file and no cookies.
-            ToView::Cookies { .. } | ToView::Found { .. } => {}
+            ToView::Cookies { .. } | ToView::Found { .. } | ToView::RealSize(_) => {}
         }
     }
 

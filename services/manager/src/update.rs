@@ -8,7 +8,8 @@ use evolos_release::{Growing, List, Place, Shape, head};
 
 /// Files of cells that keep nothing that anybody would miss. The chat is asked
 /// first. See `docs/adr/0049-updates.md`.
-const REPLACED: [&str; 16] = [
+const REPLACED: [&str; 18] = [
+    "AFAR.ELF",
     "CAMERA.ELF",
     "CHAT.ELF",
     "CLOCK.ELF",
@@ -22,15 +23,18 @@ const REPLACED: [&str; 16] = [
     "NETWORK.ELF",
     "PAGE.ELF",
     "PICKER.ELF",
+    "REMOTE.ELF",
     "UPDATES.ELF",
     "VIEWER.ELF",
     "VIRTNET.ELF",
 ];
 
-/// Whether the chat has to be unused: a page, a view or a camera is open in it,
+/// Whether the chat has to be unused: a page, a view, a camera or the screen of
+/// another computer is open in it,
 /// or a page loads its files through the cell `web`.
 pub fn needs_a_quiet_chat(file: &str) -> bool {
     let programs = [
+        "AFAR.ELF",
         "CAMERA.ELF",
         "CHAT.ELF",
         "FETCHER.ELF",
@@ -198,6 +202,12 @@ mod tests {
     use evolos_release::{File, KERNEL, MANAGER, read_head, sum};
 
     const LARGE: usize = PIECE + 5000;
+    const VIEWS: [ViewKind; 4] = [
+        ViewKind::Page,
+        ViewKind::Made,
+        ViewKind::Camera,
+        ViewKind::Remote,
+    ];
 
     fn content(name: &str, version: u8) -> Vec<u8> {
         match name {
@@ -322,8 +332,7 @@ mod tests {
 
     #[test]
     fn only_cells_without_anything_to_lose_are_replaced() {
-        let views =
-            [ViewKind::Page, ViewKind::Made, ViewKind::Camera].map(|kind| program_of_view(kind).0);
+        let views = VIEWS.map(|kind| program_of_view(kind).0);
         for file in REPLACED {
             let is_cell = CELLS.iter().any(|cell| cell.file == file);
             assert!(is_cell || views.contains(&file), "{file}");
@@ -357,8 +366,7 @@ mod tests {
 
     #[test]
     fn an_open_view_keeps_the_programs_it_needs() {
-        let views =
-            [ViewKind::Page, ViewKind::Made, ViewKind::Camera].map(|kind| program_of_view(kind).0);
+        let views = VIEWS.map(|kind| program_of_view(kind).0);
         let web = CELLS.iter().find(|cell| cell.name == "web").unwrap();
         for file in views.iter().chain(&[web.file, "CAMERA.ELF", "CHAT.ELF"]) {
             assert!(needs_a_quiet_chat(file), "{file}");

@@ -34,8 +34,8 @@ pub enum Grant {
     Updates,
     /// Writing to the disk that a person chose, once per start.
     Install,
-    /// Restarting this PC for a manager of the unit. With it comes what the PC is,
-    /// because the managers see its version.
+    /// Restarting this PC for a manager of the unit, and showing it this screen. With
+    /// it comes what the PC is, because the managers see its version.
     Remote,
 }
 
@@ -59,7 +59,9 @@ impl Grant {
             Grant::Loan => "use the one device you chose, a network card for the network",
             Grant::Updates => "hand over new versions of EvolOS",
             Grant::Install => "erase and write the one disk you chose",
-            Grant::Remote => "restart this PC for another EvolOS of your unit, if you allow it",
+            Grant::Remote => {
+                "restart this PC for another EvolOS of your unit and show it this screen, if you allow it"
+            }
         }
     }
 }
@@ -148,9 +150,9 @@ pub struct Manifest {
 
 impl Manifest {
     /// A driver without its device would only take the place of another one, and
-    /// a view only runs once somebody opens it.
+    /// a view only runs once somebody opens it, or looks at this screen.
     pub fn is_needed(&self, has_device: bool) -> bool {
-        if VIEW_CELLS.contains(&self.name) {
+        if VIEW_CELLS.contains(&self.name) || self.name == REMOTE_CELL {
             return false;
         }
         self.grants.iter().all(|grant| match grant {
@@ -160,10 +162,12 @@ impl Manifest {
         })
     }
 
-    /// Only a person can start it, each time again.
+    /// Only a person can start it, each time again. For the cell `remote`, that is
+    /// somebody at another computer.
     pub fn is_for_a_person(&self) -> bool {
         let mut grants = self.grants.iter();
-        grants.any(|grant| matches!(grant, Grant::Loan | Grant::Install))
+        let is_given = grants.any(|grant| matches!(grant, Grant::Loan | Grant::Install));
+        is_given || self.name == REMOTE_CELL
     }
 
     /// Whether a crash says something about the version of EvolOS. A web page or
@@ -238,7 +242,8 @@ const SERVICES: &[Manifest] = &[
         name: "display",
         file: "DISPLAY.ELF",
         priority: Priority::Driver,
-        memory_limit: 64 * MIB,
+        // The window, and a copy of it while somebody sees it from another computer.
+        memory_limit: 100 * MIB,
         grants: &[Grant::Screen],
         essential: true,
     },
@@ -401,6 +406,16 @@ const SERVICES: &[Manifest] = &[
         grants: &[],
         essential: false,
     },
+    // It holds a copy of the screen and talks to another computer, so it reaches
+    // nothing else. It starts for one session.
+    Manifest {
+        name: REMOTE_CELL,
+        file: "REMOTE.ELF",
+        priority: Priority::Interactive,
+        memory_limit: 16 * MIB,
+        grants: &[],
+        essential: false,
+    },
     // The picture and one that arrives, with the packets of the camera.
     Manifest {
         name: "camera",
@@ -442,6 +457,10 @@ const PAGE: &str = "PAGE.ELF";
 const MADE: &str = "MADE.ELF";
 /// Shows a camera.
 const VIEWER: &str = "VIEWER.ELF";
+/// Shows the screen of another computer.
+const AFAR: &str = "AFAR.ELF";
+/// Sends this screen to another computer. It has no rights, so its name decides.
+const REMOTE_CELL: &str = "remote";
 
 /// What runs in the cell of a view, and how much memory it may take.
 pub const fn program_of_view(kind: ViewKind) -> (&'static str, u64) {
@@ -449,6 +468,7 @@ pub const fn program_of_view(kind: ViewKind) -> (&'static str, u64) {
         ViewKind::Page => (PAGE, 256 * MIB),
         ViewKind::Made => (MADE, 48 * MIB),
         ViewKind::Camera => (VIEWER, 32 * MIB),
+        ViewKind::Remote => (AFAR, 64 * MIB),
     }
 }
 
@@ -486,6 +506,8 @@ pub const INSTALLER: usize = TRIAL - 1;
 pub const VIEWS: usize = INSTALLER - VIEW_CELLS.len();
 /// The driver of the camera that a person opened.
 pub const CAMERA: usize = VIEWS - 1;
+/// Sends this screen to a manager of the unit while it looks.
+pub const REMOTE: usize = CAMERA - 1;
 pub const STORAGE: usize = 7;
 /// The driver of the disks inside the PC.
 pub const INNER_DISKS: usize = SERVICES.len() + {
@@ -727,9 +749,14 @@ const BETWEEN_SERVICES: &[Connection] = &[
     },
 ];
 
-/// Names of the cells a cell can talk to. The channel of a view comes from the chat.
+/// Names of the cells a cell can talk to. The channel of a view comes from the chat, and
+/// those of the cell `remote` from the manager, for one session.
 pub fn neighbours(name: &str) -> impl Iterator<Item = &'static str> {
-    let chat = VIEW_CELLS.contains(&name).then_some("chat");
+    let given: &[&str] = match name {
+        REMOTE_CELL => &["display", "network", "devices"],
+        name if VIEW_CELLS.contains(&name) => &["chat"],
+        _ => &[],
+    };
     let is_first = |(index, connection): &(usize, &Connection)| {
         let mut before = CONNECTIONS[..*index].iter();
         !before.any(|other| other.cells == connection.cells)
@@ -745,7 +772,7 @@ pub fn neighbours(name: &str) -> impl Iterator<Item = &'static str> {
             None
         }
     })
-    .chain(chat)
+    .chain(given.iter().copied())
 }
 
 #[cfg(test)]
@@ -1060,10 +1087,43 @@ mod tests {
         assert!(CONNECTIONS.iter().all(|it| it.service != Service::View));
     }
 
+    /// It sees everything on this screen, and another computer talks to it.
+    #[test]
+    fn whatever_shows_this_screen_to_others_holds_no_rights_at_all() {
+        let remote = &CELLS[REMOTE];
+        assert_eq!((remote.name, remote.file), ("remote", "REMOTE.ELF"));
+        assert!(remote.grants.is_empty() && !remote.essential);
+        assert!(program(REMOTE).is_none());
+        // Nobody starts it but the manager for one session, and never again by itself.
+        assert!(!remote.is_needed(true) && remote.is_for_a_person());
+        let around: Vec<_> = neighbours("remote").collect();
+        assert_eq!(around, ["display", "network", "devices"]);
+        // Nobody has these channels all the time.
+        let for_a_session = [Service::PassedLine, Service::Session, Service::Show];
+        let mut all = CONNECTIONS.iter();
+        assert!(
+            all.all(|it| { !for_a_session.contains(&it.service) && !it.cells.contains(&"remote") })
+        );
+        assert_eq!(
+            program_of_view(ViewKind::Remote),
+            ("AFAR.ELF", 64 * MIB),
+            "the other side has the cell of a view, and so no rights either"
+        );
+    }
+
+    /// The display holds the window and one copy, also of the largest screen that is
+    /// shown to others.
+    #[test]
+    fn the_display_has_room_for_a_copy_of_the_screen() {
+        let display = CELLS.iter().find(|cell| cell.name == "display").unwrap();
+        let picture = 4096 * 2304 * 4;
+        assert!(2 * picture + 8 * MIB <= display.memory_limit);
+    }
+
     #[test]
     fn what_a_person_opens_says_nothing_about_a_version() {
         let cells = CELLS.iter().filter(|cell| !cell.speaks_for_the_version());
-        let mut silent = vec!["camera"];
+        let mut silent = vec!["remote", "camera"];
         silent.extend(VIEW_CELLS);
         silent.extend(["install", "trial"]);
         silent.extend(DRIVER_CELLS);
@@ -1179,12 +1239,12 @@ mod tests {
             .filter(|cell| !cell.is_needed(false))
             .map(|cell| cell.name)
             .collect();
-        assert_eq!(unneeded[0], "camera");
-        assert_eq!(unneeded[1..5], VIEW_CELLS);
-        assert_eq!(unneeded[5..7], ["install", "trial"]);
-        assert_eq!(unneeded[7..11], DRIVER_CELLS);
+        assert_eq!(unneeded[..2], ["remote", "camera"]);
+        assert_eq!(unneeded[2..6], VIEW_CELLS);
+        assert_eq!(unneeded[6..8], ["install", "trial"]);
+        assert_eq!(unneeded[8..12], DRIVER_CELLS);
         assert_eq!(
-            unneeded[11..],
+            unneeded[12..],
             ["hda", "nvme", "e1000e", "igc", "iwx", "virtnet", "usb"]
         );
         let waits_for_a_person =

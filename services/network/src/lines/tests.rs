@@ -547,6 +547,31 @@ fn a_pulled_cable_moves_only_what_was_there() {
     assert_eq!(world.events(Side::Internet, 1), []);
 }
 
+/// A restart from far away keeps the password of the Wi-Fi only if this says no.
+#[test]
+fn a_cable_counts_only_with_a_network_and_never_a_radio() {
+    let radio = NetworkCard {
+        vendor: 0x8086,
+        device: 0x10D3,
+        wireless: true,
+        has_driver: true,
+    };
+    for wireless in [true, false] {
+        let mut world = World::one_network();
+        world.network = Network::new(Duration::ZERO);
+        world
+            .network
+            .set_cards(vec![NetworkCard { wireless, ..radio }]);
+        world.cable(0, true);
+        assert!(!world.network.has_cable(), "it has no address yet");
+        world.seconds(10);
+        assert_eq!(world.stages(), [NetworkStage::Online]);
+        assert_eq!(world.network.has_cable(), !wireless);
+        world.cable(0, false);
+        assert!(!world.network.has_cable());
+    }
+}
+
 #[test]
 fn a_line_that_comes_and_goes_disturbs_nobody() {
     let mut world = World::two_networks().online();

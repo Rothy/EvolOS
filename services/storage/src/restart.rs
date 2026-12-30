@@ -173,6 +173,8 @@ impl Restart {
             let older = 1 - self.file.as_ref()?.half;
             self.is_over = true;
             self.copy(disk, id, older, content)?;
+            // The next start overwrites both copies. Now this one would lose the new one.
+            self.is_used = false;
         }
         Some(())
     }
@@ -405,6 +407,9 @@ pub(crate) mod tests {
         restart.keep(Some(other.clone()));
         work(&mut restart, &mut stick);
         assert!(restart.take_answer());
+        // Just now, the version turns out to work.
+        restart.trial(false);
+        work(&mut restart, &mut stick);
         assert_eq!(found(&mut started(&mut stick, false)), Some(other));
         assert!(!is_on(&stick));
     }

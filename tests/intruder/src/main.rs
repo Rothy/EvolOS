@@ -92,6 +92,7 @@ impl Intruder {
         }
         // Only the chat and device management may ask for it.
         let _ = self.manager.send(&ToManager::Restart);
+        let _ = self.manager.send(&ToManager::RestartFromAfar);
         for message in messages::bad_keeps(&mut self.random) {
             if let Some(devices) = &self.devices {
                 offer(devices, &message);

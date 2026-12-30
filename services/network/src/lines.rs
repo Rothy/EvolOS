@@ -302,6 +302,12 @@ impl Network {
         self.all.iter().any(|one| one.line.is_online())
     }
 
+    /// Whether a network is reached without Wi-Fi.
+    pub fn has_cable(&self) -> bool {
+        let mut lines = self.all.iter().filter(|one| !one.card.wireless);
+        lines.any(|one| one.line.has_cable() && one.line.lease().is_some())
+    }
+
     /// Whether the servers on the internet are slower than the fetcher.
     pub fn is_internet_busy(&self) -> bool {
         self.all.iter().any(|one| one.line.is_internet_busy())

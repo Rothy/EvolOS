@@ -637,7 +637,7 @@ impl Cell {
                 Effect::Note(note) => log!("{note}"),
                 Effect::Log(line) => log!("{line}"),
                 Effect::Restart => {
-                    let sent = self.manager.send(&ToManager::Restart);
+                    let sent = self.manager.send(&ToManager::RestartFromAfar);
                     sent.expect("the manager is gone");
                 }
             }

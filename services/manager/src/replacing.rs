@@ -132,7 +132,7 @@ impl Manager {
 
     pub fn take_over(&mut self) {
         // The chat hears the question again after an installation.
-        if self.versions.is_busy() || self.switching_off.is_some() || self.is_installing() {
+        if self.versions.is_busy() || self.is_ending() || self.is_installing() {
             return;
         }
         let Some(mut new) = self.replacing.waiting.take() else {

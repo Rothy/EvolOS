@@ -20,7 +20,7 @@ use evolos_protocol::{
 };
 
 use crate::{
-    Action, Devices, Field,
+    Action, Devices, Field, WifiAct,
     setup::field,
     state::{Device, Question},
     words::since,
@@ -97,6 +97,10 @@ impl Devices {
                 self.ask_unit();
             }
         }
+        // Only the active manager moves devices.
+        if self.is_passive() && matches!(self.question, Some(Question::Wifi(_))) {
+            self.close_dialog();
+        }
         self.ask_waiting();
     }
 
@@ -140,6 +144,14 @@ impl Devices {
             };
             if !self.overruled.is_empty() {
                 flow.add(|at| scene.alert(at, Tone::Warning, "", &self.overruled));
+            }
+            if !self.wifi.still_known.is_empty() {
+                flow.add(|at| scene.alert(at, Tone::Info, "", &self.wifi.still_known));
+                flow.near(|at| {
+                    let page = Some(Action::Wifi(WifiAct::Open));
+                    let page = Button::new(page, "Wi-Fi of your devices", Look::Outlined);
+                    scene.buttons(at, &[page.icon(Icon::Wifi)])
+                });
             }
             flow.add(|at| scene.body(at, text));
             if !draft.problem.is_empty() {

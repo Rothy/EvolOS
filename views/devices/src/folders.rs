@@ -38,10 +38,33 @@ impl Words {
         })
     }
 
-    fn label(&mut self, tag: &Tag) -> Label {
+    pub fn label(&mut self, tag: &Tag) -> Label {
         Label {
             group: tag.group.as_ref().map(|group| self.find(group)),
             value: self.find(&tag.value),
+        }
+    }
+
+    /// The same for a tag whose words were seen before.
+    pub fn label_of(&self, tag: &Tag) -> Option<Label> {
+        let known = |text: &String| {
+            let lower = text.to_lowercase();
+            self.0.iter().position(|word| word.to_lowercase() == lower)
+        };
+        let group = tag.group.as_ref();
+        Some(Label {
+            group: match group {
+                Some(group) => Some(known(group)?),
+                None => None,
+            },
+            value: known(&tag.value)?,
+        })
+    }
+
+    pub fn tag(&self, label: Label) -> Tag {
+        Tag {
+            group: label.group.map(|group| self.get(group).into()),
+            value: self.get(label.value).into(),
         }
     }
 
@@ -112,7 +135,9 @@ impl Devices {
     /// Whoever searches sees all devices at once.
     pub(crate) fn listed(&self) -> (Vec<Folder>, Vec<&Device>) {
         let found = self.found();
-        let is_searching = !self.search.text().trim().is_empty() || self.shows != Show::All;
+        let is_searching = !self.search.text().trim().is_empty()
+            || self.shows != Show::All
+            || self.wifi.filter.is_some();
         let Some(&group) = self.levels.get(self.path.len()).filter(|_| !is_searching) else {
             return (Vec::new(), found);
         };
@@ -150,8 +175,14 @@ impl Devices {
 
     /// Every tag of a person, and how many devices have it.
     pub(crate) fn tags(&self) -> Vec<(Label, usize)> {
+        self.tags_of(|_| true)
+    }
+
+    /// The same for some of the devices.
+    pub(crate) fn tags_of(&self, wanted: impl Fn(&Device) -> bool) -> Vec<(Label, usize)> {
         let given = |device: &'_ Device| device.labels.iter().skip(1).copied().collect::<Vec<_>>();
-        let mut tags = counted(self.all.iter().flat_map(given));
+        let devices = self.all.iter().filter(|device| wanted(device));
+        let mut tags = counted(devices.flat_map(given));
         tags.sort_by_cached_key(|&(label, _)| {
             (label.group.is_none(), in_order(&self.words.text(label)))
         });

@@ -22,6 +22,7 @@ use evolos_elements::{
 use evolos_protocol::{
     DeviceKind, DeviceSetup, DevicesRequest, Harm, MAX_SAID, MAX_UNIT_NAME, Said, can_change_wifi,
 };
+use evolos_setup::LONGEST_PASSPHRASE;
 
 use crate::{
     Action, Devices, Field,
@@ -65,6 +66,7 @@ pub(crate) struct Draft {
     pub pin: Editor,
     pub clock: Editor,
     pub unit: Editor,
+    pub passphrase: Editor,
     sort: Sort,
     active_low: bool,
     safe: bool,
@@ -88,6 +90,7 @@ impl Default for Draft {
             pin: Editor::line(3),
             clock: Editor::line(3),
             unit: Editor::line(MAX_UNIT_NAME),
+            passphrase: Editor::secret(LONGEST_PASSPHRASE),
             sort: Sort::Output,
             active_low: false,
             safe: false,
@@ -258,6 +261,7 @@ impl Devices {
             Some(Question::Unit) => self.save_unit(),
             Some(Question::Allow) => self.allow_joining(),
             Some(Question::Access) => return self.save_access(),
+            Some(Question::Wifi(step)) => return self.save_wifi(step),
             Some(Question::Function(place)) => self.save_function(place),
             Some(Question::Pair(port)) => self.save_pair(port),
             _ => return,
@@ -275,8 +279,10 @@ impl Devices {
         }
         if self.question == Some(Question::Unit) {
             self.overruled.clear();
+            self.wifi.still_known.clear();
         }
         self.joining = None;
+        self.leave_wifi_dialog();
         self.draft = Draft::default();
         let is_open = self.question.take().is_some();
         // Whoever clicks needs no place for the keyboard.

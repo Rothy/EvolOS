@@ -5,7 +5,7 @@ use evolos_elements::{font::Fonts, paint::Shape};
 use evolos_protocol::DevicesEvent;
 
 use crate::{
-    Action, Devices, Field,
+    Action, Devices, Field, WifiAct,
     state::Question,
     tests::{KEY, actions, details, embedded, plugged, view, write},
     unit_tests::{manager, with_managers},
@@ -15,7 +15,7 @@ use crate::{
 const SIZE: (i32, i32) = (1366, 4000);
 
 /// All texts on the screen, with spaces between the lines.
-fn texts(view: &mut Devices) -> String {
+pub(crate) fn texts(view: &mut Devices) -> String {
     let items = view.view(&mut Fonts::new(), SIZE);
     let texts = items.iter().filter_map(|item| match &item.shape {
         Shape::Text { text, .. } => Some(text.trim()),
@@ -106,6 +106,21 @@ fn a_manager_that_is_removed_still_knows_the_wifi() {
         shown.contains("That computer still knows your Wi-Fi."),
         "{shown}"
     );
+    // Afterwards there is a way on.
+    view.act(Action::Agree);
+    let page = Action::Wifi(WifiAct::Open);
+    let shown = texts(&mut view);
+    assert!(
+        shown.contains("That computer still knows your Wi-Fi."),
+        "{shown}"
+    );
+    assert!(actions(&mut view, SIZE).contains(&page));
+    view.act(page);
+    let shown = texts(&mut view);
+    assert!(shown.contains("Wi-Fi of your devices"), "{shown}");
+    view.act(Action::AskUnit);
+    let shown = texts(&mut view);
+    assert!(!shown.contains("still knows"), "once is enough: {shown}");
 }
 
 #[test]

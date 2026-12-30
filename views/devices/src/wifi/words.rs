@@ -1,0 +1,378 @@
+//! What the page "Wi-Fi" and its dialogs say, in whole sentences. Names go into them
+//! without the letters that could change the text around them.
+
+use alloc::{format, string::String, vec::Vec};
+use core::time::Duration;
+use evolos_device::NetworkProblem;
+use evolos_protocol::{DeviceProblem, MoveEnd, MoveState};
+
+use crate::words::{explain, plain, span};
+
+pub(super) const TITLE: &str = "Wi-Fi of your devices";
+pub(super) const ALL: &str = "All devices";
+pub(super) const NOT_READ: &str = "EvolOS has not read the Wi-Fi of your devices yet.";
+pub(super) const HIDDEN: &str = "The names of the Wi-Fi networks are not in this picture.";
+pub(super) const NO_RULE: &str = "No Wi-Fi is chosen for them yet, so they stay where they are.";
+pub(super) const NO_DEVICES: &str = "You have no devices yet. Choose their Wi-Fi now, and each new \
+                                     one gets it with a single yes.";
+pub(super) const NO_ONE: &str = "No device uses this now.";
+pub(super) const NEW_ROUTER: &str = "Do you have a new router?";
+pub(super) const OLD_NAME: &str = "Give it the name and the password of the old one. Then nothing \
+                                   changes for your devices.";
+pub(super) const NEW_PASSWORD: &str = "A new password for the same Wi-Fi cannot reach them over \
+                                       the network. Plug each device in once, and say yes on the \
+                                       card that appears.";
+pub(super) const KEEP_OLD_ON: &str = "Leave the old Wi-Fi on until all are there.";
+pub(super) const OTHERS_AWAY: &str = "EvolOS does not reach the others now. Each one moves when it \
+                                      is back.";
+
+pub(super) const KEYS_ARE_SILENT: &str = "EvolOS got no answer about the password. Try again in a \
+                                          moment.";
+pub(super) const KEYS_ARE_COMING: &str = "EvolOS is still looking for your file of keys.";
+pub(super) const KEYS_ARE_OPENING: &str = "Opening your keys. This takes a few seconds.";
+pub(super) const WRONG_PASSPHRASE: &str = "That passphrase does not open your keys. Try again.";
+pub(super) const UNLOCK: &str = "The Wi-Fi is in your file of keys. Open it with your passphrase.";
+pub(super) const UNREADABLE: &str = "EvolOS cannot read your file of keys. Type the Wi-Fi once.";
+pub(super) const NEEDS_PASSWORD: &str = "Type the password, too. EvolOS moves devices only to a \
+                                         Wi-Fi with a password.";
+pub(super) const OTHER_MOVE: &str = "Other devices are moving to another Wi-Fi. Wait for them, or \
+                                     stop it first.";
+pub(super) const CHOOSE: &str = "Your devices use only 2.4 GHz.";
+pub(super) const CHOOSE_GROUP: &str = "All devices with this tag get a Wi-Fi of their own.";
+pub(super) const NO_GROUPS: &str = "A group is a tag, such as \"Room: Garage\". Open a device in \
+                                    the list and add one. Then choose it here.";
+pub(super) const FULL: &str = "There is no room for another group. Remove the Wi-Fi of one first.";
+pub(super) const OLD_MANAGERS: &str = "Install the newest EvolOS on every computer of your unit \
+                                       first. An older one cannot keep a copy of your devices any \
+                                       more.";
+pub(super) const SAVES: &str = "EvolOS saves the password in your file of keys once a device has \
+                                joined.";
+pub(super) const SAVES_LATER: &str = "EvolOS keeps the password for your devices, and saves it \
+                                      once your keys are open.";
+pub(super) const FORGETS: &str = "EvolOS keeps the password for your devices until you switch this \
+                                  PC off.";
+
+/// The title of a rule. No place means all devices.
+pub(super) fn title(place: Option<&str>, network: &str) -> String {
+    let (place, network) = (plain(place.unwrap_or(ALL)), plain(network));
+    format!("{place}: {network}")
+}
+
+pub(super) fn are_in(there: usize, all: usize) -> String {
+    match there {
+        1 => format!("1 of {all} is in it"),
+        _ => format!("{there} of {all} are in it"),
+    }
+}
+
+/// The same without a chance to look, on a passive manager.
+pub(super) fn is_for(all: usize) -> String {
+    match all {
+        1 => "1 device uses it.".into(),
+        _ => format!("{all} devices use it."),
+    }
+}
+
+pub(super) fn move_others(others: usize, there: usize) -> String {
+    match (others, there) {
+        (1, 0) => "Move it".into(),
+        (_, 0) => "Move them".into(),
+        (1, _) => "Move the other one".into(),
+        _ => format!("Move the other {others}"),
+    }
+}
+
+/// All names, or as many as fit into a few lines.
+pub(super) fn names<'a>(all: impl IntoIterator<Item = &'a str>, most: usize) -> String {
+    let all: Vec<String> = all.into_iter().map(plain).collect();
+    // To say that one more is missing takes as much room as its name.
+    if all.len() <= most.saturating_add(1) {
+        return all.join(", ");
+    }
+    let more = all.len() - most;
+    let shown = all[..most].join(", ");
+    format!("{shown} and {more} more")
+}
+
+pub(super) fn not_there(names: &str) -> String {
+    format!("Not there yet: {names}.")
+}
+
+pub(super) fn not_heard(count: usize) -> String {
+    match count {
+        1 => "EvolOS has not heard from one of them yet.".into(),
+        _ => format!("EvolOS has not heard from {count} of them yet."),
+    }
+}
+
+pub(super) fn too_old(count: usize, names: &str) -> String {
+    match count {
+        1 => format!("{names} stays where it is until it has newer firmware, see its page."),
+        _ => format!("These stay where they are until they have newer firmware: {names}."),
+    }
+}
+
+pub(super) fn is_blind(count: usize, names: &str) -> String {
+    match count {
+        1 => format!("{names} stays where it is. Turn on \"Observe\" on its page to move it."),
+        _ => format!("These stay where they are until you turn on \"Observe\" for them: {names}."),
+    }
+}
+
+/// Why a device is not there, and what helps. Empty if another sentence says it.
+pub(super) fn reason(name: &str, network: &str, state: &MoveState) -> String {
+    let (name, network) = (plain(name), plain(network));
+    match state {
+        MoveState::Still | MoveState::Waits | MoveState::Tries => String::new(),
+        MoveState::Failed(NetworkProblem::NotFound) => format!(
+            "{name} does not find \"{network}\" and is in its old Wi-Fi again. Devices use only \
+             2.4 GHz."
+        ),
+        MoveState::Failed(NetworkProblem::Password) => format!(
+            "\"{network}\" did not take the password from {name}. It is in its old Wi-Fi again."
+        ),
+        MoveState::Failed(NetworkProblem::NoAddress) => format!(
+            "{name} got no address in \"{network}\" and is in its old Wi-Fi again. Look at the \
+             router."
+        ),
+        MoveState::Failed(NetworkProblem::NotSaved) => {
+            format!("{name} could not save \"{network}\" and is in its old Wi-Fi again.")
+        }
+        MoveState::Failed(
+            NetworkProblem::Silent | NetworkProblem::Other | NetworkProblem::Reason(_),
+        ) => format!(
+            "{name} could not join \"{network}\" and is in its old Wi-Fi again. Move it closer to \
+             the router."
+        ),
+        MoveState::Away => format!(
+            "EvolOS has not reached {name} since it got \"{network}\". If it does not come back, \
+             plug it in over USB."
+        ),
+        MoveState::NotMoved(DeviceProblem::OldFirmware | DeviceProblem::Missing(_)) => {
+            String::new()
+        }
+        MoveState::NotMoved(DeviceProblem::Unconfirmed) => {
+            format!("{name} is still in its old Wi-Fi and does not say why.")
+        }
+        MoveState::NotMoved(problem) => {
+            let why = explain(problem);
+            format!("{name} was not moved. {why}")
+        }
+    }
+}
+
+/// How the last move ended. Empty if the devices themselves say enough.
+pub(super) fn end(end: MoveEnd, network: &str, all: u16, name: &str) -> String {
+    let (name, network) = (plain(name), plain(network));
+    match end {
+        MoveEnd::Done => String::new(),
+        MoveEnd::First(_) if all <= 1 => String::new(),
+        MoveEnd::Stopped => "You stopped the move. The others stay where they are.".into(),
+        MoveEnd::NoPassword => format!(
+            "EvolOS had no password for \"{network}\" any more, so the move ended. Start it again \
+             here."
+        ),
+        MoveEnd::Unreachable => {
+            "EvolOS reached none of them, so nothing changed. Are they switched on?".into()
+        }
+        MoveEnd::First(_) => {
+            format!("{name} went first and did not get there, so no other device was moved.")
+        }
+        MoveEnd::Password(_) => {
+            format!("The password was wrong for {name}, so no other device was moved.")
+        }
+        MoveEnd::Lost(_) => format!(
+            "EvolOS does not reach {name} any more, and it is not the only one. So no other \
+             device was moved."
+        ),
+        MoveEnd::Replaced => "Another computer manages your devices now, so the move ended.".into(),
+    }
+}
+
+pub(super) fn moving_to(network: &str) -> String {
+    let network = plain(network);
+    format!("Moving to \"{network}\"")
+}
+
+pub(super) fn are_there(done: u16, all: u16) -> String {
+    match done {
+        1 => format!("1 of {all} is there"),
+        _ => format!("{done} of {all} are there"),
+    }
+}
+
+pub(super) fn is_next(name: &str, tries: bool) -> String {
+    let name = plain(name);
+    if tries {
+        format!("{name} changes its Wi-Fi now. This can take some minutes.")
+    } else {
+        format!("{name} is next.")
+    }
+}
+
+pub(super) fn time_left(left: Duration) -> String {
+    match left.as_secs() {
+        0..60 => "Less than a minute left.".into(),
+        seconds => {
+            let time = span(seconds);
+            format!("About {time} left.")
+        }
+    }
+}
+
+/// On a passive manager.
+pub(super) fn who_manages(name: &str) -> String {
+    match plain(name) {
+        name if name.is_empty() => {
+            "Another computer manages your devices. Change their Wi-Fi there.".into()
+        }
+        name => format!("The computer {name} manages your devices. Change their Wi-Fi there."),
+    }
+}
+
+/// The title of the last question.
+pub(super) fn ask_move(names: &[&str], network: &str) -> String {
+    let network = plain(network);
+    match names {
+        [one] => {
+            let one = plain(one);
+            format!("Move {one} to \"{network}\"?")
+        }
+        _ => {
+            let count = names.len();
+            format!("Move {count} devices to \"{network}\"?")
+        }
+    }
+}
+
+/// The same if nobody moves now.
+pub(super) fn ask_use(place: Option<&str>, network: &str) -> String {
+    let network = plain(network);
+    match place.map(plain) {
+        Some(place) => format!("Use \"{network}\" for {place}?"),
+        None => format!("Use \"{network}\" for all devices?"),
+    }
+}
+
+pub(super) const NOBODY_MOVES: &str = "No device has to move now. Each new one gets this Wi-Fi with \
+                                       a single yes.";
+
+pub(super) fn has_tag(count: usize, place: &str) -> String {
+    let place = plain(place);
+    match count {
+        1 => format!("It is in \"{place}\" now, and this group has a Wi-Fi of its own."),
+        _ => format!("They are in \"{place}\" now, and this group has a Wi-Fi of its own."),
+    }
+}
+
+pub(super) fn gets_password(count: usize) -> &'static str {
+    match count {
+        1 => "It gets the password of this Wi-Fi and keeps it.",
+        _ => {
+            "Each one gets the password of this Wi-Fi and keeps it. One goes first. The others \
+              follow only when EvolOS reaches it there."
+        }
+    }
+}
+
+/// Firmware 0.9 stays in a Wi-Fi in which nobody reaches it.
+pub(super) fn may_need_cable(count: usize) -> &'static str {
+    match count {
+        1 => "If EvolOS does not reach it there, you have to plug it in over USB once.",
+        _ => "If EvolOS does not reach the first one there, you have to plug it in over USB once.",
+    }
+}
+
+pub(super) fn is_elsewhere(mine: &str, network: &str) -> String {
+    let (mine, network) = (plain(mine), plain(network));
+    format!(
+        "This computer is in \"{mine}\". It has to reach devices in \"{network}\" from there. A \
+         guest Wi-Fi often keeps them apart."
+    )
+}
+
+pub(super) fn are_there_already(count: usize) -> String {
+    match count {
+        1 => "One device is in it already.".into(),
+        _ => format!("{count} devices are in it already."),
+    }
+}
+
+pub(super) fn keep_their_own(count: usize) -> String {
+    match count {
+        1 => "One device keeps the Wi-Fi of its other group.".into(),
+        _ => format!("{count} devices keep the Wi-Fi of their other groups."),
+    }
+}
+
+pub(super) fn ask_remove(place: &str) -> String {
+    let place = plain(place);
+    format!("Remove the Wi-Fi of {place}?")
+}
+
+/// What counts for a group without a rule of its own.
+pub(super) fn after_removal(network: Option<&str>) -> String {
+    match network.map(plain) {
+        Some(network) => format!(
+            "These devices then belong to \"{network}\", like all others. None of them moves \
+             before you say so."
+        ),
+        None => "These devices stay in the Wi-Fi in which they are.".into(),
+    }
+}
+
+pub(super) fn is_joining(name: &str) -> String {
+    let name = plain(name);
+    format!("This computer is joining \"{name}\" right now. Try again in a few seconds.")
+}
+
+pub(super) fn only_wpa3(name: &str) -> String {
+    let name = plain(name);
+    format!("\"{name}\" allows only WPA3, which devices cannot do yet. Choose another Wi-Fi.")
+}
+
+pub(super) fn no_password(name: &str) -> String {
+    let name = plain(name);
+    format!("EvolOS does not know the password of \"{name}\". Type it once.")
+}
+
+/// For somebody who wants to tell the devices a new password.
+pub(super) fn same_name(name: &str) -> String {
+    let name = plain(name);
+    format!(
+        "Your devices use \"{name}\" already. If only its password is new, plug each device in \
+         once, or give the router the old password."
+    )
+}
+
+/// What the list shows, on the button that ends it.
+pub(super) fn in_filter(network: &str, is_there: bool, hides: bool) -> String {
+    let network = plain(network);
+    match (hides, is_there) {
+        (true, _) => "Chosen by Wi-Fi".into(),
+        (false, true) => format!("In \"{network}\""),
+        (false, false) => format!("Not in \"{network}\""),
+    }
+}
+
+/// The button for the other devices of the same rule.
+pub(super) fn other_filter(others: usize, are_there: bool) -> String {
+    match (others, are_there) {
+        (1, false) => "Show the one that is not there".into(),
+        (_, false) => format!("Show the {others} that are not there"),
+        (1, true) => "Show the one that is there".into(),
+        (_, true) => format!("Show the {others} that are there"),
+    }
+}
+
+pub(super) fn which_wifi(place: Option<&str>) -> String {
+    match place.map(plain) {
+        Some(place) => format!("Which Wi-Fi for {place}?"),
+        None => "Which Wi-Fi for all devices?".into(),
+    }
+}
+
+pub(super) fn password_of(network: &str) -> String {
+    let network = plain(network);
+    format!("The password of \"{network}\"")
+}

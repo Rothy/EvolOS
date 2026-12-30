@@ -65,6 +65,7 @@ impl Marked for Devices {
                 key_of(&(folders.first().map(|folder| folder.value), device))
             }
             Action::Write(Field::Find) => key_of(&self.first_candidate()),
+            Action::Wifi(act) => self.about_wifi(act),
             // These say all, or they mean the page of the open device.
             Action::Open(_)
             | Action::AskRemoveManager(_)

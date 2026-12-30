@@ -11,9 +11,10 @@ use evolos_elements::{
     paint::Rect,
 };
 use evolos_protocol::{
-    Changing, Choice, DeviceDetails, DeviceInfo, DeviceKind, DevicesEvent, DevicesRequest,
-    FunctionInfo, Harm, IntroductionInfo, Joining, Key, MAX_TAG, MAX_TAGS, PartInfo, PcOrder,
-    Plugged, Said, Tag, UnitInfo, Updates, What, add_tag, keys, read_tags, tags_text,
+    Changing, Choice, DeviceDetails, DeviceInfo, DeviceKind, DeviceWifi, DevicesEvent,
+    DevicesRequest, FunctionInfo, Harm, IntroductionInfo, Joining, Key, MAX_TAG, MAX_TAGS,
+    PartInfo, PcOrder, Plugged, Said, Tag, UnitInfo, Updates, What, add_tag, keys, read_tags,
+    tags_text,
 };
 use evolos_setup::{clock::Clock, keyboard};
 
@@ -25,6 +26,7 @@ use crate::{
     folders::{Label, Word, Words},
     setup::{Choose, Draft},
     visits::Visits,
+    wifi::{self, Wifi},
     words::{cautions, in_order, kind_name},
 };
 
@@ -51,6 +53,8 @@ pub enum Field {
     Unit,
     /// Finds a device to work with.
     Find,
+    /// Opens the file of keys.
+    Passphrase,
 }
 
 /// Which devices the list shows.
@@ -169,6 +173,8 @@ pub enum Action {
     Operate,
     /// Shows everybody who was at this computer, and not only the last ones.
     AllVisits,
+    /// About the Wi-Fi of all devices or of a group.
+    Wifi(wifi::Act),
 }
 
 impl Action {
@@ -228,6 +234,8 @@ pub(crate) enum Question {
     Pair(u32),
     /// Who was at this computer.
     Visits,
+    /// Which Wi-Fi devices use, step by step.
+    Wifi(wifi::Step),
 }
 
 pub(crate) struct Device {
@@ -245,6 +253,8 @@ pub(crate) struct Device {
     pub picture: Option<Shown>,
     coming_picture: Option<Shown>,
     pub labels: Vec<Label>,
+    /// `None` until the service has said something about it.
+    pub wifi: Option<DeviceWifi>,
 }
 
 /// A function that a person accepted, for orders in the chat.
@@ -325,6 +335,7 @@ pub struct Devices {
     pub(crate) list: Scroll,
     pub(crate) scroll: Scroll,
     pub(crate) dialog: Scroll,
+    pub(crate) wifi: Wifi,
 }
 
 impl Default for Devices {
@@ -378,6 +389,7 @@ impl Default for Devices {
             list: Scroll::default(),
             scroll: Scroll::default(),
             dialog: Scroll::default(),
+            wifi: Wifi::default(),
         }
     }
 }
@@ -390,6 +402,7 @@ impl Devices {
     pub fn tick(&mut self, now: Duration) {
         self.now = now;
         self.ask_waiting();
+        self.wait_for_keys();
     }
 
     /// The time in the zone of the person.
@@ -414,6 +427,7 @@ impl Devices {
         self.access = Access::default();
         self.visits = Visits::default();
         self.computers.clear();
+        self.wifi.lost();
     }
 
     pub fn is_empty(&self) -> bool {
@@ -434,9 +448,10 @@ impl Devices {
         self.hides_wifi = hides;
     }
 
-    /// Whether a dialog is open in which a person writes the name of a Wi-Fi.
+    /// Whether a person writes or sees the names of networks here.
     pub fn asks_for_wifi(&self) -> bool {
-        matches!(self.question, Some(Question::Pair(_) | Question::Network))
+        let writes = matches!(self.question, Some(Question::Pair(_) | Question::Network));
+        writes || self.shows_networks()
     }
 
     pub fn functions(&self) -> impl Iterator<Item = Known<'_>> {
@@ -541,7 +556,7 @@ impl Devices {
                 }
             }
             DevicesEvent::State { id, .. } | DevicesEvent::Done { id } => {
-                return self.answered(id, None);
+                return self.wifi_answered(id, None) || self.answered(id, None);
             }
             DevicesEvent::Described {
                 id,
@@ -580,10 +595,9 @@ impl Devices {
             DevicesEvent::Met(_) => {}
             // The chat shows a hint.
             DevicesEvent::KeepsWifi(_) => {}
-            // No page shows it yet.
-            DevicesEvent::WifiRules { .. }
+            event @ (DevicesEvent::WifiRules { .. }
             | DevicesEvent::DeviceWifi(_)
-            | DevicesEvent::Moving(_) => {}
+            | DevicesEvent::Moving(_)) => self.wifi_event(event),
             DevicesEvent::Remote {
                 choice,
                 was_asked,
@@ -593,7 +607,8 @@ impl Devices {
             DevicesEvent::Ordered { to, order, result } => self.show_ordered(to, order, result),
             DevicesEvent::Failed { id, problem } => {
                 self.say_after.take_if(|(one, _)| *one == id);
-                return self.answered(id, Some(explain(&problem)));
+                let problem = explain(&problem);
+                return self.wifi_answered(id, Some(&problem)) || self.answered(id, Some(problem));
             }
         }
         false
@@ -612,12 +627,15 @@ impl Devices {
             coming: Vec::new(),
             picture: None,
             coming_picture: None,
+            wifi: None,
         };
         match self.find(key) {
             Some(old) => {
                 let old = core::mem::replace(old, device);
                 if let Some(device) = self.find(key) {
                     device.problem = old.problem;
+                    // It does not come again with the device.
+                    device.wifi = old.wifi;
                     device.parts = old.parts;
                     device.coming = old.coming;
                     // What it said about itself is old once it is away.
@@ -649,7 +667,7 @@ impl Devices {
         true
     }
 
-    fn find(&mut self, key: PublicKey) -> Option<&mut Device> {
+    pub(crate) fn find(&mut self, key: PublicKey) -> Option<&mut Device> {
         self.all.iter_mut().find(|device| device.info.key == key)
     }
 
@@ -663,6 +681,8 @@ impl Devices {
     }
 
     fn select(&mut self, key: Option<PublicKey>) {
+        // The way back from a device leads to the list.
+        self.wifi.is_open &= key.is_none();
         self.selected = key;
         self.close_dialog();
         self.focus = None;
@@ -692,10 +712,12 @@ impl Devices {
     fn searched(&self) -> impl Iterator<Item = &Device> {
         let text = self.search.text().to_lowercase();
         let words: Vec<String> = text.split_whitespace().map(String::from).collect();
+        let folders = self.folders_of_filter();
         let of_kind = move |device: &&Device| {
             let is_kind = self.kind.is_none_or(|kind| kind == device.info.kind);
             let is_here = self.is_inside(device) && self.is_wanted(device);
-            is_kind && is_here && words.iter().all(|word| device.has(word))
+            let fits = is_kind && is_here && self.fits_wifi(device, &folders);
+            fits && words.iter().all(|word| device.has(word))
         };
         self.all.iter().filter(of_kind)
     }
@@ -781,6 +803,7 @@ impl Devices {
         }
         match action {
             Action::Open(key) if self.find(key).is_some() => return self.select(Some(key)),
+            Action::Back if self.selected.is_none() && self.close_wifi() => return,
             Action::Back => {
                 // The focus stays where the person came from.
                 let from = self.selected.map(Action::Open);
@@ -837,6 +860,10 @@ impl Devices {
                 return;
             }
             Action::Agree if self.question == Some(Question::MoreTags) => return self.add_tags(),
+            Action::Agree if let Some(Question::Wifi(step)) = self.question => {
+                return self.agree_to_wifi(step);
+            }
+            Action::Wifi(act) => return self.act_on_wifi(act),
             Action::Cancel if self.question == Some(Question::Access) => {
                 return self.close_access();
             }
@@ -875,7 +902,10 @@ impl Devices {
             }
             Action::Agree if let Some(Question::RemoveManager(key)) = self.question => {
                 self.effects.push(DevicesRequest::RemoveManager(key));
-                return self.ask_unit();
+                let still_known = self.wifi_of_manager(key);
+                self.ask_unit();
+                self.wifi.still_known = still_known;
+                return;
             }
             Action::AskName => return self.ask_name(),
             Action::AskNetwork => return self.ask_network(),
@@ -948,6 +978,7 @@ impl Devices {
             | Action::Choose(_)
             | Action::Save
             | Action::RemoveFunction
+            | Action::Wifi(_)
             | Action::Cancel => {}
             Action::EditTags => {
                 let text = tags_text(&device.info.tags);
@@ -960,7 +991,11 @@ impl Devices {
                     && self.edits_tags
                 {
                     self.edits_tags = false;
-                    self.effects.push(DevicesRequest::Tag { device: key, tags });
+                    self.effects.push(DevicesRequest::Tag {
+                        device: key,
+                        tags: tags.clone(),
+                    });
+                    self.ask_after_tags(Vec::from([(key, tags)]));
                 }
             }
             Action::Switch(place, on) => {
@@ -1024,7 +1059,7 @@ impl Devices {
         let Some(more) = self.read_tags() else {
             return;
         };
-        let mut wishes = Vec::new();
+        let mut tagged = Vec::new();
         for device in self.found() {
             let mut tags = device.info.tags.clone();
             more.iter().for_each(|tag| add_tag(&mut tags, tag.clone()));
@@ -1034,12 +1069,14 @@ impl Devices {
                 return;
             }
             if tags != device.info.tags {
-                let device = device.info.key;
-                wishes.push(DevicesRequest::Tag { device, tags });
+                tagged.push((device.info.key, tags));
             }
         }
+        let wishes = tagged.iter().cloned();
+        let wishes = wishes.map(|(device, tags)| DevicesRequest::Tag { device, tags });
         self.effects.extend(wishes);
         self.close_dialog();
+        self.ask_after_tags(tagged);
     }
 
     pub(crate) fn ask(&mut self, question: Question) {
@@ -1089,6 +1126,7 @@ impl Devices {
         match (self.question, self.selected) {
             (Some(_), _) => &mut self.dialog,
             (None, Some(_)) => &mut self.scroll,
+            (None, None) if self.wifi.is_open => &mut self.scroll,
             (None, None) => &mut self.list,
         }
     }
@@ -1124,7 +1162,9 @@ impl Devices {
         match key.usage {
             keys::ESCAPE if self.question.is_some() => return Some(Action::Cancel),
             keys::ESCAPE if self.edits_tags => return Some(Action::Cancel),
-            keys::ESCAPE if self.selected.is_some() => return Some(Action::Back),
+            keys::ESCAPE if self.selected.is_some() || self.wifi.is_open => {
+                return Some(Action::Back);
+            }
             keys::ESCAPE if !self.path.is_empty() => {
                 return Some(Action::Up(self.path.len() - 1));
             }
@@ -1148,6 +1188,10 @@ impl Devices {
                     // Only the button itself allows it.
                     Field::Name if self.question == Some(Question::Use) => {
                         self.focus = Some(Action::Agree);
+                        None
+                    }
+                    Field::Network if matches!(self.question, Some(Question::Wifi(_))) => {
+                        self.focus = Some(Action::Write(Field::Password));
                         None
                     }
                     _ => Some(Action::Save),
@@ -1177,6 +1221,7 @@ impl Devices {
             Field::Unit => &mut self.draft.unit,
             Field::Tags => &mut self.tags,
             Field::Find => &mut self.draft.uses.search,
+            Field::Passphrase => &mut self.draft.passphrase,
         }
     }
 
@@ -1191,8 +1236,8 @@ impl Devices {
 
     /// Whoever just begins to write in the list means the search.
     fn edit(&mut self, fonts: &mut Fonts, field: Option<Field>, edit: Edit) {
-        let begins =
-            self.selected.is_none() && matches!(edit, Edit::Insert(_)) && self.question.is_none();
+        let is_list = self.selected.is_none() && !self.wifi.is_open && self.question.is_none();
+        let begins = is_list && matches!(edit, Edit::Insert(_));
         let Some(field) = field.or(begins.then_some(Field::Search)) else {
             return;
         };

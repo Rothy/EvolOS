@@ -1,0 +1,133 @@
+# ADR 0077: How a group of devices gets another Wi-Fi
+
+- **Status:** Proposed. What the maintainer decided on 2026-12-29 and 2026-12-30 is marked, everything else is a proposal
+- **Date:** 2026-12-30
+
+## Context
+
+With a new router, somebody with 40 devices had to go to each of them, or change each one on its page. [ADR 0076](0076-wi-fi-for-devices.md) lets EvolOS take the password for a device at the cable from the [file of keys](0070-keys-at-the-start.md). It left open how a group gets another Wi-Fi, and how devices move there over the network.
+
+The firmware sets the limits. A device that is told to join tries the new Wi-Fi. If it gets no address there, it goes back to the old one by itself. If it gets one, it saves the new Wi-Fi, also if EvolOS does not reach it there. So one mistake could make all devices unreachable at once.
+
+**Decided by the maintainer on 2026-12-29,** quoted in full in [ADR 0076](0076-wi-fi-for-devices.md#context): one Wi-Fi counts for all devices, a group can have another one, and the management of devices may hand on the password remotely.
+
+**Decided by the maintainer on 2026-12-30,** with "ja passt" (translated: "yes, that fits") to a page of this form:
+
+> Wi-Fi of your devices
+> All devices: Home. 37 of 40 are in it. [Change] [Move the other 3]
+> Room: Garage: Garage. 3 of 3 are in it. [Change] [Remove]
+> [Another Wi-Fi for a group]
+
+The same answer covers these points:
+
+- A group is a tag, such as a room.
+- One device goes first. The others follow only when EvolOS reaches it in the new Wi-Fi.
+- A move that a person confirmed may change the Wi-Fi also of devices where "Change the setup" is off. It may change only the Wi-Fi.
+
+Also on 2026-12-30, with "ja" ("yes"): the cell `devices` may see the password for a moment, and later firmware is to remember two Wi-Fi networks and go back by itself. The first is in [ADR 0076](0076-wi-fi-for-devices.md#the-cell-devices-sees-the-password-for-a-moment). The second is not built.
+
+## Decision
+
+Except for what is marked above, all of this is proposed.
+
+### A rule says what should be, and moves nothing
+
+A rule is a place and the name of a Wi-Fi. The place is a tag, or all devices. There are at most 16 rules, one for each place.
+
+- **The innermost group counts.** If several rules fit a device, the one for the innermost [folder](0027-device-management.md) goes first, then the outer folders, then other tags in the order of the alphabet, and the rule for all comes last. The service and the page ask the same function, so they never disagree.
+- **Only a press moves devices.** No rule, tag, folder, restart or list from another manager leads to a password.
+- The rules are in the list of devices, so all managers of a [unit](0051-units.md) have them. The list never has a password, a move or the agreement of a person.
+- The list gets version 7 only while there is a rule. Without one, it stays as it was, and an older EvolOS can read it.
+
+### A press names the devices
+
+The dialog shows devices, and the yes carries exactly these. A device that comes later is not part of it. EvolOS looks again right before it tells a device: if another rule counts for it by then, the device is left out.
+
+The move is only in the memory of the cell `devices` on this PC. After a restart, nothing goes on. The page then says who is missing, and a person can press again. If another manager takes over, the move is over as well.
+
+### One device at a time
+
+1. EvolOS waits until the device has a connection and has said on it which firmware it runs and in which Wi-Fi it is. A device that is there already is not told anything.
+2. It asks `keys` for the password. `keys` gives it only if a person let devices have this network since it started.
+3. It sends the request once, over the encrypted connection, and overwrites the password.
+4. It ends the connection and looks for the device anew. Only what the device says on a new connection counts, because it can have the same address in both networks.
+
+**An answer that never comes is the normal case,** because the device leaves the network that carries it. EvolOS never sends the request again for that reason. Only if the device comes back in the old Wi-Fi without saying why, for example because it lost power, it is told a second time. After that, EvolOS says that it does not know why.
+
+For the first device, EvolOS prefers one that it reaches over an address of IPv6 that stays the same in each network. That way it can find it again.
+
+### When it stops
+
+| What happens | What follows |
+|---|---|
+| The first device goes back, is not reached for 8 minutes or does not say why it stayed | Nobody else is told |
+| A later one goes back | The others go on |
+| A later one says that the password is wrong | It stops, because somebody could have changed the password meanwhile |
+| A second device is not reached any more | It stops |
+| `keys` does not give the password, or says nothing for 45 seconds | It stops, and the device was not told |
+| A person presses stop | Nobody else is told. The device that was told can still go, and the page says what became of it |
+
+"First" means the first device that was told. It counts as proof only if EvolOS reached it in the new Wi-Fi in this move. A device that was there before proves nothing, because it says nothing about the password in the file.
+
+Eight minutes are enough for a device that needs 189 seconds to give up and then some time to find the old Wi-Fi. They do not pass while EvolOS itself has no network.
+
+A device that is switched off waits for its turn until it is back, or until the move is over.
+
+### New firmware and a move take turns
+
+A device that starts anew in the middle of a move would forget it, and EvolOS could not tell what went wrong. So a move waits for a device that gets new firmware or starts with it, also after a restart of EvolOS. New firmware waits for the device whose turn it is. If a person wants it, it can come between two devices. Automatic firmware waits until no device can move.
+
+### What a person does at the device goes first
+
+If a person plugs in the device and pairs it, or gives it a Wi-Fi on its page, its turn is over. Otherwise the move would undo what the person has just done.
+
+### Who can be told
+
+- **Firmware 0.9.1 or newer.** An older one can save a Wi-Fi in which it never was, see [ADR 0076](0076-wi-fi-for-devices.md#old-firmware).
+- **A device that EvolOS may look at.** Without that, nobody could see where it is afterwards.
+
+The page names the others, and they hold up nobody.
+
+## Limits
+
+- **Firmware 0.9.x keeps a Wi-Fi in which EvolOS does not reach it,** for example one for guests. Then only the cable helps. Because one device goes first, this happens to one device, and later to two at most. The dialog has to say so.
+- **Older firmware cannot move.** It needs [new firmware](0055-firmware-from-evolos.md) or the cable first. On 2026-12-30, 0.9.1 is not on `main` yet, so no real device can be moved until then.
+- **An older manager cannot read version 7 of the list.** While there is a rule, it gets no new copy of the list. A new version of EvolOS there helps, or removing all rules.
+- **A manager that was removed still knows the passwords** in its own file of keys. Only a new password for the Wi-Fi shuts it out.
+- **There is no new password for the same name yet.** A device that is in a Wi-Fi with this name counts as moved. Until later firmware can do it, the cable helps, or giving the new router the old name and password.
+- **A device can lie about where it is.** A prepared one can say that it joined and so let the others follow. They still go back by themselves if they get no address there.
+- **A cell `devices` or a chat that somebody took over** can do what [ADR 0076](0076-wi-fi-for-devices.md#limits) says, now also without a cable. `keys` lets devices have a network. It does not know which ones.
+- **A device that was told before a restart still goes.** EvolOS no longer says that it tries, only later where it is.
+- **It takes time.** Devices move one after the other, and one that fails takes minutes.
+
+## Tested
+
+On a PC, with the code of the real firmware on boards in memory and the real encryption. The radio and the cell `keys` were played by the tests:
+
+- Up to 30 devices move. The first or a later one goes back, is out of reach, starts anew or refuses, and each end of a move is reached.
+- EvolOS starts again at each second of a move. Nobody is told after that without a press.
+- A list from another manager leads to no question for a password. A manager that takes over ends the move, at each second of it.
+- New firmware and a move, one begun at different moments of the other, never overlap.
+- The cell as a whole pairs one device and moves another one with the same password. The tests look for this password in all messages to the chat, in the log, in the saved list and in the copy for other managers.
+
+Not tested: a real device, a real Wi-Fi and EvolOS in QEMU. These tests are about the service `devices`, not about the page.
+
+## Not built
+
+- Firmware that remembers two networks, and moves only once EvolOS confirmed it. The place that tells a device to change and the one that judges the result are small and [apart from the rest](../../services/devices/src/device/moving.rs), so that they can be exchanged.
+- A new password for a Wi-Fi that keeps its name.
+- Handing passwords from one manager to another.
+
+## Alternatives
+
+- **All devices at once.** Faster, but a wrong password or a network for guests would hit all of them.
+- **Move by itself as soon as a rule or a tag changes.** Fewer presses, but then a list from another manager, or a tag from a model, could give away a password.
+- **Save the move and go on after a restart.** Then the agreement would be on the stick and in the copy for other managers, and whoever can write there could name a device of their own.
+- **Agree to a number of devices instead of their names.** Shorter messages, but between the dialog and the yes, one device could take the place of another one.
+- **Tell a device again if its answer does not come.** The answer nearly always gets lost, so each device would be told twice.
+
+## Consequences
+
+- After a new router, one press and some patience replace a walk to each device, as long as the old Wi-Fi still runs.
+- `devices` asks `keys` for passwords also without a device at the cable, once each time that it tells a device to move.
+- The rules appear on each manager of a unit. The passwords have to be in the file of the one that moves the devices.

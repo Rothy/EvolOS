@@ -25,7 +25,7 @@ From this and from [issue 101](https://github.com/Rothy/EvolOS/issues/101), thes
 - The cell `devices` may see the password of a Wi-Fi [for a moment](#the-cell-devices-sees-the-password-for-a-moment).
 - The firmware of devices is to remember two Wi-Fi networks, and to go back to the old one by itself if the new one does not work or EvolOS does not confirm it. This is not built yet.
 
-This decision is about the first part, a device at the cable. [What comes later](#not-built) is below.
+This decision is about the first part, a device at the cable. [ADR 0077](0077-another-wi-fi-for-a-group.md) is about groups and about moving devices over the network.
 
 ## Decision
 
@@ -116,12 +116,13 @@ On a PC, with the code of the real firmware on a board in memory: the talk, each
 
 Not tested: a real device, a real USB port and a real Wi-Fi card. The [scenes for QEMU](../../tests/qemu/arriving.py) are written, but nobody has run them yet.
 
+## Another Wi-Fi for a group
+
+How a group gets another Wi-Fi, and how devices move there over the network, is in [ADR 0077](0077-another-wi-fi-for-a-group.md).
+
 ## Not built
 
-- Another Wi-Fi for a group of devices.
-- Moving devices to another Wi-Fi over the network.
-
-Both are decided by the maintainer as a goal, and so is firmware that remembers two networks. How they work needs a decision of its own.
+- Firmware that remembers two networks. The maintainer decided it as a goal.
 
 ## Alternatives
 

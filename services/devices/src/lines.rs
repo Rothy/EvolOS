@@ -25,7 +25,8 @@ const ANSWER: Duration = Duration::from_secs(6);
 const PULSE: Duration = Duration::from_secs(10);
 /// At least so long, a device keeps its line although others wait.
 const STAY: Duration = Duration::from_secs(5);
-/// Before a device that had to leave is visited again.
+/// Before a device that had to leave is visited again. One with sensors comes back
+/// when they are due.
 const REST: Duration = Duration::from_secs(60);
 /// After a failure. It doubles with each further one.
 const FIRST_PAUSE: Duration = Duration::from_secs(1);
@@ -341,8 +342,8 @@ impl Lines {
             }
         }
         waiting.sort_by_key(|&(is_idle, due, _)| (is_idle, due));
-        for (_, _, device) in waiting {
-            if self.all.len() >= MOST_LINES && !self.make_room(devices, now, steps) {
+        for (is_idle, _, device) in waiting {
+            if self.all.len() >= MOST_LINES && !self.make_room(devices, !is_idle, now, steps) {
                 return;
             }
             let visit = self.visits.iter().find(|visit| visit.device == device);
@@ -367,11 +368,17 @@ impl Lines {
     }
 
     /// Ends the visit that has lasted longest, if nobody needs it.
-    fn make_room(&mut self, devices: &Devices, now: Duration, steps: &mut Vec<Step>) -> bool {
+    fn make_room(
+        &mut self,
+        devices: &Devices,
+        for_needed: bool,
+        now: Duration,
+        steps: &mut Vec<Step>,
+    ) -> bool {
         let can_leave = |line: &&Line| {
             matches!(line.state, State::Open(_))
                 && now >= line.since + STAY
-                && !devices.is_busy(line.device)
+                && devices.can_leave(line.device, for_needed)
         };
         let oldest = self.all.iter().filter(can_leave);
         let oldest = oldest.min_by_key(|line| line.since);
@@ -384,7 +391,9 @@ impl Lines {
         let mut visits = self.visits.iter_mut();
         if let Some(visit) = visits.find(|visit| visit.device == device) {
             visit.failures = 0;
-            visit.due = now + REST;
+            let (soon, late) = (now + STAY, now + REST);
+            let measures_at = devices.measures_at(device);
+            visit.due = measures_at.map_or(late, |due| due.clamp(soon, late));
         }
         true
     }

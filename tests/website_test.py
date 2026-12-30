@@ -55,14 +55,14 @@ class Website(unittest.TestCase):
         base = PurePosixPath("docs")
         self.assertEqual(self.site.link("usb-stick.md#what-you-need", base), "/docs/usb-stick/#what-you-need")
         self.assertEqual(self.site.link("../README.md#what-works-today", base), "/status/")
-        self.assertEqual(self.site.link(f"{build.WIKI}/Places", base), "/places/")
+        self.assertEqual(self.site.link(f"{build.WIKI}/Places", base), "/features/automation/")
         self.assertEqual(self.site.link("../LICENSE", base), f"{build.CODE}/blob/main/LICENSE")
         with self.assertRaises(SystemExit):
             self.site.link("nothing.md", base)
 
     def test_the_wiki_cannot_bring_code(self) -> None:
-        self.assertNotIn("<script>alert", self.page("places"))
-        self.assertIn("&lt;script&gt;", self.page("places"))
+        self.assertNotIn("<script>alert", self.page("features/automation"))
+        self.assertIn("&lt;script&gt;", self.page("features/automation"))
 
     def test_search_engines_stay_out_until_it_is_live(self) -> None:
         self.assertIn('content="noindex"', self.page(""))

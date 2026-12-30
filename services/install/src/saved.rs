@@ -3,7 +3,7 @@
 
 use alloc::{vec, vec::Vec};
 use evolos_saved::{
-    AUTOMATE, DEVICES, FOLDER, Id, Layout, MAX_VIEW, Record, SETTINGS, UNIT, VIEW, VIEWS,
+    AUTOMATE, DEVICES, FOLDER, Id, Layout, MAX_VIEW, RESTART, Record, SETTINGS, UNIT, VIEW, VIEWS,
     VIEWS_BYTES,
 };
 use evolos_storage::{UNFINISHED_MODEL, fat::short_name};
@@ -37,6 +37,7 @@ pub fn kind(path: &[Name], name: &Name, bytes: u32) -> Option<Saved> {
         of(DEVICES),
         of(AUTOMATE),
         of(UNIT),
+        of(RESTART),
         (VIEWS, VIEWS_BYTES, views),
     ];
     let folder = ["EVOLOS", FOLDER].map(short_name);
@@ -60,6 +61,9 @@ impl Saved {
             record.id = id;
             if self.most == SETTINGS.most {
                 record.content = without_note(&record.content);
+            } else if self.most == RESTART.most {
+                // It is for the next start of this one disk only.
+                record.content.clear();
             }
             if let Some(data) = record.write(self.most) {
                 new[..data.len()].copy_from_slice(&data);
@@ -124,6 +128,28 @@ mod tests {
         assert_eq!(copy.content, longest.content);
     }
 
+    /// During the first start of a new version, it can still be there.
+    #[test]
+    fn the_password_for_a_restart_is_never_copied() {
+        let restart = kind(&PATH, b"RESTART DAT", RESTART.bytes() as u32).unwrap();
+        let half = |counter| {
+            let record = record(counter, b"made-up password");
+            let mut half = record.write(RESTART.most).unwrap();
+            half.resize(RESTART.half, 0);
+            half
+        };
+        let new = restart.renew(&[half(3), half(4)].concat(), [2; 16]);
+        assert_eq!(new.len(), RESTART.bytes());
+        assert!(!new.windows(7).any(|part| part == b"made-up"));
+        for (half, counter) in new.chunks(RESTART.half).zip([3, 4]) {
+            let expected = Record {
+                id: [2; 16],
+                ..record(counter, b"")
+            };
+            assert_eq!(Record::read(half, RESTART.most), Some(expected));
+        }
+    }
+
     #[test]
     fn other_files_stay_as_they_are() {
         assert!(kind(&PATH, b"DEVICES DAT", 4 << 20).is_some());
@@ -134,6 +160,7 @@ mod tests {
         assert!(kind(&PATH, b"UNIT    DAT", 512 << 10).is_some());
         assert_eq!(kind(&PATH, b"UNIT    DAT", 1 << 20), None);
         assert_eq!(kind(&PATH[..1], b"UNIT    DAT", 512 << 10), None);
+        assert!(kind(&PATH, b"RESTART DAT", 128 << 10).is_some());
         assert_eq!(kind(&PATH, b"MODEL1  GGU", 1 << 20), None);
         assert_eq!(kind(&PATH[..1], b"SETTINGSDAT", 1 << 20), None);
         assert_eq!(kind(&[], b"SETTINGSDAT", 1 << 20), None);

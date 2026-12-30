@@ -5,7 +5,7 @@
 use alloc::{format, string::String, vec, vec::Vec};
 use core::arch::x86_64::_rdtsc;
 use evolos_saved::{
-    AUTOMATE, BLOCK, DEVICES, Id, Layout, ModelFile, REPORT_BYTES, Record, SETTINGS, UNIT,
+    AUTOMATE, BLOCK, DEVICES, Id, Layout, ModelFile, REPORT_BYTES, RESTART, Record, SETTINGS, UNIT,
     VIEWS_BYTES, belongs_to, chosen, fill_report, model_name, unfinished_report,
 };
 use uefi::{
@@ -53,6 +53,7 @@ pub fn prepare(about: &str) -> Result<String, &'static str> {
         (DEVICES, "paired devices cannot be saved"),
         (AUTOMATE, "the state of Automation cannot be saved"),
         (UNIT, "what managers may do here cannot be saved"),
+        (RESTART, "Wi-Fi is lost by a restart from far away"),
     ] {
         let is_there = is_complete(&mut folder, layout, &id);
         if !is_there && create(&mut folder, layout, id).is_none() {

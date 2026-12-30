@@ -71,7 +71,7 @@ impl Showing {
                 None => self.finish(SessionEvent::TooLarge),
             },
             (ShowEvent::TooLarge, None) => self.finish(SessionEvent::TooLarge),
-            (ShowEvent::Drawn { area, scene }, Some(sender)) => sender.drawn(area, scene),
+            (ShowEvent::Drawn { area, scene }, Some(sender)) => sender.drawn(area, scene, now),
             (ShowEvent::Pointer { x, y }, Some(sender)) => sender.pointer(x, y),
             _ => {}
         }

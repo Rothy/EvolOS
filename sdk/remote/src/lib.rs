@@ -8,6 +8,7 @@
 extern crate alloc;
 
 mod flow;
+mod moved;
 mod session;
 mod talk;
 mod tiles;

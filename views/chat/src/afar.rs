@@ -213,8 +213,9 @@ fn ended(end: &RemoteEnd, name: Name) -> Notice {
             "The EvolOS that started the unit took over",
         ),
         RemoteEnd::Choice => name.put(
-            |name| format!("{name} does not allow this any more"),
-            "The other computer does not allow this any more",
+            // It can still be possible after a question there.
+            |name| format!("Somebody at {name} changed what others may do"),
+            "Somebody there changed what others may do",
         ),
         RemoteEnd::Unit => name.put(
             |name| format!("{name} is not in your unit any more"),

@@ -349,7 +349,7 @@ fn the_last_picture_stays_with_a_card() {
         (Closed, "The connection is closed"),
         (StoppedThere, "Somebody at Kitchen stopped it"),
         (Replaced("Attic".into()), "Attic took over"),
-        (Choice, "Kitchen does not allow this any more"),
+        (Choice, "Somebody at Kitchen changed what others may do"),
         (Unit, "Kitchen is not in your unit any more"),
         (Line, "The connection ended"),
         (Fault, "Something did not work, so the connection ended"),

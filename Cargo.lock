@@ -1657,6 +1657,7 @@ name = "evolos-chat"
 version = "0.2.0"
 dependencies = [
  "evolos-actions",
+ "evolos-afar",
  "evolos-analysis-view",
  "evolos-automation-view",
  "evolos-catalog",
@@ -1664,12 +1665,15 @@ dependencies = [
  "evolos-device",
  "evolos-devices",
  "evolos-devices-view",
+ "evolos-display",
  "evolos-driver-files",
  "evolos-elements",
  "evolos-fake-device",
  "evolos-handbook",
  "evolos-made",
+ "evolos-manager",
  "evolos-protocol",
+ "evolos-remote",
  "evolos-saved",
  "evolos-setup",
  "evolos-tasks-view",

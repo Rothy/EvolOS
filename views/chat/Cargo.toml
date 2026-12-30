@@ -32,7 +32,11 @@ evolos-workshop-view = { path = "../workshop" }
 libm = "0.2.16"
 
 [dev-dependencies]
+evolos-afar = { path = "../afar" }
 evolos-devices = { path = "../../services/devices" }
+evolos-display = { path = "../../services/display" }
 evolos-fake-device = { path = "../../tests/device" }
+evolos-manager = { path = "../../services/manager" }
+evolos-remote = { path = "../../services/remote" }
 linked_list_allocator = { version = "0.10.6", default-features = false }
 evolos-zones = { path = "../../abilities/time/zones" }

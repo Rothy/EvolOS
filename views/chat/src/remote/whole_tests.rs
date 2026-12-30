@@ -1,6 +1,10 @@
 //! Whole computers in one home: the chat with its views, and the cell `devices` with
 //! its rules and calls. The people use only the keyboard, with the same keys as in
-//! `tests/qemu/remote.py`, so a new button on the way shows here first.
+//! `tests/qemu/remote.py` and `tests/qemu/sees.py`, so a new button on the way shows here
+//! first.
+
+mod screens;
+mod sees;
 
 use std::{
     collections::{BTreeMap, VecDeque},
@@ -20,6 +24,8 @@ use evolos_protocol::{
     Saving, UNIT_PORT, UnitConnectionEvent as Event, UnitConnectionRequest as Request, WindowEvent,
     keys,
 };
+
+use screens::Screens;
 
 const STEP: Duration = Duration::from_millis(250);
 const TAB: (u8, bool) = (keys::TAB, false);
@@ -45,6 +51,9 @@ struct Computer {
     log: Vec<String>,
     /// Somebody asked the manager of the cells for it.
     restarts: usize,
+    screens: Screens,
+    /// Its cell `remote` does nothing any more.
+    remote_hangs: bool,
 }
 
 struct Home {
@@ -53,6 +62,8 @@ struct Home {
     waiting: VecDeque<(usize, Outcome)>,
     /// The chat of the next one that starts does nothing.
     hangs_next: bool,
+    /// Nothing gets from one computer to another one, and nobody hears of it.
+    is_cut: bool,
 }
 
 fn address(at: usize) -> IpAddr {
@@ -79,6 +90,8 @@ fn computer(list: &[u8], unit_file: Vec<u8>, since: Duration) -> Computer {
         saving: Vec::new(),
         log: Vec::new(),
         restarts: 0,
+        screens: Screens::new(),
+        remote_hangs: false,
     }
 }
 
@@ -90,6 +103,7 @@ impl Home {
             now,
             waiting: VecDeque::new(),
             hangs_next: false,
+            is_cut: false,
         };
         (0..count).for_each(|at| home.start(at));
         home.pass(1);
@@ -133,9 +147,12 @@ impl Home {
             }
             if !one.hangs {
                 one.app.tick(now);
+                self.draw(at);
+                let one = &mut self.all[at];
                 one.app.view();
                 one.app.window(WindowEvent::Shown);
             }
+            let one = &mut self.all[at];
             let effects = one.center.go_on(now);
             self.follow(at, effects);
             self.save(at);
@@ -156,12 +173,15 @@ impl Home {
                     Outcome::Note(_) | Outcome::Network(_) => {}
                 }
             }
+            let mut is_new = false;
             for at in 0..self.all.len() {
                 if !self.all[at].hangs {
                     self.serve_chat(at);
                 }
+                is_new |= self.serve_devices(at);
+                is_new |= self.run_small(at);
             }
-            if self.waiting.is_empty() {
+            if self.waiting.is_empty() && !is_new {
                 break;
             }
         }
@@ -176,6 +196,7 @@ impl Home {
                     self.follow(at, effects);
                 }
                 Effect::Manager(ToManager::Restart) => self.all[at].restarts += 1,
+                Effect::Cells(order) => self.order(at, order),
                 _ => {}
             }
         }
@@ -215,7 +236,8 @@ impl Home {
                 self.tell(at, Event::Searched);
             }
             Request::Open { id, to } => {
-                let other = (0..self.all.len()).find(|other| {
+                let all = 0..self.all.len();
+                let other = all.filter(|_| !self.is_cut).find(|other| {
                     let one = &self.all[*other];
                     address(*other) == to.ip() && one.is_on && one.listens
                 });
@@ -237,7 +259,9 @@ impl Home {
                 self.tell(at, opened(id));
             }
             Request::Send { id, data } => {
-                if let Some(&(other, id)) = self.all[at].lines.get(&id) {
+                let end = self.all[at].lines.get(&id).filter(|_| !self.is_cut);
+                if let Some(&(other, id)) = end {
+                    assert!(!self.is_passed(other, id), "a small cell reads this");
                     self.tell(other, Event::Connection(ConnectionEvent::Data { id, data }));
                 }
             }
@@ -247,8 +271,7 @@ impl Home {
                     self.tell(other, Event::Connection(ConnectionEvent::Closed { id }));
                 }
             }
-            // No test has a session.
-            Request::Pass { .. } => {}
+            Request::Pass { id } => self.hand_over(at, id),
         }
     }
 

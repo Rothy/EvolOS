@@ -240,6 +240,11 @@ impl App {
     }
 }
 
+/// Whether the key uses what has the focus.
+pub(crate) fn presses(key: Key) -> bool {
+    matches!(key.usage, keys::ENTER | keys::KEYPAD_ENTER | keys::SPACE)
+}
+
 /// Keyboard.
 impl App {
     fn far_key(&mut self, scene: u64, key: Key) -> Option<Missed> {
@@ -248,6 +253,10 @@ impl App {
             let writes = key.usage == keys::SPACE && self.is_space_a_letter();
             if !writes && !self.is_meant(scene, key) {
                 return Some(Missed::Key);
+            }
+            if !writes && presses(key) {
+                // The person knows what it does now, so the view does not ask once more.
+                self.automation.knows_focus();
             }
         }
         self.window(WindowEvent::Key(key));
@@ -262,9 +271,8 @@ impl App {
         if outline != self.outline_now() {
             return false;
         }
-        let presses = matches!(key.usage, keys::ENTER | keys::KEYPAD_ENTER | keys::SPACE);
         let now = self.focus_mark();
-        if !presses || now == self.hands.chosen {
+        if !presses(key) || now == self.hands.chosen {
             return true;
         }
         // The program moved it. The next key counts, if the person saw it by then.

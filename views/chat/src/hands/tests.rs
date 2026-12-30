@@ -12,12 +12,12 @@ use crate::{
 use evolos_actions::Call;
 use evolos_automation_view::Action as ThingChange;
 use evolos_protocol::{
-    Addressing, AnalysisEvent, AnalysisState, AnalysisStep, AutomationEvent, Choice, DeviceIds,
-    DevicesEvent, DevicesRequest, End, FromView, Joining, KeysEvent, KeysState, NetworkCard,
-    PcOrder, RemoteAnswer, RemoteChoice, RemoteEnd, RemoteQuestion, RemoteSession, RemoteWish,
-    Safety, Sensor, Step, ThingId, ToManager, Watched, WifiEvent, WifiState,
+    Addressing, AnalysisEvent, AnalysisState, AnalysisStep, AutomationEvent, AutomationRequest,
+    Choice, DeviceIds, DevicesEvent, DevicesRequest, End, FromView, Joining, KeysEvent, KeysState,
+    NetworkCard, PcOrder, RemoteAnswer, RemoteChoice, RemoteEnd, RemoteQuestion, RemoteSession,
+    RemoteWish, Safety, Sensor, Step, ThingId, ToManager, Watched, WifiEvent, WifiState,
 };
-use evolos_setup::{Action as SetupChange, Section};
+use evolos_setup::{Action as SetupChange, Marked, Section};
 use std::{string::String, time::Duration, vec, vec::Vec};
 
 /// The study operates this computer, with this layout on its keyboard.
@@ -643,6 +643,84 @@ fn enter_needs_the_focus_that_the_person_chose() {
     assert_eq!(press_far(&mut app, scene, keys::ENTER), None);
     let off = Effect::Manager(ToManager::ShutDown);
     assert!(app.take_effects().contains(&off));
+}
+
+/// Such a key moves no focus, and the person who presses it has not seen the new one.
+#[test]
+fn a_key_that_chooses_nothing_does_not_take_over_a_focus_that_has_moved() {
+    for is_far in [true, false] {
+        let mut app = operated();
+        app.act(Action::Power);
+        let mut scene = seen(&mut app);
+        assert_eq!(press_far(&mut app, scene, keys::TAB), None);
+        scene = seen(&mut app);
+        app.focus = Some(Action::Run(Call::ShutDown));
+        for usage in [keys::PAGE_DOWN, keys::A, keys::HOME] {
+            if is_far {
+                assert_eq!(press_far(&mut app, scene, usage), None);
+            } else {
+                press(&mut app, usage);
+            }
+        }
+        app.take_effects();
+        let missed = press_far(&mut app, scene, keys::ENTER);
+        assert_eq!(missed, Some(Missed::Key), "{is_far}");
+        assert_eq!(app.take_effects(), []);
+    }
+}
+
+/// The page is done with the Tab, so it leads to the first button around it.
+#[test]
+fn a_tab_that_leaves_a_page_chooses_what_comes_after_it() {
+    for back in [false, true] {
+        let mut app = crate::web::tests::with_page();
+        operates(&mut app, "us", None);
+        let tab = Key {
+            shift: back,
+            ..key_of(keys::TAB)
+        };
+        let scene = seen(&mut app);
+        assert_eq!(far(&mut app, scene, false, Hand::Key(tab)), None);
+        assert_eq!(app.focus, None);
+        app.view_event(0, FromView::Unused(tab));
+        assert!(app.focus.is_some());
+        let scene = seen(&mut app);
+        assert_eq!(press_far(&mut app, scene, keys::ENTER), None);
+    }
+}
+
+/// The person is asked for the key once, and not once by each program.
+#[test]
+fn a_switch_that_turned_wants_only_one_more_key() {
+    let mut app = at_rest(Action::OpenAutomation);
+    operates(&mut app, "us", None);
+    let switch = |on| Some(ThingChange::Switch(1, on));
+    let mut scene = seen(&mut app);
+    while app.automation.focus() != switch(true) {
+        assert_eq!(press_far(&mut app, scene, keys::TAB), None);
+        scene = seen(&mut app);
+    }
+    // Somebody else switches it on.
+    let mut heater = crate::automation::tests::thing("heater");
+    heater.reported = Some(true);
+    app.automation(AutomationEvent::Thing(heater));
+    app.take_effects();
+    let wants_off = |app: &mut App| {
+        let is_off = |effect: &Effect| {
+            matches!(
+                effect,
+                Effect::Automation(AutomationRequest::Switch { on: false, .. })
+            )
+        };
+        app.take_effects().iter().any(is_off)
+    };
+    let scene = seen(&mut app);
+    assert_eq!(app.automation.focus(), switch(false));
+    assert_eq!(press_far(&mut app, scene, keys::ENTER), Some(Missed::Key));
+    assert!(!wants_off(&mut app));
+    let scene = seen(&mut app);
+    assert_eq!(press_far(&mut app, scene, keys::ENTER), None);
+    assert!(wants_off(&mut app), "it was seen, and pressed again");
 }
 
 #[test]

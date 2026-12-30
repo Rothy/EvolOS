@@ -10,6 +10,8 @@ use evolos_elements::{
 use evolos_protocol::{Key, WindowEvent, keys};
 use evolos_setup::keyboard;
 
+use crate::hands::presses;
+
 /// The real pointer is never there. A button that goes up here was no click.
 pub(crate) const NOWHERE: (i32, i32) = (-1, -1);
 
@@ -98,7 +100,7 @@ impl App {
     }
 
     fn key_or_pointer(&mut self, event: WindowEvent) {
-        let was_down = self.button;
+        let (was_down, had_focus) = (self.button, self.focus_mark());
         if !self.is_for_bar(event) && !self.unlocking(event) {
             match event {
                 WindowEvent::Key(key) => self.key(key),
@@ -108,8 +110,12 @@ impl App {
                 _ => {}
             }
         }
-        // A movement chooses nothing.
-        if matches!(event, WindowEvent::Key(_)) || self.button != was_down {
+        // A movement chooses nothing, and neither does a letter or a key that only scrolls.
+        let is_used = match event {
+            WindowEvent::Key(key) => presses(key),
+            _ => self.button != was_down,
+        };
+        if is_used || self.focus_mark() != had_focus {
             self.has_chosen();
         }
     }

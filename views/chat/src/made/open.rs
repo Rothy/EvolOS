@@ -155,6 +155,8 @@ impl App {
             keys::TAB => {
                 self.leave_focus();
                 self.step_around(!key.shift);
+                // The person chose it with this key, which only comes back now.
+                self.has_chosen();
             }
             keys::LEFT if key.alt => self.previous_page(),
             _ => {}

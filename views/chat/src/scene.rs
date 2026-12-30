@@ -121,6 +121,7 @@ impl App {
         };
         let of_view = match self.view {
             View::Devices => self.devices.asks_by_itself(),
+            View::Automation => self.automation.asks_by_itself(),
             View::Workshop => self.workshop.question_key().is_some(),
             View::Analysis => self.analysis.question_key().is_some(),
             _ => false,

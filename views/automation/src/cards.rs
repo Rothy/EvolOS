@@ -35,11 +35,22 @@ const QUIET: &str = "You turned the alerts off. This card still says how it goes
 const ONLY_HERE: &str = "You see it on the screen of this EvolOS, and only while it is on.";
 
 impl Automation {
-    pub(crate) fn draw_cards(&self, scene: &mut Scene, at: At) -> i32 {
+    /// The cards that fit the search, from the top.
+    pub(crate) fn shown_groups(&self) -> Vec<Group<'_>> {
         let search: String = small(&self.search.text()).collect();
         let words: Vec<&str> = search.split_whitespace().collect();
+        self.sensors.groups(&words, fits)
+    }
+
+    /// Whether its card asks what it is for. Another EvolOS that watches it asks there.
+    pub(crate) fn is_question_open(&self, number: u32, sensor: &Sensor) -> bool {
+        let is_open = sensor.what_for.is_none() || self.sensors.is_changing(number);
+        is_open && self.devices != DevicesState::Passive
+    }
+
+    pub(crate) fn draw_cards(&self, scene: &mut Scene, at: At) -> i32 {
         let mut flow = Flow::new(at);
-        for group in self.sensors.groups(&words, fits) {
+        for group in self.shown_groups() {
             flow.add(|at| {
                 scene.card(at, &title(&group), |scene, at| {
                     self.draw_card(scene, at, &group)
@@ -87,7 +98,7 @@ impl Automation {
         if self.sensors.is_not_saved(number) {
             flow.add(|at| scene.alert(at, Tone::Warning, "", NOT_SAVED));
         }
-        if sensor.what_for.is_none() || is_changing {
+        if self.is_question_open(number, sensor) {
             flow.add(|at| scene.heading(at, 3, QUESTION));
             let mut answers = Vec::from(
                 ANSWERS.map(|(what_for, label)| button(Action::Choose(number, what_for), label)),

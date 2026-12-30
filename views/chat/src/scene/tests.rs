@@ -10,8 +10,8 @@ use crate::{
 use core::time::Duration;
 use evolos_actions::Call;
 use evolos_protocol::{
-    Choice, DevicesEvent, KeysEvent, KeysState, PcOrder, RemoteAway, RemoteChoice, RemoteQuestion,
-    RemoteWish, What,
+    AutomationEvent, Choice, DevicesEvent, KeysEvent, KeysState, PcOrder, RemoteAway, RemoteChoice,
+    RemoteQuestion, RemoteWish, Sensor, ThingId, Watched, What,
 };
 use evolos_setup::Section;
 
@@ -144,6 +144,34 @@ fn only_what_nobody_here_wanted_asks() {
     }));
     pass(&mut app, 0);
     assert!(asks_now(&mut app), "may it come back?");
+}
+
+#[test]
+fn a_sensor_that_comes_by_itself_asks() {
+    let mut app = connected();
+    app.automation_connected();
+    app.show(View::Automation);
+    let before = number(&mut app);
+    assert!(!asks_now(&mut app));
+    app.automation(AutomationEvent::Sensor(Sensor {
+        id: ThingId {
+            owner: [9; 16],
+            name: "5F:temperature".into(),
+        },
+        what: "temperature".into(),
+        unit: "°C".into(),
+        thousandths: Some(21_000),
+        from: "Board".into(),
+        room: None,
+        is_asked: true,
+        what_for: None,
+        limit: None,
+        watched: Watched::Well,
+        proof: None,
+        is_quiet: false,
+    }));
+    assert!(number(&mut app) > before);
+    assert!(asks_now(&mut app));
 }
 
 #[test]

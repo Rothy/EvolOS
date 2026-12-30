@@ -28,6 +28,8 @@ pub(crate) struct Thing {
     /// It answers there as well.
     pub inside: Option<SocketAddr>,
     pub is_on: bool,
+    /// What EvolOS sends does not arrive, and nobody notices.
+    pub is_deaf: bool,
     /// How long each of its answers takes.
     pub delay: Duration,
 }
@@ -38,6 +40,7 @@ impl Thing {
             device: FakeDevice::new(&[output("light", PIN)]),
             address: address(&format!("192.168.1.{}:48630", 10 + number)),
             inside: None,
+            is_deaf: false,
             is_on: true,
             delay: Duration::ZERO,
         }
@@ -179,6 +182,9 @@ impl Home {
             return Vec::new();
         };
         let thing = &mut self.things[socket.thing];
+        if thing.is_deaf {
+            return Vec::new();
+        }
         let Some(answer) = thing.device.arrived(&mut socket.place, data) else {
             self.sockets.remove(&id);
             return vec![ConnectionEvent::Closed { id }];

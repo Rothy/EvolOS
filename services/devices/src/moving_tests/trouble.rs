@@ -3,6 +3,7 @@
 use super::*;
 use evolos_device::{Change, Link, NetworkStatus, Refusal, Reply, Right};
 use evolos_protocol::DeviceSetup;
+use evolos_unit::Part;
 
 /// The longest that a device can need until EvolOS gives it up, with some room.
 const LONGEST: u64 = 10 * 60;
@@ -338,9 +339,7 @@ fn an_answer_that_does_not_fit_tells_nobody() {
         world.keys = Keys::Silent;
         world.press_all();
         world.until(|world| world.gives() == 1);
-        let Some(&DeviceWifiRequest::Give { number, .. }) = world.home.asked.last() else {
-            panic!("no question");
-        };
+        let number = world.last_question();
         for number in [number + 1, number] {
             let (name, password) = (name.into(), password.into());
             let login = WifiLogin { name, password };
@@ -353,6 +352,63 @@ fn an_answer_that_does_not_fit_tells_nobody() {
         world.assert_quiet();
         assert_eq!(world.told.len(), 0);
     }
+}
+
+/// It belongs to a press that a person took back. The next press has a question of its own.
+#[test]
+fn an_old_answer_does_not_count_for_a_new_question() {
+    let mut world = World::new(1);
+    world.keys = Keys::Silent;
+    world.press_all();
+    world.until(|world| world.gives() == 1);
+    let old = world.last_question();
+    world.home.chat(DevicesRequest::StopMoving);
+    world.press_all();
+    world.until(|world| world.gives() == 2);
+    let new = world.last_question();
+    world.give(old);
+    world.seconds(5);
+    assert_eq!((world.told.len(), world.end()), (0, None));
+    world.give(new);
+    assert_eq!(world.until_the_end(), MoveEnd::Done);
+    assert_eq!(world.told, [0]);
+}
+
+/// The device never gets the request, and still says what went wrong the time before.
+#[test]
+fn an_old_failure_does_not_count_for_a_new_move() {
+    let mut world = World::new(1);
+    world.radios[0].trouble = Some(NetworkProblem::NotFound);
+    world.press_all();
+    world.until_the_end();
+    world.radios[0].trouble = None;
+    world.keys = Keys::Silent;
+    world.press_all();
+    world.until(|world| world.gives() == 2);
+    world.home.things[0].is_deaf = true;
+    world.give(world.last_question());
+    world.seconds(8);
+    world.home.things[0].is_deaf = false;
+    world.keys = Keys::Answers(Duration::ZERO);
+    assert_eq!(world.until_the_end(), MoveEnd::Done);
+    assert_eq!((world.told.len(), world.gives()), (2, 3));
+    assert!(world.is_in(0, "New"));
+}
+
+/// A handover can wait for something else. From its start on, nobody is told any more.
+#[test]
+fn a_move_ends_as_soon_as_the_devices_change_hands() {
+    let mut world = World::new(3);
+    world.press_all();
+    world.until(|world| world.told.len() == 1);
+    world.home.center.devices.seat_mut().pause(true);
+    world.seconds(1);
+    assert_eq!(world.end(), Some(MoveEnd::Replaced));
+    // The other one does not take them after all.
+    world.home.center.devices.seat_mut().pause(false);
+    world.assert_quiet();
+    assert_eq!(world.told.len(), 1);
+    assert_eq!(world.counts(), (1, 3), "the one that was told arrives");
 }
 
 #[test]

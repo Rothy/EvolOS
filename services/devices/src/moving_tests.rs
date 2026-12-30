@@ -191,6 +191,22 @@ impl World {
         }
     }
 
+    /// The password for a question, whichever one is open.
+    fn give(&mut self, number: u32) {
+        let (name, password) = ("New".into(), SECRET.into());
+        let login = WifiLogin { name, password };
+        let event = DeviceWifiEvent::Given { number, login };
+        let effects = self.home.center.keys(event, self.home.now);
+        self.home.follow(effects);
+    }
+
+    fn last_question(&self) -> u32 {
+        match self.home.asked.last() {
+            Some(DeviceWifiRequest::Give { number, .. }) => *number,
+            other => panic!("{other:?}"),
+        }
+    }
+
     fn work_radios(&mut self) {
         let now = self.home.now;
         for number in 0..self.radios.len() {

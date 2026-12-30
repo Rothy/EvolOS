@@ -57,6 +57,21 @@ A [thing](0048-home-automation.md#one-list-of-things) is what a person would nam
 
 A person puts sensors, actuators or whole devices into a group, such as "Garden" or "All windows downstairs". An automation can use a group like a thing: any of them, or all of them. A thing can be in several groups.
 
+The maintainer agreed on 2026-12-30 to how this works for a person:
+
+- **Nobody has to type.** *New group* in the view of Automation, then select what belongs to it. EvolOS suggests a name, which can be changed. A whole device brings all that it has, also what is connected to it later.
+- **A group is one line at the top of the list** that says how it goes, such as "2 of 6 are open: Kitchen, Bath". If it has outputs, one switch is for all of them. What can do harm is asked once for the whole group, and the question names each of these things.
+- **One question for windows and doors:** "When should EvolOS tell you?" with *After 15 minutes open*, *At once* and *Never*. All open contacts of a group are one alert. A contact that comes into the group later is watched too, without another question.
+- **In the net, a group is one node** that can be opened.
+- **Rooms stay as they are.** They come from the tags of the devices, and nobody has to keep both.
+
+How it works inside:
+
+- **A group is what a person said, and nothing else:** its name, its members, the answer, and which contacts are the other way round. Everything on its line follows from its members, so it cannot get old. The form is in [`groups.rs`](../../sdk/protocol/src/groups.rs).
+- **A contact that is on is a window that is closed,** because a magnet at a closed window closes the usual contact. EvolOS does not ask, but shows at once what it takes for open. If that is wrong, one button turns it round.
+- **A contact that is not reached for 30 minutes is no closed window.** The group says so, and an alert too.
+- **The chat asks for the whole group, and device management still decides about each thing.** The chat answers its questions with yes only for exactly the things that were on the card, and for this one time. So a group gives no right that a single switch does not have.
+
 **We call it a group, not a unit,** because a [unit](0051-units.md) is already the name for several EvolOS that work together, and a person sees that word in the list of devices.
 
 ### Desired and reported, for everything

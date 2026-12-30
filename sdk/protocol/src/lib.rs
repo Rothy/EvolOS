@@ -17,6 +17,7 @@ mod disks;
 mod driver;
 mod driver_list;
 mod frames;
+mod groups;
 mod hardware;
 mod install;
 mod internet;
@@ -89,6 +90,7 @@ pub use disks::{DiskContent, DiskInfo};
 pub use driver::{Broken, CardLink, Ethernet, InputDriver, NetworkDriver, Started};
 pub use driver_list::{DriverNews, DriverProblem, DriverWish, ListedDriver};
 pub use frames::{FrameJoin, split_frame};
+pub use groups::{Group, KnownGroup, MAX_GROUP_NAME, MAX_GROUPS, MAX_MEMBERS, Member, Tells};
 pub use hardware::{
     Bus, DeviceIds, MAX_ABOUT, MAX_CLASSES, MAX_DEVICE_NAME, MAX_PLACE, PciRange, TextJoin,
     UsbDevice, maker, pci_port,

@@ -34,6 +34,8 @@ struct Cell {
     /// Both are `None` after the end.
     devices: Option<Devices>,
     line: Option<Line>,
+    /// The program has got the first one.
+    has_picture: bool,
 }
 
 /// Waits for all three connections. The manager gives nothing else.
@@ -67,6 +69,7 @@ fn connect() -> Cell {
         window: &mut [],
         devices: devices.map(Link::new),
         line: line.map(Link::new),
+        has_picture: false,
     }
 }
 
@@ -98,6 +101,10 @@ impl Cell {
         while !self.program.is_behind()
             && let Some(message) = self.looking.viewer.next_message()
         {
+            if !self.has_picture && matches!(message, FromView::Drawn { .. }) {
+                self.has_picture = true;
+                log!("the first picture is here");
+            }
             self.program.send(&message)?;
         }
         self.rest()

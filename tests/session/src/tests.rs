@@ -395,6 +395,11 @@ fn ended(end: RemoteEnd) -> SessionEvent {
 fn the_screen_arrives_and_every_change_too() {
     let mut world = World::seen();
     assert!(world.has_frame(), "and the picture is without it");
+    let log = kernel::log();
+    let first = log
+        .iter()
+        .filter(|line| *line == "the first picture is here");
+    assert_eq!(first.count(), 1, "tests/qemu/sees.py waits for this line");
     for round in 0..40 {
         let area = Area {
             x: round * 7,

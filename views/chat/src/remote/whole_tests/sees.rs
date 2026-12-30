@@ -296,3 +296,63 @@ fn whoever_is_seen_can_look_at_a_third_one() {
     home.assert_same_picture(0, 1);
     home.assert_sees(1, "The connection is closed");
 }
+
+/// Every key of `tests/qemu/sees.py`, in the same order.
+#[test]
+fn the_keys_of_the_test_in_qemu_lead_through_it() {
+    let mut home = Home::together(2);
+    // From Cancel back to the answers for the screen, and then on to Save.
+    home.press(1, &[BACK, ENTER, BACK, BACK, ENTER, TAB, TAB, TAB, ENTER]);
+    home.assert_sees(1, "Operate this computer Ask here See this screen Ask here");
+    home.open_page(0, 3);
+    home.see(0);
+    home.press(1, &[ENTER]);
+    home.assert_logged(1, "remote: refused: No");
+    home.connect_again(0);
+    home.press(1, &[TAB, ENTER]);
+    home.assert_logged(1, "remote: agreed to See");
+    home.in_real_size(0);
+    home.assert_same_picture(0, 1);
+    home.press(1, &[ESCAPE, ESCAPE]);
+    home.write(1, "show cells\n");
+    home.assert_same_picture(0, 1);
+    home.press(1, &[ESCAPE]);
+    home.assert_same_picture(0, 1);
+
+    assert!(home.stop_with_keys(1));
+    home.pass(1);
+    let before = home.sees(0);
+    home.write(1, "x");
+    home.press(1, &[(keys::BACKSPACE, false)]);
+    assert_eq!(home.sees(0), before);
+
+    home.write(1, "show unit\n");
+    home.press(1, &[BACK, ENTER, BACK, ENTER, TAB, TAB, ENTER]);
+    home.assert_sees(1, "Operate this computer Ask here See this screen Always");
+    home.press(1, &[ESCAPE, ESCAPE]);
+    home.connect_again(0);
+    home.in_real_size(0);
+    home.assert_same_picture(0, 1);
+
+    // Two starts there, and the first one is without its chat.
+    for hangs in [true, false] {
+        home.switch_off(1);
+        home.pass(1);
+        home.assert_sees(0, "This is the last picture.");
+        home.hangs_next = hangs;
+        home.switch_on(1);
+        home.connect_again(0);
+        home.assert_logged(0, SEE);
+        if hangs {
+            assert!(home.stop_with_keys(1));
+            home.assert_logged(1, "remote: over: StoppedThere");
+        } else {
+            home.pass(1);
+            let all = home.sees(0);
+            assert!(all.contains("You see this screen."), "{all}");
+        }
+    }
+    assert!(!home.stop_with_keys(0), "it leads back");
+    home.pass(1);
+    home.assert_sees(0, "All parts work.");
+}

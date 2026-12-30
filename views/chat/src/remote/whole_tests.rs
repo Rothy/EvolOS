@@ -391,11 +391,11 @@ impl Home {
         );
     }
 
-    /// On the open page. The button that shows the screen comes first if the other
-    /// computer can do that. The next one looks for a new version.
+    /// On the open page. The first button shows the screen, and the next one looks for a
+    /// new version.
     fn select_restart(&mut self, at: usize) {
-        let has_screen = self.sees(at).contains("See the screen");
-        self.press(at, &[TAB].repeat(2 + usize::from(has_screen)));
+        self.assert_sees(at, "See the screen");
+        self.press(at, &[TAB, TAB, TAB]);
     }
 
     /// The unit is open here, and at the other one the page of this computer, with

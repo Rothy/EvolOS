@@ -2,6 +2,7 @@
 
 import ipaddress
 import os
+import queue
 import socket
 import struct
 import threading
@@ -26,6 +27,30 @@ MAC = b"\x52\x55\x00\x00\x00\x01"
 BROADCAST = b"\xff" * 6
 # How often it looks for packets that got lost.
 LOOK_AGAIN = 0.2
+
+
+class SlowLine:
+    """Carries so many bytes in a second, and each frame is on its way for a while.
+    Nothing gets lost."""
+
+    def __init__(self, rate: int, delay: float):
+        self.rate, self.delay = rate, delay
+        self.is_free = time.monotonic()
+        self.frames: queue.Queue[tuple[float, FakeNetwork, bytes]] = queue.Queue()
+        threading.Thread(target=self._carry, daemon=True).start()
+
+    def take(self, to: "FakeNetwork", frame: bytes) -> None:
+        self.is_free = max(self.is_free, time.monotonic()) + len(frame) / self.rate
+        self.frames.put((self.is_free + self.delay, to, frame))
+
+    def _carry(self) -> None:
+        while True:
+            arrives, to, frame = self.frames.get()
+            time.sleep(max(0.0, arrives - time.monotonic()))
+            try:
+                to._send(frame)
+            except OSError:
+                return  # The scene is over.
 
 
 class FakeNetwork:
@@ -72,6 +97,7 @@ class FakeNetwork:
             one.guest_mac = f"52:54:00:12:34:{56 + place}"
         # What the guest sent to its neighbors.
         self.passed: list[bytes] = []
+        self.slow: SlowLine | None = None
         self.github = internet(ANSWER)
         self.has_internet = True
         # Who sent IPv4 packets, and where to.
@@ -115,6 +141,15 @@ class FakeNetwork:
     def neighbor(self) -> "FakeNetwork":
         return self.neighbors[0]
 
+    def be_slow(self, rate: int, delay: float) -> None:
+        """From each guest to its neighbors. The way into the internet stays fast."""
+        for one in (self, *self.neighbors):
+            one.slow = SlowLine(rate, delay)
+
+    def be_fast(self) -> None:
+        for one in (self, *self.neighbors):
+            one.slow = None
+
     def _send(self, frame: bytes) -> None:
         self.socket.sendto(frame, ("127.0.0.1", self.port))
 
@@ -157,8 +192,9 @@ class FakeNetwork:
             self.guest = frame[6:12]
             if self.neighbors and frame[:6] != self.mac:
                 self.passed.append(frame)
+                slow = self.slow
                 for neighbor in self.neighbors:
-                    neighbor._send(frame)
+                    slow.take(neighbor, frame) if slow else neighbor._send(frame)
             kind = int.from_bytes(frame[12:14])
             if kind == IPV6:
                 if self.device and self.device.is_on:

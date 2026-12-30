@@ -46,6 +46,7 @@ from sensors import shorten_minutes, watch_freezer  # noqa: E402
 from introduction import introduce_devices  # noqa: E402
 from qemu import OLD_AMD, Guest, key_name, vt_d  # noqa: E402
 from remote import operate_other_computers  # noqa: E402
+from sees import see_another_computer  # noqa: E402
 from sound import SoundCard, play_melody  # noqa: E402
 from stranger import gets_no_answer  # noqa: E402
 from tasks import add_reporter, find_tasks, finish_task  # noqa: E402
@@ -2033,6 +2034,12 @@ SCENES = [
         operate_other_computers,
         None,
         lambda: FakeNetwork(neighbor=FakeNetwork("e1000e"), third=FakeNetwork()),
+    ),
+    (
+        "sees another computer, and a person there can say no and stop it",
+        see_another_computer,
+        None,
+        lambda: FakeNetwork(neighbor=FakeNetwork("e1000e")),
     ),
     (
         "runs Automation on another computer and switches a light of the first one",

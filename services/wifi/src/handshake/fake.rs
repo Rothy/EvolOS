@@ -60,6 +60,13 @@ impl Other {
         self.with_keys(PAIRWISE | INSTALL, counter, &elements, 6)
     }
 
+    /// The answer to the first message brings the number of the PC, which is another one
+    /// each time. The keys come out of both numbers.
+    pub fn hear(&mut self, second: &[u8]) {
+        let message = Message::read(second).unwrap();
+        self.1 = self.0.derive(&message.nonce, &[5; 32]);
+    }
+
     pub fn accepts(&self, answer: &[u8]) -> bool {
         let message = Message::read(answer).unwrap();
         let [before, after] = message.around;

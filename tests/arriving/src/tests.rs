@@ -50,6 +50,7 @@ fn open_keys(home: &mut Home) {
 fn unlocked() -> Home {
     let mut home = Home::new(with_keys(), air(), both());
     open_keys(&mut home);
+    assert!(home.wait(30, |home| home.pc().is_in_wifi()), "it joined");
     home
 }
 

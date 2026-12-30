@@ -14,7 +14,7 @@ use crate::{
     FromManager, Handle, Key, KeyFileEvent, KeyFileRequest, KeysEvent, KeysRequest, Link, MAX_TEXT,
     ModelEvent, RadioEvent, RadioRequest, Saving, Seed, SerialEvent, SerialRequest, Service,
     ToManager, UnitConnectionEvent, UnitConnectionRequest, VERSION, WifiEvent, WifiRequest,
-    WindowEvent, api::Rights, kernel::Cell, keys, now, sensor::Sensor,
+    WifiState, WindowEvent, api::Rights, kernel::Cell, keys, now, sensor::Sensor,
 };
 
 /// Of the screen.
@@ -82,6 +82,7 @@ pub struct Pc {
     parts: Parts,
     began: Duration,
     has_news: bool,
+    is_in_wifi: bool,
     cells: BTreeMap<&'static str, Running>,
     keys: Link<KeysRequest, KeysEvent>,
     wifi: Link<WifiRequest, WifiEvent>,
@@ -150,6 +151,7 @@ impl Pc {
             parts: Parts::default(),
             began: now(),
             has_news: true,
+            is_in_wifi: false,
             cells,
             devices: Link::new(take(&mut ends, Service::Devices)),
             keys: Link::new(take(&mut ends, Service::Keys)),
@@ -425,6 +427,9 @@ impl Pc {
         self.wifi.flush().unwrap();
         while let Some(event) = next!(self.wifi) {
             self.told.push(quiet(&event));
+            if let WifiEvent::State { state, .. } = &event {
+                self.is_in_wifi = matches!(state, WifiState::Joined { .. });
+            }
             self.app.wifi(event);
         }
         self.keys.flush().unwrap();
@@ -490,6 +495,10 @@ fn quiet(event: &WifiEvent) -> String {
 
 /// What the person does and sees.
 impl Pc {
+    pub fn is_in_wifi(&self) -> bool {
+        self.is_in_wifi
+    }
+
     pub fn key(&mut self, usage: u8, shift: bool) {
         self.app.view();
         self.app.window(WindowEvent::Key(Key {

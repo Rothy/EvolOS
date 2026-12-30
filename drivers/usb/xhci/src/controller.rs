@@ -1424,6 +1424,11 @@ impl Controller {
                     (Some(input), length)
                 }
             };
+            if input.is_some() {
+                // Before the first key, because what is typed there could be a trick.
+                let place = self.path(self.devices[&slot].place.port);
+                driver.add_input(&place, speed >= SUPER_SPEED);
+            }
             let page = self.slot_page(slot, REPORTS + number);
             let mut active = Active {
                 info,
@@ -2012,10 +2017,12 @@ impl Controller {
         self.changed_hubs.remove(&slot);
         let mut loan = None;
         if let Some(mut device) = self.devices.remove(&slot) {
+            let place = self.path(device.place.port);
+            driver.remove_input(&place);
             loan = device.loan.take();
             // Then the device is still there, only its driver ends.
             if loan.is_none() {
-                driver.detach(&self.path(device.place.port));
+                driver.detach(&place);
             }
             for input in device
                 .interfaces

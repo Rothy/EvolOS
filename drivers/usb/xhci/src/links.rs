@@ -15,6 +15,7 @@ use evolos_protocol::{
     BLOCK, BlockEvent, BlockRequest, FromManager, InputDriver, Link, MANY_BLOCKS, SerialEvent,
     SerialRequest, Service, ToManager, UsbDevice, UsbEvent, UsbRequest, VERSION,
 };
+use evolos_usb::ports::SerialPorts;
 
 type Storage = Link<BlockEvent, BlockRequest>;
 type Ports = Link<SerialEvent, SerialRequest>;
@@ -33,9 +34,7 @@ pub struct Links {
     ports: Option<Ports>,
     /// Like `connection`, for the serial ports.
     ports_connection: u32,
-    /// Vendor, product and name of each serial port.
-    found: BTreeMap<u32, (u16, u16, String)>,
-    last_port: u32,
+    serial: SerialPorts,
     /// The drivers that have a device on loan or wait for one, by connection.
     drivers: BTreeMap<u32, Driver>,
     last_driver: u32,
@@ -93,14 +92,7 @@ impl Links {
                 ) => {
                     self.ports = Some(Link::new(channel));
                     self.ports_connection += 1;
-                    for (port, (vendor, product, name)) in self.found.clone() {
-                        self.tell_everybody(&SerialEvent::Found {
-                            port,
-                            vendor,
-                            product,
-                            name,
-                        });
-                    }
+                    self.tell_everybody(&self.serial.all());
                 }
                 (FromManager::Lend { place }, Some(channel)) => {
                     self.last_driver += 1;
@@ -161,27 +153,31 @@ impl Links {
     }
 
     pub fn add_port(&mut self, device: &UsbDevice) -> u32 {
-        self.last_port += 1;
-        let port = self.last_port;
-        let (vendor, product) = (device.vendor, device.product);
-        let name = device.name.clone();
-        self.found.insert(port, (vendor, product, name.clone()));
-        self.tell_everybody(&SerialEvent::Found {
-            port,
-            vendor,
-            product,
-            name,
-        });
+        let (port, events) = self.serial.add(device);
+        self.tell_everybody(&events);
         port
     }
 
     pub fn remove_port(&mut self, port: u32) {
-        self.found.remove(&port);
-        self.tell_everybody(&SerialEvent::Gone { port });
+        let gone = self.serial.remove(port);
+        self.tell_everybody(&[gone]);
     }
 
-    fn tell_everybody(&mut self, event: &SerialEvent) {
-        self.tell_ports(self.ports_connection, event);
+    /// A keyboard or a mouse, before it can report anything.
+    pub fn add_input(&mut self, place: &[u8], is_fast: bool) {
+        let events = self.serial.add_input(place, is_fast);
+        self.tell_everybody(&events);
+    }
+
+    /// Whatever the device at this place was.
+    pub fn remove_input(&mut self, place: &[u8]) {
+        self.serial.remove_input(place);
+    }
+
+    fn tell_everybody(&mut self, events: &[SerialEvent]) {
+        for event in events {
+            self.tell_ports(self.ports_connection, event);
+        }
     }
 
     /// Only if it is still this connection.

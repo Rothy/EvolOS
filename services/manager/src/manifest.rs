@@ -516,6 +516,8 @@ pub const VIEWS: usize = INSTALLER - VIEW_CELLS.len();
 pub const CAMERA: usize = VIEWS - 1;
 /// Sends this screen to a manager of the unit while it looks.
 pub const REMOTE: usize = CAMERA - 1;
+/// Those that the cell [`REMOTE`] talks to. It ends with any of them.
+pub const AROUND_REMOTE: [&str; 3] = ["display", "network", "devices"];
 pub const STORAGE: usize = 7;
 /// The driver of the disks inside the PC.
 pub const INNER_DISKS: usize = SERVICES.len() + {
@@ -784,7 +786,7 @@ const BETWEEN_SERVICES: &[Connection] = &[
 /// those of the cell `remote` from the manager, for one session.
 pub fn neighbours(name: &str) -> impl Iterator<Item = &'static str> {
     let given: &[&str] = match name {
-        REMOTE_CELL => &["display", "network", "devices"],
+        REMOTE_CELL => &AROUND_REMOTE,
         name if VIEW_CELLS.contains(&name) => &["chat"],
         _ => &[],
     };
@@ -1157,6 +1159,8 @@ mod tests {
         assert!(!remote.is_needed(true) && remote.is_for_a_person());
         let around: Vec<_> = neighbours("remote").collect();
         assert_eq!(around, ["display", "network", "devices"]);
+        let mut around = AROUND_REMOTE.iter();
+        assert!(around.all(|name| CELLS.iter().any(|cell| cell.name == *name)));
         // Nobody has these channels all the time.
         let is_for_a_session = |service| {
             matches!(

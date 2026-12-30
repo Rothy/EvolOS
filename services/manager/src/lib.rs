@@ -11,6 +11,7 @@ pub mod manifest;
 pub mod offer;
 pub mod pci;
 pub mod policy;
+pub mod session;
 pub mod switch;
 pub mod trial;
 pub mod update;

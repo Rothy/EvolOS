@@ -3,10 +3,11 @@
 
 use alloc::{format, string::String, vec::Vec};
 use core::time::Duration;
-use evolos_protocol::{Sensor, Use, Watched};
+use evolos_protocol::{KnownGroup, Sensor, Tells, Use, Watched};
 
 use crate::{
     cards::name,
+    groups::{How, sort_of_contacts, words},
     net::Step,
     state::{Action, Automation},
     words::long_ago,
@@ -29,21 +30,30 @@ pub struct Alert {
     pub text: String,
 }
 
+/// How long a contact is open until a person hears of it, if they want it so.
+const A_WHILE: Duration = Duration::from_secs(15 * 60);
+
 /// The causes that can be seen on their own, the most urgent one first. A number is
-/// that of a sensor.
+/// that of a sensor or of a group.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) enum Cause {
     /// It measures something that is wrong.
     Value(u32),
+    /// Contacts of a group are open.
+    Open(u32),
     /// No device is reached.
     Away,
     Silent(u32),
+    /// Nobody knows whether the contacts of a group are open.
+    GroupSilent(u32),
     /// It was wrong while nobody looked.
     Over(u32),
     /// It is not watched yet, and has not been for long.
     Unsettled(u32),
     Unproven(u32),
     Gone(u32),
+    /// A member of a group does not exist any more.
+    GroupGone(u32),
 }
 
 pub(crate) struct Seen {
@@ -74,6 +84,13 @@ impl Automation {
                 title: format!("{} sensors send no new values", causes.len()),
                 text: "Do they have power, and does the Wi-Fi reach them?".into(),
             }),
+            Cause::GroupSilent(_) if causes.len() > 1 => Some(Alert {
+                title: words::many_silent(causes.len()),
+                text: words::MANY_SILENT_TEXT.into(),
+            }),
+            Cause::Open(number) | Cause::GroupSilent(number) | Cause::GroupGone(number) => {
+                self.alert_of_group(causes[0], self.groups.get(number)?)
+            }
             Cause::Over(number) => self.over(number),
             Cause::Value(number)
             | Cause::Silent(number)
@@ -90,6 +107,40 @@ impl Automation {
                 Some(Alert { title, text })
             }
         }
+    }
+
+    fn alert_of_group(&self, cause: Cause, known: &KnownGroup) -> Option<Alert> {
+        let (name, how) = (&known.group.name, self.how(&known.group));
+        let (title, text) = match (cause, known.watched) {
+            (Cause::Open(_), Watched::Alert { since }) => {
+                let contacts = how.contacts.iter().map(|(_, _, one)| *one);
+                let (sort, open) = (sort_of_contacts(contacts), how.open());
+                let time = long_ago(since, self.now);
+                let text = words::open_where(open, &how.names_of_open(), time.as_deref());
+                (words::some_are_open(sort, open, name), text)
+            }
+            (Cause::GroupSilent(_), _) => (
+                words::silent_title(name),
+                words::silent_text(&how.names_of_unknown()),
+            ),
+            _ => (words::gone_title(name), words::GONE_TEXT.into()),
+        };
+        Some(Alert { title, text })
+    }
+
+    fn how_of(&self, number: u32) -> Option<(&KnownGroup, How<'_>)> {
+        let known = self.groups.get(number)?;
+        Some((known, self.how(&known.group)))
+    }
+
+    /// How many contacts have been open for as long as the person said.
+    fn long_open(&self, number: u32) -> Option<i32> {
+        let (known, how) = self.how_of(number)?;
+        let count = match known.group.tells? {
+            Tells::AfterAWhile => how.open_since(self.now.checked_sub(A_WHILE)?),
+            _ => how.open(),
+        };
+        i32::try_from(count).ok()
     }
 
     fn over(&self, number: u32) -> Option<Alert> {
@@ -119,7 +170,15 @@ impl Automation {
                 continue;
             }
             self.seen.retain(|seen| seen.cause != cause);
-            let (at, value) = (self.now, self.value(cause));
+            let value = match cause {
+                // The title has told of all of them.
+                Cause::Open(number) => {
+                    let open = self.how_of(number).map(|(_, how)| how.open());
+                    open.and_then(|open| i32::try_from(open).ok())
+                }
+                _ => self.value(cause),
+            };
+            let at = self.now;
             self.seen.push(Seen { cause, at, value });
         }
     }
@@ -127,19 +186,23 @@ impl Automation {
     /// Whether time alone can bring an alert, now or later.
     pub fn may_alert(&self) -> bool {
         let mut watched = self.sensors.watched();
+        let mut groups = self.groups.all();
         watched.any(|(_, sensor)| sensor.watched != Watched::Well)
+            || groups.any(|(_, known)| known.watched != Watched::Well)
     }
 
-    /// All of the most urgent kind. Only silent sensors come together.
+    /// All of the most urgent kind. Only what is silent comes together.
     fn unseen(&self) -> Vec<Cause> {
         let mut causes = self.causes();
         causes.retain(|cause| !self.has_seen(*cause));
         causes.sort();
-        let is_one = !matches!(causes.first(), Some(Cause::Silent(_)));
-        if is_one {
-            causes.truncate(1);
+        match causes.first() {
+            Some(Cause::Silent(_)) => causes.retain(|cause| matches!(cause, Cause::Silent(_))),
+            Some(Cause::GroupSilent(_)) => {
+                causes.retain(|cause| matches!(cause, Cause::GroupSilent(_)));
+            }
+            _ => causes.truncate(1),
         }
-        causes.retain(|cause| is_one || matches!(cause, Cause::Silent(_)));
         causes
     }
 
@@ -147,17 +210,28 @@ impl Automation {
         let Some(seen) = self.seen.iter().find(|seen| seen.cause == cause) else {
             return false;
         };
-        let has_time = matches!(cause, Cause::Value(_) | Cause::Silent(_) | Cause::Away);
+        let has_time = matches!(
+            cause,
+            Cause::Value(_)
+                | Cause::Open(_)
+                | Cause::Silent(_)
+                | Cause::GroupSilent(_)
+                | Cause::Away
+        );
         let is_long_ago = has_time && self.now.saturating_sub(seen.at) >= AGAIN;
         let is_worse = match (cause, seen.value, self.value(cause)) {
             (Cause::Value(_), Some(then), Some(now)) => now.saturating_sub(then) >= WORSE,
+            (Cause::Open(_), Some(then), Some(now)) => now > then,
             _ => false,
         };
         !is_long_ago && !is_worse
     }
 
-    /// How far beyond its limit it is.
+    /// How far beyond its limit it is, or how many contacts are open.
     fn value(&self, cause: Cause) -> Option<i32> {
+        if let Cause::Open(number) = cause {
+            return self.long_open(number);
+        }
         let Cause::Value(number) = cause else {
             return None;
         };
@@ -180,6 +254,19 @@ impl Automation {
                 Watched::Gone => Cause::Gone(number),
                 Watched::Away { since } if is_long(since, AWAY) => Cause::Away,
                 Watched::Settling { since } if is_long(since, SETTLES) => Cause::Unsettled(number),
+                _ => continue,
+            };
+            if cause != Cause::Away || !causes.contains(&cause) {
+                causes.push(cause);
+            }
+        }
+        for (number, known) in self.groups.all() {
+            let is_away = |since| self.now.saturating_sub(since) >= AWAY;
+            let cause = match known.watched {
+                Watched::Alert { .. } => Cause::Open(number),
+                Watched::Silent { .. } => Cause::GroupSilent(number),
+                Watched::Gone => Cause::GroupGone(number),
+                Watched::Away { since } if is_away(since) => Cause::Away,
                 _ => continue,
             };
             if cause != Cause::Away || !causes.contains(&cause) {
@@ -221,12 +308,20 @@ impl Automation {
         self.over.retain(|over| sensors.get(over.number).is_some());
     }
 
-    /// Brings the cards that need a person to the top of the screen.
+    /// Brings the card or the group of the alert that was seen last to the top of the screen.
     pub fn show_alerts(&mut self) {
         if self.is_net_shown() {
             self.act(Action::Net(Step::ToList));
         }
         self.clear_search();
         self.sensors.leave();
+        self.groups.forget_choice();
+        // Cards that only ask something can be above it.
+        self.groups.to_show = match self.seen.last().map(|seen| seen.cause) {
+            Some(Cause::Open(number) | Cause::GroupSilent(number) | Cause::GroupGone(number)) => {
+                Some(number)
+            }
+            _ => None,
+        };
     }
 }

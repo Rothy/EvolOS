@@ -15,7 +15,8 @@ use evolos_setup::keyboard;
 
 use super::{
     camera::Camera,
-    model::Net,
+    groups,
+    model::{Does, Net, What},
     sensors,
     whole::{Whole, arrange},
     words::Clock,
@@ -73,14 +74,16 @@ pub(crate) struct NetView {
     pub(super) is_open: bool,
     /// In place of the automations of this view.
     given: Option<Net>,
-    pub(super) net: Net,
+    pub(crate) net: Net,
     pub(super) whole: Whole,
     /// Something has changed since the net was made.
     is_stale: bool,
-    pub(super) selected: Option<u32>,
+    pub(crate) selected: Option<u32>,
     /// What was in the middle last. It stays bright in the whole net.
     pub(super) marked: Option<u32>,
     pub(super) explained: Option<u32>,
+    /// The group that shows its members.
+    opened: Option<u32>,
     pub(super) form: Form,
     pub(super) camera: Camera,
     /// Where the picture is on the screen.
@@ -174,9 +177,38 @@ impl NetView {
 
     fn only_thing(&self) -> Option<u32> {
         let mut things = (0..).zip(self.net.nodes());
-        let mut things = things.by_ref().filter(|(_, node)| node.what.is_thing());
+        let mut things = things
+            .by_ref()
+            .filter(|(number, node)| node.what.is_thing() && !self.is_only_member(*number));
         let (first, _) = things.next()?;
         things.next().is_none().then_some(first)
+    }
+
+    /// It is there because its group is open, and has no automation of its own.
+    fn is_only_member(&self, node: u32) -> bool {
+        let net = &self.net;
+        let from = net.links_from(node);
+        let belongs = |link: &u32| net.links()[*link as usize].does == Does::BelongsTo;
+        !from.is_empty() && from.iter().all(belongs) && net.links_to(node).is_empty()
+    }
+
+    /// A group is open while it or one of its members is in the middle.
+    fn open_group(&mut self) {
+        let selected = self.selected.and_then(|node| self.net.node(node));
+        let opened = match selected.map(|node| &node.what) {
+            Some(What::Group(number)) => Some(*number),
+            Some(_) => self.opened.filter(|&number| {
+                let group = self.net.find(&What::Group(number));
+                let links = self.selected.map(|node| self.net.links_from(node));
+                let mut links = links.into_iter().flatten();
+                links.any(|&link| Some(self.net.links()[link as usize].to) == group)
+            }),
+            None => None,
+        };
+        if opened != self.opened {
+            self.opened = opened;
+            self.changed();
+        }
     }
 
     fn center(&self) -> (i32, i32) {
@@ -219,7 +251,11 @@ impl Automation {
             return;
         }
         let given = self.net.given.clone();
-        let new = given.unwrap_or_else(|| sensors::net(&self.sensors));
+        let new = given.unwrap_or_else(|| {
+            let mut net = sensors::net(&self.sensors);
+            groups::add(&mut net, self, self.net.opened);
+            net
+        });
         if new.is_built_like(&self.net.net) {
             self.net.net = new;
             return;
@@ -271,8 +307,11 @@ impl Automation {
         let next = match step {
             Step::Open => {
                 self.net.is_open = true;
+                self.net.selected = None;
+                self.net.open_group();
                 self.refresh_net();
                 self.net.selected = self.net.only_thing();
+                self.net.open_group();
                 (self.net.marked, self.net.explained) = (None, None);
                 self.net.camera = Camera::default();
                 self.net.scroll = Scroll::default();
@@ -285,6 +324,7 @@ impl Automation {
             Step::ToWhole => {
                 self.net.marked = self.net.selected.take().or(self.net.marked);
                 self.net.explained = None;
+                self.net.open_group();
                 self.net.scroll = Scroll::default();
                 self.show_marked();
                 let marked = self.net.marked;
@@ -302,6 +342,7 @@ impl Automation {
                     self.net.scroll = Scroll::default();
                 }
                 self.net.selected = Some(node);
+                self.net.open_group();
                 Some(step)
             }
             Step::Spot(spot) => {

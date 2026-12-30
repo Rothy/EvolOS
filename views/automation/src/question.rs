@@ -7,15 +7,21 @@ use evolos_setup::key_of;
 use crate::Automation;
 
 impl Automation {
-    /// Which questions are open: whether to forget everything, and what the sensors are
-    /// for. It is another number as soon as one comes, goes or moves to another card.
+    /// Which questions are open: whether to forget everything, what the sensors are for,
+    /// when to tell something about a group, and what belongs to a group. It is another
+    /// number as soon as one comes, goes or moves to another card.
     pub fn question_key(&self) -> Option<u64> {
         if self.is_net_shown() {
             return None;
         }
-        let cards = self.open_cards();
-        let is_any = self.is_asked_to_forget || !cards.is_empty();
-        is_any.then(|| key_of(&(self.is_asked_to_forget, cards)))
+        if let Some(choice) = self.groups.choice.as_ref().filter(|_| self.is_choosing()) {
+            // The list below the buttons can move while somebody clicks from elsewhere.
+            let is_asked = choice.is_asked_to_remove;
+            return Some(key_of(&("group", choice.number(), is_asked, choice.moves)));
+        }
+        let (cards, groups) = (self.open_cards(), self.open_groups());
+        let is_any = self.is_asked_to_forget || !cards.is_empty() || !groups.is_empty();
+        is_any.then(|| key_of(&(self.is_asked_to_forget, cards, groups)))
     }
 
     /// Whether one of them came by itself, and not because of what the person did.
@@ -24,15 +30,26 @@ impl Automation {
             let sensor = self.sensors.get(number);
             sensor.is_some_and(|sensor| sensor.what_for.is_none())
         };
-        !self.is_net_shown() && self.open_cards().iter().any(|card| is_new(card.1))
+        if self.is_net_shown() || self.is_choosing() {
+            return false;
+        }
+        // A group also asks after a restart, or if somebody made it elsewhere.
+        self.open_cards().iter().any(|card| is_new(card.1)) || !self.open_groups().is_empty()
+    }
+
+    /// The groups with a question: their place among all groups, and their number.
+    fn open_groups(&self) -> Vec<(usize, u32)> {
+        let all = self.fitting_groups().into_iter().enumerate();
+        let open = all.filter(|(_, (_, known))| self.asks_when(known));
+        open.map(|(place, (number, _))| (place, number)).collect()
     }
 
     /// The cards with a question: their place among all cards, the number of the sensor,
     /// and whether a person wants to change the answer, which gives more buttons.
     fn open_cards(&self) -> Vec<(usize, u32, bool)> {
-        let groups = self.shown_groups();
-        let cards = groups.iter().enumerate().filter_map(|(place, group)| {
-            let (number, sensor) = group.main?;
+        let all = self.shown_cards();
+        let cards = all.iter().enumerate().filter_map(|(place, card)| {
+            let (number, sensor) = card.main?;
             let is_changing = self.sensors.is_changing(number);
             let is_open = self.is_question_open(number, sensor);
             is_open.then_some((place, number, is_changing))

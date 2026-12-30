@@ -17,7 +17,7 @@ use evolos_elements::{
 
 use super::{
     columns::{Columns, Frame, LEAST, Placed, arrange},
-    model::What,
+    model::{Does, What},
     nodes::{Card, Look, color, draw_way, line_color, weaker},
     state::{Form, OPEN, Step},
     words,
@@ -338,8 +338,12 @@ impl Automation {
         let link = link.or_else(|| {
             let selected = self.net.selected?;
             let to = net.links_to(selected).iter();
-            let mut all = to.chain(net.links_from(selected)).copied();
-            let first = all.next()?;
+            let all = to.chain(net.links_from(selected)).copied();
+            // What belongs to a group is no automation.
+            let is_automation = |link: &u32| net.links()[*link as usize].does != Does::BelongsTo;
+            let any = all.clone().next();
+            let mut all = all.filter(is_automation);
+            let first = all.next().or(any)?;
             let sentence = |link: u32| &net.links()[link as usize].sentence;
             all.all(|link| sentence(link) == sentence(first))
                 .then_some(first)

@@ -35,6 +35,7 @@ impl App {
                 match self.question.take() {
                     Some(Question::SignIn) => self.stop_sharing(),
                     Some(Question::Automation) => self.answer_automation(false),
+                    Some(Question::Group) => self.end_group(),
                     Some(Question::Remote) => self.answer_manager(false),
                     Some(Question::Stopped) => self.close_stopped(),
                     _ => {}
@@ -146,6 +147,7 @@ impl App {
                 self.focus = None;
                 self.answer_automation(true);
             }
+            Action::Agree if self.question == Some(Question::Group) => self.agree_to_group(),
             Action::Agree if self.question == Some(Question::Remote) => {
                 self.answer_manager(true);
             }

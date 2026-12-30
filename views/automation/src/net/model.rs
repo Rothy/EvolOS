@@ -47,6 +47,11 @@ pub enum Start {
         source: u32,
         what: String,
     },
+    /// Something about any of the things in a group, such as "One is open".
+    OfGroup {
+        group: u32,
+        what: String,
+    },
 }
 
 /// What a node is. The number tells two of the same kind apart.
@@ -54,6 +59,10 @@ pub enum Start {
 pub enum What {
     Start(Start),
     Thing(u32),
+    /// Several things that a person uses as one.
+    Group(u32),
+    /// A thing that is only there because its group is open.
+    Member(u32),
     Task(u32),
     /// Somebody who hears of it.
     Person(u32),
@@ -65,14 +74,14 @@ impl What {
     }
 
     pub fn is_thing(&self) -> bool {
-        matches!(self, What::Thing(_))
+        matches!(self, What::Thing(_) | What::Group(_) | What::Member(_))
     }
 
     /// Things come before tasks and people.
     fn rank(&self) -> u8 {
         match self {
             What::Start(_) => 0,
-            What::Thing(_) => 1,
+            What::Thing(_) | What::Group(_) | What::Member(_) => 1,
             What::Task(_) => 2,
             What::Person(_) => 3,
         }
@@ -90,6 +99,8 @@ pub enum State {
     },
     /// Its device was removed, but something still needs it.
     Gone,
+    /// The same is true for something in this group.
+    Incomplete,
     /// Desired and reported, such as "off" and "on".
     Differs {
         should: String,
@@ -128,7 +139,9 @@ impl State {
     pub fn mood(&self) -> Mood {
         match self {
             State::Works => Mood::Well,
-            State::NotReached { .. } | State::Gone | State::Wrong { .. } => Mood::Red,
+            State::NotReached { .. } | State::Gone | State::Incomplete | State::Wrong { .. } => {
+                Mood::Red
+            }
             State::Differs { .. } | State::Unsure => Mood::Amber,
             State::Paused(_) => Mood::Pale,
         }
@@ -178,6 +191,10 @@ pub enum Does {
     AsksFor,
     TooWarm,
     TooCold,
+    /// Between a start and the group in which it happens.
+    In,
+    /// From a member to its group.
+    BelongsTo,
 }
 
 /// The one thing that a connection says besides its action.
@@ -353,7 +370,7 @@ impl Net {
             Start::Sunrise => sun(self.sunrise),
             Start::Sunset => sun(self.sunset),
             Start::Value { .. } => (2, 0, Reverse(None)),
-            Start::Event { .. } => (3, 0, Reverse(None)),
+            Start::Event { .. } | Start::OfGroup { .. } => (3, 0, Reverse(None)),
         }
     }
 }

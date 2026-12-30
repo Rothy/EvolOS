@@ -21,11 +21,15 @@ pub(super) const HOW_TO_WALK: &str =
     "Select something beside it to go there, or a word on a line to read more about it.";
 pub(super) const NOTHING: (&str, &str) = (
     "No automations yet",
-    "Go back to the list and say what a sensor is for. What EvolOS then does for you appears here.",
+    "Go back to the list and say what a sensor is for, or make a group of your windows. What \
+     EvolOS then does for you appears here.",
 );
 pub(super) const NO_START: &str = "Nothing starts this.";
 pub(super) const NO_END: &str = "Nothing follows.";
 pub(super) const NO_ROOM: &str = "Without a room";
+/// How a contact of a group should be, and how it is.
+pub(super) const CLOSED: &str = "closed";
+pub(super) const OPEN: &str = "open";
 pub(super) const YOU: &str = "You";
 pub(super) const YOUR_SCREEN: &str = "On the screen of this EvolOS";
 pub(super) const ITSELF: &str = "↻ The same thing again";
@@ -38,14 +42,15 @@ const DAY: Duration = Duration::from_secs(86_400);
 pub(super) fn before(what: &What) -> &'static str {
     match what {
         What::Start(_) => "",
-        What::Thing(_) => "What starts it",
+        What::Thing(_) | What::Member(_) => "What starts it",
+        What::Group(_) => "What starts it, and what is in it",
         What::Task(_) | What::Person(_) => "What leads here",
     }
 }
 
 pub(super) fn after(what: &What) -> &'static str {
     match what {
-        What::Start(_) | What::Thing(_) => "What follows",
+        What::Start(_) | What::Thing(_) | What::Group(_) | What::Member(_) => "What follows",
         What::Task(_) | What::Person(_) => "",
     }
 }
@@ -65,7 +70,7 @@ pub(super) fn name<'a>(net: &Net, node: &'a Node) -> Cow<'a, str> {
             None => "Sunset".into(),
         },
         Start::Value { limit, .. } => limit.into(),
-        Start::Event { what, .. } => what.into(),
+        Start::Event { what, .. } | Start::OfGroup { what, .. } => what.into(),
     }
 }
 
@@ -112,6 +117,8 @@ pub(super) fn does(does: &Does) -> Cow<'static, str> {
         Does::AsksFor => "asks for".into(),
         Does::TooWarm => "is too warm for".into(),
         Does::TooCold => "is too cold for".into(),
+        Does::In => "in".into(),
+        Does::BelongsTo => "belongs to".into(),
     }
 }
 
@@ -158,6 +165,7 @@ pub(super) fn state(state: &State, clock: &Clock) -> Option<String> {
             Moment::JustNow => "Not reached".into(),
         },
         State::Gone => "Its device was removed".into(),
+        State::Incomplete => "Something in it does not exist any more".into(),
         State::Differs { should, is } | State::Wrong { should, is } => {
             format!("Should be {should}, is {is}")
         }

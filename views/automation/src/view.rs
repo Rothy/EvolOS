@@ -1,7 +1,7 @@
 //! Arranges the view: the things of each room below each other, with their
 //! measured state and a switch where a person may use one.
 
-use alloc::{borrow::Cow, vec::Vec};
+use alloc::{borrow::Cow, string::String, vec::Vec};
 use core::mem::take;
 use evolos_elements::{
     content::Tone,
@@ -21,6 +21,10 @@ use evolos_protocol::{ControlProblem, DevicesState, ThingKind};
 
 use crate::{
     apart::{MOVED, NOT_ALLOWED, Runs},
+    groups::{
+        GroupStep,
+        words::{NEW, list},
+    },
     net::{SHOW, Step},
     rooms::Room,
     state::{Action, Automation, Paired},
@@ -34,11 +38,13 @@ use crate::{
 pub(crate) type Scene<'a> = AnyScene<'a, Action>;
 
 /// From this width on, the list has columns.
-const WIDE: i32 = 920;
-const LIST: i32 = 1040;
-const STRIP: i32 = 60;
+pub(crate) const WIDE: i32 = 920;
+pub(crate) const LIST: i32 = 1040;
+pub(crate) const STRIP: i32 = 60;
 /// Shows whether a contact is on.
-const LAMP: i32 = 12;
+pub(crate) const LAMP: i32 = 12;
+/// So many things are named that Automation lost, the others are counted.
+const MOST_LOST: usize = 5;
 /// From the upper edge of a row to its first text.
 const ABOVE: i32 = (ROW - BODY.1) / 2;
 
@@ -47,6 +53,9 @@ const INTRO: &str = "The outputs and contacts of your devices, sorted by room. E
 const RULES: &str = "If a device has a rule of its own for an output, switching it here stops that \
                      rule until the device starts again.";
 const NOT_KNOWN: &str = "Not known";
+/// Where the states are, if this EvolOS has none.
+pub(crate) const WITH_OTHER: &str = "With the other EvolOS";
+pub(crate) const WITH_ACTIVE: &str = "With the active manager";
 const NO_ROOM: &str = "Give a device a tag such as \"Room: Kitchen\", and its things move there.";
 
 /// Left edge and width of the columns.
@@ -60,8 +69,10 @@ struct Columns {
 impl Automation {
     pub fn view(&mut self, fonts: &mut Fonts, (width, height): (i32, i32)) -> Vec<Item> {
         let whole = Rect::new(0, 0, width, height);
+        self.give_focus_back();
         let items = self.draw(fonts, whole);
-        if self.settle_focus() {
+        // Both have to happen.
+        if self.settle_focus() | self.show_group() {
             return self.draw(fonts, whole);
         }
         items
@@ -75,6 +86,8 @@ impl Automation {
             self.draw_net(&mut scene, whole);
         } else if self.is_empty() {
             self.draw_nothing(&mut scene, whole);
+        } else if self.is_choosing() {
+            self.draw_choice(&mut scene, whole);
         } else {
             self.draw_list(&mut scene, whole);
         }
@@ -156,16 +169,23 @@ impl Automation {
         let mut search = take(&mut self.search);
         let mut head = Flow::new(at);
         head.add(|at| scene.heading(at, 1, "Automation"));
-        let show = Button::new(Some(Action::Net(Step::Open)), SHOW, Look::Outlined);
-        let own = scene.width_of(&show);
+        let mut buttons = Vec::new();
+        if self.may_change_groups() {
+            let new = Some(Action::Group(GroupStep::New));
+            buttons.push(Button::new(new, NEW, Look::Outlined));
+        }
+        let show = Some(Action::Net(Step::Open));
+        buttons.push(Button::new(show, SHOW, Look::Outlined));
+        let own = buttons.iter().map(|one| scene.width_of(one) + BESIDE);
+        let own = own.sum::<i32>() - BESIDE;
         // Beside the title, but not below the button that closes the view.
         let title = scene.fonts.width(TITLE.style(Face::Bold), "Automation") as i32 + GAP;
         let right = (at.x + width).min(whole.width - STRIP);
-        let mut place = Rect::new(right - own, at.y, own, BUTTON);
+        let mut place = At::new(right - own, at.y, own);
         if at.x + title > place.x {
             head.near(|at| {
-                place = Rect::new(at.x, at.y, own.min(at.width), BUTTON);
-                BUTTON
+                place = at;
+                scene.measure(|scene| scene.buttons(at, &buttons))
             });
         }
         head.add(|at| {
@@ -180,10 +200,17 @@ impl Automation {
         // On a tiny screen, everything scrolls out of the way instead.
         let area = Rect::new(0, top, whole.width, (whole.height - top).max(ROW));
         let mut scroll = take(&mut self.list);
+        let cards = self.shown_cards();
+        // What needs a person comes first, and then the groups.
+        let count = cards.iter().take_while(|card| card.needs_person()).count();
+        let (urgent, others) = cards.split_at(count);
+        let groups = self.shown_groups();
         scene.scroll(area, width, &mut scroll, |scene, at| {
             let mut flow = Flow::new(at);
             flow.add(|at| self.draw_alerts(scene, at));
-            flow.add(|at| self.draw_cards(scene, at));
+            flow.add(|at| self.draw_cards(scene, at, urgent));
+            flow.add(|at| self.draw_groups(scene, at, &groups));
+            flow.add(|at| self.draw_cards(scene, at, others));
             if !self.things.is_empty() {
                 flow.add(|at| self.draw_intro(scene, at));
                 flow.add(|at| self.draw_rooms(scene, at));
@@ -191,8 +218,8 @@ impl Automation {
             flow.height()
         });
         self.list = scroll;
-        // The keyboard comes to it after the list, like to the button that closes.
-        scene.shortened_button(place, &show);
+        // The keyboard comes to them after the list, like to the button that closes.
+        scene.buttons(place, &buttons);
     }
 
     /// What is wrong with all of them.
@@ -263,11 +290,16 @@ impl Automation {
     /// The cell with the things ended before it could answer.
     fn draw_unanswered(&self, scene: &mut Scene, at: At) -> i32 {
         let mut flow = Flow::new(at);
-        for problem in [ControlProblem::Unconfirmed, ControlProblem::Declined] {
+        for problem in [
+            ControlProblem::Unconfirmed,
+            ControlProblem::Declined,
+            ControlProblem::Busy,
+        ] {
             let lost = self.unanswered.iter().filter(|(one, _)| *one == problem);
-            let names: Vec<&str> = lost.map(|(_, name)| name.as_str()).collect();
+            let names: Vec<String> = lost.map(|(_, name)| name.clone()).collect();
             if !names.is_empty() {
-                let text = explain_lost(problem, &names.join(", "));
+                let (first, more) = names.split_at(names.len().min(MOST_LOST));
+                let text = explain_lost(problem, &list(first, more.len()));
                 flow.add(|at| scene.alert(at, Tone::Warning, "", &text));
             }
         }
@@ -442,11 +474,14 @@ impl Automation {
             };
             return Some((text.into(), MUTED));
         }
+        if self.waits_in_group(number) {
+            return Some(("Waits for its turn".into(), MUTED));
+        }
         match self.devices {
             DevicesState::Passive if matches!(self.runs, Runs::Elsewhere { .. }) => {
-                return Some(("With the other EvolOS".into(), MUTED));
+                return Some((WITH_OTHER.into(), MUTED));
             }
-            DevicesState::Passive => return Some(("With the active manager".into(), MUTED)),
+            DevicesState::Passive => return Some((WITH_ACTIVE.into(), MUTED)),
             // The list says it once for all of them.
             DevicesState::Missing => return None,
             DevicesState::Active => {}
@@ -478,7 +513,7 @@ impl Automation {
 }
 
 /// With thousands of things, only what can be seen is worth its time.
-fn is_seen(scene: &Scene, area: Rect) -> bool {
+pub(crate) fn is_seen(scene: &Scene, area: Rect) -> bool {
     !area.intersection(scene.clip).is_empty()
 }
 

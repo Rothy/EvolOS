@@ -74,6 +74,10 @@ pub(crate) fn explain_lost(problem: ControlProblem, names: &str) -> String {
         ControlProblem::Declined => format!(
             "Automation started again. Nobody agreed to switch this, so nothing happened: {names}."
         ),
+        // The last ones of a group.
+        ControlProblem::Busy => {
+            format!("Automation started again before it could switch these: {names}.")
+        }
         _ => format!(
             "Automation started again before it had an answer. Nobody knows whether this was \
              switched: {names}."

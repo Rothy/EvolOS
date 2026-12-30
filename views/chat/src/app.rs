@@ -201,6 +201,8 @@ pub enum Question {
     Sites,
     /// Whether Automation may switch something.
     Automation,
+    /// Whether to switch a whole group in which something can do harm.
+    Group,
     /// Whether another manager of the unit may do something here.
     Remote,
     /// Whether one that was stopped may still come back by itself.
@@ -946,14 +948,16 @@ impl App {
                 let request = DevicesRequest::StartAutomationOver;
                 self.effects.push(Effect::Devices(request));
             }
+            ThingChange::Switch(number, _) => self.wants_alone(number),
+            ThingChange::SwitchGroup(group, on) => self.switch_group(group, on),
             ThingChange::Search
-            | ThingChange::Switch(..)
             | ThingChange::Choose(..)
             | ThingChange::Change(_)
             | ThingChange::Prove(_)
             | ThingChange::End(_)
             | ThingChange::Quiet(..)
             | ThingChange::AskToForget(_)
+            | ThingChange::Group(_)
             | ThingChange::Net(_) => {}
         }
     }

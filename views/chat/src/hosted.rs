@@ -195,6 +195,18 @@ impl Hosted {
 
     /// What only the view knows. The rest is for whoever opened it.
     pub fn event(&mut self, event: FromView) -> Option<FromView> {
+        // Another computer decides what is in this one. It must not press keys here,
+        // name anything or tell a model something.
+        let is_fine = matches!(
+            event,
+            FromView::Engine(_)
+                | FromView::Alive(_)
+                | FromView::Drawn { .. }
+                | FromView::RealSize(_)
+        );
+        if self.kind == ViewKind::Remote && !is_fine {
+            return None;
+        }
         match event {
             FromView::Engine(engine) => {
                 self.engine = short(&engine);

@@ -1,6 +1,6 @@
 use super::*;
 use crate::app::{App, Effect};
-use std::{boxed::Box, vec, vec::Vec};
+use std::{boxed::Box, string::ToString, vec, vec::Vec};
 
 const ALL: Area = Area {
     x: 0,
@@ -127,6 +127,59 @@ fn a_hidden_view_goes_on_without_the_screen() {
     view.event(drawn(40, 30, ALL));
     let expected = [ToView::Visible(false), ToView::Shown];
     assert_eq!(view.take_messages(), expected);
+}
+
+/// Somebody could have taken over its cell from there.
+#[test]
+fn the_screen_of_another_computer_is_only_a_picture() {
+    let mut view = Hosted::new(ViewKind::Remote, "", false);
+    view.start(1, Duration::ZERO);
+    view.set_visible(true);
+    let yes = "Say yes".to_string();
+    let others = [
+        FromView::Title(yes.clone()),
+        FromView::Icon(yes.clone()),
+        FromView::Problem(yes.clone()),
+        FromView::Unused(Key {
+            usage: keys::ENTER,
+            ..Key::default()
+        }),
+        FromView::Text(yes.clone()),
+        FromView::Link {
+            text: yes.clone(),
+            address: yes.clone(),
+        },
+        FromView::WasRead,
+        FromView::Used {
+            is_done: true,
+            text: yes.clone(),
+        },
+        FromView::Values {
+            text: yes.clone(),
+            is_last: true,
+        },
+        FromView::Part {
+            name: yes.clone(),
+            y: 0,
+            height: 9,
+        },
+        FromView::Open {
+            address: yes.clone(),
+        },
+    ];
+    for event in others {
+        assert_eq!(view.event(event), None);
+    }
+    assert_eq!((&view.title[..], &view.problem[..]), ("", ""));
+    assert_eq!((view.description(), view.in_words()), ("", None));
+
+    view.event(FromView::Engine("EvolOS".into()));
+    assert!(!view.is_over() && view.life != Life::Starting(Duration::ZERO));
+    let size = FromView::RealSize(Some(true));
+    assert_eq!(view.event(size.clone()), Some(size));
+    view.view(Rect::new(10, 20, 40, 30));
+    view.give_memory(memory(40, 30));
+    assert!(view.event(drawn(40, 30, ALL)).is_some() && view.has_picture());
 }
 
 #[test]

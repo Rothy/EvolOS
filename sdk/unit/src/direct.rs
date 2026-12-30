@@ -11,9 +11,9 @@ use serde::{Deserialize, Serialize};
 
 use crate::unit::Version;
 
-/// What this EvolOS can do for managers: 1 is its state and orders. Of two
-/// computers, the lower one counts.
-pub const LEVEL: u8 = 1;
+/// What this EvolOS can do for managers: 1 is its state and orders, and with
+/// `LEVEL_OF_SCREEN` it also shows its screen. Of two computers, the lower one counts.
+pub const LEVEL: u8 = 2;
 
 /// The question of a manager. Between versions, so new ones only at the end.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -135,6 +135,12 @@ mod tests {
         }
     }
 
+    /// The button for it at the other computer looks at this.
+    #[test]
+    fn this_version_shows_its_screen() {
+        const { assert!(LEVEL >= evolos_protocol::LEVEL_OF_SCREEN) }
+    }
+
     /// Two EvolOS with different versions talk to each other.
     #[test]
     fn the_bytes_stay_as_they_are() {
@@ -164,7 +170,7 @@ mod tests {
             state: vec![7, 8],
         };
         let answers: [(Answer, &[u8]); 8] = [
-            (here, b"\x00\x01\x030.8\x02\x01\x02\x07\x08"),
+            (here, b"\x00\x02\x030.8\x02\x01\x02\x07\x08"),
             (Answer::Asks, &[1]),
             (Answer::Yes, &[2]),
             (Answer::Done, &[3]),

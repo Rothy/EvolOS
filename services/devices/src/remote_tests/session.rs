@@ -868,7 +868,7 @@ fn nobody_waits_long_for_the_reason() {
     pc.wait(1999);
     assert_eq!(pc.chat(), []);
     pc.wait(1);
-    assert_eq!(pc.chat(), [line.clone()]);
+    assert_eq!(pc.chat(), core::slice::from_ref(&line));
     // An answer that comes later is for nobody.
     let call = pc.calls().count;
     assert!(pc.ended().contains(&(call, true)));

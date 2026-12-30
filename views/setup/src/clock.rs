@@ -6,6 +6,17 @@ use evolos_protocol::{TimeEvent, TimeSource};
 use evolos_zones::{Local, MONTHS, WEEKDAYS, ZONES, Zone, search};
 
 const MINUTE: u64 = 60_000;
+const DAY: u64 = 24 * 60 * MINUTE;
+
+/// A moment that is over, as a person here says it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Moment {
+    /// With the time, such as "14:05".
+    Today(String),
+    Yesterday(String),
+    /// With the date, such as "24 December 2026", and the time.
+    On(String, String),
+}
 
 /// What somebody wrote about the time zone.
 #[derive(Debug, PartialEq)]
@@ -15,6 +26,7 @@ pub enum Wish {
     Search(String),
 }
 
+#[derive(Clone, Copy)]
 pub struct Clock {
     /// When the steady clock began, in milliseconds since 1970 in UTC.
     started: Option<(u64, TimeSource)>,
@@ -66,6 +78,27 @@ impl Clock {
         let (unix, local) = (self.unix()?, self.local()?);
         let offset = i64::from(local.offset_minutes) * MINUTE as i64;
         Some(unix.saturating_add_signed(offset))
+    }
+
+    /// When it was, from the seconds since 1970 in UTC.
+    pub fn moment(&self, seconds: u64) -> Moment {
+        let day = |unix: u64, local: &Local| {
+            let offset = i64::from(local.offset_minutes) * MINUTE as i64;
+            unix.saturating_add_signed(offset) / DAY
+        };
+        let unix = seconds.saturating_mul(1000);
+        let then = self.zone.local(unix);
+        let today = self.unix().zip(self.local());
+        let ago = today.map(|(now, local)| day(now, &local).checked_sub(day(unix, &then)));
+        let time = then.time(false);
+        match ago.flatten() {
+            Some(0) => Moment::Today(time),
+            Some(1) => Moment::Yesterday(time),
+            _ => {
+                let month = MONTHS[usize::from(then.month.max(1) - 1) % MONTHS.len()];
+                Moment::On(format!("{} {month} {}", then.day, then.year), time)
+            }
+        }
     }
 
     pub fn source(&self) -> Option<TimeSource> {
@@ -188,6 +221,34 @@ pub(crate) mod tests {
         assert_eq!(clock.rest(), Some(Duration::from_secs(60)));
         clock.event(time(CHRISTMAS_EVE, TimeSource::Network));
         assert_eq!(clock.source(), Some(TimeSource::Network));
+    }
+
+    #[test]
+    fn a_moment_is_said_the_way_people_do() {
+        let mut clock = Clock::default();
+        clock.zone = find("Europe/Berlin").unwrap();
+        let now = CHRISTMAS_EVE / 1000;
+        let on = |date: &str, time: &str| Moment::On(date.into(), time.into());
+        let hour = 3600;
+        assert_eq!(
+            clock.moment(now),
+            on("24 December 2026", "16:04"),
+            "no clock"
+        );
+        clock.event(time(CHRISTMAS_EVE, TimeSource::Network));
+        for (ago, expected) in [
+            (0, Moment::Today("16:04".into())),
+            (16 * hour, Moment::Today("00:04".into())),
+            (17 * hour, Moment::Yesterday("23:04".into())),
+            (40 * hour, Moment::Yesterday("00:04".into())),
+            (41 * hour, on("22 December 2026", "23:04")),
+            (180 * 24 * hour, on("27 June 2026", "17:04")),
+        ] {
+            assert_eq!(clock.moment(now - ago), expected, "{ago}");
+        }
+        let tomorrow = on("25 December 2026", "16:04");
+        assert_eq!(clock.moment(now + 24 * hour), tomorrow, "the clock was set");
+        clock.moment(u64::MAX);
     }
 
     #[test]

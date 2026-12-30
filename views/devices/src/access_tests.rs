@@ -222,6 +222,13 @@ fn a_person_changes_it_in_the_unit() {
     assert!(text.contains("See this screen Always"), "{text}");
     view.act(Action::AskAccess);
     assert!(!view.asks_by_itself());
+    let text = texts(&mut view, SIZE);
+    assert!(
+        text.contains("They see everything that you see here"),
+        "{text}"
+    );
+    let later = "With a later version of EvolOS, they can then also use mouse and keyboard";
+    assert!(text.contains(later), "{text}");
     assert!(has(&mut view, Action::Save), "the old choice is selected");
     view.act(Action::Allowed(What::Operate, Choice::Never));
     press(&mut view, keys::ESCAPE);

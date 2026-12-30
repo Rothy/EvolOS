@@ -15,7 +15,7 @@ use evolos_protocol::{
     FunctionInfo, Harm, IntroductionInfo, Joining, Key, MAX_TAG, MAX_TAGS, PartInfo, PcOrder,
     Plugged, Said, Tag, UnitInfo, Updates, What, add_tag, keys, read_tags, tags_text,
 };
-use evolos_setup::keyboard;
+use evolos_setup::{clock::Clock, keyboard};
 
 use crate::{
     access::Access,
@@ -24,6 +24,7 @@ use crate::{
     explain, firmware,
     folders::{Label, Word, Words},
     setup::{Choose, Draft},
+    visits::Visits,
     words::{cautions, in_order, kind_name},
 };
 
@@ -162,6 +163,10 @@ pub enum Action {
     Remove,
     Agree,
     Cancel,
+    /// Shows the screen of the computer whose page is open. The program does it.
+    SeeScreen,
+    /// Shows everybody who was at this computer, and not only the last ones.
+    AllVisits,
 }
 
 impl Action {
@@ -219,6 +224,8 @@ pub(crate) enum Question {
     EndUse,
     /// The device at this port.
     Pair(u32),
+    /// Who was at this computer.
+    Visits,
 }
 
 pub(crate) struct Device {
@@ -258,6 +265,8 @@ pub struct Devices {
     pub(crate) finds_units: bool,
     pub(crate) joining: Option<Joining>,
     pub(crate) access: Access,
+    pub(crate) visits: Visits,
+    pub(crate) clock: Clock,
     /// Other computers of the unit whose page was open.
     pub(crate) computers: Vec<Computer>,
     pub(crate) changing: Changing,
@@ -322,6 +331,8 @@ impl Default for Devices {
             finds_units: false,
             joining: None,
             access: Access::default(),
+            visits: Visits::default(),
+            clock: Clock::default(),
             computers: Vec::new(),
             changing: Changing::Waiting,
             overruled: String::new(),
@@ -372,6 +383,11 @@ impl Devices {
         self.ask_waiting();
     }
 
+    /// The time in the zone of the person.
+    pub fn set_clock(&mut self, clock: Clock) {
+        self.clock = clock;
+    }
+
     /// The service is gone. A new one sends its list again.
     pub fn lost(&mut self) {
         self.all.clear();
@@ -387,6 +403,7 @@ impl Devices {
         self.edits_tags = false;
         self.close_dialog();
         self.access = Access::default();
+        self.visits = Visits::default();
         self.computers.clear();
     }
 
@@ -421,6 +438,7 @@ impl Devices {
             DevicesEvent::Folders(groups) => {
                 // A new service begins with this, and watches nothing yet.
                 (self.watched, self.watched_computer) = (None, None);
+                self.visits = Visits::default();
                 self.show_folders(&groups);
             }
             DevicesEvent::Unit(unit) => self.show_unit(unit),
@@ -524,8 +542,10 @@ impl Devices {
             | DevicesEvent::AskState
             | DevicesEvent::Update(_)
             | DevicesEvent::Restart { .. } => {}
-            // Nobody shows a session or a visit yet.
-            DevicesEvent::Session(_) | DevicesEvent::Away { .. } | DevicesEvent::Visits { .. } => {}
+            DevicesEvent::Session(session) => self.show_session(&session),
+            DevicesEvent::Visits { visits, last } => self.show_visits(visits, last),
+            // The chat shows the other screen.
+            DevicesEvent::Away { .. } => {}
             // The analysis shows it.
             DevicesEvent::Probed { .. } | DevicesEvent::Installing { .. } => {}
             DevicesEvent::Remote {
@@ -714,6 +734,7 @@ impl Devices {
         if core::mem::replace(&mut self.watched_computer, computer) != computer {
             self.effects.push(DevicesRequest::WatchPc(computer));
         }
+        self.read_visits(self.is_shown);
         core::mem::take(&mut self.effects)
     }
 
@@ -805,6 +826,8 @@ impl Devices {
             Action::LeaveUnit => return self.leave_unit(),
             Action::AskManager(key) => return self.ask_manager(key),
             Action::Order(order) => return self.order_computer(order),
+            Action::SeeScreen => return,
+            Action::AllVisits => return self.ask(Question::Visits),
             Action::AskAccess => return self.ask_access(),
             Action::Allowed(what, choice) => return self.select_access(what, choice),
             Action::AskTakeOver => return self.ask_take_over(),
@@ -865,6 +888,8 @@ impl Devices {
             | Action::LeaveUnit
             | Action::AskManager(_)
             | Action::Order(_)
+            | Action::SeeScreen
+            | Action::AllVisits
             | Action::AskAccess
             | Action::Allowed(..)
             | Action::AskTakeOver

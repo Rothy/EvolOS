@@ -607,6 +607,7 @@ impl Devices {
             Some(Question::Meeting) => return self.draw_meeting(scene),
             Some(Question::Manager(key)) => return self.draw_manager(scene, key),
             Some(Question::Access) => return self.draw_access_question(scene),
+            Some(Question::Visits) => return self.draw_visits(scene),
             Some(Question::TakeOver) => return self.draw_take_over(scene),
             Some(Question::Changing) => return self.draw_changing(scene),
             Some(Question::RunThere(key)) => return self.draw_run_there(scene, key),

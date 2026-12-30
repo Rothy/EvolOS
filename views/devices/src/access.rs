@@ -92,6 +92,10 @@ impl Devices {
         self.ask_waiting();
     }
 
+    pub(crate) fn knows_access(&self) -> bool {
+        self.access.known.is_some()
+    }
+
     /// Without a unit, there is nobody to allow something.
     pub(crate) fn forget_access(&mut self) {
         self.access = Access::default();
@@ -204,7 +208,9 @@ impl Devices {
                         can then also use mouse and keyboard here, and do all that you can do.";
             flow.near(|at| scene.note(at, text));
             flow.add(|at| draw(scene, at, What::See, access.see));
-            flow.near(|at| scene.note(at, "This starts to work with a later version of EvolOS."));
+            let text = "They see everything that you see here, also your messages and codes. A sign \
+                        on the screen says so as long as it lasts.";
+            flow.near(|at| scene.note(at, text));
             let text = "With \"Ask here\", somebody here has to agree each time. \"Always\" also works \
                         when nobody is here. Choose \"Never\" if you do not know who uses the \
                         other computers.";

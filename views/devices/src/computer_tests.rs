@@ -3,8 +3,8 @@ use core::time::Duration;
 use evolos_device::PublicKey;
 use evolos_elements::{font::Fonts, paint::Shape};
 use evolos_protocol::{
-    Choice, Contact, DevicesEvent, DevicesRequest, ManagerInfo, PcOrder, PcSays, PcState,
-    RemoteChoice, RemoteRefusal, UnitInfo, UpdateProblem, UpdateState,
+    Choice, Contact, DevicesEvent, DevicesRequest, LEVEL_OF_SCREEN, ManagerInfo, PcOrder, PcSays,
+    PcState, RemoteChoice, RemoteRefusal, UnitInfo, UpdateProblem, UpdateState,
 };
 
 use crate::{Action, Devices, state::Question};
@@ -559,4 +559,73 @@ fn a_computer_that_left_is_forgotten() {
     view.event(says(KITCHEN, Choice::Always, None));
     view.event(ordered(PcOrder::Restart, Ok(())));
     assert!(view.computers.is_empty());
+}
+
+fn shows(level: u8, see: Choice, operate: Choice) -> DevicesEvent {
+    DevicesEvent::Pc {
+        key: KITCHEN,
+        says: Ok(PcSays {
+            version: "0.8.0".into(),
+            level,
+            choice: RemoteChoice::new(see, operate),
+            state: Some(state(available(), 60)),
+        }),
+    }
+}
+
+#[test]
+fn the_screen_can_be_seen_if_that_computer_allows_it() {
+    use Choice::{Always, Ask, Never};
+    for (see, operate, expected) in [
+        (Always, Always, ""),
+        (
+            Always,
+            Never,
+            "You can see the screen of this computer, but not operate it.",
+        ),
+        (
+            Ask,
+            Never,
+            "Somebody there has to agree before you see the screen.",
+        ),
+        (
+            Ask,
+            Ask,
+            "Somebody there has to agree to each order, and before you see the screen.",
+        ),
+        (Always, Ask, "Somebody there has to agree to each order."),
+    ] {
+        let mut view = at(FIRST, shows(LEVEL_OF_SCREEN, see, operate));
+        assert!(text(&mut view).contains(expected), "{see:?} {operate:?}");
+        assert!(has(&mut view, Action::SeeScreen));
+        assert_eq!(has(&mut view, RESTART), operate != Never);
+        assert_eq!(view.screen_to_see(), Some((KITCHEN, "Kitchen")));
+        assert_eq!(view.stops[0].action, Action::SeeScreen, "it comes first");
+        view.act(Action::SeeScreen);
+        assert_eq!(view.question, Some(Question::Manager(KITCHEN)), "it stays");
+        view.event(refuses(RemoteRefusal::Unreachable));
+        assert_eq!(view.screen_to_see(), None);
+        assert!(!has(&mut view, Action::SeeScreen));
+    }
+}
+
+#[test]
+fn a_screen_that_cannot_be_seen_has_no_button() {
+    use Choice::{Always, Never};
+    let newer = "see the screen of Kitchen once it has a newer version of EvolOS";
+    for (level, see, is_old) in [
+        (LEVEL_OF_SCREEN - 1, Always, true),
+        (LEVEL_OF_SCREEN - 1, Never, false),
+        (LEVEL_OF_SCREEN, Never, false),
+    ] {
+        let mut view = at(FIRST, shows(level, see, see));
+        assert!(!has(&mut view, Action::SeeScreen));
+        assert_eq!(view.screen_to_see(), None);
+        assert_eq!(text(&mut view).contains(newer), is_old, "{level} {see:?}");
+    }
+    let mut view = at(FIRST, shows(LEVEL_OF_SCREEN, Always, Always));
+    view.act(RESTART);
+    view.event(ordered(PcOrder::Restart, Ok(())));
+    assert!(!has(&mut view, Action::SeeScreen), "it restarts");
+    assert_eq!(view.screen_to_see(), None);
 }

@@ -37,6 +37,9 @@ mod unit;
 #[cfg(test)]
 mod unit_tests;
 mod view;
+mod visits;
+#[cfg(test)]
+mod visits_tests;
 mod words;
 
 pub use setup::{Choose, Sort};

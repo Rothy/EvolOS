@@ -13,8 +13,8 @@ use evolos_elements::{
     scene::{Button, Look, Scene as AnyScene},
 };
 use evolos_protocol::{
-    Choice, DevicesRequest, ManagerInfo, PcOrder, PcSays, PcState, RemoteRefusal, UpdateProblem,
-    UpdateState, What,
+    Choice, DevicesRequest, LEVEL_OF_SCREEN, ManagerInfo, PcOrder, PcSays, PcState, RemoteRefusal,
+    UpdateProblem, UpdateState, What,
 };
 
 use crate::{Action, Devices, state::Question, words::span};
@@ -98,6 +98,15 @@ impl Computer {
         })
     }
 
+    /// Whether its last answer lets a person here see its screen.
+    fn can_see(&self) -> bool {
+        let says = self.says.as_ref().filter(|_| self.refusal.is_none());
+        let allows = |says: &PcSays| {
+            says.level >= LEVEL_OF_SCREEN && says.choice.of(What::See) != Choice::Never
+        };
+        says.is_some_and(allows) && !self.is_restarting()
+    }
+
     /// What its last answer allows.
     fn operate(&self) -> Option<Choice> {
         let says = self.says.as_ref()?;
@@ -116,6 +125,15 @@ impl Devices {
             Some(Question::Manager(key)) => Some(key),
             _ => None,
         }
+    }
+
+    /// The computer whose page is open, if a person here may see its screen, and its
+    /// name.
+    pub fn screen_to_see(&self) -> Option<(PublicKey, &str)> {
+        let key = self.open_computer()?;
+        let computer = self.computers.iter().find(|one| one.key == key)?;
+        let one = self.manager(|one| one.key == key)?;
+        computer.can_see().then_some((key, &one.name))
     }
 
     fn computer(&mut self, key: PublicKey) -> Option<&mut Computer> {
@@ -238,15 +256,29 @@ impl Devices {
         let operate = says.map(|says| says.choice.of(What::Operate));
         if let Some((tone, text)) = news(computer, operate, name, self.now) {
             flow.add(|at| scene.alert(at, tone, "", &text));
-        } else if operate == Some(Choice::Never) {
-            flow.add(|at| scene.alert(at, Tone::Info, "", NO_ACCESS));
-        } else if operate == Some(Choice::Ask) {
-            let text = "Somebody there has to agree to each order.";
-            flow.add(|at| scene.note(at, text));
+        } else if let Some((is_note, text)) = says.and_then(allowed) {
+            flow.add(|at| match is_note {
+                true => scene.note(at, text),
+                false => scene.alert(at, Tone::Info, "", text),
+            });
         }
-        if let Some(says) = says.filter(|_| operate != Some(Choice::Never)) {
+        let can_see = computer.can_see();
+        if let Some(says) = says.filter(|_| can_see || operate != Some(Choice::Never)) {
             let can_order = |order| computer.can_order(order, self.now);
-            flow.add(|at| draw_orders(scene, at, says, name, can_order));
+            flow.add(|at| draw_orders(scene, at, says, name, can_see, can_order));
+            if says.level < LEVEL_OF_SCREEN && says.choice.of(What::See) != Choice::Never {
+                let text = name.put(
+                    |name| {
+                        format!(
+                            "You can also see the screen of {name} once it has a newer version of \
+                             EvolOS."
+                        )
+                    },
+                    "You can also see the screen of this computer once it has a newer version of \
+                     EvolOS.",
+                );
+                flow.near(|at| scene.note(at, &text));
+            }
         }
         flow.height()
     }
@@ -278,6 +310,31 @@ impl Devices {
 const NO_ACCESS: &str =
     "This computer allows no access. Somebody can change that there, in its unit.";
 
+/// What its choice means for a person here, and whether that is only a note.
+fn allowed(says: &PcSays) -> Option<(bool, &'static str)> {
+    let shows = says.level >= LEVEL_OF_SCREEN;
+    let see = Some(says.choice.of(What::See)).filter(|_| shows);
+    Some(match (says.choice.of(What::Operate), see) {
+        (Choice::Never, Some(Choice::Ask)) => (
+            true,
+            "Somebody there has to agree before you see the screen. Nobody can operate this \
+             computer from here.",
+        ),
+        (Choice::Never, Some(Choice::Always)) => (
+            true,
+            "You can see the screen of this computer, but not operate it. Somebody can change that \
+             there, in its unit.",
+        ),
+        (Choice::Never, _) => (false, NO_ACCESS),
+        (Choice::Ask, Some(Choice::Ask)) => (
+            true,
+            "Somebody there has to agree to each order, and before you see the screen.",
+        ),
+        (Choice::Ask, _) => (true, "Somebody there has to agree to each order."),
+        (Choice::Always, _) => return None,
+    })
+}
+
 /// Of the other computer. The one that started the unit has none.
 #[derive(Clone, Copy)]
 struct Name<'a>(&'a str);
@@ -297,9 +354,14 @@ fn draw_orders(
     at: At,
     says: &PcSays,
     name: Name,
+    can_see: bool,
     can_order: impl Fn(PcOrder) -> bool,
 ) -> i32 {
     let mut flow = Flow::new(at);
+    let see = Button::new(Some(Action::SeeScreen), "See the screen", Look::Outlined);
+    if says.choice.of(What::Operate) == Choice::Never {
+        return scene.buttons(at, &[see]);
+    }
     let state = says.state.as_ref();
     let comes_back = state.is_none_or(|state| state.comes_back);
     if !comes_back {
@@ -321,6 +383,9 @@ fn draw_orders(
     flow.add(|at| {
         let action = |order| can_order(order).then_some(Action::Order(order));
         let mut buttons = Vec::new();
+        if can_see {
+            buttons.push(see);
+        }
         if let Some(label) = &install {
             buttons.push(Button::new(action(PcOrder::Install), label, Look::Outlined));
         }

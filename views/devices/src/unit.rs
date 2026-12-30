@@ -81,6 +81,7 @@ impl Devices {
         self.forget_computers();
         if self.unit.is_none() {
             self.forget_access();
+            self.forget_visits();
         }
         if self.question == Some(Question::Unit) && self.draft.saving.take().is_some() {
             if self.unit.is_some() {
@@ -208,6 +209,7 @@ impl Devices {
         facts.extend(apart.as_deref().map(|name| ("Automation runs on", name)));
         flow.add(|at| scene.facts(at, &facts));
         flow.add(|at| self.draw_access(scene, at));
+        flow.add(|at| self.draw_newest_visits(scene, at));
         flow.height()
     }
 

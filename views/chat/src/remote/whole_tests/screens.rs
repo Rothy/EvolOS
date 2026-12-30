@@ -24,8 +24,8 @@ use evolos_elements::paint::{Picture, damage};
 use evolos_fake_device::random;
 use evolos_manager::session::{self, Cells, Part};
 use evolos_protocol::{
-    Area, FromView, InputEvent, MAX_TEXT, RemoteEnd, RemoteSide, Scene as Asked, Screen, Service,
-    SessionEvent, SessionRequest, ShowEvent, ToView, ViewKind,
+    Area, FromView, InputEvent, MAX_TEXT, POSITION_MAX, RemoteEnd, RemoteSide, Scene as Asked,
+    Screen, Service, SessionEvent, SessionRequest, ShowEvent, ToView, ViewKind,
 };
 use evolos_remote::{Next, Showing};
 
@@ -615,16 +615,37 @@ impl Home {
     /// A person presses this on a keyboard there, and the display hears it first.
     /// Returns whether that ended a session.
     pub(super) fn stop_with_keys(&mut self, at: usize) -> bool {
-        let mut has_stopped = false;
-        for (usage, pressed) in [
+        let keys = [
             (keys::LEFT_CONTROL, true),
             (keys::ESCAPE, true),
             (keys::ESCAPE, false),
             (keys::LEFT_CONTROL, false),
-        ] {
+        ];
+        self.input(
+            at,
+            keys.map(|(usage, pressed)| InputEvent::Key { usage, pressed }),
+        )
+    }
+
+    /// The same with a click, at this point of the screen there.
+    pub(super) fn click(&mut self, at: usize, (x, y): (u32, u32)) -> bool {
+        // The chat has drawn what the person clicks at.
+        self.draw(at);
+        let place =
+            |value: u32, size: u32| (value * u32::from(POSITION_MAX)).div_ceil(size - 1) as u16;
+        let (x, y) = (place(x, SIZE.0), place(y, SIZE.1));
+        let button = |pressed| InputEvent::Button { button: 0, pressed };
+        self.input(
+            at,
+            [InputEvent::Position { x, y }, button(true), button(false)],
+        )
+    }
+
+    fn input(&mut self, at: usize, events: impl IntoIterator<Item = InputEvent>) -> bool {
+        let mut has_stopped = false;
+        for event in events {
             let now = self.clock(at);
             let one = &mut self.all[at];
-            let event = InputEvent::Key { usage, pressed };
             for done in one.screens.stage.event(1, event, now) {
                 match done {
                     Done::Window(_) if self.all[at].hangs => {}

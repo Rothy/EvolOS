@@ -124,7 +124,7 @@ pub use sharing::{
     PostRequest, SIGN_IN_ADDRESS, SharingEvent, SharingProblem, SharingRequest, SignIn,
     TriedDevice,
 };
-pub use show::{Scene, ShowEvent};
+pub use show::{SIGN_SIZE, Scene, ShowEvent};
 pub use sound::{
     MixerRequest, MixerState, SOUND_FRAMES, SOUND_RATE, SoundEvent, SoundRequest, SpeakerEvent,
     SpeakerRequest,

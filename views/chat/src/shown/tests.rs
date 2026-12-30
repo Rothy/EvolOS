@@ -135,6 +135,12 @@ fn the_bar_covers_nothing() {
             }
             let close = app.shown_to.close;
             assert_eq!(close.intersection(bar), close, "{width}");
+            // The display draws its sign there and takes every click on it.
+            let size = (SIGN_SIZE.0 as i32, SIGN_SIZE.1 as i32);
+            let place = (width as i32 - size.0, height as i32 - size.1);
+            let sign = Rect::new(place.0, place.1, size.0, size.1);
+            assert_eq!(sign.intersection(bar), sign, "{width}");
+            assert!(close.intersection(sign).is_empty(), "{width}");
             let whole = Rect::new(0, 0, width as i32, height as i32);
             let is_filled = items
                 .iter()

@@ -13,7 +13,7 @@ from fake_network import FakeNetwork
 from hanging import COLORS
 from no_screen import NO_SCREEN
 from qemu import Guest
-from remote import check, connects_by_itself, open_page, replace
+from remote import check, open_page, replace
 from units import (
     CHOICE_SAVED,
     finish_first_start,
@@ -43,8 +43,9 @@ IS_ALONE = "[display] shows this screen to nobody any more"
 # The view begins below the header, and ends where the strip at the bottom begins.
 HEADER = 56
 END = 1080 - HEADER - 56
-# In services/display/src/sign.rs: a frame, and a tab in the upper right corner.
-FRAME, TAB_WIDTH, TAB_HEIGHT = 4, 68, 28
+# In services/display/src/sign.rs: a frame. The tab in the lower right corner is below the
+# part that the view shows.
+FRAME = 4
 SIGN = b"\xf2\xc1\x4e"
 AT_THE_FRAME = (1, 500)
 # The pointers of both lie in the middle, and that is not the same place in the picture.
@@ -261,8 +262,7 @@ def inside(picture: Picture, top: int) -> list[bytes]:
     left, high, right, low = POINTERS
     end = picture.width - FRAME
     parts = [
-        (FRAME, FRAME, picture.width - TAB_WIDTH, TAB_HEIGHT),
-        (FRAME, TAB_HEIGHT, end, high),
+        (FRAME, FRAME, end, high),
         (FRAME, high, left, low),
         (right, high, end, low),
         (FRAME, low, end, END),

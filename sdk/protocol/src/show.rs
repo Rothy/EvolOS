@@ -5,6 +5,11 @@ use serde::{Deserialize, Serialize};
 
 use crate::Area;
 
+/// Width and height of the sign that ends a session with a click. The display draws it
+/// in the lower right corner, above everything. Whoever draws the window leaves this
+/// corner free during a session, because a click there never reaches the window.
+pub const SIGN_SIZE: (u32, u32) = (68, 28);
+
 /// What a person could answer now: a view, with the dialog or the question in it.
 /// Whoever draws the window counts them, and says each new one with
 /// [`crate::WindowRequest::Scene`].

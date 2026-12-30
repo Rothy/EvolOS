@@ -12,7 +12,7 @@ use evolos_elements::{
     style::{AMBER, BESIDE, BUTTON, DOT, EDGE, MARGIN, NEAR, RAISED_MORE, SMALL, TEXT},
 };
 use evolos_protocol::{
-    Choice, DevicesRequest, RemoteEnd, RemoteSession, RemoteSide, What, WindowEvent,
+    Choice, DevicesRequest, RemoteEnd, RemoteSession, RemoteSide, SIGN_SIZE, What, WindowEvent,
 };
 
 use crate::{
@@ -20,6 +20,10 @@ use crate::{
     app::{Action, App, Effect, Question},
     view::Scene,
 };
+
+/// Below this width, the button is above the sign of the display and not beside it, so
+/// that the text has more room.
+const NARROW: i32 = 480;
 
 #[derive(Default)]
 pub(crate) struct Shown {
@@ -137,7 +141,11 @@ impl App {
         let height = scene.measure(|scene| write(scene, text_place(width, 0), &text));
         drop(scene);
         self.fonts = fonts;
-        height.max(BUTTON) + 2 * NEAR
+        let least = match width < NARROW {
+            true => BUTTON + SIGN_SIZE.1 as i32,
+            false => BUTTON,
+        };
+        height.max(least) + 2 * NEAR
     }
 
     fn bar_text(&self) -> Option<String> {
@@ -182,7 +190,7 @@ impl App {
         let dot = Rect::new(at.x - BESIDE - DOT, y + (SMALL.1 - DOT) / 2, DOT, DOT);
         scene.fill(dot, DOT / 2, AMBER);
         write(&mut scene, At { y, ..at }, &text);
-        let close = Rect::new(width - BESIDE - BUTTON, top + NEAR, BUTTON, BUTTON);
+        let close = Rect::new(button_place(width), top + NEAR, BUTTON, BUTTON);
         let button = Button::new(Some(Action::Nothing), "", Look::Outlined).icon(Icon::Close);
         scene.hover = self.shown_to.is_over_close.then_some(Action::Nothing);
         let is_down = self.shown_to.began_on_close && self.shown_to.is_over_close;
@@ -229,10 +237,20 @@ fn write(scene: &mut Scene, at: At, text: &str) -> i32 {
     scene.paragraph((at.x, at.y), SMALL, Face::Regular, TEXT, text, at.width)
 }
 
-/// Between the dot and the button that ends it.
+/// Between the dot and what is at the right.
 fn text_place(width: i32, y: i32) -> At {
     let left = MARGIN + DOT + BESIDE;
-    At::new(left, y, (width - left - BUTTON - 2 * BESIDE).max(1))
+    let right = button_place(width).min(width - SIGN_SIZE.0 as i32);
+    At::new(left, y, (right - BESIDE - left).max(1))
+}
+
+/// The sign of the display would cover it in the corner.
+const fn button_place(width: i32) -> i32 {
+    let right = match width < NARROW {
+        true => width,
+        false => width - SIGN_SIZE.0 as i32,
+    };
+    right - BESIDE - BUTTON
 }
 
 #[cfg(test)]

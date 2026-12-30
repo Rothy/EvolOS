@@ -356,7 +356,7 @@ fn neither_the_sign_nor_the_pointer_is_in_the_copy() {
     let mut stage = world.stage();
     let mut remote = Remote::begin(&mut stage, &world);
     let tab = stage.canvas.sign().unwrap().tab();
-    for (x, y) in [(3, 3), (tab.x + 20, 10), (WIDTH - 1, HEIGHT - 1)] {
+    for (x, y) in [(3, 3), (tab.x + 20, tab.y + 10), (WIDTH - 1, HEIGHT - 1)] {
         point_to(&mut stage, x, y);
         world.draw(WHOLE, 0x01_0203 * (1 + x));
         stage.show(WHOLE);
@@ -403,11 +403,11 @@ fn what_stops_it_does_nothing_else() {
     assert!(matches!(events[..], [Done::Window(WindowEvent::Key(_))]));
     stage.event(KEYBOARD, key(keys::ESCAPE, false), NOW);
     stage.event(KEYBOARD, key(keys::LEFT_CONTROL, false), NOW);
-    point_to(&mut stage, WIDTH - 10, 10);
+    point_to(&mut stage, WIDTH - 10, HEIGHT - 10);
     let pointer = |pressed| {
         Done::Window(WindowEvent::Pointer {
             x: WIDTH - 10,
-            y: 10,
+            y: HEIGHT - 10,
             pressed,
         })
     };

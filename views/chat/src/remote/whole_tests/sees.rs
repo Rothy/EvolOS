@@ -1,7 +1,9 @@
 //! A person sees the screen of another computer, from the click to the picture. Both
 //! screens are compared point by point.
 
-use super::*;
+use super::{screens::SIZE, *};
+use crate::app::View;
+use evolos_display::sign::Sign;
 use evolos_protocol::{Choice, RemoteChoice, RemoteSide};
 
 use RemoteSide::{Looker, Shown};
@@ -156,6 +158,27 @@ fn a_person_there_stops_it_and_the_manager_comes_back() {
         home.in_real_size(0);
         home.assert_same_picture(0, 1);
     }
+}
+
+/// The sign of the display lies above everything, so it must not lie above a button.
+#[test]
+fn the_sign_covers_no_button_of_a_view() {
+    let mut home = Home::together(2);
+    home.look_in(0, 3, 1);
+    // The upper edge of the X and of the gear, both at the upper right.
+    let corner = (SIZE.0 - 30, 16);
+    home.press(1, &[ESCAPE]);
+    for expected in [View::Chat, View::Setup, View::Chat] {
+        assert!(!home.click(1, corner), "nobody wanted to stop it");
+        assert_eq!(home.all[1].app.view, expected);
+        assert!(home.is_shared(1));
+    }
+    let (width, height) = SIZE;
+    let tab = Sign { width, height }.tab();
+    assert!(home.click(1, (tab.x + tab.width / 2, tab.y + tab.height / 2)));
+    home.pass(1);
+    home.assert_no_bar(1);
+    home.assert_sees(0, "Somebody at kitchen stopped it");
 }
 
 /// Only the display and the manager of the cells still work there.

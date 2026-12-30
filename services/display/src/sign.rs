@@ -1,14 +1,12 @@
 //! The frame and the tab that everybody sees here while somebody sees this screen from
 //! another computer. They are on top of everything but the pointer.
 
-use evolos_protocol::Area;
+use evolos_protocol::{Area, SIGN_SIZE as TAB};
 
 use crate::compose::draw_shape;
 
 /// Points at each edge of the screen.
 const FRAME: u32 = 4;
-/// Width and height of the tab at the upper right. The bar of the chat leaves it free.
-const TAB: (u32, u32) = (68, 28);
 const COLOR: u32 = 0xF2_C14E;
 const INK: u32 = 0x2A_1016;
 
@@ -49,11 +47,12 @@ pub struct Sign {
 }
 
 impl Sign {
-    /// A click here ends what the sign stands for.
+    /// A click here ends what the sign stands for. It lies in the bar of the chat, so it
+    /// covers no button of a view.
     pub fn tab(self) -> Area {
         Area {
             x: self.width.saturating_sub(TAB.0),
-            y: 0,
+            y: self.height.saturating_sub(TAB.1),
             width: TAB.0,
             height: TAB.1,
         }
@@ -91,9 +90,11 @@ impl Sign {
                 line[(part.x - x) as usize..(part.right() - x) as usize].fill(COLOR);
             }
         }
-        let left = self.tab().x;
-        draw_shape(&EYE, [INK; 2], (left + 10, 9), x, y, line);
-        draw_shape(&CROSS, [INK; 2], (left + 46, 9), x, y, line);
+        let Area {
+            x: left, y: top, ..
+        } = self.tab();
+        draw_shape(&EYE, [INK; 2], (left + 10, top + 7), x, y, line);
+        draw_shape(&CROSS, [INK; 2], (left + 46, top + 7), x, y, line);
     }
 }
 

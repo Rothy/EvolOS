@@ -1343,8 +1343,8 @@ impl Controller {
         let known = serial::Kind::known(identity.vendor, identity.product);
         interfaces.retain(|info| match info.class {
             Class::Serial { control, .. } => {
-                let is_fast = usize::from(info.input.max_packet) > MAX_SERIAL;
-                !is_fast && known.is_some() == control.is_none()
+                let is_usable = serial::is_usable(info.input.max_packet, speed >= SUPER_SPEED);
+                is_usable && known.is_some() == control.is_none()
             }
             _ => true,
         });

@@ -84,7 +84,9 @@ impl SerialPorts {
 
     /// One plug for USB 3 is two ports of the controller, and nothing says which two
     /// belong together. So a fast input counts for every serial port. Real keyboards and
-    /// mice are never that fast, but a device that pretends to be one could be.
+    /// mice are never that fast, but a device that pretends to be one could be. The other
+    /// way round needs no rule, because no serial port is that fast, see
+    /// [`crate::serial::is_usable`].
     fn has_input_at(&self, place: &[u8]) -> bool {
         !self.fast_inputs.is_empty() || self.inputs.iter().any(|it| root(it) == root(place))
     }

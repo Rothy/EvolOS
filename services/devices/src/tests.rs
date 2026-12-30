@@ -140,10 +140,12 @@ impl Home {
                 match output {
                     Output::Chat(event) => self.events.push(event),
                     Output::Disconnect(_)
+                    | Output::HangUp(_)
                     | Output::Leave { .. }
                     | Output::LeaveLater { .. }
                     | Output::Measured(_) => {}
                     Output::Control { .. } => panic!("Automation asked for nothing"),
+                    Output::Keys(_) => panic!("nothing moves"),
                     Output::Send {
                         device,
                         number,

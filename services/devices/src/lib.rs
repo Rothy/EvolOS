@@ -50,6 +50,8 @@ mod managers_tests;
 mod meeting;
 mod moving;
 #[cfg(test)]
+mod moving_tests;
+#[cfg(test)]
 mod operating_tests;
 mod pairing;
 #[cfg(test)]

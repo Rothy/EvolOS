@@ -234,6 +234,11 @@ impl Pairing {
         progress
     }
 
+    /// Whether this is the number of its question to the cell `keys`.
+    pub fn has_number(&self, number: u32) -> bool {
+        self.number == number
+    }
+
     /// An answer to another question than the open one means nothing.
     pub fn keys(&mut self, event: DeviceWifiEvent, now: Duration) -> Progress {
         let mut progress = Progress::default();
@@ -572,7 +577,7 @@ impl Pairing {
 }
 
 /// Overwrites the password.
-fn wipe(access: Access) {
+pub(crate) fn wipe(access: Access) {
     access.password.0.into_bytes().as_mut_slice().zeroize();
 }
 

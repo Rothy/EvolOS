@@ -1544,6 +1544,8 @@ impl Made {
                     Output::Control { .. } => unreachable!("Automation wants nothing here"),
                     Output::Chat(event) => self.events.push(event),
                     Output::Disconnect(_)
+                    | Output::HangUp(_)
+                    | Output::Keys(_)
                     | Output::Leave { .. }
                     | Output::LeaveLater { .. }
                     | Output::Measured(_) => {}

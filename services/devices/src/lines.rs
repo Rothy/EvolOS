@@ -12,6 +12,7 @@ use evolos_device::{
 };
 use evolos_protocol::{ConnectionEvent, DeviceConnectionRequest};
 use evolos_secure::{Call, Connection, EXTRA, Identity, Random, SECOND};
+use zeroize::Zeroize;
 
 use crate::devices::{Devices, Input};
 
@@ -302,6 +303,8 @@ impl Lines {
         let message = frame::pack(number, request, &mut plain)
             .and_then(|plain| connection.write(plain, &mut sent).ok());
         let id = line.id;
+        // It can have a password.
+        plain.zeroize();
         match message {
             Some(message) => {
                 // One more request does not make a silent device answer.
@@ -359,6 +362,21 @@ impl Lines {
             steps.extend(self.forget(one.device));
             steps.push(Step::Device(Input::KeepsWifi(one.name)));
         }
+    }
+
+    /// The device goes to another Wi-Fi. With the same address there, this line could live
+    /// on, and nobody would know where it leads. It is looked for again at once.
+    pub fn hang_up(&mut self, device: PublicKey, now: Duration) -> Vec<Step> {
+        let mut steps = Vec::new();
+        let line = self.all.iter().find(|line| line.device == device);
+        if let Some(id) = line.map(|line| line.id) {
+            self.end(id, true, now, &mut steps);
+        }
+        let mut visits = self.visits.iter_mut();
+        if let Some(visit) = visits.find(|visit| visit.device == device) {
+            visit.failures = 0;
+        }
+        steps
     }
 
     /// The device left the list.

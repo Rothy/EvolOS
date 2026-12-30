@@ -111,6 +111,7 @@ impl Pc {
                 Effect::Restart => self.restarts += 1,
                 Effect::Note(_) | Effect::Units(_) => {}
                 Effect::Network(request) => panic!("{request:?}"),
+                Effect::Keys(request) => panic!("{request:?}"),
             }
         }
     }

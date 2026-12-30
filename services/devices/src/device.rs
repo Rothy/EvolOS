@@ -2,6 +2,7 @@
 
 pub mod introducing;
 pub mod leading;
+pub mod moving;
 pub mod sensing;
 pub mod things;
 pub mod updating;
@@ -84,6 +85,8 @@ pub enum Wish {
     Targets,
     SetTarget(Box<Target>),
     RemoveTarget(Name),
+    /// A person agreed that it goes to another Wi-Fi together with others.
+    Move(moving::Login),
 }
 
 impl Wish {
@@ -110,6 +113,7 @@ impl Wish {
                 | Wish::Targets
                 | Wish::SetTarget(_)
                 | Wish::RemoveTarget(_)
+                | Wish::Move(_)
         )
     }
 }
@@ -256,6 +260,7 @@ pub struct Device {
     sent_firmware: Option<Result<(), DeviceProblem>>,
     asking: Asking,
     sensing: Sensing,
+    pub wifi: moving::Wifi,
 }
 
 /// What came out of a step.
@@ -265,6 +270,8 @@ pub struct Outcome {
     /// What became of wishes of Automation: what was measured, or why not.
     pub control: Vec<(u32, Result<bool, DeviceProblem>)>,
     pub send: Option<(u16, Request)>,
+    /// The line has to end, because the device goes to another Wi-Fi.
+    pub hangs_up: bool,
     /// What the list shows is different now.
     pub is_changed: bool,
     /// Something was measured for Automation.
@@ -339,6 +346,7 @@ impl Device {
             sent_firmware: None,
             asking: Asking::default(),
             sensing: Sensing::default(),
+            wifi: moving::Wifi::default(),
         };
         for &address in addresses.iter().rev() {
             device.reached_at(address);
@@ -554,7 +562,7 @@ impl Device {
     }
 
     pub fn is_busy(&self) -> bool {
-        !self.jobs.is_empty() || self.is_updating()
+        !self.jobs.is_empty() || self.is_updating() || self.wifi.is_on_turn
     }
 
     /// Whether nothing is to do except for Automation, whose wishes may never end.
@@ -623,7 +631,7 @@ impl Device {
         self.rights = rights;
         if !rights.observe {
             self.known.iter_mut().for_each(Known::forget);
-            self.network = None;
+            self.forget_wifi();
             self.parts.clear();
             self.sensing.forget();
         }
@@ -768,6 +776,12 @@ impl Device {
             Wish::Permits | Wish::Targets | Wish::Forbid(_) | Wish::RemoveTarget(_) => {
                 return Ok(());
             }
+            Wish::Move(_) => {
+                needs(Right::Observe)?;
+                return can_change_wifi(&self.firmware)
+                    .then_some(())
+                    .ok_or(DeviceProblem::OldFirmware);
+            }
             Wish::SetTarget(_) => {
                 needs(Right::Develop)?;
                 return self.can_be_introduced();
@@ -848,10 +862,15 @@ impl Device {
             }
             let is_look = job.wish.needs_functions();
             let is_of_automation = job.is_of_automation();
-            let request = if is_look {
-                Request::Functions
-            } else {
-                request(&job.wish)
+            let request = match &job.wish {
+                Wish::Move(_) => self.request_move(),
+                _ if is_look => Some(Request::Functions),
+                wish => Some(request(wish)),
+            };
+            let Some(request) = request else {
+                // It went out before.
+                self.fail_first(DeviceProblem::Unconfirmed, outcome);
+                continue;
             };
             self.served_automation = is_of_automation;
             self.send(request, is_look, outcome);
@@ -981,6 +1000,9 @@ impl Device {
     }
 
     fn answered(&mut self, job: Job, reply: Reply, now: Duration, outcome: &mut Outcome) {
+        if let Wish::Move(_) = job.wish {
+            return self.answered_move(&reply, outcome);
+        }
         self.knows_firmware |= job.wish == Wish::About;
         if matches!(reply, Reply::Refused(Refusal::NotLeading { .. })) && job.id.is_some() {
             // Somebody else took over since the last question.
@@ -1017,7 +1039,7 @@ impl Device {
                 if let Link::Connected { addresses, .. } = &status.link {
                     outcome.is_changed |= self.learn(places(addresses));
                 }
-                self.network = Some(status);
+                self.heard_network(status);
                 self.is_news();
             }
             (Wish::Search, Reply::Found(found)) => {
@@ -1303,6 +1325,7 @@ fn given_up(wish: &Wish, has_left: bool) -> DeviceProblem {
         | Wish::Forbid(_)
         | Wish::SetTarget(_)
         | Wish::RemoveTarget(_)
+        | Wish::Move(_)
             if has_left =>
         {
             DeviceProblem::Unconfirmed
@@ -1324,7 +1347,8 @@ fn request(wish: &Wish) -> Request {
             on: *on,
         },
         Wish::Describe(functions) => Request::Describe((**functions).clone()),
-        Wish::Network => Request::Network,
+        // One that moves takes its password along, see `Device::request_move`.
+        Wish::Network | Wish::Move(_) => Request::Network,
         Wish::Owners => Request::Owners,
         Wish::Managers => Request::Managers,
         Wish::Lead(number) => Request::Lead(*number),

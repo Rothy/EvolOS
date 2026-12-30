@@ -14,9 +14,9 @@ use evolos_device::PublicKey;
 use evolos_fake_device::{FakeDevice, Place};
 use evolos_protocol::{
     Announcement, ConnectionEvent, Contact, ControlEvent, ControlRequest, DeviceConnectionRequest,
-    DeviceListRequest, DeviceProblem, DevicesEvent, DevicesRequest, FIRST_ACCEPTED, JoinProblem,
-    Joining, MAX_WISHES, ManagerInfo, PcState, Saving, ThingId, UNIT_PORT, UnitConnectionEvent,
-    UnitConnectionRequest, UnitInfo, WifiName, move_devices,
+    DeviceListRequest, DeviceProblem, DeviceWifiRequest, DevicesEvent, DevicesRequest,
+    FIRST_ACCEPTED, JoinProblem, Joining, MAX_WISHES, ManagerInfo, PcState, Saving, ThingId,
+    UNIT_PORT, UnitConnectionEvent, UnitConnectionRequest, UnitInfo, WifiName, move_devices,
 };
 use evolos_unit::{Follower, Part};
 
@@ -44,6 +44,8 @@ pub(crate) struct Pc {
     /// For the log.
     pub notes: Vec<&'static str>,
     pub log: Vec<String>,
+    /// What its cell `keys` was asked.
+    pub keys: Vec<DeviceWifiRequest>,
     /// What its chat says when it is asked how this computer is. `None`: it hangs, or
     /// there is none.
     pub says: Option<PcState>,
@@ -183,6 +185,7 @@ fn pc(list: &[u8], record: &[u8], unit_file: &[u8]) -> Pc {
         events: Vec::new(),
         notes: Vec::new(),
         log: Vec::new(),
+        keys: Vec::new(),
         says: None,
         restarts: 0,
         unit_file: unit_file.into(),
@@ -265,6 +268,7 @@ impl Home {
                 Effect::Restart => self.pcs[at].restarts += 1,
                 Effect::Units(request) => self.network(at, request),
                 Effect::Network(request) => self.thing_network(at, request),
+                Effect::Keys(request) => self.pcs[at].keys.push(request),
             }
         }
         self.is_following = false;

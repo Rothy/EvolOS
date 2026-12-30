@@ -3,7 +3,10 @@
 use alloc::{boxed::Box, format, rc::Rc, string::String, vec::Vec};
 use core::{iter, net::SocketAddr, time::Duration};
 use evolos_device::{Function, Functions, PublicKey, Reply, Request};
-use evolos_protocol::{DeviceProblem, DevicesEvent, DevicesRequest, MAX_DEVICES, MAX_FOLDERS, Tag};
+use evolos_protocol::{
+    DeviceProblem, DeviceSetup, DeviceWifiRequest, DevicesEvent, DevicesRequest, MAX_DEVICES,
+    MAX_FOLDERS, Tag,
+};
 #[cfg(test)]
 use evolos_protocol::{Harm, Said};
 use evolos_saved::DEVICES;
@@ -17,7 +20,7 @@ use crate::{
         leading::{Lead, short_name},
     },
     introducing::{Introducing, not_introduced},
-    moving,
+    moving::Moves,
     saved::SavedList,
     updating::Updating,
     wifi_rules::Rules,
@@ -63,6 +66,11 @@ pub enum Output {
     },
     /// The connection to a removed device has to end.
     Disconnect(PublicKey),
+    /// This device goes to another Wi-Fi. Its line ends, and only what it says on the next
+    /// one counts.
+    HangUp(PublicKey),
+    /// For the cell `keys`.
+    Keys(DeviceWifiRequest),
     /// A removed device is still connected. Before that ends, it hears this request to
     /// forget its Wi-Fi.
     Leave {
@@ -112,6 +120,7 @@ pub struct Devices {
     lead: Option<Rc<Lead>>,
     pub(crate) updating: Updating,
     pub(crate) introducing: Introducing,
+    pub(crate) moves: Moves,
     /// Signs firmware, if it came from another manager of the unit.
     publisher: Option<[u8; 32]>,
     /// Automation waits for the stick, so the devices do not change hands yet.
@@ -128,6 +137,7 @@ impl Devices {
         let (saved, unit) = SavedList::read(data)?;
         let private_key = saved.private_key;
         let new = Devices {
+            moves: self.hand_over_moves(),
             seat: self.seat.with_unit(unit),
             ..Devices::from_saved(saved)
         };
@@ -450,7 +460,11 @@ impl Devices {
     /// When [`Input::Nothing`] has something to do at the latest.
     pub fn deadline(&self) -> Option<Duration> {
         let devices = self.all.iter().filter_map(Device::deadline);
-        let more = [self.updating_deadline(), self.introducing_deadline()];
+        let more = [
+            self.updating_deadline(),
+            self.introducing_deadline(),
+            self.moving_deadline(),
+        ];
         devices.chain(more.into_iter().flatten()).min()
     }
 
@@ -464,7 +478,9 @@ impl Devices {
                 let events = [folders, self.show_unit()].into_iter().chain(devices);
                 let events = events.chain(self.introducing.show());
                 let events = events.chain(self.wifi_rules.show());
-                events.map(Output::Chat).collect()
+                let mut events: Vec<DevicesEvent> = events.collect();
+                events.extend(self.show_moving());
+                events.into_iter().map(Output::Chat).collect()
             }
             Input::Chat(request) => self.request(request, now),
             Input::Connected { device, address } => {
@@ -611,6 +627,9 @@ impl Devices {
             }
             DevicesRequest::Watch(device) => self.watch(device, now),
             DevicesRequest::Setup { id, device, setup } => {
+                if let DeviceSetup::Join(_) = setup {
+                    self.decide_wifi(device);
+                }
                 self.wish(id, device, Wish::Setup(setup), now)
             }
             DevicesRequest::Introduce { id, introduction } => self.introduce(id, introduction),
@@ -623,8 +642,16 @@ impl Devices {
             | DevicesRequest::StopProbe
             | DevicesRequest::Install { .. } => Vec::new(),
             DevicesRequest::SetWifi { id, place, network } => self.set_wifi(id, place, network),
-            DevicesRequest::Move { id, last, .. } => moving::begin(id, last),
-            DevicesRequest::StopMoving => Vec::new(),
+            DevicesRequest::Move {
+                id,
+                network,
+                devices,
+                last,
+            } => self.ask_move(id, network, devices, last),
+            DevicesRequest::StopMoving => {
+                self.stop_moving();
+                Vec::new()
+            }
             DevicesRequest::Updates { device, updates } => {
                 self.choose_updates(device, updates);
                 self.with(device, |_| shown())
@@ -700,6 +727,7 @@ impl Devices {
             Vec::new()
         };
         let send = outcome.send.take();
+        let hangs_up = outcome.hangs_up;
         let mut outputs: Vec<Output> = events.into_iter().map(Output::Chat).collect();
         outputs.extend(outcome.has_measured.then_some(Output::Measured(key)));
         outputs.extend(told(outcome));
@@ -708,6 +736,8 @@ impl Devices {
             number,
             request: Box::new(request),
         }));
+        // Whatever goes out right before that gets lost.
+        outputs.extend(hangs_up.then_some(Output::HangUp(key)));
         outputs
     }
 
@@ -745,6 +775,7 @@ impl Part for Devices {
         }
         let new = Devices {
             private_key: self.private_key,
+            moves: self.hand_over_moves(),
             seat: self.seat.with_copy(unit),
             ..Devices::from_saved(saved)
         };
@@ -770,6 +801,7 @@ impl Part for Devices {
     fn leave(&mut self, now: Duration) -> Vec<Output> {
         let new = Devices {
             private_key: self.private_key,
+            moves: self.hand_over_moves(),
             seat: self.seat.left(),
             ..Devices::default()
         };

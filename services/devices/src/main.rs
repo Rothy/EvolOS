@@ -17,10 +17,10 @@ use evolos_devices::{
 use evolos_protocol::{
     BoardProblem, BoardStep, ConnectionEvent, Contact, ControlEvent, ControlRequest,
     DeviceConnectionRequest, DeviceListEvent, DeviceListRequest, DeviceWifiEvent,
-    DeviceWifiRequest, DevicesEvent, DevicesRequest, FromManager, Joining, Link, MANAGER,
-    PairingProblem, PluggedState, Probe, ProbeProblem, Probed, ROUND, RemoteSide, SerialEvent,
-    SerialRequest, Service, SessionEvent, SessionRequest, TimeEvent, TimeRequest, ToManager,
-    UnitConnectionEvent, UnitConnectionRequest, VERSION,
+    DeviceWifiRequest, DevicesEvent, DevicesRequest, FromManager, Joining, Link, MANAGER, MoveEnd,
+    MoveStep, PairingProblem, PluggedState, Probe, ProbeProblem, Probed, ROUND, RemoteSide,
+    SerialEvent, SerialRequest, Service, SessionEvent, SessionRequest, TimeEvent, TimeRequest,
+    ToManager, UnitConnectionEvent, UnitConnectionRequest, VERSION,
 };
 
 evolos_cell::main!(main, heap: 24 << 20);
@@ -44,8 +44,6 @@ struct Cell {
     arrivals: Arrivals,
     /// One at a time, because a person is there for it.
     pairing: Option<Pairing>,
-    /// How many there were. Each asks the cell `keys` with its own number.
-    pairings: u32,
     /// A device that measures or listens, while a person looks at it.
     probing: Option<Probing>,
     /// A board that gets EvolOS Embedded. It goes on without the chat.
@@ -96,7 +94,6 @@ fn main() {
         port_news: Duration::ZERO,
         arrivals: Arrivals::default(),
         pairing: None,
-        pairings: 0,
         probing: None,
         installing: None,
         files: BTreeMap::new(),
@@ -240,9 +237,19 @@ impl Cell {
         for _ in 0..ROUND {
             match self.keys.as_mut().map(Link::receive) {
                 Some(Ok(Some((event, _)))) => {
+                    let (DeviceWifiEvent::Given { number, .. }
+                    | DeviceWifiEvent::NotGiven { number }) = event;
                     let pairing = self.pairing.as_mut();
-                    let progress = pairing.map(|pairing| pairing.keys(event, now()));
-                    self.pair_on(progress);
+                    match pairing.filter(|pairing| pairing.has_number(number)) {
+                        Some(pairing) => {
+                            let progress = pairing.keys(event, now());
+                            self.pair_on(Some(progress));
+                        }
+                        None => {
+                            let effects = self.center.keys(event, now());
+                            self.follow(effects);
+                        }
+                    }
                 }
                 Some(Err(_)) => self.lose_keys(),
                 _ => break,
@@ -257,6 +264,7 @@ impl Cell {
         self.keys = None;
         let progress = self.pairing.as_mut().map(Pairing::keys_lost);
         self.pair_on(progress);
+        self.center.keys_lost();
     }
 
     fn small(&mut self, side: RemoteSide) -> &mut ToSmall {
@@ -472,8 +480,10 @@ impl Cell {
         match agreed {
             Ok((agreed, (lead, publisher))) => {
                 self.end_talk(port);
-                self.pairings = self.pairings.wrapping_add(1);
-                let number = self.pairings;
+                if let Some(key) = agreed.key {
+                    self.center.at_cable(key);
+                }
+                let number = self.center.next_question();
                 let (pairing, open) = Pairing::new(wanted, agreed, lead, publisher, number, now());
                 self.pairing = Some(pairing);
                 self.tell(Told {
@@ -859,6 +869,7 @@ impl Cell {
     fn follow(&mut self, effects: Vec<Effect>) {
         let mut is_lost = false;
         let mut are_units_lost = false;
+        let mut are_keys_lost = false;
         for effect in effects {
             match effect {
                 Effect::Chat(event) => {
@@ -873,6 +884,10 @@ impl Cell {
                     let sent = self.units.as_mut().map(|units| units.send(&request));
                     are_units_lost |= matches!(sent, Some(Err(_)));
                 }
+                Effect::Keys(request) => {
+                    let sent = self.keys.as_mut().map(|keys| keys.send(&request));
+                    are_keys_lost |= !matches!(sent, Some(Ok(())));
+                }
                 Effect::Note(note) => log!("{note}"),
                 Effect::Log(line) => log!("{line}"),
                 Effect::Restart => self.tell_manager(&ToManager::RestartFromAfar),
@@ -884,6 +899,9 @@ impl Cell {
         }
         if are_units_lost && self.units.is_some() {
             self.lose_units();
+        }
+        if are_keys_lost {
+            self.lose_keys();
         }
     }
 
@@ -1029,6 +1047,13 @@ fn note(event: &DevicesEvent) {
         DevicesEvent::Question(Some(_)) => log!("automation: the chat gets a question"),
         DevicesEvent::Question(None) => log!("automation: the question is over"),
         DevicesEvent::RemoteQuestion(Some(_)) => log!("remote: the chat gets a question"),
+        // Without the name of the network.
+        DevicesEvent::Moving(moving) => {
+            log!("moving devices: {} of {}", moving.done, moving.all);
+            if let MoveStep::Over(end) = &moving.step {
+                log!("moving devices: {}", end_of_move(end));
+            }
+        }
         // What a board says can be private.
         DevicesEvent::Probed { probed, .. } => match probed {
             Probed::Listening => log!("helper: listens"),
@@ -1036,6 +1061,19 @@ fn note(event: &DevicesEvent) {
             Probed::Voltage(_) | Probed::Heard { .. } => {}
         },
         _ => {}
+    }
+}
+
+fn end_of_move(end: &MoveEnd) -> &'static str {
+    match end {
+        MoveEnd::Done => "each one had its turn",
+        MoveEnd::Stopped => "a person stopped it",
+        MoveEnd::NoPassword => "the keys gave no password",
+        MoveEnd::Unreachable => "none of them is reached",
+        MoveEnd::First(_) => "the first one did not get there, so no other one was told",
+        MoveEnd::Password(_) => "a device says that the password is wrong",
+        MoveEnd::Lost(_) => "a second one is not reached any more",
+        MoveEnd::Replaced => "another manager has the devices",
     }
 }
 

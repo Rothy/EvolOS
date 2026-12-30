@@ -152,7 +152,8 @@ impl Device {
 
     /// Whether nothing but a round keeps its line.
     pub fn is_only_measured(&self) -> bool {
-        self.jobs.iter().all(Job::is_of_round) && !self.is_updating()
+        let is_needed = self.is_updating() || self.wifi.is_on_turn;
+        self.jobs.iter().all(Job::is_of_round) && !is_needed
     }
 
     /// When the next visit is due because of its sensors. `None` if none of them

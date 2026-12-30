@@ -332,6 +332,12 @@ impl Devices {
             .min()
     }
 
+    /// Whether a device gets new firmware or starts with it, also since before a restart of
+    /// EvolOS. One that nobody reaches any more holds up nobody.
+    pub(crate) fn is_installing(&self) -> bool {
+        (self.updating.turn.is_some() || self.updating.trying.is_some()) && !self.is_away()
+    }
+
     fn is_away(&self) -> bool {
         let mut all = self.all.iter();
         all.any(|device| matches!(device.update, Update::Away { .. }))
@@ -454,7 +460,8 @@ impl Devices {
             // A person can decide that the others need not wait any longer.
             Some(_) => self.is_away() && self.all.iter().any(|device| device.is_queued),
         };
-        if !is_free {
+        // A device that goes to another Wi-Fi must not start again meanwhile.
+        if !is_free || self.moves.has_turn() {
             return;
         }
         // It would start again in the middle.
@@ -462,6 +469,10 @@ impl Devices {
         let by_person = |device: &&Device| device.is_queued && device.is_connected();
         let mut all = self.all.iter().filter(can_start);
         let next = all.find(by_person).or_else(|| {
+            if self.has_next_to_move() {
+                // A person waits for that, and for this nobody does.
+                return None;
+            }
             let mut all = self.all.iter().filter(can_start);
             all.find(|device| {
                 device.updates == Updates::Automatic && self.waits(device) == Some(None)

@@ -6,7 +6,7 @@ use std::cell::Cell;
 use crate::Seed;
 
 thread_local! {
-    static HAS_SEED: Cell<bool> = const { Cell::new(false) };
+    static HAS_SEED: Cell<bool> = Cell::default();
 }
 
 pub fn use_seed(seed: Option<Seed>) {

@@ -6,7 +6,7 @@ mod newer;
 use alloc::{string::String, vec::Vec};
 use evolos_driver_files::SharedDriver;
 use evolos_protocol::{
-    Bus, DeviceIds, DriverNews, DriverProblem, DriverWish, ListedDriver, ToManager, TriedDevice,
+    DeviceIds, DriverNews, DriverProblem, DriverWish, ListedDriver, ToManager, TriedDevice,
     UpdateState, UsbDevice,
 };
 use evolos_setup::{Origin, Search};
@@ -77,12 +77,9 @@ impl App {
     /// If the person wants EvolOS to look for something new without being asked,
     /// it does so once for each device, as soon as the person opens the hardware.
     pub(crate) fn look_by_itself(&mut self) {
-        let unused = self.setup.all_unused().iter().map(UsbDevice::ids);
-        // The list has only drivers for USB.
-        let unused = unused.filter(|it| it.bus == Bus::Usb);
+        let mut unused = self.setup.all_unused().iter().map(UsbDevice::ids);
         let is_new = |it: &DeviceIds| !self.listed.searched.contains(it);
-        let mut missing = unused.filter(|it| self.kept.driver_for(*it).is_none());
-        let has_new = missing.any(|it| is_new(&it));
+        let has_new = unused.any(|it| is_new(&it) && self.kept.driver_for(it).is_none());
         if has_new && matches!(self.listed.state, State::Done) {
             self.listed.state = State::Ready;
         }
@@ -165,11 +162,12 @@ impl App {
         let name = device.map(|it| it.name.clone()).filter(|it| !it.is_empty());
         let shared = SharedDriver {
             device: TriedDevice {
-                bus: Bus::Usb,
+                bus: driver.bus,
                 vendor: driver.vendor,
                 product: driver.product,
                 name: name.unwrap_or_else(|| driver.name.clone()),
                 works: driver.tested.is_some(),
+                evolos: driver.tested.clone().unwrap_or_default(),
             },
             documents: String::new(),
             description: String::new(),
@@ -228,7 +226,8 @@ pub(crate) mod tests {
         share::tests::shows,
     };
     use evolos_protocol::{
-        FromManager, SettingsEvent, SettingsRequest, UpdateMode, UpdateRequest, ViewsEvent,
+        Bus, FromManager, PciRange, SettingsEvent, SettingsRequest, UpdateMode, UpdateRequest,
+        ViewsEvent,
     };
     use evolos_setup::{Action as Change, Effect as Request, Section};
 
@@ -239,6 +238,7 @@ pub(crate) mod tests {
             name: "reader".into(),
             version: 2,
             publisher: "EvolOS".into(),
+            bus: IDS.bus,
             vendor: IDS.vendor,
             product: IDS.product,
             bytes: 4,
@@ -321,6 +321,44 @@ pub(crate) mod tests {
         app.change(Change::Agree);
         assert!(caused(&mut app).contains(&stop(0)));
         assert!(app.kept.driver_for(IDS).is_none());
+    }
+
+    #[test]
+    fn a_device_inside_the_pc_gets_a_driver_from_the_list_too() {
+        let (mut app, reader) = with(UpdateMode::Automatic);
+        // The same numbers at USB are another device.
+        let card = UsbDevice {
+            place: [0, 1, 8].into(),
+            pci: Some(PciRange::default()),
+            ..reader.clone()
+        };
+        plug(&mut app, std::slice::from_ref(&card));
+        app.open(Section::Hardware);
+        assert_eq!(caused(&mut app), [find(0)]);
+        let offer = ListedDriver {
+            bus: Bus::Pci,
+            ..offer()
+        };
+        news(&mut app, DriverNews::Found(offer));
+        news(&mut app, DriverNews::Checked { number: 5 });
+        app.take_effects();
+        app.change(Change::LoadDriver(0));
+        app.change(Change::Agree);
+        assert_eq!(caused(&mut app), [load()]);
+        app.driver_loaded("go()");
+        let effects = caused(&mut app);
+        let started: Vec<_> = effects
+            .iter()
+            .filter_map(|effect| match effect {
+                Effect::Run { place, program, .. } => Some((place.clone(), program.clone())),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(started, [(card.place.clone(), "go()".into())]);
+        let kept = app.kept.driver_for(card.ids()).unwrap();
+        assert_eq!(kept.device.evolos, "0.1.0", "as the list says");
+        assert!(app.kept.driver_for(IDS).is_none());
+        assert!(shows(&mut app, "It is version 2 from EvolOS."));
     }
 
     #[test]

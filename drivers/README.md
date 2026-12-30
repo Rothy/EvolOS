@@ -47,18 +47,18 @@ It can use only what its `driver.toml` names. The rest is missing in its cell, a
 | `time` | `now()` and `wait(milliseconds)` | |
 | `log` | `write(text)` | |
 | `ports` | `read(port)` and `write(port, value)` with `"data"` or `"command"` | `device` and PS/2 |
-| `registers` | `read8(place)`, `write8(place, value)`, the same with `16` and `32` | `device` on PCI, for drivers from the [workshop](../docs/adr/0065-own-drivers-for-pci-devices.md) |
+| `registers` | `read8(place)`, `write8(place, value)`, the same with `16` and `32` | `device` on PCI, for drivers from the [workshop](../docs/adr/0065-own-drivers-for-pci-devices.md) or the [signed list](../docs/adr/0075-listed-drivers-for-pci.md) |
 | `memory` | `take(bytes)` returns an address for the device. `read8(address)`, `write8(address, value)`, the same with `16` and `32` | `device-memory` |
 | `usb` | `endpoints()`, `control(kind, request, value, index, data or length)`, `read(endpoint, length, milliseconds)` and `write(endpoint, bytes)` | a USB device, for drivers from the [workshop](../docs/adr/0035-workshop-for-drivers.md) or the [signed list](../docs/adr/0054-drivers-from-a-signed-list.md) |
 | `camera` | `modes(list)`, see [below](#a-camera) | a USB device, for drivers from the [workshop](../docs/adr/0067-own-drivers-for-cameras.md) or the [signed list](../docs/adr/0054-drivers-from-a-signed-list.md) |
-| `network` | `card(address, hasCable)`, `receive(address, length)` hands over a frame in `memory`, and `next(address)` writes the next one to send there and returns its length, or 0 | a network card on PCI, for drivers from the [workshop](../docs/adr/0065-own-drivers-for-pci-devices.md#a-network-card-serves-the-network) |
+| `network` | `card(address, hasCable)`, `receive(address, length)` hands over a frame in `memory`, and `next(address)` writes the next one to send there and returns its length, or 0 | a network card on PCI, for drivers from the [workshop](../docs/adr/0065-own-drivers-for-pci-devices.md#a-network-card-serves-the-network) or the [signed list](../docs/adr/0075-listed-drivers-for-pci.md) |
 | `input` | `devices(keyboard, mouse)`, `key(usage, pressed)`, `move(x, y)`, `position(x, y)`, `button(number, pressed)`, `wheel(steps)` | `input` in `provides` |
 
 With `usb`, a program reaches exactly one device, which no other part of EvolOS uses. `endpoints()` lists its endpoints with `address`, `kind`, `size` and `interface`. Bytes are lists of numbers. For a kind from 0x80 on, `control` takes a length and returns the bytes of the device. Otherwise it takes the bytes for the device and returns whether the device took them. `read` returns `null` if nothing came in time, and the next call goes on waiting for the same transfer.
 
 **Limits:** `start()` has 10 seconds and 5 million steps, `round()` 1 second, 200,000 steps and 128 messages. A transfer with `usb` has up to 4096 bytes, or 512 bytes for a request to the device. A program is at most 64 KiB long, or 60 KiB in the signed list, and can take 1 MiB of memory for its device. If it breaks a rule or a limit, its cell ends, the log names the function and the line, and the manager starts it again after a pause. A program cannot catch this with `try`.
 
-**Devices on PCI:** EvolOS lends one only to a driver that a person built and keeps, and [not every kind](../docs/adr/0069-drivers-for-pci-without-vt-d.md#decision). With VT-d, the device [reaches only the memory of its program](../docs/adr/0060-devices-reach-only-their-memory.md). Without it, a wrong address makes the device overwrite any memory, so give it only addresses from `memory.take`. The build refuses all other programs for PCI. The program cannot write the configuration of the device.
+**Devices on PCI:** EvolOS lends one only to a driver that a person built or loaded from the signed list, and [not every kind](../docs/adr/0069-drivers-for-pci-without-vt-d.md#decision). With VT-d, the device [reaches only the memory of its program](../docs/adr/0060-devices-reach-only-their-memory.md). Without it, a wrong address makes the device overwrite any memory, so give it only addresses from `memory.take`. The build refuses all other programs for PCI. The program cannot write the configuration of the device.
 
 **Not yet:** The service `blocks` is missing, and `frames` exists only as `network`. Of a USB device, only the first setting of each interface can be used, and only endpoints of the kinds bulk and interrupt, except for the pictures of a camera. Only a driver in Rust can [receive another stream](../docs/adr/0063-cameras.md), such as sound.
 
@@ -80,7 +80,7 @@ A driver from the [workshop](../docs/adr/0035-workshop-for-drivers.md) can becom
 
 **If EvolOS already drives the device, also by its class, the work still counts.** The maintainer merges the pull request, so the person stays its author. In the same push, they take what is useful into the driver that is there, such as a number, a special case or the report about a real device, and remove the rest. Two drivers for one device do not stay.
 
-After the merge, the maintainer puts a driver for USB into the [signed list of drivers](../docs/release.md#drivers). Whoever has the device can then load it in EvolOS, without a new version ([ADR 0054](../docs/adr/0054-drivers-from-a-signed-list.md)). The list cannot have drivers for PCI yet. It also cannot have a driver for several devices, because the report of a person names only one.
+After the merge, the maintainer puts the driver into the [signed list of drivers](../docs/release.md#drivers). Whoever has the device can then load it in EvolOS, without a new version ([ADR 0054](../docs/adr/0054-drivers-from-a-signed-list.md)). The list cannot have a driver for several devices, because the report of a person names only one.
 
 ## `driver.toml`
 

@@ -13,6 +13,7 @@ sys.path[:0] = [str(ROOT / "tools"), str(ROOT / "tests")]
 
 import drivers  # noqa: E402
 import fake_driver  # noqa: E402
+import fake_serial_driver  # noqa: E402
 import versions_on_stick as versions  # noqa: E402
 from boot_test import FAILED, Person, Picture, agree_to_install  # noqa: E402
 from build import build_system  # noqa: E402
@@ -35,6 +36,7 @@ NEWEST_LIST = f"{RELEASES}/latest/download/{LIST_FILE}"
 DRIVERS = f"{RELEASES}/download/{drivers.TAG}"
 DRIVER_LIST = f"{DRIVERS}/{drivers.LIST_FILE}"
 READER_RUNS = "[driver 1] The slot is empty."
+PORT_RUNS = "[driver 1] The port hears itself."
 NEWEST_READER = "The slot is empty, says version 3."
 REPLY_TIMEOUT = 60
 LOAD_TIMEOUT = 300
@@ -479,6 +481,35 @@ def a_listed_driver_stays(stick: Stick) -> None:
     stick.start(without, fake_driver.DEVICE)
 
 
+def a_listed_driver_reaches_into_the_pc(stick: Stick) -> None:
+    it = fake_serial_driver
+    vendor, product = it.IDS.split(":")
+    folder = stick.folder / "drivers"
+    make_driver(folder, "serial-port", product, program=it.PROGRAM, bus="pci", vendor=vendor)
+    found = drivers.drivers_in(folder, "pci")
+    text = drivers.list_text(found, 3)
+    files = {f"{DRIVERS}/{driver.file}": driver.program for driver in found}
+
+    def load(guest: Guest, owner: Owner, network: FakeNetwork) -> None:
+        network.github.files = files | {DRIVER_LIST: signed(stick, text, purpose=drivers.PURPOSE)}
+        owner.begin(network)
+        guest.key("esc")
+        owner.open_hardware()
+        owner.press_for("ret", text="the list has the driver serial-port 1")
+        owner.press("ret")
+        owner.look()
+        assert loaded(network) == {drivers.LIST_FILE}, "nobody agreed yet"
+        log = len(guest.output)
+        owner.press("right")
+        owner.press("ret")
+        guest.expect(PORT_RUNS, REPLY_TIMEOUT, log)
+        guest.expect("[storage] saved a view", REPLY_TIMEOUT, log)
+        owner.look()
+
+    online(stick, load, it.DEVICE)
+    stick.start(lambda guest: guest.expect(PORT_RUNS, BOOT_TIMEOUT), it.DEVICE)
+
+
 def a_newer_driver_replaces_the_old_one(stick: Stick) -> None:
     # EvolOS has no driver for sound, so the person looks for one and gets the whole list.
     devices = (*fake_driver.DEVICE, "-audiodev", "none,id=none", "-device", "usb-audio,audiodev=none")
@@ -587,6 +618,7 @@ SCENES: list[tuple[str, Callable[[Stick], None]]] = [
     ("no false list and no false file gets in", nothing_false_gets_in),
     ("off asks nobody", off_asks_nobody),
     ("a driver from the signed list starts at once, stays and can be removed", a_listed_driver_stays),
+    ("a driver from the signed list starts for a device inside the PC", a_listed_driver_reaches_into_the_pc),
     ("a newer driver replaces the old one only if it keeps running", a_newer_driver_replaces_the_old_one),
     ("no changed driver, no false list and no older list of drivers gets in", no_false_driver_gets_in),
     ("an installed EvolOS starts the right version and updates itself", an_installed_evolos_updates_itself),

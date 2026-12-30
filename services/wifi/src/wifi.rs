@@ -9,8 +9,8 @@ use alloc::{
 use core::time::Duration;
 use evolos_protocol::{
     FrameJoin, MAX_NETWORK_NAME, MAX_NETWORKS, MAX_WIFI_PASSWORD, NETWORKS_PER_MESSAGE, RadioEvent,
-    RadioRequest, Safety, WifiEvent, WifiKey, WifiKeysEvent, WifiKeysRequest, WifiNetwork,
-    WifiProblem, WifiRequest, WifiState,
+    RadioRequest, Safety, WifiEvent, WifiKey, WifiKeysEvent, WifiKeysRequest, WifiLogin,
+    WifiNetwork, WifiProblem, WifiRequest, WifiState,
 };
 use zeroize::Zeroizing;
 
@@ -39,6 +39,8 @@ pub enum Input {
     Radio(RadioEvent),
     KeysConnected,
     Keys(WifiKeysEvent),
+    /// A restart that was ordered from far away follows.
+    BeforeRestart,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -93,6 +95,9 @@ pub struct Wifi {
     attempt: Option<Attempt>,
     join: Option<Join>,
     joined: Option<Joined>,
+    /// The network in use, also while it is lost, with what opened it. The file with
+    /// the keys can be closed again by then.
+    in_use: Option<(String, Option<Secret>)>,
     failed: Option<(String, WifiProblem)>,
     frames: FrameJoin,
     eapols: FrameJoin,
@@ -118,6 +123,7 @@ impl Wifi {
             attempt: None,
             join: None,
             joined: None,
+            in_use: None,
             failed: None,
             frames: FrameJoin::default(),
             eapols: FrameJoin::default(),
@@ -138,6 +144,7 @@ impl Wifi {
             Input::Person(WifiRequest::Look) => self.is_asked = self.card.is_some(),
             Input::Person(WifiRequest::Leave) => {
                 self.is_paused = true;
+                self.in_use = None;
                 self.failed = None;
                 self.stop();
             }
@@ -151,7 +158,21 @@ impl Wifi {
             Input::Radio(event) => self.radio(event, now),
             Input::KeysConnected => self.keep_all(),
             Input::Keys(event) => self.keys(event, now),
+            Input::BeforeRestart => {
+                let request = WifiKeysRequest::ForRestart(self.for_restart());
+                self.out.push(Output::Keys(request));
+            }
         }
+    }
+
+    /// What the next start needs. An open network needs a new yes after each start, so
+    /// nothing brings a PC back into one.
+    fn for_restart(&self) -> Option<WifiLogin> {
+        let (name, secret) = self.in_use.as_ref()?;
+        Some(WifiLogin {
+            name: name.clone(),
+            password: secret.as_ref()?.as_str().into(),
+        })
     }
 
     fn choose(&mut self, name: String, key: WifiKey, now: Duration) {
@@ -161,6 +182,7 @@ impl Wifi {
         }
         self.stop();
         self.is_paused = false;
+        self.in_use = None;
         self.failed = None;
         let secret = match key {
             WifiKey::Nothing => Some(None),
@@ -379,6 +401,7 @@ impl Wifi {
         if attempt.by_person {
             self.out.extend(keep(&attempt.name, &known));
         }
+        self.in_use = Some((attempt.name.clone(), known.secret.clone()));
         self.known.insert(attempt.name.clone(), known);
         self.is_list_old = true;
         self.failed = None;

@@ -295,7 +295,7 @@ impl Chat {
                     }
                     Service::Settings => {
                         self.settings = Some(Link::new(channel));
-                        self.app.setup.settings_connected();
+                        self.app.settings_connected();
                     }
                     Service::Time => self.clock = Some(Link::new(channel)),
                     Service::Library => {

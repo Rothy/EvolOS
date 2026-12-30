@@ -752,7 +752,7 @@ impl Cell {
                 }
                 Effect::Note(note) => log!("{note}"),
                 Effect::Log(line) => log!("{line}"),
-                Effect::Restart => self.tell_manager(&ToManager::Restart),
+                Effect::Restart => self.tell_manager(&ToManager::RestartFromAfar),
             }
         }
         self.tell_small();

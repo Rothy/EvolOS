@@ -5,7 +5,7 @@ use alloc::{string::String, vec::Vec};
 use core::fmt;
 use serde::{Deserialize, Serialize};
 
-use crate::{MAX_MODEL_NAME, PostEvent, RemoteModel};
+use crate::{MAX_MODEL_NAME, PostEvent, RemoteModel, WifiLogin};
 
 /// A company that answers for its models on the internet.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
@@ -237,6 +237,10 @@ pub enum KeyFileEvent {
     /// Whether the disk has the file of the last [`KeyFileRequest`] now. If
     /// not, the one before is still there.
     Saved(bool),
+    /// This start follows a restart from far away. The password is gone from the disk,
+    /// or goes as soon as a new version works. Every new cell `keys` gets it until the
+    /// PC is off.
+    AfterRestart(WifiLogin),
 }
 
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -250,11 +254,18 @@ pub enum KeyFileRequest {
         data: Vec<u8>,
         last: bool,
     },
+    /// From the cell `wifi`: the next start needs it, and only that one. The storage
+    /// answers the manager with [`crate::ToManager::WifiKept`].
+    ForRestart(Option<WifiLogin>),
 }
 
+/// Says nothing about the content, wherever this is printed.
 impl fmt::Debug for KeyFileRequest {
     fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
-        f.write_str("Save")
+        f.write_str(match self {
+            KeyFileRequest::Save { .. } => "Save",
+            KeyFileRequest::ForRestart(_) => "ForRestart",
+        })
     }
 }
 

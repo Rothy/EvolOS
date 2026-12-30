@@ -106,6 +106,8 @@ pub fn foreign() -> Vec<Vec<u8>> {
         encode(&ToManager::ShutDown),
         encode(&ToManager::EndCell(0)),
         encode(&ToManager::Restart),
+        encode(&ToManager::RestartFromAfar),
+        encode(&ToManager::WifiKept),
         encode(&DevicesRequest::AllowRemote(always)),
         encode(&DevicesRequest::OrderPc {
             to: device,

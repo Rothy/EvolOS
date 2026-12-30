@@ -445,10 +445,9 @@ fn whoever_loses_the_wifi_is_warned() {
     };
     let mut view = at(FIRST, says(KITCHEN, Choice::Always, alone));
     let shown = text(&mut view);
-    assert!(
-        shown.contains("Kitchen uses a Wi-Fi with a password."),
-        "{shown}"
-    );
+    let expected = "Kitchen uses Wi-Fi. After a restart, you cannot reach it until somebody \
+                    there connects it again.";
+    assert!(shown.contains(expected), "{shown}");
     assert!(shown.contains("Restart anyway"));
     view.act(RESTART);
     assert_eq!(view.take_effects().len(), 1, "it is said, not asked");

@@ -6,7 +6,7 @@ use crate::{
 };
 use evolos_protocol::{
     Address, DevicesEvent, FromManager, KeysEvent, KeysState, NetworkCard, NetworkStage,
-    NetworkState, UpdateProblem, What, WindowEvent, keys,
+    NetworkState, SettingsEvent, UpdateProblem, What, WindowEvent, keys,
 };
 use std::{net::Ipv4Addr, string::ToString, vec::Vec};
 
@@ -289,7 +289,7 @@ fn a_restart_is_announced_and_then_happens() {
         app.tick(app.now + rest);
     }
     assert_eq!(app.now, start + Duration::from_secs(5));
-    let restart = Effect::Manager(ToManager::Restart);
+    let restart = Effect::Manager(ToManager::RestartFromAfar);
     assert_eq!(does(&mut app), slice(&restart));
     app.tick(app.now + Duration::from_secs(5));
     assert_eq!(does(&mut app), [], "once");
@@ -310,7 +310,10 @@ fn a_restart_is_also_announced_above_the_question_for_the_passphrase() {
         let text = all_text(&mut app);
         assert!(text.contains("Study restarts this computer in 5"), "{text}");
         app.tick(app.now + Duration::from_secs(5));
-        assert_eq!(does(&mut app), [Effect::Manager(ToManager::Restart)]);
+        assert_eq!(
+            does(&mut app),
+            [Effect::Manager(ToManager::RestartFromAfar)]
+        );
     }
 }
 
@@ -341,7 +344,7 @@ fn nothing_stops_an_announced_restart() {
     app.manager(FromManager::MayReplace { chat: false });
     assert_eq!(does(&mut app), []);
     app.tick(app.now + Duration::from_millis(2500));
-    let restart = Effect::Manager(ToManager::Restart);
+    let restart = Effect::Manager(ToManager::RestartFromAfar);
     assert_eq!(does(&mut app), slice(&restart));
 }
 
@@ -504,13 +507,25 @@ fn it_says_when_it_cannot_come_back_by_itself() {
     };
     let (cable, wifi, unplugged) = (line(false, true), line(true, true), line(false, false));
     let (open, protected) = (Safety::Open, Safety::Wpa2);
-    for (lines, safety, comes_back) in [
-        (vec![wifi.clone(), unplugged.clone()], protected, false),
-        (vec![wifi.clone()], Safety::Wpa3, false),
-        (vec![wifi.clone(), unplugged], open, true),
-        (vec![wifi, cable], protected, true),
+    let keeps = |app: &mut App, it| app.settings(SettingsEvent::KeepsWifi(it));
+    for (lines, safety, keeps_wifi, comes_back) in [
+        // Nothing can be kept without a stick, or on one from before.
+        (
+            vec![wifi.clone(), unplugged.clone()],
+            protected,
+            false,
+            false,
+        ),
+        (vec![wifi.clone()], Safety::Wpa3, false, false),
+        (vec![wifi.clone(), unplugged.clone()], protected, true, true),
+        (vec![wifi.clone()], Safety::Wpa3, true, true),
+        // Each start asks a person again before it joins one.
+        (vec![wifi.clone(), unplugged], open, true, false),
+        (vec![wifi.clone(), cable.clone()], open, false, true),
+        (vec![wifi, cable], protected, false, true),
     ] {
         let mut app = connected();
+        keeps(&mut app, keeps_wifi);
         app.setup.network = lines;
         app.wifi(WifiEvent::State {
             state: WifiState::Joined {
@@ -527,6 +542,89 @@ fn it_says_when_it_cannot_come_back_by_itself() {
         let told = states(&mut app);
         assert!(told.last().is_none_or(|state| state.comes_back));
     }
+}
+
+/// Its managers can be in either network, so a cable only helps in the same one.
+#[test]
+fn a_cable_into_another_network_does_not_bring_it_back() {
+    let line = |wireless, third, router| NetworkState {
+        stage: NetworkStage::Online,
+        card: Some(NetworkCard {
+            vendor: 1,
+            device: 1,
+            wireless,
+            has_driver: true,
+        }),
+        hardware_address: None,
+        automatic: true,
+        address: Some(Address {
+            ip: Ipv4Addr::new(192, 0, third, if wireless { 7 } else { 8 }),
+            prefix: 24,
+        }),
+        router: Some(Ipv4Addr::new(192, 0, third, router)),
+        names: None,
+        speed: None,
+        problem: None,
+    };
+    let (wifi, same) = (line(true, 2, 1), line(false, 2, 1));
+    let (other, twin) = (line(false, 3, 1), line(false, 2, 9));
+    for (cables, comes_back) in [
+        (vec![same.clone()], true),
+        (vec![other.clone()], false),
+        // It gives out the same addresses, but another router leads out of it.
+        (vec![twin], false),
+        (vec![other, same], true),
+    ] {
+        let mut app = connected();
+        app.setup.network = [vec![wifi.clone()], cables].concat();
+        app.wifi(WifiEvent::State {
+            state: WifiState::Joined {
+                name: "Guests".into(),
+                signal: -50,
+                safety: Safety::Open,
+            },
+            looking: false,
+        });
+        let told = states(&mut app);
+        let last = told.last().is_none_or(|state| state.comes_back);
+        assert_eq!(last, comes_back);
+    }
+}
+
+/// The password goes from the cell `wifi` through the keys to the storage.
+#[test]
+fn it_comes_back_only_while_somebody_can_keep_the_password() {
+    let mut app = connected();
+    app.settings(SettingsEvent::KeepsWifi(true));
+    app.wifi(WifiEvent::State {
+        state: WifiState::Joined {
+            name: "Home".into(),
+            signal: -50,
+            safety: Safety::Wpa2,
+        },
+        looking: false,
+    });
+    assert_eq!(states(&mut app), [], "nothing to worry about");
+    let index = app.cells.len() as u8;
+    let keys = |state| FromManager::Cell {
+        index,
+        cell: evolos_protocol::CellInfo {
+            state,
+            name: "keys".into(),
+            restarts: 3,
+            rights: String::new(),
+            talks_to: String::new(),
+        },
+    };
+    for (event, comes_back) in [(CellState::Failed, false), (CellState::Running, true)] {
+        app.manager(keys(event));
+        assert_eq!(states(&mut app)[0].comes_back, comes_back);
+    }
+    // The storage crashed, and the new one finds no stick.
+    app.settings_connected();
+    assert!(!states(&mut app)[0].comes_back);
+    app.settings(SettingsEvent::KeepsWifi(true));
+    assert!(states(&mut app)[0].comes_back);
 }
 
 #[test]

@@ -93,7 +93,7 @@ impl Manager {
     }
 
     pub fn work_on_versions(&mut self) {
-        if self.versions.is_busy() || self.switching_off.is_some() {
+        if self.versions.is_busy() || self.is_ending() {
             return;
         }
         let Some(trial) = &mut self.versions.trial else {
@@ -151,12 +151,16 @@ impl Manager {
 
     fn store(&mut self, asked: Asked, request: StoreRequest) {
         self.versions.asked = Some(asked);
-        let mut cells = CELLS.iter();
-        let storage = cells.position(|cell| cell.grants.contains(&Grant::SavedFiles));
-        let message = FromManager::Store(request);
-        if storage.is_none_or(|index| self.tell(index, message).is_err()) {
+        if !self.tell_storage(FromManager::Store(request)) {
             self.stored(false);
         }
+    }
+
+    /// Whether it took the message.
+    fn tell_storage(&mut self, message: FromManager) -> bool {
+        let mut cells = CELLS.iter();
+        let storage = cells.position(|cell| cell.grants.contains(&Grant::SavedFiles));
+        storage.is_some_and(|index| self.tell(index, message).is_ok())
     }
 
     pub fn stored(&mut self, is_done: bool) {
@@ -164,6 +168,8 @@ impl Manager {
             Some(Asked::Works) if is_done => {
                 log!("this version works and stays");
                 self.versions.trial = None;
+                // If it misses that, it hears it at its next start.
+                self.tell_storage(FromManager::Trial(false));
                 if let Some(version) = &mut self.info.version {
                     version.is_trial = false;
                 }

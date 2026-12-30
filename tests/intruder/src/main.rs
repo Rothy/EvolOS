@@ -93,6 +93,7 @@ impl Intruder {
         // Only the chat, device management and the display may ask for these.
         for wish in [
             ToManager::Restart,
+            ToManager::RestartFromAfar,
             ToManager::OpenRemote,
             ToManager::CloseRemote,
             ToManager::StopRemote,

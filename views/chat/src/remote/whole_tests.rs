@@ -195,6 +195,7 @@ impl Home {
                     let effects = self.all[at].center.chat(request, now);
                     self.follow(at, effects);
                 }
+                Effect::Manager(ToManager::RestartFromAfar) => self.all[at].restarts += 1,
                 Effect::Manager(ToManager::Restart) => self.all[at].restarts += 1,
                 Effect::Cells(order) => self.order(at, order),
                 _ => {}

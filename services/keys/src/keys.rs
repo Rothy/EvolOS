@@ -5,7 +5,7 @@ use alloc::{string::String, vec::Vec};
 use evolos_protocol::{
     Cloud, CloudEvent, CloudPlace, CloudRequest, FetchProblem, KeyFileEvent, KeyFileFault,
     KeyFileRequest, KeysEvent, KeysRequest, KeysState, ListProblem, MAX_KEY_FILE, ModelList,
-    PostEvent, PostRequest, RemoteModel, Server, WifiKeysEvent, WifiKeysRequest,
+    PostEvent, PostRequest, RemoteModel, Server, WifiKeysEvent, WifiKeysRequest, WifiLogin,
 };
 use zeroize::Zeroizing;
 
@@ -71,6 +71,9 @@ pub struct Keys<M> {
     keys: Vec<Key>,
     projects: Vec<Project>,
     pub(crate) networks: Vec<Network>,
+    /// Lets this start back into its Wi-Fi without the file, after a restart from far
+    /// away. The file counts more as soon as it is open.
+    after_restart: Option<Network>,
     job: Option<Job>,
     /// For the fetcher, which wants each number only once.
     posts: u32,
@@ -92,6 +95,7 @@ impl<M: Memory> Keys<M> {
             keys: Vec::new(),
             projects: Vec::new(),
             networks: Vec::new(),
+            after_restart: None,
             job: None,
             posts: 0,
             outputs: Vec::new(),
@@ -139,6 +143,12 @@ impl<M: Memory> Keys<M> {
             Input::Wifi(WifiKeysRequest::Keep { name, password }) => {
                 self.keep(name, Zeroizing::new(password));
             }
+            // It does not wait for a passphrase, because nobody is there.
+            Input::Wifi(WifiKeysRequest::ForRestart(login)) => {
+                let login = login.filter(WifiLogin::is_possible);
+                let request = KeyFileRequest::ForRestart(login);
+                self.outputs.push(Output::Storage(request));
+            }
         }
         self.look();
         core::mem::take(&mut self.outputs)
@@ -178,6 +188,11 @@ impl<M: Memory> Keys<M> {
             }
             KeyFileEvent::Saved(true) => self.saved(),
             KeyFileEvent::Saved(false) => self.not_saved(),
+            KeyFileEvent::AfterRestart(WifiLogin { name, password }) => {
+                let password = Zeroizing::new(password);
+                self.after_restart = Some(Network { name, password });
+                self.tell_wifi();
+            }
         }
     }
 
@@ -243,7 +258,10 @@ impl<M: Memory> Keys<M> {
 
     pub(crate) fn tell_wifi(&mut self) {
         self.outputs.push(Output::Wifi(WifiKeysEvent::Clear));
-        let networks = self.networks.iter().map(|network| {
+        let is_in_file = |name: &str| self.networks.iter().any(|one| one.name == name);
+        let after_restart = self.after_restart.iter();
+        let after_restart = after_restart.filter(|network| !is_in_file(&network.name));
+        let networks = self.networks.iter().chain(after_restart).map(|network| {
             Output::Wifi(WifiKeysEvent::Network {
                 name: network.name.clone(),
                 password: network.password.as_str().into(),

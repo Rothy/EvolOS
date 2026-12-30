@@ -56,7 +56,7 @@ impl Manager {
         if let Some((&other, _)) = loans.find(|(_, (_, lent))| *lent == place) {
             self.end_driver(other);
         }
-        if self.switching_off.is_some() {
+        if self.is_ending() {
             return;
         }
         if self.owner(&place).is_none() {

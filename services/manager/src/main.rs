@@ -11,6 +11,7 @@ mod grants;
 mod inner_disks;
 mod listed_drivers;
 mod own_drivers;
+mod power;
 mod remote;
 mod replacing;
 mod updating;
@@ -39,6 +40,7 @@ use evolos_manager::{
     },
     pci::{self, Configuration, lending::Lendable},
     policy::Policy,
+    restart::FromAfar,
     switch,
 };
 use evolos_protocol::{
@@ -209,6 +211,7 @@ struct Manager {
     start_disk: Option<(String, u64)>,
     /// What to do, at this time at the latest.
     switching_off: Option<(PowerAction, Duration)>,
+    from_afar: FromAfar,
     versions: Versions,
     updating: Updating,
     listed: ListedDrivers,
@@ -273,6 +276,7 @@ fn main() {
         start_disk: None,
         chosen_disk: None,
         switching_off: None,
+        from_afar: FromAfar::default(),
         cells: CELLS
             .iter()
             .map(|_| Cell {
@@ -322,6 +326,7 @@ impl Manager {
             .chain(health.filter(|_| is_on))
             .chain(self.report.due())
             .chain(switching_off)
+            .chain(self.from_afar.due())
             .chain(versions)
             .min();
         let behind = self
@@ -551,11 +556,12 @@ impl Manager {
                 | ToManager::DiskGone { .. }
                 | ToManager::OpenStart(_)
                 | ToManager::RunModel { .. }
+                | ToManager::WifiKept
                 | ToManager::Stored(_) => grants.contains(&Grant::SavedFiles),
                 ToManager::ModelFailed(_) => grants.contains(&Grant::ModelFile),
                 ToManager::Update(_) => grants.contains(&Grant::Updates),
                 ToManager::Alive(_) => CELLS[index].essential,
-                ToManager::Restart => may_restart(grants),
+                ToManager::RestartFromAfar => may_restart(grants),
                 ToManager::OpenRemote | ToManager::CloseRemote => grants.contains(&Grant::Remote),
                 ToManager::StopRemote => grants.contains(&Grant::Screen),
                 _ => grants.contains(&Grant::Control),
@@ -587,6 +593,8 @@ impl Manager {
                 ToManager::Driver(wish) => self.driver_wish(wish),
                 ToManager::ShutDown => self.switch_off(PowerAction::Shutdown),
                 ToManager::Restart => self.switch_off(PowerAction::Reboot),
+                ToManager::RestartFromAfar => self.restart_from_afar(),
+                ToManager::WifiKept => self.wifi_kept(),
                 ToManager::EndCell(target) => self.end_cell(target.into()),
                 ToManager::TryDriver { place } => self.run_driver(TRIAL, place, memory),
                 ToManager::EndDriver => self.end_driver(TRIAL),
@@ -665,30 +673,6 @@ impl Manager {
                 }
                 self.end_cell(index);
             }
-        }
-    }
-
-    fn switch_off(&mut self, action: PowerAction) {
-        if self.switching_off.is_some() {
-            return;
-        }
-        self.switching_off = Some((action, now() + LONGEST_REST));
-        for index in 0..CELLS.len() {
-            if self.cells[index].needs_notice {
-                let _ = self.tell(index, FromManager::SwitchOff);
-            }
-        }
-    }
-
-    fn switch_off_if_ready(&mut self) {
-        let mut cells = self.cells.iter();
-        let is_busy = cells.any(|cell| cell.needs_notice && cell.handle.is_some());
-        let is_ready = |end| !is_busy || now() >= end;
-        let Some((action, _)) = self.switching_off.take_if(|(_, end)| is_ready(*end)) else {
-            return;
-        };
-        if let Err(error) = self.power.power(action) {
-            log!("cannot switch off: {error:?}");
         }
     }
 

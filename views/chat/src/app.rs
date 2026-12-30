@@ -712,6 +712,9 @@ impl App {
     }
 
     pub fn settings(&mut self, event: SettingsEvent) {
+        if let SettingsEvent::KeepsWifi(keeps_wifi) = event {
+            self.remote.keeps_wifi = keeps_wifi;
+        }
         let is_all = event == SettingsEvent::AllSent;
         let could_save = !self.setup.cannot_save;
         self.setup.settings(event);

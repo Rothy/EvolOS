@@ -24,7 +24,7 @@ impl Manager {
 
     /// A person agreed to erase this disk.
     pub fn install(&mut self, chosen: ChosenDisk) {
-        if self.switching_off.is_some() || self.is_installing() {
+        if self.is_ending() || self.is_installing() {
             return;
         }
         log!("a person chose {} for EvolOS", chosen.name);
@@ -39,7 +39,7 @@ impl Manager {
     /// Starts the installer once the last version is on its place and works.
     pub fn install_if_ready(&mut self) {
         let is_on_trial = self.versions.trial.is_some();
-        if self.versions.is_busy() || is_on_trial || self.switching_off.is_some() {
+        if self.versions.is_busy() || is_on_trial || self.is_ending() {
             return;
         }
         let Some(chosen) = self.chosen_disk.take() else {

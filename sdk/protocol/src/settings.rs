@@ -46,6 +46,9 @@ pub enum SettingsEvent {
     /// The answer to [`SettingsRequest::CopyKeys`]. If it did not work, the
     /// keys are as they were.
     KeysCopied(bool),
+    /// Whether the password of a Wi-Fi can be kept here for a restart from far away.
+    /// It cannot until this says so.
+    KeepsWifi(bool),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]

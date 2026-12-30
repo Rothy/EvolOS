@@ -101,6 +101,7 @@ fn main() {
             match (message, handle) {
                 (FromManager::SavedFiles(files), _) => storage.files(files),
                 (FromManager::RunningModel(model), _) => storage.running_model(model),
+                (FromManager::Trial(is_on_trial), _) => storage.trial(is_on_trial),
                 (FromManager::Store(StoreRequest::Window), Some(memory)) => {
                     version_window = Registers::map_to_read(&memory).ok();
                 }

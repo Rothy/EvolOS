@@ -13,81 +13,106 @@ use evolos_cell::{
     log, now, wait,
 };
 use evolos_display::{
-    compose::{draw_pointer, pointer_area, swap_colors},
-    input::{Input, SourceId},
+    canvas::{Mapped, Points},
+    input::SourceId,
+    stage::{Done, Stage, Viewer},
 };
 use evolos_protocol::{
-    Area, FromManager, InputEvent, Link, MANAGER, ROUND, Screen, Service, ToManager, VERSION,
+    FromManager, InputEvent, Link, MANAGER, ROUND, Screen, Service, ShowEvent, ToManager, VERSION,
     WindowEvent, WindowRequest,
 };
 
 evolos_cell::main!(main, heap: 2 << 20);
 
-/// Shown until the first program draws something.
-const BACKGROUND: u32 = 0x0F_1F1E;
-
 type Window = Link<WindowEvent, WindowRequest>;
 type Source = Link<WindowEvent, InputEvent>;
 
-struct Canvas {
-    screen: Screen,
-    pixels: *mut u32,
-    surface: *mut u32,
-    surface_memory: Handle,
-    line: Vec<u32>,
+/// The copy of the window for the cell `remote`.
+struct Copy {
+    points: Mapped,
+    memory: Handle,
 }
 
-impl Canvas {
-    fn new(screen: Screen, memory: &Handle) -> Result<Canvas, Error> {
-        let needed = u64::from(screen.stride) * u64::from(screen.height) * 4;
-        assert!(memory.size()? >= needed);
-        let count = screen.width as usize * screen.height as usize;
-        let surface_memory = Handle::memory(count as u64 * 4)?;
-        let surface = surface_memory.map(true)?.cast::<u32>();
-        // SAFETY: Nobody else knows the memory yet.
-        unsafe { core::slice::from_raw_parts_mut(surface, count) }.fill(BACKGROUND);
-        Ok(Canvas {
-            screen,
-            pixels: memory.map(true)?.cast(),
-            surface,
-            surface_memory,
-            line: vec![0; screen.width as usize],
+impl Points for Copy {
+    fn read(&self, start: usize, line: &mut [u32]) {
+        self.points.read(start, line);
+    }
+
+    fn write(&mut self, start: usize, line: &[u32]) {
+        self.points.write(start, line);
+    }
+}
+
+/// New memory for a picture, which is black.
+fn picture(points: usize) -> Result<Copy, Error> {
+    let memory = Handle::memory(points as u64 * 4)?;
+    let start = memory.map(true)?.cast();
+    // SAFETY: The memory is that large, and this cell uses it only through this.
+    let points = unsafe { Mapped::new(start, points) };
+    Ok(Copy { points, memory })
+}
+
+/// The cell `remote`. It says nothing here.
+struct Remote(Link<ShowEvent, ()>);
+
+impl Viewer for Remote {
+    type Copy = Copy;
+
+    fn make_copy(&self, points: usize) -> Option<Copy> {
+        let copy = picture(points);
+        copy.inspect_err(|error| log!("no memory for a copy: {error:?}"))
+            .ok()
+    }
+
+    fn give(&mut self, copy: &Copy, screen: Screen) -> Result<(), Error> {
+        let (width, height) = (screen.width, screen.height);
+        let memory = copy.memory.duplicate(Rights::ALL)?;
+        let event = ShowEvent::Screen { width, height };
+        self.0.give(&event, memory, Rights::READ)
+    }
+
+    fn send(&mut self, event: &ShowEvent) -> Result<(), Error> {
+        self.0.send(event)
+    }
+
+    fn flush(&mut self) -> Result<(), Error> {
+        self.0.flush()
+    }
+
+    fn is_behind(&self) -> bool {
+        self.0.is_behind()
+    }
+
+    fn is_there(&mut self) -> bool {
+        // Whatever it says is dropped, without a line in the log for each.
+        for _ in 0..ROUND {
+            match self.0.handle().receive() {
+                Ok(Some(_)) => {}
+                Ok(None) => break,
+                Err(_) => return false,
+            }
+        }
+        true
+    }
+}
+
+/// The screen, and the window that a program draws.
+struct Shown {
+    stage: Stage<Mapped, Remote>,
+    window_memory: Handle,
+}
+
+impl Shown {
+    fn new(screen: Screen, memory: &Handle) -> Result<Shown, Error> {
+        let points = screen.stride as usize * screen.height as usize;
+        assert!(memory.size()? >= points as u64 * 4);
+        // SAFETY: The memory is that large, and only this cell knows the screen.
+        let pixels = unsafe { Mapped::new(memory.map(true)?.cast(), points) };
+        let window = picture(screen.width as usize * screen.height as usize)?;
+        Ok(Shown {
+            stage: Stage::new(screen, pixels, window.points),
+            window_memory: window.memory,
         })
-    }
-
-    fn whole(&self) -> Area {
-        Area {
-            x: 0,
-            y: 0,
-            width: self.screen.width,
-            height: self.screen.height,
-        }
-    }
-
-    /// Copies a part of the window to the screen.
-    fn show(&mut self, area: Area, pointer: Option<(u32, u32)>) {
-        let area = area.intersection(self.whole());
-        let line = &mut self.line[..area.width as usize];
-        for y in area.y..area.bottom() {
-            let place = |stride: u32| y as usize * stride as usize + area.x as usize;
-            // SAFETY: The area lies inside of both. The program may draw at the
-            // same time, which only affects what is visible.
-            unsafe {
-                let source = self.surface.add(place(self.screen.width));
-                core::ptr::copy(source, line.as_mut_ptr(), line.len());
-            }
-            if let Some(pointer) = pointer {
-                draw_pointer(pointer, area.x, y, line);
-            }
-            if !self.screen.blue_first {
-                swap_colors(line);
-            }
-            // SAFETY: As above. Only this cell knows the screen.
-            unsafe {
-                let target = self.pixels.add(place(self.screen.stride));
-                core::ptr::copy_nonoverlapping(line.as_ptr(), target, line.len());
-            }
-        }
     }
 }
 
@@ -96,9 +121,7 @@ struct Display {
     sources: Vec<(SourceId, Source)>,
     next_source: SourceId,
     window: Option<Window>,
-    canvas: Option<Canvas>,
-    input: Input,
-    shown_pointer: Option<(u32, u32)>,
+    shown: Option<Shown>,
     /// What the window knows.
     told_pointer: Option<WindowEvent>,
     told_devices: Option<WindowEvent>,
@@ -110,9 +133,7 @@ fn main() {
         sources: Vec::new(),
         next_source: 1,
         window: None,
-        canvas: None,
-        input: Input::default(),
-        shown_pointer: None,
+        shown: None,
         told_pointer: None,
         told_devices: None,
     };
@@ -120,9 +141,7 @@ fn main() {
         display.sleep();
         display.serve_manager();
         display.serve_drivers();
-        if let Some(event) = display.input.repeat(now()) {
-            display.tell(event);
-        }
+        display.serve_viewer();
         display.serve_window();
         display.show_state();
     }
@@ -130,14 +149,16 @@ fn main() {
 
 impl Display {
     fn sleep(&self) {
+        let stage = self.shown.as_ref().map(|shown| &shown.stage);
         let mut handles = vec![self.manager.handle()];
         handles.extend(self.sources.iter().map(|(_, link)| link.handle()));
         handles.extend(self.window.as_ref().map(Link::handle));
-        let mut limit = self
-            .input
-            .next_repeat()
-            .map(|due| due.saturating_sub(now()));
-        if self.window.as_ref().is_some_and(Link::is_behind) {
+        let viewer = stage.and_then(Stage::viewer);
+        handles.extend(viewer.map(|viewer| viewer.0.handle()));
+        let repeat = stage.and_then(|stage| stage.input().next_repeat());
+        let mut limit = repeat.map(|due| due.saturating_sub(now()));
+        let is_behind = stage.is_some_and(Stage::is_behind);
+        if is_behind || self.window.as_ref().is_some_and(Link::is_behind) {
             let soon = Duration::from_millis(10);
             limit = Some(limit.map_or(soon, |limit| limit.min(soon)));
         }
@@ -151,11 +172,9 @@ impl Display {
         while let Some((message, handle)) = self.manager.receive().expect("the manager is gone") {
             match (message, handle) {
                 (FromManager::Screen(screen), Some(memory)) => {
-                    let mut canvas = Canvas::new(screen, &memory).expect("memory for the screen");
-                    canvas.show(canvas.whole(), None);
+                    let shown = Shown::new(screen, &memory).expect("memory for the screen");
                     log!("screen {} x {}", screen.width, screen.height);
-                    self.canvas = Some(canvas);
-                    self.input = Input::new(screen.width, screen.height);
+                    self.shown = Some(shown);
                 }
                 (
                     FromManager::Connect {
@@ -169,6 +188,7 @@ impl Display {
                         self.next_source += 1;
                     }
                     Service::Window => self.open_window(channel),
+                    Service::Show => self.begin(channel),
                     _ => {}
                 },
                 (FromManager::Check(number), _) => {
@@ -181,16 +201,14 @@ impl Display {
     }
 
     fn open_window(&mut self, channel: Handle) {
-        let Some(canvas) = &self.canvas else {
+        let Some(shown) = &self.shown else {
             return;
         };
         let mut window = Window::new(channel);
-        let surface = WindowEvent::Surface {
-            width: canvas.screen.width,
-            height: canvas.screen.height,
-        };
-        let opened = canvas
-            .surface_memory
+        let Screen { width, height, .. } = shown.stage.screen();
+        let surface = WindowEvent::Surface { width, height };
+        let opened = shown
+            .window_memory
             .duplicate(Rights::ALL)
             .and_then(|memory| window.give(&surface, memory, Rights::READ.union(Rights::WRITE)));
         self.window = opened.is_ok().then_some(window);
@@ -198,43 +216,88 @@ impl Display {
         self.told_devices = None;
     }
 
+    /// Another EvolOS of the unit may see this screen from now on.
+    fn begin(&mut self, channel: Handle) {
+        let Some(shown) = &mut self.shown else {
+            return;
+        };
+        if shown.stage.begin(Remote(Link::new(channel))) {
+            log!("shows this screen to others");
+        } else {
+            log!("cannot show this screen to others");
+        }
+    }
+
+    fn serve_viewer(&mut self) {
+        let Some(Shown { stage, .. }) = &mut self.shown else {
+            return;
+        };
+        let was_shared = stage.is_shared();
+        stage.serve_viewer();
+        if was_shared && !stage.is_shared() {
+            log!("shows this screen to nobody any more");
+        }
+    }
+
     fn serve_drivers(&mut self) {
-        if self.canvas.is_none() {
+        if self.shown.is_none() {
             return;
         }
         let mut sources = core::mem::take(&mut self.sources);
         sources.retain_mut(|(id, link)| self.serve_driver(*id, link));
         self.sources = sources;
+        let repeated = self.stage().and_then(|stage| stage.repeat(now()));
+        repeated.into_iter().for_each(|done| self.pass_on(done));
+    }
+
+    fn stage(&mut self) -> Option<&mut Stage<Mapped, Remote>> {
+        self.shown.as_mut().map(|shown| &mut shown.stage)
+    }
+
+    fn pass_on(&mut self, done: Done) {
+        match done {
+            Done::Window(event) => self.tell(event),
+            Done::Stopped => {
+                log!("a person stopped it here");
+                let stop = ToManager::StopRemote;
+                self.manager.send(&stop).expect("the manager is gone");
+            }
+        }
     }
 
     /// Returns whether the driver is still there.
     fn serve_driver(&mut self, id: SourceId, link: &mut Source) -> bool {
         for _ in 0..ROUND {
-            let events = match link.receive() {
-                Ok(Some((event, _))) => self.input.event(id, event, now()),
+            let Some(stage) = self.stage() else {
+                return true;
+            };
+            let all = match link.receive() {
+                Ok(Some((event, _))) => stage.event(id, event, now()),
                 Ok(None) => return true,
                 Err(_) => {
-                    self.input.remove(id);
+                    stage.remove(id);
                     return false;
                 }
             };
-            events.into_iter().for_each(|event| self.tell(event));
+            all.into_iter().for_each(|done| self.pass_on(done));
         }
         true
     }
 
     fn serve_window(&mut self) {
-        let (Some(window), Some(canvas)) = (&mut self.window, &mut self.canvas) else {
+        let (Some(window), Some(Shown { stage, .. })) = (&mut self.window, &mut self.shown) else {
             return;
         };
         // One in each round is enough, because the next one waits for `Shown`.
         let open = match window.flush().and_then(|()| window.receive()) {
             Ok(Some((WindowRequest::Damage(area), _))) => {
-                canvas.show(area, self.shown_pointer);
+                stage.show(area);
                 window.send(&WindowEvent::Shown).is_ok()
             }
-            // Nobody else sees the window yet.
-            Ok(Some((WindowRequest::Scene(_), _))) => true,
+            Ok(Some((WindowRequest::Scene(scene), _))) => {
+                stage.next_scene(scene);
+                true
+            }
             Ok(None) => true,
             Err(_) => false,
         };
@@ -245,21 +308,17 @@ impl Display {
 
     /// Tells only the last state, however often it changed.
     fn show_state(&mut self) {
-        let pointer = self.input.pointer();
-        if pointer != self.shown_pointer
-            && let Some(canvas) = &mut self.canvas
-        {
-            for place in [self.shown_pointer, pointer].into_iter().flatten() {
-                canvas.show(pointer_area(place), pointer);
-            }
-            self.shown_pointer = pointer;
+        let Some(stage) = self.stage() else {
+            return;
+        };
+        stage.show_pointer();
+        let (pointer, devices) = (stage.input().pointer_event(), stage.input().devices());
+        let has_pointer = stage.input().pointer().is_some() || self.told_pointer.is_some();
+        if self.told_devices != Some(devices) {
+            self.tell(devices);
         }
-        if self.told_devices != Some(self.input.devices()) {
-            self.tell(self.input.devices());
-        }
-        let has_pointer = pointer.is_some() || self.told_pointer.is_some();
-        if has_pointer && self.told_pointer != Some(self.input.pointer_event()) {
-            self.tell(self.input.pointer_event());
+        if has_pointer && self.told_pointer != Some(pointer) {
+            self.tell(pointer);
         }
     }
 

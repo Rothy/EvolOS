@@ -32,6 +32,8 @@ pub struct Input {
     repeat: Option<(SourceId, u8, Duration)>,
     x: u32,
     y: u32,
+    /// The buttons that are down now were not meant for the window.
+    is_taken: bool,
 }
 
 impl Input {
@@ -65,8 +67,28 @@ impl Input {
         WindowEvent::Pointer {
             x: self.x,
             y: self.y,
-            pressed: self.sources.values().any(|source| source.buttons & 1 != 0),
+            pressed: self.is_pressed(),
         }
+    }
+
+    /// Whether the window sees a button that is down.
+    pub fn is_pressed(&self) -> bool {
+        !self.is_taken && self.is_button_down()
+    }
+
+    fn is_button_down(&self) -> bool {
+        self.sources.values().any(|source| source.buttons & 1 != 0)
+    }
+
+    /// What is held now has done its work. The window never sees the button, and no
+    /// key repeats. Both count again as soon as somebody presses them anew.
+    pub fn take_held(&mut self) {
+        self.is_taken = self.is_button_down();
+        self.repeat = None;
+    }
+
+    fn free_released(&mut self) {
+        self.is_taken &= self.is_button_down();
     }
 
     /// Movements and devices are not returned, because only the last state counts.
@@ -83,6 +105,7 @@ impl Input {
                 }
                 if !mouse {
                     source.buttons = 0;
+                    self.free_released();
                 }
             }
             InputEvent::Key { usage, pressed } => {
@@ -123,6 +146,7 @@ impl Input {
                     source.buttons |= bit;
                 } else {
                     source.buttons &= !bit;
+                    self.free_released();
                 }
                 events.push(self.pointer_event());
             }
@@ -137,6 +161,7 @@ impl Input {
         if self.repeat.is_some_and(|(source, ..)| source == id) {
             self.repeat = None;
         }
+        self.free_released();
     }
 
     /// Returns the key that repeats at this time.
@@ -312,6 +337,33 @@ mod tests {
         ));
         assert_eq!((input.pointer(), input.next_repeat()), (None, None));
         assert!(!key(&press(&mut input, 2, keys::A)[0]).shift);
+    }
+
+    #[test]
+    fn a_button_that_was_taken_counts_again_after_it_was_up() {
+        let mut input = Input::new(100, 100);
+        let mut button = |id, pressed| {
+            let button = InputEvent::Button { button: 0, pressed };
+            input.event(id, button, NOW);
+            if id == 1 && pressed {
+                input.take_held();
+            }
+            input.is_pressed()
+        };
+        assert!(!button(1, true));
+        assert!(!button(2, true), "another mouse during that");
+        assert!(!button(1, false));
+        assert!(!button(2, false));
+        assert!(button(2, true));
+        assert!(!button(2, false));
+        assert!(!button(1, true));
+        input.remove(1);
+        let pressed = InputEvent::Button {
+            button: 0,
+            pressed: true,
+        };
+        input.event(3, pressed, NOW);
+        assert!(input.is_pressed(), "the first mouse is gone");
     }
 
     #[test]

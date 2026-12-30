@@ -3,6 +3,8 @@
 
 extern crate alloc;
 
+pub mod canvas;
 pub mod compose;
 pub mod input;
 pub mod sign;
+pub mod stage;

@@ -12,8 +12,9 @@ use evolos_actions::Call;
 use evolos_analysis_view::Analysis;
 use evolos_protocol::{
     AnalysisRequest, AutomationRequest, CellInfo, CellState, DevicesRequest, End, FetchEvent,
-    FetchRequest, FromManager, InstallEvent, LibraryEvent, ModelRequest, Server, SettingsEvent,
-    SharingRequest, Speed, ToManager, UsbDevice, ViewsRequest, WebRequest, WorkshopRequest,
+    FetchRequest, FromManager, InstallEvent, LibraryEvent, ModelRequest, OwnFilesRequest,
+    PlayerRequest, Server, SettingsEvent, SharingRequest, Speed, ToManager, UsbDevice,
+    ViewsRequest, WebRequest, WorkshopRequest,
 };
 
 use evolos_automation_view::{Action as ThingChange, Automation};
@@ -25,6 +26,7 @@ use evolos_elements::{
     layout::Page,
     paint::Rect,
 };
+use evolos_player_view::Player;
 use evolos_setup::{Action as Change, Effect as Request, Section, Setup};
 use evolos_workshop_view::Workshop;
 
@@ -116,10 +118,11 @@ pub enum Action {
     AnswerInstead,
     /// Opens a view of the menu.
     OpenKept(u32),
-    /// The chat, the devices and the automation are in the menu too.
+    /// What belongs to EvolOS is in the menu too.
     OpenChat,
     OpenDevices,
     OpenAutomation,
+    OpenMusic,
     /// Opens the menu with the views, for the keyboard.
     ShowViews,
     /// Opens the question whether to share the view of this message.
@@ -157,6 +160,8 @@ pub enum View {
     Setup,
     Devices,
     Automation,
+    /// The music on a stick.
+    Music,
     Workshop,
     /// Gives an old device a second life.
     Analysis,
@@ -191,6 +196,8 @@ pub enum Effect {
     Automation(AutomationRequest),
     Workshop(WorkshopRequest),
     Analysis(AnalysisRequest),
+    OwnFiles(OwnFilesRequest),
+    Player(PlayerRequest),
     /// Starts a driver that the person keeps, in the cell with this number.
     Run {
         number: u8,
@@ -265,6 +272,9 @@ pub struct App {
     pub(crate) before_automation: View,
     pub(crate) automation: Automation,
     pub(crate) asked_by_automation: Asked,
+    /// Where the music leads back to.
+    pub(crate) before_music: View,
+    pub(crate) player: Player,
     pub(crate) workshop: Workshop,
     pub(crate) drivers: Drivers,
     /// The one that the person opened last.
@@ -390,6 +400,8 @@ impl App {
             before_automation: View::default(),
             automation: Automation::default(),
             asked_by_automation: Asked::default(),
+            before_music: View::default(),
+            player: Player::default(),
             workshop: Workshop::default(),
             analysis: Analysis::default(),
             lookup: Lookup::default(),
@@ -468,6 +480,9 @@ impl App {
         self.orders_of_analysis();
         self.use_helper();
         let mut effects = self.effects_of_workshop();
+        // Some of them change the volume.
+        let of_player = self.orders_of_player();
+        effects.extend(of_player);
         let of_setup = self.setup.take_effects();
         if of_setup.iter().any(|it| matches!(it, Request::Fetch(_))) {
             self.shelf.displaced();
@@ -499,7 +514,7 @@ impl App {
             || self.setup.loads_models()
             || self.is_sending();
         // A new chat would not ask for the passphrase again.
-        !is_busy && !(chat && (self.is_used() || self.unlock.is_open()))
+        !is_busy && !(chat && (self.is_used() || self.unlock.is_open() || self.player.plays()))
     }
 
     /// Has to come before `view`, with the steady clock.
@@ -752,6 +767,12 @@ impl App {
                 _ => View::Chat,
             };
         }
+        if view == View::Music && self.view != View::Music {
+            self.before_music = match before {
+                View::Made(_) => before,
+                _ => View::Chat,
+            };
+        }
         if self.line.changes && core::mem::take(&mut self.sends_when_ready) {
             // Elsewhere, the text would become a question.
             self.hint = None;
@@ -779,10 +800,18 @@ impl App {
 
     /// Leads back to a view that was open before. That one still leads to where it
     /// came from.
-    fn lead_back(&mut self, view: View) {
-        let before = (self.before_devices, self.before_automation);
+    pub(crate) fn lead_back(&mut self, view: View) {
+        let before = (
+            self.before_devices,
+            self.before_automation,
+            self.before_music,
+        );
         self.show(view);
-        (self.before_devices, self.before_automation) = before;
+        (
+            self.before_devices,
+            self.before_automation,
+            self.before_music,
+        ) = before;
     }
 
     /// Does what the user chose in Setup.

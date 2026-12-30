@@ -11,7 +11,7 @@ description = "Shows one web page in a cell of its own"
 [workspace]
 
 [features]
-# The program only builds for the target in `cell-target.json`.
+# The program only builds for the target in `sdk/std`.
 cell = []
 
 [[bin]]
@@ -36,7 +36,7 @@ web-time = "1.1.0"
 
 [target.'cfg(target_os = "zkvm")'.dependencies]
 evolos-cell = { path = "../../sdk/cell" }
-linked_list_allocator = { version = "0.10.6", default-features = false }
+evolos-std = { path = "../../sdk/std" }
 
 [patch.crates-io]
 stylo = { path = "../../target/page/stylo" }

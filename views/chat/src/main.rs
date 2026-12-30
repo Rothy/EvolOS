@@ -29,10 +29,11 @@ use evolos_protocol::{
     AnalysisEvent, AnalysisRequest, Area, AutomationEvent, AutomationRequest, DevicesEvent,
     DevicesRequest, DriverNews, FetchEvent, FetchRequest, FromManager, InstallEvent, KeysEvent,
     KeysRequest, LibraryEvent, LibraryRequest, Link, MANAGER, MixerRequest, MixerState, ModelEvent,
-    ModelRequest, ModelsEvent, ModelsRequest, NetworkRequest, NetworkState, ROUND, Service,
-    SettingsEvent, SettingsRequest, SharingEvent, SharingRequest, TimeEvent, TimeRequest,
-    ToManager, UpdateRequest, UpdateState, VERSION, ViewsEvent, ViewsRequest, WifiEvent,
-    WifiRequest, WindowEvent, WindowRequest, WorkshopEvent, WorkshopRequest,
+    ModelRequest, ModelsEvent, ModelsRequest, NetworkRequest, NetworkState, OwnFilesEvent,
+    OwnFilesRequest, PlayerRequest, PlayerState, ROUND, Service, SettingsEvent, SettingsRequest,
+    SharingEvent, SharingRequest, TimeEvent, TimeRequest, ToManager, UpdateRequest, UpdateState,
+    VERSION, ViewsEvent, ViewsRequest, WifiEvent, WifiRequest, WindowEvent, WindowRequest,
+    WorkshopEvent, WorkshopRequest,
 };
 use evolos_setup::Effect as Request;
 
@@ -57,6 +58,8 @@ type Workshop = Link<WorkshopRequest, WorkshopEvent>;
 type Analysis = Link<AnalysisRequest, AnalysisEvent>;
 type Updates = Link<UpdateRequest, UpdateState>;
 type Sound = Link<MixerRequest, MixerState>;
+type OwnFiles = Link<OwnFilesRequest, OwnFilesEvent>;
+type Player = Link<PlayerRequest, PlayerState>;
 type Installer = Link<(), InstallEvent>;
 
 struct Window {
@@ -94,6 +97,8 @@ struct Chat {
     analysis: Option<Analysis>,
     updates: Option<Updates>,
     sound: Option<Sound>,
+    own_files: Option<OwnFiles>,
+    player: Option<Player>,
     installer: Option<Installer>,
     cells: Cells,
 }
@@ -123,6 +128,8 @@ fn main() {
         analysis: None,
         updates: None,
         sound: None,
+        own_files: None,
+        player: None,
         installer: None,
         cells: Cells::default(),
     };
@@ -149,6 +156,8 @@ fn main() {
         chat.serve_analysis();
         chat.serve_updates();
         chat.serve_sound();
+        chat.serve_own_files();
+        chat.serve_player();
         chat.serve_installer();
         chat.cells.serve(&mut chat.app);
         chat.apply_effects();
@@ -199,6 +208,8 @@ impl Chat {
         handles.extend(self.analysis.as_ref().map(Link::handle));
         handles.extend(self.updates.as_ref().map(Link::handle));
         handles.extend(self.sound.as_ref().map(Link::handle));
+        handles.extend(self.own_files.as_ref().map(Link::handle));
+        handles.extend(self.player.as_ref().map(Link::handle));
         handles.extend(self.installer.as_ref().map(Link::handle));
         handles.extend(self.cells.handles(&self.app));
         let behind = self.manager.is_behind()
@@ -219,6 +230,8 @@ impl Chat {
             || self.analysis.as_ref().is_some_and(Link::is_behind)
             || self.updates.as_ref().is_some_and(Link::is_behind)
             || self.sound.as_ref().is_some_and(Link::is_behind)
+            || self.own_files.as_ref().is_some_and(Link::is_behind)
+            || self.player.as_ref().is_some_and(Link::is_behind)
             || self.installer.as_ref().is_some_and(Link::is_behind)
             || self.cells.is_behind();
         let limit = if behind {
@@ -326,6 +339,14 @@ impl Chat {
                     Service::Mixer => {
                         self.sound = Some(Link::new(channel));
                         self.app.setup.sound_connected();
+                    }
+                    Service::OwnFiles => {
+                        self.own_files = Some(Link::new(channel));
+                        self.app.own_files_connected();
+                    }
+                    Service::Player => {
+                        self.player = Some(Link::new(channel));
+                        self.app.player_connected();
                     }
                     Service::Install => {
                         self.installer = Some(Link::new(channel));
@@ -628,6 +649,37 @@ impl Chat {
         }
     }
 
+    fn serve_own_files(&mut self) {
+        let mut turn = Turn::begin(now());
+        while turn.goes_on(now()) {
+            let Some(files) = &mut self.own_files else {
+                return;
+            };
+            match files.flush().and_then(|()| files.receive()) {
+                Ok(Some((event, _))) => self.app.own_files(event),
+                Ok(None) => return,
+                Err(_) => {
+                    self.own_files = None;
+                    self.app.own_files_lost();
+                }
+            }
+        }
+    }
+
+    fn serve_player(&mut self) {
+        for _ in 0..ROUND {
+            let Some(player) = &mut self.player else {
+                return;
+            };
+            match player.flush().and_then(|()| player.receive()) {
+                Ok(Some((state, _))) => self.app.player(state),
+                Ok(None) => return,
+                // A new one comes, and then the view says what happened.
+                Err(_) => self.player = None,
+            }
+        }
+    }
+
     fn serve_sound(&mut self) {
         for _ in 0..ROUND {
             let Some(sound) = &mut self.sound else {
@@ -786,6 +838,16 @@ impl Chat {
                         self.analysis = None;
                         self.app.analysis_lost();
                     }
+                }
+                Effect::OwnFiles(request) => {
+                    let sent = self.own_files.as_mut().map(|files| files.send(&request));
+                    if !matches!(sent, Some(Ok(()))) {
+                        self.own_files = None;
+                        self.app.own_files_lost();
+                    }
+                }
+                Effect::Player(request) => {
+                    self.player.take_if(|player| player.send(&request).is_err());
                 }
                 Effect::Try { place, program } => match copy(&program) {
                     Ok(memory) => self

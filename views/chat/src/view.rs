@@ -82,7 +82,12 @@ impl App {
                 scene.finish()
             }
             View::Made(origin) => self.draw_made(&mut fonts, whole, origin),
-            View::Setup | View::Devices | View::Automation | View::Workshop | View::Analysis => {
+            View::Setup
+            | View::Devices
+            | View::Automation
+            | View::Music
+            | View::Workshop
+            | View::Analysis => {
                 let mut items = self.draw_system(&mut fonts, size);
                 let mut scene = self.scene(&mut fonts, whole);
                 self.draw_line(&mut scene, &places);
@@ -126,6 +131,10 @@ impl App {
                 self.automation.set_paired(self.paired());
                 self.automation.set_runs(self.runs());
                 self.automation.view(fonts, size)
+            }
+            View::Music => {
+                self.player.set_sound(self.setup.loudness());
+                self.player.view(fonts, size)
             }
             View::Workshop => {
                 self.name_strong_model();

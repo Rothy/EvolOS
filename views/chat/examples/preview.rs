@@ -11,12 +11,13 @@ use evolos_protocol::{
     Address, AutomationEvent, CellInfo, CellState, Cloud, Computer, DRIVER_CELLS, DeviceIds,
     DeviceInfo, DeviceKind, DevicesEvent, DevicesState, DiskContent, DiskInfo, End, FromManager,
     FunctionInfo, Harm, InnerDisk, InstallEvent, KeepProblem, Keeping, Key, KeyFileFault,
-    KeysEvent, KeysState, LibraryEvent, LibraryProblem, ListProblem, ModelEvent, ModelList,
-    ModelOffer, ModelState, ModelsEvent, NetworkCard, NetworkStage, NetworkState, Offers, Paper,
-    PciRange, Question, RemoteModel, Safety, Said, Saving, Server, SettingsEvent, SharingEvent,
-    SharingProblem, SignIn, Speed, Step, Tag, Thing, ThingId, ThingKind, TimeEvent, TimeSource,
-    UpdateProblem, UpdateState, UsbDevice, UsbEndpoint, UsbKind, WifiEvent, WifiNetwork,
-    WifiProblem, WifiState, WindowEvent, WorkshopEvent, WorkshopState, keys,
+    KeysEvent, KeysState, LibraryEvent, LibraryProblem, ListProblem, MixerState, ModelEvent,
+    ModelList, ModelOffer, ModelState, ModelsEvent, NetworkCard, NetworkStage, NetworkState,
+    Offers, OwnFile, OwnFilesEvent, Paper, PciRange, PlayerProblem, PlayerState, Playing, Question,
+    RemoteModel, Safety, Said, Saving, Server, SettingsEvent, SharingEvent, SharingProblem, SignIn,
+    Speed, Step, Tag, Thing, ThingId, ThingKind, TimeEvent, TimeSource, UpdateProblem, UpdateState,
+    UsbDevice, UsbEndpoint, UsbKind, WifiEvent, WifiNetwork, WifiProblem, WifiState, WindowEvent,
+    WorkshopEvent, WorkshopState, keys,
 };
 use evolos_setup::{Action as Change, Section};
 use evolos_workshop_view::Action as WorkshopChange;
@@ -1017,6 +1018,7 @@ fn main() {
     all.save("power-question", OLD);
     all.app.act(Action::Cancel);
     all.app.change(Change::Close);
+    music(&mut all);
     own_devices(&mut all);
     workshop(&mut all);
     upcycling::show(&mut all);
@@ -1176,6 +1178,68 @@ fn share_driver(all: &mut Pictures, ids: DeviceIds) {
     all.save("drivers-shared-small", SMALL);
     all.app.sharing_lost();
     all.app.setup.network = before;
+}
+
+fn music(all: &mut Pictures) {
+    all.app.setup.sound(MixerState {
+        outputs: vec!["Built-in sound".into()],
+        volume: 60,
+        ..MixerState::default()
+    });
+    all.app.own_files_connected();
+    all.app.act(Action::OpenMusic);
+    all.app.take_effects();
+    all.app.own_files(OwnFilesEvent::Begin);
+    all.app.own_files(OwnFilesEvent::End { is_all: true });
+    all.save("music-none", OLD);
+    all.app.own_files(OwnFilesEvent::Begin);
+    let songs = [
+        "Harbour lights",
+        "Slow train",
+        "Paper boats",
+        "A field in June",
+    ];
+    let folders = ["Evening", "Live in the garden", "Practice/Piano"];
+    let all_songs = folders
+        .iter()
+        .flat_map(|folder| songs.iter().zip(1..).map(move |it| (folder, it)));
+    for (number, (folder, (song, place))) in (1..).zip(all_songs) {
+        all.app.own_files(OwnFilesEvent::File(OwnFile {
+            number,
+            folder: (*folder).into(),
+            name: format!("{place:02} {song}.mp3"),
+            bytes: 4_000_000,
+        }));
+    }
+    all.app.own_files(OwnFilesEvent::End { is_all: true });
+    all.save("music-list", USUAL);
+    for usage in [keys::DOWN, keys::DOWN, keys::ENTER] {
+        all.app.view();
+        let key = Key {
+            usage,
+            ..Key::default()
+        };
+        all.app.window(WindowEvent::Key(key));
+    }
+    all.app.take_effects();
+    let state = PlayerState {
+        file: Some(2),
+        title: "Slow train".into(),
+        artist: "The Example Trio".into(),
+        position: 83_000,
+        length: Some(225_000),
+        playing: Playing::Plays,
+    };
+    all.app.player(state.clone());
+    for size in [WIDE, USUAL, OLD, SMALL, TINY] {
+        all.save(&format!("music-{}", size.0), size);
+    }
+    all.app.player(PlayerState {
+        playing: Playing::Failed(PlayerProblem::Unreadable),
+        ..state
+    });
+    all.save("music-gone", USUAL);
+    all.save("music-gone-small", SMALL);
 }
 
 /// A paired device, and the question before something is switched.

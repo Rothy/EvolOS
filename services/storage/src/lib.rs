@@ -15,6 +15,7 @@ mod model_reader;
 mod models;
 pub mod numbers;
 mod other_keys;
+mod own_files;
 pub mod partitions;
 mod photos;
 mod report;
@@ -32,8 +33,9 @@ use core::time::Duration;
 use evolos_protocol::{
     BLOCK, BlockEvent, ChosenDisk, DeviceListEvent, DeviceListRequest, DiskContent, DiskInfo,
     InnerDisk, MAX_DEVICE_NAME, MAX_SETTING_NAME, MAX_SETTING_VALUE, ModelFileRequest,
-    ModelFilesEvent, ModelFilesRequest, PhotosEvent, PhotosRequest, RunningModel, SavedFiles,
-    Saving, SettingsEvent, SettingsRequest, ToManager, ViewsEvent, ViewsRequest, is_offer_id,
+    ModelFilesEvent, ModelFilesRequest, OpenFileRequest, OwnFilesEvent, OwnFilesRequest,
+    PhotosEvent, PhotosRequest, RunningModel, SavedFiles, Saving, SettingsEvent, SettingsRequest,
+    ToManager, ViewsEvent, ViewsRequest, is_offer_id,
 };
 use evolos_saved::{CHOICE, ModelFile, SETTINGS};
 
@@ -49,6 +51,8 @@ pub use models::NOTE as UNFINISHED_MODEL;
 use models::new_keys::Asker;
 use models::{Home, Models, NOTE, OLD_KEYS, Settings, is_own};
 use other_keys::OtherKeys;
+pub use own_files::Answer as OpenFileAnswer;
+use own_files::OwnFiles;
 use photos::{Photos, Place};
 use start_disk::StartDisk;
 pub use versions::Job;
@@ -188,6 +192,7 @@ pub struct Storage {
     changed_keys: keys::Changed,
     other_keys: OtherKeys,
     photos: Photos,
+    own_files: OwnFiles,
     views: Views,
     versions: Versions,
     device_files: DeviceFiles,
@@ -307,6 +312,7 @@ impl Storage {
                 self.other_keys.remove(disk);
                 let is_inside = self.is_inside();
                 self.photos.remove(disk, is_inside);
+                self.own_files.remove(disk);
                 if self.known.remove(&disk).is_some() {
                     self.events.push(SettingsEvent::DiskGone { number: disk });
                 }
@@ -450,6 +456,10 @@ impl Storage {
         let keys = keys.and_then(|layout| other_keys::find(&mut device, &layout.partitions));
         let photos = layout.as_ref().filter(|_| is_outside);
         let photos = photos.and_then(|layout| photos::find(&mut device, &layout.partitions));
+        if let Some(layout) = layout.as_ref().filter(|_| is_outside) {
+            let starts = partitions::starts(&layout.partitions);
+            self.own_files.found(disk, blocks, &mut device, starts);
+        }
         drop(device);
         if content.is_none()
             && let Some(attempt) = waiting.attempt.next(now)
@@ -507,6 +517,42 @@ impl Storage {
     /// For the analysis, one after the other.
     pub fn next_photos_event(&mut self) -> Option<PhotosEvent> {
         self.photos.next_event()
+    }
+
+    pub fn own_files_connected(&mut self) {
+        self.own_files.user_connected();
+    }
+
+    pub fn own_files_request(&mut self, request: OwnFilesRequest) {
+        self.own_files.request(request);
+    }
+
+    /// For the program, one after the other.
+    pub fn next_own_files_event(&mut self) -> Option<OwnFilesEvent> {
+        self.own_files.next_event()
+    }
+
+    pub fn player_connected(&mut self) {
+        self.own_files.player_connected();
+    }
+
+    pub fn open_file_request(&mut self, request: OpenFileRequest) {
+        self.own_files.player_request(request);
+    }
+
+    /// For the player, one after the other.
+    pub fn next_open_file_answer(
+        &mut self,
+        disks: &mut impl Disks,
+        now: Duration,
+    ) -> Option<OpenFileAnswer> {
+        self.own_files.read(disks, now);
+        self.own_files.next_answer()
+    }
+
+    /// Does a small part of the search. A disk that is new comes first.
+    pub fn search_own_files(&mut self, disks: &mut impl Disks, now: Duration) {
+        self.own_files.search(disks, now);
     }
 
     pub fn views_connected(&mut self) {
@@ -656,7 +702,7 @@ impl Storage {
         ];
         let files = files.into_iter().flatten().filter(|_| self.open.is_some());
         let all = settings.into_iter().chain(other).chain(limit).chain(files);
-        all.chain(unknown).min()
+        all.chain(unknown).chain(self.own_files.due()).min()
     }
 
     fn open(&mut self, disks: &mut impl Disks, files: SavedFiles, waiting: Waiting, now: Duration) {

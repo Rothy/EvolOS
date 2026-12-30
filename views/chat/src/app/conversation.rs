@@ -412,6 +412,7 @@ impl App {
         self.before_devices = View::Chat;
         self.before_workshop = View::Chat;
         self.before_automation = View::Chat;
+        self.before_music = View::Chat;
         self.answer_automation(false);
         // Their results no longer have a place in the conversation.
         self.ordered.iter_mut().for_each(Ordered::leave_message);

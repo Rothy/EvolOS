@@ -66,6 +66,7 @@ impl App {
             WindowEvent::Wheel(steps) if self.is_in_setup() => self.setup.wheel(steps),
             WindowEvent::Wheel(steps) if self.is_at_devices() => self.devices.wheel(steps),
             WindowEvent::Wheel(steps) if self.is_at_automation() => self.automation.wheel(steps),
+            WindowEvent::Wheel(steps) if self.is_at_music() => self.player.wheel(steps),
             WindowEvent::Wheel(steps) if self.is_in_workshop() => self.workshop.wheel(steps),
             WindowEvent::Wheel(steps) if self.is_in_analysis() => self.analysis.wheel(steps),
             WindowEvent::Wheel(steps) if self.question.is_some() => {
@@ -176,6 +177,11 @@ impl App {
                     self.change_thing(change);
                 }
             }
+            View::Music => {
+                if let Some(change) = self.player.point(&mut self.fonts, place, button) {
+                    self.change_music(change);
+                }
+            }
             View::Workshop => {
                 if let Some(change) = self.workshop.point(&mut self.fonts, place, button) {
                     self.change_workshop(change);
@@ -231,6 +237,13 @@ impl App {
             let layout = self.setup.layout;
             if let Some(change) = self.automation.key(&mut self.fonts, key, layout) {
                 self.change_thing(change);
+            }
+            return;
+        }
+        if self.is_at_music() {
+            let layout = self.setup.layout;
+            if let Some(change) = self.player.key(&mut self.fonts, key, layout) {
+                self.change_music(change);
             }
             return;
         }
@@ -371,7 +384,11 @@ impl App {
 fn is_in_menu(action: Action) -> bool {
     matches!(
         action,
-        Action::OpenKept(_) | Action::OpenChat | Action::OpenDevices | Action::OpenAutomation
+        Action::OpenKept(_)
+            | Action::OpenChat
+            | Action::OpenDevices
+            | Action::OpenAutomation
+            | Action::OpenMusic
     )
 }
 

@@ -1,0 +1,25 @@
+[package]
+name = "evolos-player"
+version = "0.2.0"
+edition = "2024"
+license = "GPL-3.0-or-later"
+publish = false
+description = "Turns the music that a person opens into sound"
+
+[features]
+# The program only builds for the target in `sdk/std`, see `tools/std_cell.py`.
+cell = []
+
+[[bin]]
+name = "player"
+path = "src/main.rs"
+required-features = ["cell"]
+
+[dependencies]
+evolos-cell = { path = "../../sdk/cell" }
+evolos-protocol = { path = "../../sdk/protocol" }
+# Without its code for certain processors. The rest is fast enough.
+symphonia = { version = "0.6.1", default-features = false, features = ["flac", "id3v1", "id3v2", "mp3", "ogg", "pcm", "vorbis", "wav"] }
+
+[target.'cfg(target_os = "zkvm")'.dependencies]
+evolos-std = { path = "../../sdk/std" }

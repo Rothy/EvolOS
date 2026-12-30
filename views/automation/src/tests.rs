@@ -3,6 +3,7 @@ use std::{collections::BTreeSet, time::Duration};
 use evolos_actions::Layout;
 use evolos_elements::{
     font::Fonts,
+    names::in_order,
     paint::{Rect, Shape},
 };
 use evolos_protocol::{
@@ -10,7 +11,7 @@ use evolos_protocol::{
     MAX_THINGS, Thing, ThingId, ThingKind, keys,
 };
 
-use crate::{Action, Automation, Paired, Return, Runs, things::MAX_TEXTS, words::in_order};
+use crate::{Action, Automation, Paired, Return, Runs, things::MAX_TEXTS};
 
 const SIZE: (i32, i32) = (1366, 768);
 const NARROW: (i32, i32) = (480, 640);

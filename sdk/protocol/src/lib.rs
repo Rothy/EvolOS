@@ -25,6 +25,8 @@ mod library;
 mod link;
 mod model_files;
 mod models;
+mod own_files;
+mod player;
 mod radio;
 mod seed;
 mod serial;
@@ -99,6 +101,11 @@ pub use models::{
     ConnectionEvent, ConnectionRequest, DeviceConnectionRequest, MAX_CHOSEN, MAX_MODEL_NAME,
     MODEL_PORTS, ModelsEvent, ModelsRequest, RemoteModel, SMALL_MODEL, Server, billions,
 };
+pub use own_files::{
+    MAX_ENDING, MAX_ENDINGS, MAX_FILE_NAME, MAX_FOLDER_NAME, MAX_OWN_FILES, OpenFileEvent,
+    OpenFileRequest, OwnFile, OwnFilesEvent, OwnFilesRequest,
+};
+pub use player::{MAX_TITLE, PLAYABLE, PlayerProblem, PlayerRequest, PlayerState, Playing};
 pub use radio::{MAX_NETWORK_NAME, RadioEvent, RadioKey, RadioKeyKind, RadioRequest, Station};
 pub use seed::Seed;
 pub use serial::{MAX_SERIAL, MAX_WRITES, SerialEvent, SerialRequest};
@@ -305,6 +312,15 @@ pub enum Service {
     /// The program sends [`MixerRequest`], the cell `sound` answers with
     /// [`MixerState`].
     Mixer,
+    /// The program sends [`OwnFilesRequest`], the storage answers with
+    /// [`OwnFilesEvent`].
+    OwnFiles,
+    /// The storage sends [`OpenFileEvent`], the player answers with
+    /// [`OpenFileRequest`].
+    OpenFile,
+    /// The program sends [`PlayerRequest`], the player answers with
+    /// [`PlayerState`].
+    Player,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -1093,6 +1109,24 @@ mod tests {
             last: true,
         };
         assert!(link::encode(&file).len() <= MAX_MESSAGE);
+        let file = OwnFilesEvent::File(OwnFile {
+            number: u32::MAX,
+            folder: "\u{1D11E}".repeat(MAX_FOLDER_NAME),
+            name: "\u{1D11E}".repeat(MAX_FILE_NAME),
+            bytes: u64::MAX,
+        });
+        assert!(link::encode(&file).len() <= MAX_MESSAGE);
+        let find = OwnFilesRequest::Find(vec!["x".repeat(MAX_ENDING); MAX_ENDINGS]);
+        assert!(link::encode(&find).len() <= MAX_MESSAGE);
+        let state = PlayerState {
+            file: Some(u32::MAX),
+            title: "\u{1D11E}".repeat(MAX_TITLE),
+            artist: "\u{1D11E}".repeat(MAX_TITLE),
+            position: u64::MAX,
+            length: Some(u64::MAX),
+            playing: Playing::Failed(PlayerProblem::Unknown),
+        };
+        assert!(link::encode(&state).len() <= MAX_MESSAGE);
         let (data, last) = (vec![0xFF; MAX_TEXT], true);
         let state = ControlEvent::State {
             data: data.clone(),

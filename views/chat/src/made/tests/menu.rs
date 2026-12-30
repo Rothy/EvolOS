@@ -139,7 +139,8 @@ fn the_chat_is_first_and_what_belongs_to_evolos_is_at_the_bottom() {
         let setup = place(&app, Action::OpenKept(SETUP));
         let devices = place(&app, Action::OpenDevices);
         assert!(setup.x == chat.x && setup.y == devices.y && devices.x > setup.x);
-        assert!(height as i32 - setup.bottom() < 30);
+        let last = place(&app, Action::OpenMusic);
+        assert!(height as i32 - last.bottom() < 30);
 
         app.window(WindowEvent::Pointer {
             x: chat.x as u32,

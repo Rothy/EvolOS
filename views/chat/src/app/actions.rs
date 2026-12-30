@@ -86,6 +86,7 @@ impl App {
             Action::OpenChat => self.leave_view(),
             Action::OpenDevices => self.show_devices(""),
             Action::OpenAutomation => self.show(View::Automation),
+            Action::OpenMusic => self.open_music(),
             Action::SelectCell(index) => self.shown = Some(index),
             Action::Open(section) => self.open(section),
             Action::OpenModels => self.open(Section::Model),
@@ -255,6 +256,9 @@ impl App {
         } else if let Some(view) = self.kept.named(&text) {
             self.editor.clear();
             self.open_kept(view);
+        } else if let Some(wish) = self.music_wish(&text) {
+            self.editor.clear();
+            self.follow_music(&wish);
         } else if let Some(is_on) = wanted_camera(&text) {
             self.order_camera(is_on);
         } else if let Some(address) = web::typed(&text) {

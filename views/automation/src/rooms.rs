@@ -3,12 +3,9 @@
 
 use alloc::{string::String, vec::Vec};
 use core::ops::Range;
+use evolos_elements::names::{has_letters, small};
 
-use crate::{
-    state::Automation,
-    things::Kept,
-    words::{has_letters, kind_name, small},
-};
+use crate::{state::Automation, things::Kept, words::kind_name};
 
 #[derive(Default)]
 pub(crate) struct Shown {

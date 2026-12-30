@@ -15,7 +15,7 @@ DIST = ROOT / "dist"
 MODEL = ROOT / "models" / "MODEL.GGU"
 KERNEL_TARGET = "x86_64-unknown-uefi"
 CELL_TARGET = "x86_64-unknown-linux-musl"
-SERVICES = ("manager", "display", "chat", "model", "picker", "network", "fetcher", "storage", "clock", "library", "sharing", "keys", "devices", "automate", "workshop", "analysis", "updates", "wifi", "sound", "install")
+SERVICES = ("manager", "display", "chat", "model", "picker", "network", "fetcher", "storage", "clock", "library", "sharing", "keys", "devices", "automate", "workshop", "analysis", "updates", "wifi", "sound", "player", "install")
 DRIVERS = tuple(
     tomllib.loads(file.read_text(encoding="utf-8"))["name"]
     for file in sorted((ROOT / "drivers").glob("*/*/driver.toml"))
@@ -29,6 +29,8 @@ INTERPRETER = "driver"
 PAGE = "page"
 # Shows a view that EvolOS made. It is the image of one cell for each open view.
 MADE = "made"
+# Turns music into sound. Its decoders need the standard library, so `tools/std_cell.py` builds it.
+PLAYER = "player"
 # A camera has two cells, which only run while a person looks at it.
 CAMERA = ("camera", "viewer")
 
@@ -70,6 +72,10 @@ def compile_package(
 
 
 def compile_cell(program: str, for_test: dict[str, str] | None = None) -> Path:
+    if program == PLAYER:
+        import std_cell
+
+        return std_cell.build(program, for_test)
     if program != PAGE:
         return compile_package(f"evolos-{program}", CELL_TARGET, for_test=for_test) / program
     import blitz

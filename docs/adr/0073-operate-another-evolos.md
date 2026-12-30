@@ -39,6 +39,8 @@ The maintainer decided on 2026-12-29 (translated):
 
 **How it works.** A manager calls the computer directly on the port of the unit. The cell `devices` proves both sides with the keys of the unit. An order gets its answer, and the connection ends. For a session, both sides hand the open connection to a small cell, so no pixel and no key press passes the cell that holds the keys. The cell that reads the picture has no rights, because the other computer can be hostile. Only what changed on the screen is sent, in tiles without loss. No message contains an address, so a relay in the cloud can follow.
 
+**A restart from far away keeps the password of the Wi-Fi for one start.** The maintainer decided this on 2026-12-29: "When somebody restarts a PC from far away, it keeps the password of its Wi-Fi readable for that one start, so that it comes back without a person. This is always so and needs no setting." [Below](#back-into-the-wi-fi) is how, and what it costs.
+
 ## Steps
 
 | | What a person has afterwards | State |
@@ -56,11 +58,36 @@ How it works in the code:
 - The chat tells `devices` how its computer is, shows the question and the ten seconds, these also above the [question for the passphrase](0070-keys-at-the-start.md), and installs a new version. Each time a manager looks, `devices` asks the chat first. If it says nothing for five seconds, the page says that its chat may hang and does not repeat what was true before. So installing needs a chat that works. A restart does not: if the chat has not shown it after five seconds, `devices` restarts the computer.
 - Both computers need this version. For an older one, the page says that it needs a newer version.
 
+### Back into the Wi-Fi
+
+The password of a Wi-Fi is in the [file of keys](0066-wi-fi.md), which nobody opens after a restart from far away. A PC without a cable was lost for its managers then, until somebody went there.
+
+| | What happens |
+|---|---|
+| The order | It is `RestartFromAfar`, for the PC a different message than the restart of a person. It comes from the chat after the ten seconds, or from `devices` if the chat hangs |
+| Is it needed? | `network` tells the manager of the cells whether a cable leads into a network. With one, the PC restarts at once |
+| Writing | The manager of the cells asks `wifi`. The name and the password of the network in use go through `keys` to `storage`, over channels that exist anyway, and into the file `RESTART.DAT` |
+| The restart | It comes as soon as `storage` is done, and after ten seconds in any case. If the stick takes nothing or a cell hangs, the PC restarts as before, only without the password |
+| The next start | `storage` reads the file and overwrites both copies in it before it gives the password to `keys`, and so to `wifi`. Whether the PC then gets into the Wi-Fi makes no difference |
+
+**A chat that hangs changes nothing.** None of these cells asks it for anything.
+
+**A new version on its first start leaves the file** until it is clear that it works, about half a minute. Then the file is overwritten. If the new version goes back to the one before, that one finds the file and uses it up.
+
+**What is true and what is not:**
+
+- The password is readable on the stick or disk from the moment of writing until the next start of EvolOS, and for a new version until it works. Whoever takes the stick in between can read it. If the power goes in between, the next start uses it up, whenever that is.
+- Overwriting is not erasing. A USB stick or an SSD can write to another place inside and keep the old block for a while. EvolOS cannot see or change that. Somebody who takes the memory apart could find the password.
+- **A power cut, a crash and a restart by a person write nothing.** After them, a PC with only Wi-Fi still waits for a person.
+- **An open network is not kept.** It has no password, and it needs [a new yes after each start](0066-wi-fi.md). A stick without the file keeps nothing either. EvolOS creates it at the first start with this version. The page of the computer warns in these cases before a restart.
+- The file is of this EvolOS alone. An installation copies it empty, and no view, model, log or other computer gets its content. An older EvolOS ignores it, so it would stay there until a newer version starts again.
+
 ### What is tested
 
 - The tests of [`services/devices`](../../services/devices/src/operating_tests.rs) and of the [chat](../../views/chat/src/remote/whole_tests.rs) let two and three computers operate each other in memory, with the real calls, rules, files and views, and with the keys that a person presses. This includes a chat that hangs, an active manager that is off, one that was removed, lost messages, and "never" while a page is open.
 - `tests/qemu/boot_test.py "restarts another computer"` does this with three virtual PCs. It passed on 2026-12-30. Updating another computer is not in it.
-- Two real PCs have not been tested.
+- [One test](../../services/wifi/src/wifi/tests/whole.rs) goes from the order at the manager of the cells to being in the Wi-Fi again, with the real code of `wifi`, `keys` and `storage`, a made-up access point and a stick in memory. It includes a new version that goes back, a stick that takes nothing, and a second start. QEMU has no Wi-Fi card that EvolOS knows, so the messages between the running cells were only compiled, not run.
+- Two real PCs have not been tested, and neither has a real Wi-Fi card.
 
 ## Alternatives
 
@@ -68,6 +95,10 @@ How it works in the code:
 - **Questions stay with whoever sits there.** Safer, but an empty computer could not be operated, and this is the purpose.
 - **Only the active EvolOS operates.** Simple, but two people could not work at the same time.
 - **Each computer keeps a connection to each manager.** An order arrives a little sooner, but a company would need hundreds of open connections.
+- **Keep the password of the Wi-Fi readable all the time.** The PC would also come back after a power cut. But then everybody who finds the stick has the password, on every day and not only during a restart.
+- **Ask before each restart, or a setting.** The maintainer decided against it: nobody should have to know about this.
+- **Encrypt it with a key beside it.** Whoever takes the stick has both. The TPM of the PC could hold such a key. EvolOS has no driver for it yet.
+- **Leave it in memory over the restart.** Many PCs clear the memory, and none promises to keep it.
 - **A video format or drawing commands.** The first needs much more code. The second fails with web pages and cameras, which are pixels already.
 
 ## Consequences

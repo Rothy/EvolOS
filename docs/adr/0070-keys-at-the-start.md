@@ -40,7 +40,7 @@ In the same message: "WLAN Passwort auch die die Keys speichern." In English: sa
 - **Users with passwords.** What the word "start" makes one expect. They protect nothing as long as the disk is readable for everybody, and they are one more password.
 - **No second way.** It would look safer and be a lie, because the stick or the disk can be read in every other PC.
 - **Ask only when something needs a key.** Fewer questions, but Wi-Fi needs it nearly at once, and then the question interrupts something.
-- **Save the Wi-Fi password with the settings.** Everybody who finds the stick could read it.
+- **Save the Wi-Fi password with the settings.** Everybody who finds the stick could read it. Only a restart from far away accepts this, [for one start](0073-operate-another-evolos.md#back-into-the-wi-fi).
 - **Only remind the person to use KeePassXC.** That was the way until now. It needs a second PC, and nearly nobody does it for a Wi-Fi password.
 - **Make a file only for Wi-Fi passwords.** It could not damage the keys for the cloud, but it is a second passphrase, or a second file that opens with the first one.
 

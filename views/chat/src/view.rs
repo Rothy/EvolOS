@@ -85,7 +85,12 @@ impl App {
                 scene.finish()
             }
             View::Made(origin) => self.draw_made(&mut fonts, whole, origin),
-            View::Setup | View::Devices | View::Automation | View::Workshop | View::Analysis => {
+            View::Setup
+            | View::Devices
+            | View::Automation
+            | View::Tasks
+            | View::Workshop
+            | View::Analysis => {
                 let mut items = self.draw_system(&mut fonts, size);
                 let mut scene = self.scene(&mut fonts, whole);
                 self.draw_line(&mut scene, &places);
@@ -139,6 +144,10 @@ impl App {
                 let wall = self.setup.clock.on_the_wall();
                 self.automation.set_clock(wall);
                 self.automation.view(fonts, size)
+            }
+            View::Tasks => {
+                self.tasks.set_zone(self.setup.clock.zone);
+                self.tasks.view(fonts, size)
             }
             View::Workshop => {
                 self.name_strong_model();

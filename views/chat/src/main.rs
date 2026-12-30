@@ -1,8 +1,8 @@
 //! The desktop. It has no access to hardware, only channels to the display,
 //! the picker of models, the network, Wi-Fi, the fetcher, the storage, the clock, the
 //! library of models, the sharing cell, the keys cell, the devices cell, the
-//! cell with the things for automations, the workshop, the analysis, the installer, the cell for updates, the manager, the loaders of
-//! web pages and the cells of the open views.
+//! cell with the things for automations, the tasks, the workshop, the analysis, the
+//! installer, the cell for updates, the manager, the loaders of web pages and the cells of the open views.
 #![no_std]
 #![no_main]
 
@@ -30,9 +30,9 @@ use evolos_protocol::{
     DevicesRequest, DriverNews, FetchEvent, FetchRequest, FromManager, InstallEvent, KeysEvent,
     KeysRequest, LibraryEvent, LibraryRequest, Link, MANAGER, ModelEvent, ModelRequest,
     ModelsEvent, ModelsRequest, NetworkRequest, NetworkState, ROUND, Service, SettingsEvent,
-    SettingsRequest, SharingEvent, SharingRequest, TimeEvent, TimeRequest, ToManager,
-    UpdateRequest, UpdateState, VERSION, ViewsEvent, ViewsRequest, WifiEvent, WifiRequest,
-    WindowEvent, WindowRequest, WorkshopEvent, WorkshopRequest,
+    SettingsRequest, SharingEvent, SharingRequest, TasksEvent, TasksRequest, TimeEvent,
+    TimeRequest, ToManager, UpdateRequest, UpdateState, VERSION, ViewsEvent, ViewsRequest,
+    WifiEvent, WifiRequest, WindowEvent, WindowRequest, WorkshopEvent, WorkshopRequest,
 };
 use evolos_setup::Effect as Request;
 
@@ -53,6 +53,7 @@ type Keys = Link<KeysRequest, KeysEvent>;
 type Views = Link<ViewsRequest, ViewsEvent>;
 type Devices = Link<DevicesRequest, DevicesEvent>;
 type Automation = Link<AutomationRequest, AutomationEvent>;
+type Tasks = Link<TasksRequest, TasksEvent>;
 type Workshop = Link<WorkshopRequest, WorkshopEvent>;
 type Analysis = Link<AnalysisRequest, AnalysisEvent>;
 type Updates = Link<UpdateRequest, UpdateState>;
@@ -89,6 +90,7 @@ struct Chat {
     views: Option<Views>,
     devices: Option<Devices>,
     automation: Option<Automation>,
+    tasks: Option<Tasks>,
     workshop: Option<Workshop>,
     analysis: Option<Analysis>,
     updates: Option<Updates>,
@@ -117,6 +119,7 @@ fn main() {
         views: None,
         devices: None,
         automation: None,
+        tasks: None,
         workshop: None,
         analysis: None,
         updates: None,
@@ -142,6 +145,7 @@ fn main() {
         chat.serve_views();
         chat.serve_devices();
         chat.serve_automation();
+        chat.serve_tasks();
         chat.serve_workshop();
         chat.serve_analysis();
         chat.serve_updates();
@@ -191,6 +195,7 @@ impl Chat {
         handles.extend(self.views.as_ref().map(Link::handle));
         handles.extend(self.devices.as_ref().map(Link::handle));
         handles.extend(self.automation.as_ref().map(Link::handle));
+        handles.extend(self.tasks.as_ref().map(Link::handle));
         handles.extend(self.workshop.as_ref().map(Link::handle));
         handles.extend(self.analysis.as_ref().map(Link::handle));
         handles.extend(self.updates.as_ref().map(Link::handle));
@@ -210,6 +215,7 @@ impl Chat {
             || self.views.as_ref().is_some_and(Link::is_behind)
             || self.devices.as_ref().is_some_and(Link::is_behind)
             || self.automation.as_ref().is_some_and(Link::is_behind)
+            || self.tasks.as_ref().is_some_and(Link::is_behind)
             || self.workshop.as_ref().is_some_and(Link::is_behind)
             || self.analysis.as_ref().is_some_and(Link::is_behind)
             || self.updates.as_ref().is_some_and(Link::is_behind)
@@ -304,6 +310,10 @@ impl Chat {
                     Service::Automation => {
                         self.automation = Some(Link::new(channel));
                         self.app.automation_connected();
+                    }
+                    Service::Tasks => {
+                        self.tasks = Some(Link::new(channel));
+                        self.app.tasks_connected();
                     }
                     Service::Workshop => {
                         self.workshop = Some(Link::new(channel));
@@ -570,6 +580,23 @@ impl Chat {
         }
     }
 
+    fn serve_tasks(&mut self) {
+        let mut turn = Turn::begin(now());
+        while turn.goes_on(now()) {
+            let Some(tasks) = &mut self.tasks else {
+                return;
+            };
+            match tasks.flush().and_then(|()| tasks.receive()) {
+                Ok(Some((event, _))) => self.app.task(event),
+                Ok(None) => return,
+                Err(_) => {
+                    self.tasks = None;
+                    self.app.tasks_lost();
+                }
+            }
+        }
+    }
+
     fn serve_workshop(&mut self) {
         for _ in 0..ROUND {
             let Some(workshop) = &mut self.workshop else {
@@ -732,6 +759,13 @@ impl Chat {
                     if !matches!(sent, Some(Ok(()))) {
                         self.automation = None;
                         self.app.automation_lost();
+                    }
+                }
+                Effect::Tasks(request) => {
+                    let sent = self.tasks.as_mut().map(|tasks| tasks.send(&request));
+                    if !matches!(sent, Some(Ok(()))) {
+                        self.tasks = None;
+                        self.app.tasks_lost();
                     }
                 }
                 Effect::Workshop(request) => {

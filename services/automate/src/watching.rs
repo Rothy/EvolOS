@@ -12,7 +12,9 @@ use evolos_protocol::{
     AutomationEvent, DeviceSensor, MAX_SENSORS, MAX_TAG, Sensor, ThingId, Use, Watched,
 };
 
-use crate::{kept::short, memory::Purposes, proof::Trial, purpose::Purpose, watch::Watch};
+use crate::{
+    chores::Finding, kept::short, memory::Purposes, proof::Trial, purpose::Purpose, watch::Watch,
+};
 
 /// More have no room in what device management saves.
 pub const MOST_PURPOSES: usize = 200;
@@ -524,6 +526,21 @@ impl Watching {
         }
         let is_new = need != core::mem::replace(&mut self.need, need);
         is_new.then_some(need)
+    }
+
+    /// What tasks are made of. A person can say that they want to hear nothing.
+    pub fn findings(&mut self, now: Duration) -> impl Iterator<Item = Finding<'_>> {
+        self.all.iter_mut().filter_map(move |(sensor, one)| {
+            let watch = one.watch.as_mut()?;
+            let watched = watch.state(now);
+            let purpose = watch.purpose();
+            (purpose.limit.is_some() && !purpose.is_quiet).then_some(Finding {
+                sensor,
+                what_for: purpose.what_for,
+                from: &purpose.from,
+                watched: if one.is_gone { Watched::Gone } else { watched },
+            })
+        })
     }
 
     pub fn next_for_chat(&mut self, now: Duration) -> Option<AutomationEvent> {

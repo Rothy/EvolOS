@@ -9,11 +9,12 @@ use core::time::Duration;
 use evolos_device::MAX_NAME;
 use evolos_protocol::{
     AutomationEvent, AutomationRequest, ControlEvent, ControlProblem, ControlRequest, DeviceThing,
-    DevicesState, MAX_THINGS, ThingId, ThingKind,
+    DevicesState, MAX_THINGS, TaskEvent, TaskRequest, ThingId, ThingKind,
 };
 
 use crate::{
     Note,
+    chores::Chores,
     kept::Kept,
     memory::{Memory, Saved, Wanted},
     watching::Watching,
@@ -22,6 +23,8 @@ use crate::{
 
 /// What could not be saved is tried again after this time.
 const AGAIN: Duration = Duration::from_secs(60);
+/// How often the tasks are compared with how it goes.
+const CHORES: Duration = Duration::from_secs(10);
 /// Things that come together are one line in the log.
 const QUIET: Duration = Duration::from_secs(1);
 
@@ -32,6 +35,8 @@ pub struct Automation {
     memory: Memory,
     watching: Watching,
     save_again: Option<Duration>,
+    chores: Chores,
+    look_at_chores: Option<Duration>,
     /// What device management said about itself on this channel.
     is_active: Option<bool>,
     is_complete: bool,
@@ -120,9 +125,34 @@ impl Automation {
         if self.save_again.take_if(|at| now >= *at).is_some() {
             self.memory.not_kept();
         }
+        self.look_at_chores(now);
         self.count(now)
             .or_else(|| self.watching.count().map(Note::Sensors))
             .or_else(|| self.watching.look(now).map(Note::Needs))
+    }
+
+    pub fn tasks_connected(&mut self) {
+        self.chores.connected();
+    }
+
+    pub fn tasks(&mut self, event: TaskEvent) {
+        self.chores.hear(event);
+    }
+
+    pub fn next_for_tasks(&mut self) -> Option<TaskRequest> {
+        self.chores.next()
+    }
+
+    /// Only while it is known who has the devices. A passive one has no tasks,
+    /// because the active one makes them.
+    fn look_at_chores(&mut self, now: Duration) {
+        if self.look_at_chores.is_some_and(|at| now < at) {
+            return;
+        }
+        self.look_at_chores = Some(now + CHORES);
+        if self.state() != DevicesState::Missing {
+            self.chores.look(self.watching.findings(now), now);
+        }
     }
 
     fn count(&mut self, now: Duration) -> Option<Note> {

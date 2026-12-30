@@ -1,0 +1,16 @@
+[package]
+name = "evolos-reporter"
+version = "0.1.0"
+edition = "2024"
+license = "GPL-3.0-or-later"
+publish = false
+description = "Test cell that takes the place of Automation and has tasks"
+
+[[bin]]
+name = "reporter"
+path = "src/main.rs"
+test = false
+
+[dependencies]
+evolos-cell = { path = "../../sdk/cell" }
+evolos-protocol = { path = "../../sdk/protocol" }

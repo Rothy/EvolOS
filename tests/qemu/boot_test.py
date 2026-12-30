@@ -45,6 +45,7 @@ from page_script import allow_scripts, find_scripts  # noqa: E402
 from sensors import shorten_minutes, watch_freezer  # noqa: E402
 from introduction import introduce_devices  # noqa: E402
 from qemu import OLD_AMD, Guest, key_name, vt_d  # noqa: E402
+from tasks import add_reporter, find_tasks, finish_task  # noqa: E402
 from two_lines import TwoLines, in_one_network, in_two_networks  # noqa: E402
 from units import let_in, neighbor, second_stick, start_unit, take_over, to_the_chat  # noqa: E402
 from web_page import end_view, find_page, open_page, trust_test_sites  # noqa: E402
@@ -101,7 +102,7 @@ CHOSEN = "chosen.gguf"
 TO_THE_SECOND_DISK = ["tab", "tab", "tab", "tab", "ret"]
 # From the models that "find models" opens.
 TO_THE_OTHER_KEYS = ["ret", "ret"]
-WITH_AN_ID = {f"/EVOLOS     /SAVED      /{name}" for name in ("SETTINGSDAT", "DEVICES DAT", "AUTOMATEDAT")}
+WITH_AN_ID = {f"/EVOLOS     /SAVED      /{name}" for name in ("SETTINGSDAT", "DEVICES DAT", "AUTOMATEDAT", "TASKS   DAT")}
 HARDWARE = "/EVOLOS     /SAVED      /HARDWARETXT"
 # The firmware has a driver for this source and offers its numbers.
 FIRMWARE_RANDOM = ("-device", "virtio-rng-pci")
@@ -1991,6 +1992,12 @@ SCENES = [
         lambda: FakeNetwork(device=FakeDevice()),
     ),
     (
+        "keeps tasks after a power cut, and what a person said about them",
+        (finish_task, find_tasks),
+        None,
+        (),
+    ),
+    (
         "lets a device use the light of another one, and ends that also if one is away",
         introduce_devices,
         None,
@@ -2198,6 +2205,8 @@ def run(*parts: str) -> None:
                 replace_automation(folder / "stick")
             if scene is watch_freezer:
                 shorten_minutes(folder / "stick")
+            if isinstance(scene, tuple) and finish_task in scene:
+                add_reporter(folder / "stick")
             for file in (NEW_FIRMWARE, NEW_BOARD):
                 (folder / "stick" / "EVOLOS" / file).unlink(missing_ok=True)
             image = folder / "stick.img"

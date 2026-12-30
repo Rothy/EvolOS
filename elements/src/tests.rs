@@ -70,7 +70,7 @@ fn entry(text: &str, action: Option<u32>) -> Entry<'_, u32> {
 }
 
 /// Every element, and whether it fills its height to the edge.
-const ELEMENTS: [(&str, bool, Element); 29] = [
+const ELEMENTS: [(&str, bool, Element); 30] = [
     ("title", false, |s, at, t, _| s.heading(at, 1, t)),
     ("heading", false, |s, at, t, _| s.heading(at, 2, t)),
     ("small heading", false, |s, at, t, _| s.heading(at, 3, t)),
@@ -79,6 +79,9 @@ const ELEMENTS: [(&str, bool, Element); 29] = [
     ("divider", true, |s, at, _, _| s.divider(at)),
     ("alert", true, |s, at, t, _| s.alert(at, Tone::Info, t, t)),
     ("badge", true, |s, at, t, _| s.badge(at, Tone::Success, t)),
+    ("badges", true, |s, at, t, _| {
+        s.badges(at, Tone::Plain, &[t, "One", "Two"])
+    }),
     ("progress", true, |s, at, t, _| s.progress(at, t, 0.5)),
     ("facts", false, |s, at, t, _| {
         s.facts(at, &[(t, t), ("Name", "Value")])

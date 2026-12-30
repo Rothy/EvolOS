@@ -57,6 +57,13 @@ pub const AUTOMATE: Layout = Layout {
     most: 64 << 10,
 };
 
+/// What remains until it is done, and what was done.
+pub const TASKS: Layout = Layout {
+    name: "TASKS.DAT",
+    half: 512 << 10,
+    most: 448 << 10,
+};
+
 /// The devices in the PC as text that anybody can read. Behind it are spaces.
 pub const REPORT: &str = "HARDWARE.TXT";
 pub const REPORT_BYTES: usize = 32 << 10;

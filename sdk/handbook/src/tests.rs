@@ -67,6 +67,8 @@ fn questions_about_this_computer_find_their_topic() {
             "sensors",
         ),
         ("How do I turn off an alert?", "sensors"),
+        ("Where do I see my open tasks?", "tasks"),
+        ("Wie schließe ich eine Aufgabe?", "tasks"),
         ("Can I run automation on another EvolOS?", "run-automation"),
         ("The PC with automation is broken", "run-automation"),
         ("Auf welchem PC läuft Automation?", "run-automation"),

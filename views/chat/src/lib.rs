@@ -16,6 +16,7 @@ mod listed;
 mod made;
 mod share;
 mod shelf;
+mod tasks;
 pub mod turn;
 mod unlock;
 mod upcycling;

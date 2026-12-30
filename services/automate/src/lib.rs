@@ -6,6 +6,7 @@
 extern crate alloc;
 
 mod automation;
+mod chores;
 mod kept;
 mod memory;
 mod note;

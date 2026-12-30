@@ -106,7 +106,8 @@ class Website(unittest.TestCase):
         about = json.loads(re.search(r'<script type="application/ld\+json">(.*?)</script>', self.page("security"))[1])
         self.assertEqual([part["@type"] for part in about["@graph"]], ["Organization", "WebPage", "BreadcrumbList"])
         overview = (self.site.out / "llms.txt").read_text(encoding="utf-8")
-        for address, _ in self.site.addresses[1:]:
+        # Only the PC that publishes the website has an imprint.
+        for address in {address for address, _ in self.site.addresses[1:]} - {f"{build.SITE}/imprint/"}:
             self.assertIn(f"({address})", overview)
 
     def test_the_style_sheet_keeps_what_the_pages_use(self) -> None:

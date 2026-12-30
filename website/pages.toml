@@ -54,9 +54,19 @@ devices = true
 [[page]]
 address = "features"
 name = "Features"
-title = "Features of EvolOS: automation, device management, remote maintenance"
-description = "What EvolOS does with your devices: switch their outputs, keep an overview of many boards, and look after other PCs from afar."
+title = "Features of EvolOS: build with AI, automation, remote maintenance"
+description = "What EvolOS can do: build tools and drivers with AI, switch things at home, keep an overview of many boards and look after other PCs."
 index = true
+
+[[page]]
+address = "features/build-with-ai"
+name = "Build with AI"
+title = "Build with AI in EvolOS: tools, games and drivers"
+description = "Say what you need, and the AI builds it on your PC: a small tool, a whole game, even a missing driver. You try it, change it and share it."
+source = "website/build-with-ai.md"
+lead = "EvolOS has no store with thousands of apps. You say what you need, and the AI builds it while you wait."
+picture = "solitaire.png"
+answers = ["tools", "build-a-driver", "sharing"]
 
 [[page]]
 address = "features/automation"

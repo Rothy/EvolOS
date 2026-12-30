@@ -32,7 +32,7 @@ You choose where the AI runs, and you can change it at any time:
 
 ![Solitaire in EvolOS](wiki:solitaire.png)
 
-[More pictures](/tour/)
+[Build with AI](/features/build-with-ai/) and [more pictures](/tour/)
 
 ## Who reads what I write?
 

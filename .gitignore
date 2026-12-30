@@ -4,3 +4,6 @@ __pycache__/
 /temp/
 /models/
 /firmware/
+
+# Names the person who runs the website, see website/README.md
+/website/imprint.md

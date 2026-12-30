@@ -13,4 +13,11 @@ test = false
 
 [dependencies]
 evolos-cell = { path = "../../sdk/cell" }
+evolos-elements = { path = "../../elements" }
 evolos-protocol = { path = "../../sdk/protocol" }
+evolos-random = { path = "../../sdk/random" }
+evolos-remote-sdk = { path = "../../sdk/remote" }
+
+[dev-dependencies]
+getrandom = "0.4.4"
+miniz_oxide = "0.9.1"

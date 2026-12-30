@@ -1540,7 +1540,12 @@ name = "evolos-afar"
 version = "0.1.0"
 dependencies = [
  "evolos-cell",
+ "evolos-elements",
  "evolos-protocol",
+ "evolos-random",
+ "evolos-remote-sdk",
+ "getrandom 0.4.4",
+ "miniz_oxide",
 ]
 
 [[package]]
@@ -2105,8 +2110,12 @@ dependencies = [
 name = "evolos-remote"
 version = "0.1.0"
 dependencies = [
+ "evolos-afar",
  "evolos-cell",
  "evolos-protocol",
+ "evolos-random",
+ "evolos-remote-sdk",
+ "getrandom 0.4.4",
 ]
 
 [[package]]

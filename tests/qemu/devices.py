@@ -4,6 +4,7 @@ switches them."""
 from __future__ import annotations
 
 import subprocess
+import time
 from collections.abc import Callable
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -18,7 +19,7 @@ from fat32 import read_saved, write_image
 from qemu import Guest
 
 if TYPE_CHECKING:
-    from boot_test import Person
+    from boot_test import Person, Picture
 
 BOOT_TIMEOUT = 300
 REPLY_TIMEOUT = 60
@@ -27,6 +28,10 @@ FAILED = ROOT / "target" / "boot-test-failed.png"
 NEW_FIRMWARE = "FAKE.EFW"
 # What a person calls the devices of the network.
 NAMES = ("Balcony", "Hall")
+# Every card for a new device covers this point.
+MIDDLE = (960, 540)
+# Seconds after its picture in which nobody can agree to it. A slow guest needs more.
+TOO_EARLY = 1.0
 
 
 def use_device(guest: Guest, person: Person, network: FakeNetwork) -> None:
@@ -185,6 +190,15 @@ def connect_fan(person: Person, device: FakeDevice) -> None:
     person.look()
 
 
+def wait_for_card(person: Person, before: Picture) -> None:
+    """The one for a new device, above the list as it was before. It drops what comes too
+    early."""
+    x, y = MIDDLE
+    person.wait("the card", lambda now: now.color(x, y) != before.color(x, y))
+    person.look()
+    time.sleep(TOO_EARLY)
+
+
 def pair_over_usb(guest: Guest, person: Person, network: FakeNetwork) -> None:
     """Only the port is known at first. After pairing, the cable carries nothing more."""
     log = guest.expect("waits for a person", BOOT_TIMEOUT)
@@ -193,10 +207,12 @@ def pair_over_usb(guest: Guest, person: Person, network: FakeNetwork) -> None:
     before = person.look()
     person.ask("show devices")
     person.wait("the devices", lambda now: now != before)
-    person.look()
+    before = person.look()
     person.press("tab")
     person.press("ret")  # Find out
     guest.expect(": EvolOS Embedded", REPLY_TIMEOUT, log)
+    wait_for_card(person, before)
+    person.press("esc")  # The card for a new device asks for less, see arriving.py
     person.look()
     person.press("tab")
     person.press("ret")  # Pair

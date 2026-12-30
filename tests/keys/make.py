@@ -63,7 +63,20 @@ def make(path, cipher, kdf, has_project=False, has_wifi=False):
     book.save()
 
 
+def make_one_wifi(path):
+    """For the scenes in tests/qemu/arriving.py. Any keyboard can type its passphrase."""
+    path.unlink(missing_ok=True)
+    book = create_database(str(path), password="correct horse")
+    book.add_entry(book.root_group, "Wi-Fi", "Harbour", "sevengreenboats", url="wifi:")
+    parameters = book.kdbx.header.value.dynamic_header.kdf_parameters.data.dict
+    parameters["M"].value = 64 * 1024
+    parameters["I"].value = 2
+    parameters["P"].value = 2
+    book.save()
+
+
 here = Path(__file__).parent
+make_one_wifi(here / "one-wifi.kdbx")
 make(here / "aes-argon2d.kdbx", "aes", "argon2d")
 make(here / "chacha-argon2id.kdbx", "chacha", "argon2id")
 make(here / "aes-aes.kdbx", "aes", "aes")

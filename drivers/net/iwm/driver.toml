@@ -1,0 +1,59 @@
+name = "iwm"
+memory_mib = 16
+rights = ["device", "device-memory"]
+provides = ["frames", "radio"]
+files = ["IWM3160.FW", "IWM3168.FW", "IWM7260.FW", "IWM7265.FW", "IWM7265D.FW"]
+
+[[match]]
+bus = "pci"
+vendor = "8086"
+device = "08b1"
+status = "untested"
+
+[[match]]
+bus = "pci"
+vendor = "8086"
+device = "08b2"
+status = "untested"
+
+[[match]]
+bus = "pci"
+vendor = "8086"
+device = "08b3"
+status = "untested"
+
+[[match]]
+bus = "pci"
+vendor = "8086"
+device = "08b4"
+status = "untested"
+
+[[match]]
+bus = "pci"
+vendor = "8086"
+device = "095a"
+status = "untested"
+
+[[match]]
+bus = "pci"
+vendor = "8086"
+device = "095b"
+status = "untested"
+
+[[match]]
+bus = "pci"
+vendor = "8086"
+device = "3165"
+status = "untested"
+
+[[match]]
+bus = "pci"
+vendor = "8086"
+device = "3166"
+status = "untested"
+
+[[match]]
+bus = "pci"
+vendor = "8086"
+device = "24fb"
+status = "untested"

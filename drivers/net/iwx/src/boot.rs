@@ -1,16 +1,16 @@
 //! Wakes the card, hands its program over and stops it again. Nothing here
 //! stays in the card when the power goes.
 
-use crate::bytes::Bytes;
 use crate::chip::Settings;
-use crate::hardware::{Hardware, Host, micros, millis};
 use crate::image::{Image, MAX_PIECES};
 use crate::registers::*;
-use crate::ring::{
-    COMMANDS, CONTEXT as CONTEXT_TABLE, FREE, INFO, Rings, SCRATCH, STATUS, USED, store,
-};
+use crate::ring::{COMMANDS, CONTEXT as CONTEXT_TABLE, FREE, INFO, Rings, SCRATCH, STATUS, USED};
 use alloc::{string::String, vec::Vec};
 use evolos_cell::{DeviceMemory, Memory};
+use evolos_intel_wifi::bytes::Bytes;
+use evolos_intel_wifi::hardware::{Hardware, Host, micros, millis};
+use evolos_intel_wifi::ring::store;
+use evolos_intel_wifi::wake::{check_switch, prepare, sleep, start_clock};
 
 const PAGE: usize = 4096;
 
@@ -33,47 +33,9 @@ const EXTRA: usize = SCRATCH + 16;
 
 const NO_ANSWER: u32 = 0xa5a5_a5a0;
 
-/// Asks the firmware of the PC to leave the card to us.
-fn prepare<R: Memory>(card: &Hardware<R, impl Host>) -> Result<(), String> {
-    let is_ready = |card: &Hardware<R, _>| {
-        card.set(CONFIG, CONFIG_IS_READY);
-        let is_ready = card.wait_for(micros(50), micros(10), |card| {
-            card.read(CONFIG) & CONFIG_IS_READY != 0
-        });
-        if is_ready {
-            card.set(MAILBOX, MAILBOX_ALIVE);
-        }
-        is_ready
-    };
-    if is_ready(card) {
-        return Ok(());
-    }
-    card.set(LINK, LINK_STAYS);
-    card.host.pause(millis(1));
-    for _ in 0..10 {
-        card.set(CONFIG, CONFIG_PREPARE);
-        if card.wait_for(millis(150), micros(200), is_ready) {
-            return Ok(());
-        }
-        card.host.pause(millis(25));
-    }
-    Err("does not get ready".into())
-}
-
 fn reset<R: Memory>(card: &Hardware<R, impl Host>) {
     card.set(RESET, RESET_ALL);
     card.host.pause(millis(5));
-}
-
-fn start_clock<R: Memory>(card: &Hardware<R, impl Host>) -> Result<(), String> {
-    card.set(CONTROL, CONTROL_START);
-    let runs = card.wait_for(millis(25), micros(10), |card| {
-        card.read(CONTROL) & CONTROL_CLOCK != 0
-    });
-    match runs {
-        true => Ok(()),
-        false => Err("does not start its clock".into()),
-    }
 }
 
 fn wake<R: Memory>(card: &Hardware<R, impl Host>) -> Result<(), String> {
@@ -135,18 +97,6 @@ pub fn start_card<R: Memory>(
     card.release();
     card.set(CONTROL, CONTROL_SWITCH_WAKES);
     check_switch(card)
-}
-
-pub fn check_switch<R: Memory>(card: &Hardware<R, impl Host>) -> Result<(), String> {
-    match is_switched_off(card.registers()) {
-        true => Err("is switched off with a switch or a key of this PC".into()),
-        false => Ok(()),
-    }
-}
-
-/// Works also while the program of the card does not run.
-pub fn is_switched_off(registers: &impl Memory) -> bool {
-    registers.read::<u32>(CONTROL) & CONTROL_RADIO_ALLOWED == 0
 }
 
 /// Tells an old card which radio it has.
@@ -328,16 +278,7 @@ pub fn stop<R: Memory>(card: &Hardware<R, impl Host>) {
         });
         card.release();
     }
-    card.set(LINK, LINK_STAYS);
-    card.set(CONFIG, CONFIG_PREPARE | CONFIG_WAKE_UP_PC);
-    card.host.pause(millis(1));
-    card.clear(LINK, LINK_STAYS);
-    card.host.pause(millis(5));
-    card.set(RESET, RESET_QUIET_BUS);
-    card.wait_for(micros(100), micros(10), |card| {
-        card.read(RESET) & RESET_BUS_IS_QUIET != 0
-    });
-    card.clear(CONTROL, CONTROL_START);
+    sleep(card);
     reset(card);
     card.write(CAUSES_WANTED, 0);
     let _ = prepare(card);

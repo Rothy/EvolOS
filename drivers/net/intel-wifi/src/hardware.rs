@@ -1,9 +1,12 @@
 //! Access to the registers of the card and to the computer around it.
 
 use crate::registers::*;
-use alloc::string::String;
+use alloc::{string::String, vec::Vec};
 use core::time::Duration;
 use evolos_cell::{DeviceMemory, Memory};
+
+/// What the new cards add to the address of some parts.
+pub const NEW_OFFSET: u32 = 0x0030_0000;
 
 /// What the driver needs of the computer.
 pub trait Host {
@@ -13,7 +16,7 @@ pub trait Host {
     /// New memory in one piece that the card reaches as well. It is zero.
     fn memory(&self, bytes: usize) -> Option<Self::Memory>;
     /// A program for the card.
-    fn file(&self, name: &str) -> Option<&'static [u8]>;
+    fn file(&self, name: &str) -> Option<Vec<u8>>;
 }
 
 pub const fn millis(count: u64) -> Duration {
@@ -107,6 +110,14 @@ impl<R: Memory, H: Host> Hardware<R, H> {
         self.clear(CONTROL, CONTROL_STAY_AWAKE);
     }
 
+    /// Does something for which the card has to stay awake.
+    pub fn awake<T>(&self, work: impl FnOnce(&Self) -> T) -> Result<T, String> {
+        self.hold()?;
+        let result = work(self);
+        self.release();
+        Ok(result)
+    }
+
     pub fn read_part(&self, address: u32) -> u32 {
         self.write(PART_READ_ADDRESS, self.window(address));
         self.read(PART_READ)
@@ -127,7 +138,7 @@ impl<R: Memory, H: Host> Hardware<R, H> {
 
     /// The address of a part that moved in the new cards.
     pub fn moved(&self, address: u32) -> u32 {
-        address + u32::from(self.is_new) * part::NEW_OFFSET
+        address + u32::from(self.is_new) * NEW_OFFSET
     }
 
     /// Reads two numbers from the memory inside the card.

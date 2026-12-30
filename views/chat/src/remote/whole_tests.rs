@@ -334,6 +334,11 @@ impl Home {
     }
 }
 
+/// Whether a text on the screen is exactly this.
+fn is_shown_in(app: &mut App, text: &str) -> bool {
+    texts(app).iter().any(|one| one.trim() == text)
+}
+
 /// What a person does, as in `tests/qemu/units.py` and `tests/qemu/remote.py`.
 impl Home {
     fn start_unit(&mut self, at: usize) {
@@ -392,11 +397,20 @@ impl Home {
         );
     }
 
-    /// On the open page. The first button shows the screen, and the next one looks for a
-    /// new version.
-    fn select_restart(&mut self, at: usize) {
+    /// On the open page. The button for the screen comes first, or the one for mouse and
+    /// keyboard before it, if the versions of both can do that.
+    fn select_screen(&mut self, at: usize) {
         self.assert_sees(at, "See the screen");
-        self.press(at, &[TAB, TAB, TAB]);
+        if is_shown_in(&mut self.all[at].app, "Operate") {
+            self.press(at, &[TAB]);
+        }
+        self.press(at, &[TAB]);
+    }
+
+    /// The next one looks for a new version.
+    fn select_restart(&mut self, at: usize) {
+        self.select_screen(at);
+        self.press(at, &[TAB, TAB]);
     }
 
     /// The unit is open here, and at the other one the page of this computer, with

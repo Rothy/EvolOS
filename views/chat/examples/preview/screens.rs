@@ -9,9 +9,10 @@ use evolos_device::PublicKey;
 use evolos_devices_view::Action as DeviceChange;
 use evolos_elements::paint::Picture;
 use evolos_protocol::{
-    Area, Choice, Contact, DevicesEvent, DevicesRequest, FromView, LEVEL_OF_SCREEN, ManagerInfo,
-    PcSays, PcState, RemoteAway, RemoteChoice, RemoteEnd, RemoteQuestion, RemoteRefusal,
-    RemoteSession, RemoteWish, TimeEvent, TimeSource, ToView, UnitInfo, UpdateState, Visit, What,
+    Area, Choice, Contact, DevicesEvent, DevicesRequest, FromView, Hand, Hands, Key,
+    LEVEL_OF_HANDS, LEVEL_OF_SCREEN, ManagerInfo, PcSays, PcState, RemoteAway, RemoteChoice,
+    RemoteEnd, RemoteQuestion, RemoteRefusal, RemoteSession, RemoteWish, TimeEvent, TimeSource,
+    ToView, UnitInfo, UpdateState, Visit, What, WindowEvent, keys,
 };
 use std::{boxed::Box, path::Path, sync::atomic::AtomicU32, time::Duration};
 
@@ -28,6 +29,8 @@ const NOW: u64 = 1_798_655_400;
 pub fn show(folder: &Path) {
     looks(folder);
     is_seen(folder);
+    operates(folder);
+    is_operated(folder);
 }
 
 fn new(folder: &Path, me: PublicKey) -> Pictures {
@@ -78,6 +81,98 @@ fn save(all: &mut Pictures, name: &str) {
 /// The person here sees the screen of the kitchen.
 fn looks(folder: &Path) {
     let mut all = new(folder, STUDY);
+    page_of_kitchen(&mut all, LEVEL_OF_SCREEN);
+    save(&mut all, "page");
+    let id = calls(&mut all, What::See);
+    save(&mut all, "calls");
+    is(&mut all, id, RemoteAway::Asks);
+    save(&mut all, "asks");
+    let busy = RemoteRefusal::Busy(LONG.into());
+    is(&mut all, id, RemoteAway::Refused(busy));
+    save(&mut all, "busy");
+    all.app.act(Action::BackToChat);
+
+    let id = calls(&mut all, What::See);
+    is(&mut all, id, RemoteAway::Open(What::See));
+    all.app.view_event(0, FromView::RealSize(Some(false)));
+    with_picture(&mut all, "open");
+    let stopped = RemoteAway::Ended(RemoteEnd::StoppedThere);
+    is(&mut all, id, stopped);
+    with_picture(&mut all, "ended");
+}
+
+/// The same with mouse and keyboard.
+fn operates(folder: &Path) {
+    let mut all = new(folder, STUDY);
+    page_of_kitchen(&mut all, LEVEL_OF_HANDS);
+    save(&mut all, "operate-page");
+    let id = calls(&mut all, What::Operate);
+    is(&mut all, id, RemoteAway::Open(What::Operate));
+    all.app.view_event(0, FromView::RealSize(Some(false)));
+    with_picture(&mut all, "operate");
+    for (hands, name) in [
+        (Hands::Slow, "slow"),
+        (Hands::HandThere, "hand-there"),
+        (Hands::MissedClick, "missed"),
+    ] {
+        all.app.view_event(0, FromView::Hands(hands));
+        with_picture(&mut all, &format!("operate-{name}"));
+    }
+    all.app.act(Action::ToggleFull);
+    with_picture(&mut all, "operate-full");
+}
+
+/// The study operates this computer.
+fn is_operated(folder: &Path) {
+    let mut all = new(folder, KITCHEN);
+    let begins = |layout: &str| {
+        DevicesEvent::Session(RemoteSession {
+            with: "Study".into(),
+            what: What::Operate,
+            layout: layout.into(),
+            end: None,
+        })
+    };
+    all.app.device(begins("dvorak"));
+    save(&mut all, "operated-other-keys");
+    all.app.device(begins("us"));
+    all.app.act(Action::Power);
+    save(&mut all, "operated-power");
+    all.app.act(Action::Cancel);
+    all.app.act(Action::Open(evolos_setup::Section::Network));
+    save(&mut all, "operated-network");
+    all.app.change(evolos_setup::Action::Close);
+    all.app
+        .device(DevicesEvent::RemoteQuestion(Some(RemoteQuestion {
+            number: 1,
+            from: LONG.into(),
+            wish: RemoteWish::Session(What::Operate),
+            seconds: Some(60),
+        })));
+    all.app.tick(Duration::from_secs(2));
+    save(&mut all, "operated-question");
+    // From the no to the yes, which only somebody here can say.
+    for usage in [keys::TAB, keys::ENTER] {
+        all.app.view();
+        let scene = all.app.scene_now().number;
+        all.app.window(WindowEvent::Far {
+            count: 1,
+            scene,
+            moved: false,
+            hand: Hand::Key(Key {
+                usage,
+                ..Key::default()
+            }),
+        });
+    }
+    save(&mut all, "operated-needs-you");
+    all.app.device(DevicesEvent::RemoteQuestion(None));
+    all.app.act(Action::OpenDevices);
+    all.app.change_device(DeviceChange::AskUnit);
+    save(&mut all, "operated-unit");
+}
+
+fn page_of_kitchen(all: &mut Pictures, level: u8) {
     all.app.act(Action::OpenDevices);
     all.app.change_device(DeviceChange::AskUnit);
     all.app.change_device(DeviceChange::AskManager(KITCHEN));
@@ -85,7 +180,7 @@ fn looks(folder: &Path) {
         key: KITCHEN,
         says: Ok(PcSays {
             version: "0.8.0".into(),
-            level: LEVEL_OF_SCREEN,
+            level,
             choice: RemoteChoice::new(Choice::Always, Choice::Always),
             state: Some(PcState {
                 update: UpdateState::Newest,
@@ -95,28 +190,14 @@ fn looks(folder: &Path) {
             }),
         }),
     });
-    save(&mut all, "page");
-    let id = calls(&mut all);
-    save(&mut all, "calls");
-    is(&mut all, id, RemoteAway::Asks);
-    save(&mut all, "asks");
-    let busy = RemoteRefusal::Busy(LONG.into());
-    is(&mut all, id, RemoteAway::Refused(busy));
-    save(&mut all, "busy");
-    all.app.act(Action::BackToChat);
-
-    let id = calls(&mut all);
-    is(&mut all, id, RemoteAway::Open(What::See));
-    all.app.view_event(0, FromView::RealSize(Some(false)));
-    with_picture(&mut all, "open");
-    let stopped = RemoteAway::Ended(RemoteEnd::StoppedThere);
-    is(&mut all, id, stopped);
-    with_picture(&mut all, "ended");
 }
 
 /// The number of the session.
-fn calls(all: &mut Pictures) -> u32 {
-    all.app.change_device(DeviceChange::SeeScreen);
+fn calls(all: &mut Pictures, what: What) -> u32 {
+    all.app.change_device(match what {
+        What::See => DeviceChange::SeeScreen,
+        What::Operate => DeviceChange::Operate,
+    });
     all.app.view();
     let effects = all.app.take_effects().into_iter();
     let mut wishes = effects.filter_map(|effect| match effect {

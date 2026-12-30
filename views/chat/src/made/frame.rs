@@ -92,8 +92,6 @@ impl App {
         self.draw_line(&mut scene, &places);
         if self.has_header() {
             self.draw_title(&mut scene, whole, origin);
-        } else if let Some(text) = self.trouble_there() {
-            scene.toast(Tone::Info, &text, None);
         }
         if let Some((views, cells)) = menus {
             self.draw_menu(&mut scene, views);
@@ -101,14 +99,25 @@ impl App {
         }
         let mut drawn = scene.finish();
         items.append(&mut drawn.items);
+        if let Some(text) = self.trouble_there(whole.width) {
+            // It takes no click away from what is below it. A very low view has no room
+            // for a sentence.
+            let is_low = places.view.height < 2 * HEADER;
+            let mut note = self.scene(fonts, if is_low { whole } else { places.view });
+            note.toast(Tone::Warning, &text, None);
+            items.append(&mut note.finish().items);
+        }
         Drawn { items, ..drawn }
     }
 
-    /// Without the header, nothing else would say it.
-    fn trouble_there(&self) -> Option<String> {
+    /// What the header has no room to say.
+    fn trouble_there(&self, width: i32) -> Option<String> {
+        if self.has_header() && width >= ROOMY {
+            return None;
+        }
         let open = self.open.last()?;
         let look = open.look.as_ref()?;
-        look.trouble_in_full(open.content.has_picture())
+        look.trouble_for(open.content.has_picture())
     }
 
     /// The header stays above every view. Below the title are the news, or where
@@ -225,7 +234,11 @@ impl App {
         }
         if let Some((view, look)) = open.and_then(|open| Some((&open.content, open.look.as_ref()?)))
         {
-            let (line, color) = look.line(view.has_picture(), self.is_shown_to_others());
+            let (line, color) = look.line(
+                view.has_picture(),
+                self.is_shown_to_others(),
+                width >= ROOMY,
+            );
             let real = look.real_size().map(|is_real| {
                 let label = short("Real size");
                 own(Action::ToggleRealSize, label, Icon::Search, is_real)

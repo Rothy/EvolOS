@@ -158,6 +158,8 @@ fn assert_nothing_answers(app: &mut App, before: u64, name: &str) {
 }
 
 type Change = fn(&mut App);
+/// Its name, everything before it, and what opens it.
+type Way = (&'static str, fn() -> App, Change);
 
 /// Each one once. A new question has to get a place here, and a way to open it below.
 fn after(question: Option<Question>) -> Option<Question> {
@@ -272,7 +274,7 @@ fn no_question_of_the_chat_is_answered_by_what_was_there_before() {
 
 #[test]
 fn no_question_of_a_view_is_answered_by_what_was_there_before() {
-    let ways: [(&str, fn() -> App, Change); 8] = [
+    let ways: [Way; 8] = [
         (
             "devices, by a person",
             || at(Action::OpenDevices),

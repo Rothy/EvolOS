@@ -107,17 +107,16 @@ impl Look {
     }
 
     /// The line in the header. While somebody sees this computer too, Control and Escape
-    /// first stop that, so another way out is named.
-    pub fn line(&self, has_picture: bool, is_seen_too: bool) -> (String, u32) {
+    /// first stop that, so another way out is named. What is wrong needs room, see
+    /// [`Look::trouble_for`].
+    pub fn line(&self, has_picture: bool, is_seen_too: bool, has_room: bool) -> (String, u32) {
         let text = match self.state {
             RemoteAway::Ended(_) if has_picture => return (LAST_PICTURE.into(), AMBER),
             RemoteAway::Open(What::Operate) if has_picture => {
-                let text = self.trouble().unwrap_or_else(|| self.operates(is_seen_too));
-                let color = match self.hands {
-                    Hands::Fine => MUTED,
-                    _ => AMBER,
+                return match self.trouble().filter(|_| has_room) {
+                    Some(text) => (text, AMBER),
+                    None => (self.operates(is_seen_too), MUTED),
                 };
-                return (text, color);
             }
             RemoteAway::Open(What::See) if has_picture && is_seen_too => {
                 "You see this screen. The arrow leads back."
@@ -163,8 +162,8 @@ impl Look {
         })
     }
 
-    /// The same, for a full screen without a header.
-    pub fn trouble_in_full(&self, has_picture: bool) -> Option<String> {
+    /// The same, for a full screen without a header, or one that is too narrow.
+    pub fn trouble_for(&self, has_picture: bool) -> Option<String> {
         self.trouble().filter(|_| self.is_operating(has_picture))
     }
 

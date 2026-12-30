@@ -748,6 +748,15 @@ fn the_line_above_says_how_mouse_and_keyboard_get_on() {
             app.toggle_full();
             assert_sees(&mut app, text);
             app.toggle_full();
+            // In a small window, the whole sentence is above the picture.
+            for (width, height) in [(800, 600), (400, 480), (320, 200)] {
+                app.window(WindowEvent::Surface { width, height });
+                assert_sees(&mut app, text);
+            }
+            app.window(WindowEvent::Surface {
+                width: 1280,
+                height: 800,
+            });
             app.view_event(0, FromView::Hands(Hands::Fine));
             assert_sees(&mut app, operates);
         }

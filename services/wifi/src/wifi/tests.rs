@@ -19,6 +19,7 @@ const PASSWORD: &str = "correct horse";
 /// The access point, and the card between it and this PC.
 struct Air {
     login: Option<Login>,
+    channel: u8,
     password: &'static str,
     /// Wants to see this again before it calculates.
     token: Option<u8>,
@@ -38,6 +39,7 @@ impl Air {
     fn new(login: Option<Login>) -> Self {
         Self {
             login,
+            channel: 6,
             password: PASSWORD,
             token: None,
             commit: None,
@@ -53,13 +55,19 @@ impl Air {
     }
 
     fn beacon(&self) -> Vec<u8> {
+        self.beacon_at(self.channel, OTHER)
+    }
+
+    fn beacon_at(&self, channel: u8, address: Address) -> Vec<u8> {
         let mut body = vec![0; 8];
         body.extend([100, 0, if self.login.is_some() { 0x11 } else { 1 }, 0]);
         body.extend(element(NAME, b"Home"));
         body.extend(element(RATES, &[0x82, 0x84, 0x8b, 0x96, 12, 24, 48, 108]));
-        body.extend(element(CHANNEL, &[6]));
+        body.extend(element(CHANNEL, &[channel]));
         body.extend(self.login.map(|it| way(it).elements()).unwrap_or_default());
-        self.frame(BEACON, frames::EVERYBODY, &body)
+        let mut frame = frames::write(BEACON, address, address, false, &body);
+        frame[4..10].copy_from_slice(&frames::EVERYBODY);
+        frame
     }
 
     fn frame(&self, kind: u8, to: Address, body: &[u8]) -> Vec<u8> {
@@ -342,6 +350,46 @@ fn it_joins_with_every_way() {
         room.pass(1000);
         assert!(room.is_joined(safety));
     }
+}
+
+#[test]
+fn it_says_whether_devices_can_join_too() {
+    let for_devices = |room: &Room| match room.state() {
+        WifiState::Joined { for_devices, .. } => *for_devices,
+        other => panic!("not joined: {other:?}"),
+    };
+    for (login, expected) in [
+        (Login::Password, ForDevices::Fits),
+        (Login::Sae, ForDevices::OnlyWpa3),
+    ] {
+        let mut room = Room::new(Some(login));
+        room.join_with(PASSWORD);
+        assert_eq!(for_devices(&room), expected);
+        // By then, all access points are forgotten.
+        room.pass(1000);
+        room.air.login = Some(Login::Password);
+        room.tell(Input::Person(WifiRequest::Look));
+        assert_eq!(for_devices(&room), expected, "it stays");
+    }
+
+    let mut room = Room::new(Some(Login::Password));
+    room.air.channel = 36;
+    room.join_with(PASSWORD);
+    assert_eq!(for_devices(&room), ForDevices::Unheard);
+    let states = room.states.len();
+    room.tell(Input::Person(WifiRequest::Look));
+    assert_eq!(for_devices(&room), ForDevices::Unheard);
+    // The same router at 2.4 GHz, heard late.
+    let low = room.air.beacon_at(1, [9; 6]);
+    for event in heard(&low, false) {
+        room.tell(Input::Radio(event));
+    }
+    room.tell(Input::Person(WifiRequest::Look));
+    assert_eq!(for_devices(&room), ForDevices::Fits);
+    assert!(room.states.len() > states, "the chat hears it");
+    room.pass(1000);
+    room.tell(Input::Person(WifiRequest::Look));
+    assert_eq!(for_devices(&room), ForDevices::Fits);
 }
 
 #[test]

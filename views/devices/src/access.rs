@@ -92,6 +92,22 @@ impl Devices {
         self.ask_waiting();
     }
 
+    /// What the others may do here, once the service has said it.
+    pub fn allows(&self, what: What) -> Option<Choice> {
+        Some(self.access.known?.choice.of(what))
+    }
+
+    /// Nobody may do more here than this.
+    pub fn allow_at_most(&mut self, most: Choice) {
+        if let Some(known) = &mut self.access.known {
+            let [see, operate] = [What::See, What::Operate].map(|what| known.choice.of(what));
+            (known.choice, known.was_asked) =
+                (RemoteChoice::new(see.min(most), operate.min(most)), true);
+            let choice = known.choice;
+            self.effects.push(DevicesRequest::AllowRemote(choice));
+        }
+    }
+
     pub(crate) fn knows_access(&self) -> bool {
         self.access.known.is_some()
     }

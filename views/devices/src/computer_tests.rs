@@ -629,3 +629,21 @@ fn a_screen_that_cannot_be_seen_has_no_button() {
     assert!(!has(&mut view, Action::SeeScreen), "it restarts");
     assert_eq!(view.screen_to_see(), None);
 }
+
+#[test]
+fn a_computer_is_known_by_its_name() {
+    let mut view = Devices::default();
+    assert_eq!(view.computer_in("show the screen of kitchen"), None);
+    view.event(unit(STUDY));
+    for (text, expected) in [
+        ("show the screen of the kitchen", Some(KITCHEN)),
+        ("operate Kitchen", Some(KITCHEN)),
+        ("show the screen of study", None),
+        ("show the screen of the attic", None),
+        ("", None),
+    ] {
+        assert_eq!(view.computer_in(text), expected, "{text}");
+    }
+    view.event(unit(FIRST));
+    assert_eq!(view.computer_in("kitchen or study"), None, "which one?");
+}

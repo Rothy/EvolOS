@@ -299,3 +299,29 @@ fn the_whole_question_can_be_used_on_a_small_screen() {
         assert!(seen.contains(&Action::Cancel));
     }
 }
+
+/// Somebody stopped a session, and a click makes it less from now on.
+#[test]
+fn a_click_allows_less_but_never_more() {
+    use Choice::{Always, Ask, Never};
+    let mut view = with([unit(2, 1)]);
+    assert_eq!(view.allows(What::See), None);
+    view.allow_at_most(Ask);
+    assert_eq!(allowed(&mut view), [], "nothing is known yet");
+    for (known, most, expected) in [
+        ((Always, Always), Ask, (Ask, Ask)),
+        ((Always, Always), Never, (Never, Never)),
+        ((Always, Never), Ask, (Ask, Never)),
+        ((Ask, Never), Always, (Ask, Never)),
+    ] {
+        let mut view = with([
+            unit(2, 1),
+            remote(RemoteChoice::new(known.0, known.1), true, true),
+        ]);
+        view.take_effects();
+        view.allow_at_most(most);
+        let expected = RemoteChoice::new(expected.0, expected.1);
+        assert_eq!(allowed(&mut view), [expected]);
+        assert_eq!(view.allows(What::See), Some(expected.of(What::See)));
+    }
+}

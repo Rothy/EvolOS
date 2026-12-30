@@ -6,6 +6,7 @@
 
 use alloc::{format, string::String, vec::Vec};
 use core::time::Duration;
+use evolos_actions::is_written_in;
 use evolos_device::PublicKey;
 use evolos_elements::{
     content::Tone,
@@ -125,6 +126,17 @@ impl Devices {
             Some(Question::Manager(key)) => Some(key),
             _ => None,
         }
+    }
+
+    /// The other computer of the unit whose name is in the text, if it is only one.
+    pub fn computer_in(&self, text: &str) -> Option<PublicKey> {
+        let managers = self.unit.iter().flat_map(|unit| &unit.managers);
+        let is_meant = |one: &&ManagerInfo| {
+            !one.is_me && !one.name.is_empty() && is_written_in(&one.name, text)
+        };
+        let mut named = managers.filter(is_meant);
+        let first = named.next()?;
+        named.next().is_none().then_some(first.key)
     }
 
     /// The computer whose page is open, if a person here may see its screen, and its

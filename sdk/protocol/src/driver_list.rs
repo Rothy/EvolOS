@@ -5,12 +5,12 @@
 use alloc::string::String;
 use serde::{Deserialize, Serialize};
 
-use crate::DeviceIds;
+use crate::{Bus, DeviceIds};
 
 /// From the chat to the manager, which works on one at a time.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum DriverWish {
-    /// Loads the list and looks in it for all USB devices without a driver.
+    /// Loads the list and looks in it for all devices without a driver.
     Find {
         /// The number of the newest list that this EvolOS ever saw.
         seen: u32,
@@ -40,6 +40,7 @@ pub struct ListedDriver {
     /// Who signed the list.
     pub publisher: String,
     /// The device that it was found for.
+    pub bus: Bus,
     pub vendor: u16,
     pub product: u16,
     pub bytes: u32,
@@ -51,7 +52,11 @@ pub struct ListedDriver {
 
 impl ListedDriver {
     pub const fn ids(&self) -> DeviceIds {
-        DeviceIds::usb(self.vendor, self.product)
+        DeviceIds {
+            bus: self.bus,
+            vendor: self.vendor,
+            product: self.product,
+        }
     }
 }
 

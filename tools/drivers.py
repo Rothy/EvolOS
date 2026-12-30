@@ -19,7 +19,8 @@ from release import check_beginning, output, sign
 from shared import REPORT, RESULTS, check_letters
 from versions import KEYS, ROOT
 
-USB = ROOT / "drivers" / "usb"
+FOLDERS = ROOT / "drivers"
+BUSES = ("usb", "pci")
 FOLDER = ROOT / "target" / "publish-drivers"
 # As in sdk/release and services/updates.
 LIST_FILE = "DRIVERS.LST"
@@ -38,11 +39,12 @@ class Driver:
     lines: list[str]
 
 
-def driver_in(folder: Path) -> Driver | None:
-    """The entry of a driver that is a program for one USB device."""
+def driver_in(folder: Path, bus: str = "usb") -> Driver | None:
+    """The entry of a driver that is a program for one device at this bus."""
     about = tomllib.loads((folder / "driver.toml").read_text(encoding="utf-8"))
-    devices = [match for match in about["match"] if match["bus"] == "usb"]
-    if not devices:
+    devices = [match for match in about["match"] if match["bus"] == bus]
+    # A driver in Rust is a part of EvolOS and comes with its updates.
+    if not devices or not (folder / "program.js").exists():
         return None
     name, version = about["name"], about.get("version", 1)
     if len(devices) > 1:
@@ -57,7 +59,7 @@ def driver_in(folder: Path) -> Driver | None:
         f"driver {name}",
         f"version {version}",
         f"interface {about.get('interface', 1)}",
-        f"usb {device}",
+        f"{bus} {device}",
         f"rights {' '.join(about['rights'])}",
         tested(name, folder / "REPORT.md", device, devices[0]["status"]),
         f"file {len(content)} {hashlib.sha256(content).hexdigest()}",
@@ -73,15 +75,18 @@ def tested(name: str, file: Path, device: str, status: str) -> str:
     return f"tested {report[3]}" if status == "tested" else "untested"
 
 
-def drivers_in(folder: Path) -> list[Driver]:
+def drivers_in(folder: Path, bus: str = "usb") -> list[Driver]:
     files = sorted(folder.glob("*/driver.toml"))
-    return [driver for file in files if (driver := driver_in(file.parent))]
+    return [driver for file in files if (driver := driver_in(file.parent, bus))]
 
 
 def list_text(drivers: list[Driver], number: int) -> str:
     lines = ["EvolOS drivers 1", f"number {number}", f"publisher {PUBLISHER}"]
     text = "\n".join(lines + [line for driver in drivers for line in driver.lines]) + "\n"
-    devices = re.findall(r"^usb (.+)$", text, re.MULTILINE)
+    names = re.findall(r"^driver (.+)$", text, re.MULTILINE)
+    if twice := {name for name in names if names.count(name) > 1}:
+        sys.exit(f"Several drivers have the name {', '.join(sorted(twice))}.")
+    devices = re.findall(rf"^((?:{'|'.join(BUSES)}) .+)$", text, re.MULTILINE)
     if twice := {device for device in devices if devices.count(device) > 1}:
         sys.exit(f"Several drivers are for the device {', '.join(sorted(twice))}. EvolOS could not choose.")
     return text
@@ -149,9 +154,9 @@ def main() -> None:
     arguments = parser.parse_args()
     keys = KEYS.read_text(encoding="utf-8")
     check_beginning(dict(os.environ), keys, output("git", "status", "--porcelain"))
-    drivers = drivers_in(USB)
+    drivers = [driver for bus in BUSES for driver in drivers_in(FOLDERS / bus, bus)]
     if not drivers:
-        sys.exit("There is no shared driver in drivers/usb yet.")
+        sys.exit("There is no shared driver in drivers/usb or drivers/pci yet.")
     text = list_text(drivers, number())
     before = published() if arguments.upload else None
     if before:

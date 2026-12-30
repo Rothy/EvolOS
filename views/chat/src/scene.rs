@@ -166,7 +166,7 @@ impl App {
         }
     }
 
-    fn dialog_of_view(&self) -> Option<u64> {
+    pub(crate) fn dialog_of_view(&self) -> Option<u64> {
         match self.view {
             View::Chat | View::Tasks | View::Music | View::Made(_) => None,
             View::Setup => self.setup.question_key(),

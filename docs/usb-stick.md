@@ -4,7 +4,7 @@ Version 0.2 starts into a chat with a language model that runs on your PC. Nothi
 
 ## What you need
 
-- A PC or Intel Mac with 64-bit UEFI (not legacy BIOS only, not ARM) and 4 GB of memory
+- A PC or Intel Mac with 64-bit UEFI (not legacy BIOS only, not ARM) and 4 GB of memory. With 2 GB, choose the [smallest model](../services/model/README.md#tested-models) in Setup
 - A keyboard. A mouse helps but is not needed
 - A USB stick; **formatting deletes everything on it**
 

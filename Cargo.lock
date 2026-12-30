@@ -1928,6 +1928,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "evolos-intel-wifi"
+version = "0.1.0"
+dependencies = [
+ "evolos-cell",
+ "evolos-protocol",
+ "miniz_oxide",
+]
+
+[[package]]
 name = "evolos-intruder"
 version = "0.1.0"
 dependencies = [
@@ -1939,10 +1948,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "evolos-iwm"
+version = "0.1.0"
+dependencies = [
+ "evolos-cell",
+ "evolos-intel-wifi",
+ "evolos-protocol",
+]
+
+[[package]]
 name = "evolos-iwx"
 version = "0.1.0"
 dependencies = [
  "evolos-cell",
+ "evolos-intel-wifi",
  "evolos-protocol",
 ]
 

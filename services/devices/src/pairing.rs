@@ -18,11 +18,11 @@ use evolos_device::{
 };
 use evolos_protocol::{
     DeviceWifiEvent, DeviceWifiRequest, PairWifi, PairingProblem, PairingStep, SerialEvent,
-    SerialRequest,
+    SerialRequest, can_change_wifi,
 };
 use zeroize::{Zeroize, Zeroizing};
 
-use crate::{arrivals::Agreed, updating::number, wire::Wire};
+use crate::{arrivals::Agreed, wire::Wire};
 
 /// What a device calls this EvolOS.
 const OWNER: &str = "EvolOS";
@@ -38,8 +38,6 @@ const SLOW: Duration = Duration::from_secs(45);
 /// To try another Wi-Fi. If it does not work, a device needs up to 189 seconds until it
 /// says so, see `embedded/espressif/src/radio.rs`.
 const TRIAL: Duration = Duration::from_secs(200);
-/// The first firmware that says that it joined another Wi-Fi only if it did.
-const TELLS_TRUTH: [u32; 3] = [0, 9, 1];
 
 /// What a person asked for.
 pub struct Wanted {
@@ -429,7 +427,7 @@ impl Pairing {
             }
             (Stage::Hello, Reply::About(about)) => {
                 self.knows_managers = knows_managers(&about.firmware);
-                self.tells_truth = number(&about.firmware) >= Some(TELLS_TRUTH);
+                self.tells_truth = can_change_wifi(&about.firmware);
                 let next = match self.agreed.key {
                     Some(_) => Stage::Meet,
                     None => self.before_join(),

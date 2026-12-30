@@ -3,7 +3,7 @@
 
 use alloc::{format, string::String, vec::Vec};
 use evolos_elements::scene::{Button, Look};
-use evolos_protocol::{Bus, DeviceIds, DriverProblem, ListedDriver};
+use evolos_protocol::{DeviceIds, DriverProblem, ListedDriver, UsbDevice};
 
 use super::{DriverState, KeptDriver, Origin, plain, title};
 use crate::{Action, Setup, state::Question};
@@ -45,13 +45,6 @@ impl Listed {
     /// How it stands for a device without a driver, and what to do about it.
     pub fn at_device<'a>(&self, index: usize, ids: DeviceIds) -> At<'a> {
         const LOAD: &str = "Load driver";
-        if ids.bus == Bus::Pci {
-            // The list has only drivers for USB.
-            return At {
-                text: None,
-                button: None,
-            };
-        }
         let look = Some(Button::new(
             Some(Action::LookForDriver(index)),
             "Look for a driver",
@@ -244,11 +237,20 @@ impl Setup {
         };
         Some(LoadQuestion {
             title,
-            facts: facts(offer, ids, old),
+            facts: facts(offer, ids, old, device),
             text,
+            risk: device.is_some_and(reaches_all_memory).then_some(RISK),
             yes,
         })
     }
+}
+
+/// As the workshop says it.
+const RISK: &str = "On this PC, a mistake in the driver can reach all memory. If the settings of \
+                    the firmware offer Intel VT-d, it is safer to turn it on first.";
+
+fn reaches_all_memory(device: &UsbDevice) -> bool {
+    device.pci.is_some_and(|range| range.reaches_all_memory)
 }
 
 type Facts = [(&'static str, String); 5];
@@ -257,12 +259,14 @@ pub(crate) struct LoadQuestion {
     pub title: String,
     pub facts: Facts,
     pub text: String,
+    /// What a person should know about this PC before the yes.
+    pub risk: Option<&'static str>,
     /// The label of the button.
     pub yes: &'static str,
 }
 
 /// With the version that the person has, if there is one.
-fn facts(offer: &ListedDriver, ids: String, old: Option<u32>) -> Facts {
+fn facts(offer: &ListedDriver, ids: String, old: Option<u32>, device: Option<&UsbDevice>) -> Facts {
     let tested = match &offer.tested {
         Some(version) => {
             let version = plain(version);
@@ -271,15 +275,19 @@ fn facts(offer: &ListedDriver, ids: String, old: Option<u32>) -> Facts {
         None => "Nobody has confirmed yet that it works.".into(),
     };
     let (name, version) = (plain(&offer.name), offer.version);
-    let (driver, rights) = match old {
-        Some(old) => (
-            format!("{name}, version {version}. You have version {old}."),
-            "This device, as before. It cannot reach your files or the network.",
-        ),
-        None => (
-            format!("{name}, version {version}"),
-            "This device. It cannot reach your files or the network.",
-        ),
+    let driver = match old {
+        Some(old) => format!("{name}, version {version}. You have version {old}."),
+        None => format!("{name}, version {version}"),
+    };
+    // All that goes through a network card goes through its driver.
+    let is_card = device.is_some_and(UsbDevice::is_network_card);
+    let rights = match (is_card, old.is_some()) {
+        (true, true) => "This network card, as before. It cannot reach your files.",
+        (true, false) => {
+            "This network card, which then connects this PC. It cannot reach your files."
+        }
+        (false, true) => "This device, as before. It cannot reach your files or the network.",
+        (false, false) => "This device. It cannot reach your files or the network.",
     };
     [
         ("Device", ids),
@@ -299,7 +307,7 @@ mod tests {
     };
     use evolos_actions::Layout;
     use evolos_elements::font::Fonts;
-    use evolos_protocol::{Key, TriedDevice, UsbDevice, keys};
+    use evolos_protocol::{Bus, Key, PciRange, TriedDevice, keys};
 
     const SMALL: (i32, i32) = (320, 200);
 
@@ -308,6 +316,7 @@ mod tests {
             name: "reader".into(),
             version: 2,
             publisher: "EvolOS".into(),
+            bus: READER.bus,
             vendor: READER.vendor,
             product: READER.product,
             bytes: 900,
@@ -404,6 +413,50 @@ mod tests {
     }
 
     #[test]
+    fn a_device_inside_the_pc_says_what_its_driver_can_reach() {
+        const NETWORK: u32 = 0x02_0000;
+        let ids = DeviceIds::pci(READER.vendor, READER.product);
+        let question = |class, reaches_all_memory, old| {
+            let mut view = Setup::default();
+            view.open(Section::Hardware);
+            view.unused(Some(UsbDevice {
+                place: [0, 1, 8].into(),
+                vendor: ids.vendor,
+                product: ids.product,
+                classes: [class].into(),
+                pci: Some(PciRange {
+                    reaches_all_memory,
+                    ..PciRange::default()
+                }),
+                ..UsbDevice::default()
+            }));
+            view.all_arrived();
+            let offer = ListedDriver {
+                bus: Bus::Pci,
+                ..offer(false)
+            };
+            view.show_listed(Search::Done, [offer].into());
+            if old {
+                let mut kept = kept(Some(1));
+                kept.device.bus = Bus::Pci;
+                view.show_drivers([kept].into(), [Some(DriverState::Running)].into());
+            }
+            begins_with(&mut view, &[Action::LoadDriver(0)]);
+            view.act(Action::LoadDriver(0));
+            begins_with(&mut view, &[Action::Agree, Action::Cancel]);
+            let question = view.load_question(ids).unwrap();
+            (question.facts[3].1.clone(), question.risk)
+        };
+        let (rights, risk) = question(0x04_0300, false, false);
+        assert!(rights.ends_with("your files or the network."));
+        assert_eq!(risk, None);
+        let (rights, risk) = question(NETWORK, true, false);
+        assert!(rights.starts_with("This network card, which then connects this PC."));
+        assert_eq!(risk, Some(RISK));
+        assert!(question(NETWORK, true, true).0.contains("as before"));
+    }
+
+    #[test]
     fn a_driver_is_loaded_only_after_a_yes() {
         let mut view = with(Search::Done, &[offer(false)]);
         view.act(Action::LoadDriver(1));
@@ -458,7 +511,7 @@ mod tests {
     #[test]
     fn the_question_says_who_tested_it() {
         let mut offer = offer(false);
-        let tested = |offer: &ListedDriver| facts(offer, String::new(), None)[4].1.clone();
+        let tested = |offer: &ListedDriver| facts(offer, String::new(), None, None)[4].1.clone();
         assert_eq!(tested(&offer), "Nobody has confirmed yet that it works.");
         offer.tested = Some("0.1.0".into());
         assert!(tested(&offer).ends_with("EvolOS 0.1.0."));
@@ -473,6 +526,7 @@ mod tests {
                 product: 1,
                 name: "Reader".into(),
                 works: true,
+                evolos: String::new(),
             },
             origin: version.map(|version| Origin {
                 publisher: "EvolOS".into(),
@@ -591,7 +645,7 @@ mod tests {
             assert_eq!(view.question, None);
             assert_eq!(view.take_agreed(), agreed);
         }
-        let facts = facts(&offer(false), "0008:0001".into(), Some(1));
+        let facts = facts(&offer(false), "0008:0001".into(), Some(1), None);
         assert_eq!(facts[1].1, "reader, version 2. You have version 1.");
         assert!(facts[3].1.starts_with("This device, as before."));
 

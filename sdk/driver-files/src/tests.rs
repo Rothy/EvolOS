@@ -8,6 +8,7 @@ fn tester() -> SharedDriver {
             product: 0x4433,
             name: "Acme Card Reader".into(),
             works: true,
+            evolos: "0.8.0".into(),
         },
         documents: "sys/dev/usb/a.c\nsys/dev/usb/b.h, only the first 40 KiB".into(),
         description: "It has one endpoint, `a.c` line 7.".into(),
@@ -43,7 +44,7 @@ fn a_driver_becomes_four_files() {
     assert_eq!(
         file(&driver, "REPORT.md"),
         "# Report\n\n- **Device:** `Acme Card Reader`\n- **Id:** `08e6:4433`\n\
-         - **EvolOS:** 0.2.0\n- **Result:** A person used this driver with this device and \
+         - **EvolOS:** 0.8.0\n- **Result:** A person used this driver with this device and \
          confirmed that it works."
     );
     assert_eq!(driver.title(), "Acme Card Reader (08e6:4433)");
@@ -84,9 +85,24 @@ fn only_a_person_makes_it_tested() {
 }
 
 #[test]
-fn the_version_is_the_one_that_starts() {
-    let version = format!("version = \"{}\"", env!("CARGO_PKG_VERSION"));
-    assert!(include_str!("../../../boot/Cargo.toml").contains(&version));
+fn nobody_guesses_the_version() {
+    for version in [
+        "",
+        "0.8",
+        "0.8.0.1",
+        "0.8.0-rc",
+        "0.8.x",
+        "0.8.123456",
+        "0..8",
+    ] {
+        let mut driver = tester();
+        driver.device.evolos = version.into();
+        assert_eq!(
+            driver.files().err(),
+            Some(SharingProblem::Driver),
+            "{version}"
+        );
+    }
 }
 
 #[test]

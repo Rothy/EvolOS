@@ -1,49 +1,41 @@
-//! The card with its running program: commands, answers and what the card
-//! says about itself.
+//! The card with its running program, and what it says about itself.
 
 use crate::boot;
-use crate::bytes::{Bytes, u16_at, u32_at};
 use crate::chip::{Chip, Program, Settings, settings};
-use crate::commands::{self, Name};
-use crate::hardware::{Hardware, Host, micros, millis};
+use crate::commands;
+use crate::frames::{describe, read};
 use crate::image::{Image, extra};
 use crate::registers::*;
-use crate::ring::{Packet, Rings};
-use alloc::{collections::VecDeque, format, string::String, vec::Vec};
+use crate::ring::Rings;
+use crate::scan::scan;
+use alloc::{format, string::String, vec::Vec};
 use core::time::Duration;
 use evolos_cell::Memory;
+use evolos_intel_wifi::bytes::{Bytes, u16_at, u32_at};
+use evolos_intel_wifi::exchange::{ANSWER, Exchange, PREPARATION};
+use evolos_intel_wifi::frames::{HEADER, Way};
+use evolos_intel_wifi::hardware::{Hardware, Host};
+use evolos_intel_wifi::image::{receiving_paths, sending_paths};
+use evolos_intel_wifi::radio::{self, LAST_WORD, Note};
+use evolos_intel_wifi::station::{Beat, Connection, LAST_OF_LOW_BAND};
+use evolos_protocol::{RadioKey, RadioKeyKind, Station};
 
 const RUNS_WELL: u16 = 0xcafe;
-const FAILED: u8 = 0x40;
 /// Tables about errors are always above this place in the card.
 const INNER_MEMORY: u32 = 0x40_0000;
-/// More packets than this wait only while the card floods the driver.
-const MAX_PACKETS: usize = 512;
-
-const ANSWER: Duration = millis(1000);
-const PREPARATION: Duration = millis(2000);
-/// Even at the slowest rate, a frame is gone or given up long before.
-const SENDING: Duration = millis(15_000);
 
 /// In what the card says about a channel.
 const IS_USABLE: u32 = 1 << 0;
 const HAS_HIGH_BAND: u32 = 1 << 1;
 
-/// Channels above this are in the band of 5 GHz.
-pub const LAST_OF_LOW_BAND: u8 = 14;
-
 pub struct Card<R, H: Host> {
-    pub hardware: Hardware<R, H>,
-    pub rings: Rings<H::Memory>,
+    pub exchange: Exchange<R, H, Rings<H::Memory>>,
     pub address: [u8; 6],
     /// One bit for each path to an antenna.
     pub receiving: u8,
-    /// Where this card may be used, by its own word.
     pub channels: Vec<u8>,
-    packets: VecDeque<Packet>,
-    errors: [u32; 2],
-    /// When the card was last done with a frame, or got the first one.
-    progress: Duration,
+    /// How many parts of a connection the card has, see [`Card::build`].
+    pub parts: u8,
 }
 
 /// All channels of 2.4 and 5 GHz, in the order in which the card lists them.
@@ -95,52 +87,53 @@ impl<R: Memory, H: Host> Card<R, H> {
         let settings = settings(device).ok_or("is of a kind that EvolOS does not know yet")?;
         let hardware = Hardware::new(registers, host, settings.is_new);
         let rings = Rings::new(&hardware.host, settings.is_new);
+        let rings = rings.ok_or("gets no memory for its packets")?;
         let mut card = Card {
-            rings: rings.ok_or("gets no memory for its packets")?,
-            hardware,
+            exchange: Exchange::new(hardware, rings),
             address: [0; 6],
             receiving: 0,
             channels: Vec::new(),
-            packets: VecDeque::new(),
-            errors: [0; 2],
-            progress: Duration::ZERO,
+            parts: 0,
         };
         let result = card.start_all(settings, device);
         if result.is_err() {
-            card.stop();
+            boot::stop(&card.exchange.hardware);
         }
         result.map(|()| card)
     }
 
     fn start_all(&mut self, settings: Settings, device: u16) -> Result<(), String> {
-        boot::start_card(&self.hardware, settings)?;
-        let hardware = &self.hardware;
+        let hardware = &self.exchange.hardware;
+        boot::start_card(hardware, settings)?;
         let chip = Chip::new(hardware.read(REVISION), hardware.read(RADIO));
         let program = chip.program(device)?;
         let file = hardware.host.file(program.file);
         let file = file.ok_or_else(|| format!("needs the file {}", program.file))?;
-        let image = Image::read(file)?;
-        boot::start_program(hardware, settings, &self.rings, &image)?;
-        let alive = self.wait(commands::RUNS, ANSWER)?;
+        let image = Image::read(&file)?;
+        boot::start_program(hardware, settings, &self.exchange.rings, &image)?;
+        let alive = self.exchange.wait(commands::RUNS, ANSWER)?;
         let alive = Alive::read(&alive).ok_or("does not accept its program")?;
-        self.errors = alive.errors;
+        let tables = alive.errors.into_iter();
+        self.exchange.errors = tables.filter(|table| *table >= INNER_MEMORY).collect();
         if settings.is_new && alive.number != [0; 3] {
             self.give_extra(chip, program, alive.number)?;
         }
         self.command(commands::PREPARE, &commands::PREPARE_ALL.to_le_bytes())?;
         self.command(commands::NO_MORE_SETTINGS, &[0; 4])?;
-        self.wait(commands::PREPARED, PREPARATION)?;
+        self.exchange.wait(commands::PREPARED, PREPARATION)?;
         self.set_up(settings, program, &image)
     }
 
     fn give_extra(&mut self, chip: Chip, program: Program, number: [u32; 3]) -> Result<(), String> {
-        let file = program.extra.and_then(|name| self.hardware.host.file(name));
-        let pieces = file.and_then(|file| extra(file, number, chip.kind, chip.radio));
+        let hardware = &self.exchange.hardware;
+        let file = program.extra.and_then(|name| hardware.host.file(name));
+        let pieces = file.as_deref();
+        let pieces = pieces.and_then(|file| extra(file, number, chip.kind, chip.radio));
         let pieces = pieces.unwrap_or_default();
-        self.hardware.hold()?;
-        let result = boot::give_extra(&self.hardware, &self.rings, &pieces)
-            .and_then(|()| self.wait(commands::EXTRA_DONE, PREPARATION));
-        self.hardware.release();
+        hardware.hold()?;
+        let result = boot::give_extra(hardware, &self.exchange.rings, &pieces)
+            .and_then(|()| self.exchange.wait(commands::EXTRA_DONE, PREPARATION));
+        self.exchange.hardware.release();
         result.map(drop)
     }
 
@@ -158,8 +151,8 @@ impl<R: Memory, H: Host> Card<R, H> {
             0 => of_program,
             of_card => of_program & of_card,
         };
-        let sending = paths(image.sending_paths(), at(12)?);
-        self.receiving = paths(image.receiving_paths(), at(16)?);
+        let sending = paths(sending_paths(image.radio), at(12)?);
+        self.receiving = paths(receiving_paths(image.radio), at(16)?);
         let knows_country = at(20)? != 0;
         self.channels = usable(about.get(28..).unwrap_or_default(), has_high_band);
         self.address = self.read_address()?;
@@ -185,171 +178,131 @@ impl<R: Memory, H: Host> Card<R, H> {
     }
 
     fn read_address(&self) -> Result<[u8; 6], String> {
-        self.hardware.hold()?;
+        let hardware = &self.exchange.hardware;
+        hardware.hold()?;
         let read = |register| {
-            let [d, c, b, a] = self.hardware.read(register).to_le_bytes();
-            let [f, e, _, _] = self.hardware.read(register + 4).to_le_bytes();
+            let [d, c, b, a] = hardware.read(register).to_le_bytes();
+            let [f, e, _, _] = hardware.read(register + 4).to_le_bytes();
             [a, b, c, d, e, f]
         };
         let addresses = [ADDRESS_OF_BOARD, ADDRESS_OF_CARD].map(read);
-        self.hardware.release();
+        hardware.release();
         let address = addresses.into_iter().find(|address| is_real(*address));
         Ok(address.ok_or("has no address")?)
     }
 
-    /// Looks what happened and collects new packets.
-    pub fn look(&mut self) -> Result<(), String> {
-        let causes = self.hardware.read(CAUSES);
-        if causes == u32::MAX || causes & 0xffff_fff0 == 0xa5a5_a5a0 {
-            return Err("does not answer any more".into());
-        }
-        if causes != 0 {
-            self.hardware.write(CAUSES, causes);
-            self.hardware.write(TRANSFERS, TRANSFERS_RECEIVED);
-        }
-        if causes & PROGRAM_RUNS != 0 {
-            self.rings.offer(&self.hardware);
-        }
-        if causes & RADIO_SWITCHED != 0 {
-            boot::check_switch(&self.hardware)?;
-        }
-        if causes & PROGRAM_FAILED != 0 {
-            return Err(self.error());
-        }
-        if causes & CARD_FAILED != 0 {
-            return Err("stopped with an error".into());
-        }
-        for packet in self.rings.receive(&self.hardware) {
-            if is_name(&packet, commands::SEND) {
-                self.read_sent(&packet.data);
-            } else if self.packets.len() < MAX_PACKETS || !is_name(&packet, commands::RECEIVED) {
-                self.packets.push_back(packet);
-            }
-        }
-        let is_late = self.hardware.host.now() >= self.progress + SENDING;
-        match self.rings.waiting() > 0 && is_late {
-            true => Err("does not send any more".into()),
-            false => Ok(()),
-        }
-    }
-
-    /// The card says up to which place it is done with the frames.
-    fn read_sent(&mut self, data: &[u8]) {
-        let is_single = data.first().is_some_and(|count| *count <= 1);
-        let end = u32_at(data, 44).and_then(|end| u16::try_from(end).ok());
-        if let Some(end) = end.filter(|_| is_single) {
-            self.rings.sent(end);
-            self.progress = self.hardware.host.now();
-        }
-    }
-
-    /// Hands over a frame, see [`Rings::send`].
-    pub fn send(&mut self, parts: (&[u8], &[u8]), length: usize) {
-        if self.rings.waiting() == 0 {
-            self.progress = self.hardware.host.now();
-        }
-        self.rings
-            .send(&self.hardware, commands::SEND.1, parts, length);
-    }
-
-    /// Waits until the card is done with all frames, but not longer.
-    pub fn wait_until_sent(&mut self, limit: Duration) -> Result<(), String> {
-        let end = self.hardware.host.now() + limit;
-        while self.rings.waiting() > 0 && self.hardware.host.now() < end {
-            self.look()?;
-            self.hardware.host.pause(micros(50));
-        }
-        Ok(())
-    }
-
-    /// The program in the card failed. It leaves a number that says why.
-    fn error(&self) -> String {
-        let mut numbers = Vec::new();
-        if self.hardware.hold().is_ok() {
-            let tables = self.errors.iter().filter(|table| **table >= INNER_MEMORY);
-            numbers.extend(tables.map(|table| self.hardware.read_inner(*table)));
-            self.hardware.release();
-        }
-        match numbers.iter().find(|[is_valid, _]| *is_valid != 0) {
-            Some([_, number]) => format!("stopped with the error {number:#x}"),
-            None => "stopped with an unknown error".into(),
-        }
-    }
-
-    pub fn next_packet(&mut self) -> Option<Packet> {
-        self.packets.pop_front()
-    }
-
-    fn wait_for(
-        &mut self,
-        limit: Duration,
-        is_it: impl Fn(&Packet) -> bool,
-    ) -> Result<Packet, String> {
-        let end = self.hardware.host.now() + limit;
-        loop {
-            self.look()?;
-            let index = self.packets.iter().position(&is_it);
-            if let Some(packet) = index.and_then(|index| self.packets.remove(index)) {
-                return Ok(packet);
-            }
-            if self.hardware.host.now() >= end {
-                return Err("does not answer".into());
-            }
-            self.hardware.host.pause(micros(50));
-        }
-    }
-
-    /// Drops a packet that should come soon and that nobody needs any more.
-    pub fn forget(
-        &mut self,
-        limit: Duration,
-        is_it: impl Fn(&Packet) -> bool,
-    ) -> Result<(), String> {
-        let end = self.hardware.host.now() + limit;
-        loop {
-            self.look()?;
-            let index = self.packets.iter().position(&is_it);
-            let packet = index.and_then(|index| self.packets.remove(index));
-            if packet.is_some() || self.hardware.host.now() >= end {
-                return Ok(());
-            }
-            self.hardware.host.pause(micros(50));
-        }
-    }
-
-    fn wait(&mut self, name: Name, limit: Duration) -> Result<Vec<u8>, String> {
-        let packet = self.wait_for(limit, |packet| is_name(packet, name))?;
-        Ok(packet.data)
-    }
-
-    /// Gives a command and waits for the answer.
-    pub fn command(&mut self, name: Name, content: &[u8]) -> Result<Vec<u8>, String> {
-        let (group, code, _) = name;
-        let place = self.rings.command(&self.hardware, name, content);
-        let is_answer = |packet: &Packet| (packet.queue, packet.place) == (0, place);
-        let answer = self
-            .wait_for(ANSWER, is_answer)
-            .map_err(|reason| format!("{reason}, at the command {group}/{code:#04x}"))?;
-        if answer.group & FAILED != 0 || is_name(&answer, commands::REFUSED) {
-            return Err(format!("refuses the command {group}/{code:#04x}"));
-        }
-        Ok(answer.data)
-    }
-
-    /// Gives a command that the card answers with a number.
-    pub fn ask(&mut self, name: Name, content: &[u8]) -> Result<u32, String> {
-        let answer = self.command(name, content)?;
-        let number = u32_at(&answer, 0).filter(|_| answer.len() == 4);
-        Ok(number.ok_or("gives an answer without a number")?)
-    }
-
-    pub fn stop(&self) {
-        boot::stop(&self.hardware);
+    pub fn command(&mut self, name: commands::Name, content: &[u8]) -> Result<Vec<u8>, String> {
+        self.exchange.command(name, content)
     }
 }
 
-pub fn is_name(packet: &Packet, (group, code, _): Name) -> bool {
-    (packet.group, packet.code) == (group, code)
+/// Whether the card stopped to stay on the channel.
+fn has_ended(data: &[u8]) -> bool {
+    u32_at(data, 8) == Some(0) && u32_at(data, 12) == Some(0)
+}
+
+impl<R: Memory, H: Host> radio::Card for Card<R, H> {
+    fn address(&self) -> [u8; 6] {
+        self.address
+    }
+
+    fn channels(&self) -> &[u8] {
+        &self.channels
+    }
+
+    fn now(&self) -> Duration {
+        self.exchange.hardware.host.now()
+    }
+
+    fn look(&mut self) -> Result<(), String> {
+        self.exchange.look()
+    }
+
+    fn next_note(&mut self) -> Option<Note> {
+        let is_new = self.exchange.hardware.is_new;
+        while let Some(packet) = self.exchange.next_packet() {
+            let data = &packet.data;
+            let number = |offset| u32_at(data, offset).unwrap_or(0);
+            let note = match (packet.group, packet.code, 0) {
+                commands::RECEIVED => read(data, is_new).map(Note::Frame),
+                commands::SCAN_DONE => Some(Note::ScanDone),
+                commands::SCAN_ROUND_DONE => Some(Note::ScanRoundDone),
+                commands::STAYS_ON_CHANNEL => has_ended(data).then_some(Note::LeftChannel),
+                commands::MISSED_BEACONS | commands::NEW_MISSED_BEACONS => {
+                    Some(Note::Missed(number(4)))
+                }
+                commands::CHANNEL_CHANGES => Some(Note::Moves),
+                commands::TOO_HOT => Some(Note::TooHot(number(0) as u16)),
+                _ => None,
+            };
+            if note.is_some() {
+                return note;
+            }
+        }
+        None
+    }
+
+    fn has_room(&self) -> bool {
+        self.exchange.rings.has_room()
+    }
+
+    fn send(&mut self, header: &[u8; HEADER], content: &[u8], way: Way) {
+        self.exchange.starts_to_send();
+        let Exchange {
+            hardware, rings, ..
+        } = &mut self.exchange;
+        let head = describe(hardware.is_new, header, content.len(), way);
+        let length = HEADER + content.len();
+        rings.send(hardware, commands::SEND.1, (&head, content), length);
+    }
+
+    fn wait_until_sent(&mut self, limit: Duration) -> Result<(), String> {
+        self.exchange.wait_until_sent(limit)
+    }
+
+    fn scan(&mut self, name: &[u8], is_joined: bool) -> Result<(), String> {
+        let order = scan(self.address, &self.channels, name, is_joined);
+        self.command(commands::SCAN, &order).map(drop)
+    }
+
+    fn end_scan(&mut self) -> Result<(), String> {
+        self.command(commands::END_SCAN, &[0; 8])?;
+        // Its last word must not end the next scan.
+        self.exchange.forget(LAST_WORD, commands::SCAN_DONE)
+    }
+
+    fn tune(&mut self, connection: &Connection) -> Result<bool, String> {
+        let worked = self.build(connection)?;
+        match worked {
+            true => drop(self.command(commands::STATISTICS, &1u32.to_le_bytes())?),
+            false => self.take_down(&connection.station)?,
+        }
+        Ok(worked)
+    }
+
+    fn stay(&mut self, station: &Station) -> Result<(), String> {
+        self.stay_on_channel(station)
+    }
+
+    fn settle(&mut self, connection: &Connection, beat: Beat) -> Result<(), String> {
+        self.complete(connection, beat)
+    }
+
+    fn add_key(&mut self, key: &RadioKey, station: &Station) -> Result<bool, String> {
+        self.give_key(key, station.safe_farewells).map(|()| true)
+    }
+
+    fn remove_key(&mut self, kind: RadioKeyKind, id: u8) -> Result<(), String> {
+        self.take_key(kind, id)
+    }
+
+    fn leave(&mut self, connection: &Connection) -> Result<(), String> {
+        self.undo(connection)
+    }
+
+    fn stop(&self) {
+        boot::stop(&self.exchange.hardware);
+    }
 }
 
 #[cfg(test)]

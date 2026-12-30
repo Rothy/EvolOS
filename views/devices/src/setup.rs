@@ -20,7 +20,7 @@ use evolos_elements::{
     select::Choice,
 };
 use evolos_protocol::{
-    DeviceKind, DeviceSetup, DevicesRequest, Harm, MAX_SAID, MAX_UNIT_NAME, Said,
+    DeviceKind, DeviceSetup, DevicesRequest, Harm, MAX_SAID, MAX_UNIT_NAME, Said, can_change_wifi,
 };
 
 use crate::{
@@ -32,6 +32,9 @@ use crate::{
 };
 
 type Scene<'a> = AnyScene<'a, Action>;
+
+const TOO_OLD: &str = "This device needs firmware 0.9.1 or newer first. With its present one, a \
+                       wrong password could cut it off from every Wi-Fi.";
 
 pub(crate) const NAME_RULE: &str = "Use up to 24 letters, digits, spaces, - and _.";
 
@@ -196,6 +199,10 @@ impl Device {
         let is_there = info.is_connected && self.changed.is_none();
         is_there && info.kind == DeviceKind::Embedded && info.rights.has(Right::Develop)
     }
+
+    fn can_change_wifi(&self) -> bool {
+        can_change_wifi(&self.info.firmware)
+    }
 }
 
 /// What a person does.
@@ -213,7 +220,8 @@ impl Devices {
         if self.current().is_some_and(Device::may_setup) {
             self.draft = Draft::default();
             self.ask(Question::Network);
-            self.focus = Some(Action::Write(Field::Network));
+            let can_change = self.current().is_some_and(Device::can_change_wifi);
+            self.focus = can_change.then_some(Action::Write(Field::Network));
         }
     }
 
@@ -303,7 +311,8 @@ impl Devices {
 
     fn save_network(&mut self) -> Result<(), String> {
         let access = self.draft.access()?;
-        if let Some(key) = self.current().map(|device| device.info.key) {
+        let device = self.current().filter(|device| device.can_change_wifi());
+        if let Some(key) = device.map(|device| device.info.key) {
             self.set_up(key, DeviceSetup::Join(access));
         }
         Ok(())
@@ -410,6 +419,8 @@ impl Devices {
     pub(crate) fn draw_setup(&mut self, scene: &mut Scene, question: Question) {
         let device = self.current();
         let may_setup = device.is_some_and(Device::may_setup);
+        let is_too_old =
+            question == Question::Network && !device.is_some_and(Device::can_change_wifi);
         let (title, chip) = match (question, device) {
             (Question::Pair(_), _) => ("Pair this device".into(), None),
             (Question::Name, _) => ("Change the name".into(), None),
@@ -431,11 +442,16 @@ impl Devices {
             }
             flow.add(|at| match question {
                 Question::Name => draw_name(scene, at, &mut draft, may_setup),
+                Question::Network if is_too_old => scene.body(at, TOO_OLD),
                 Question::Network => draw_network(scene, at, &mut draft),
                 Question::Pair(_) => draw_pair(scene, at, &mut draft),
                 _ => draw_function(scene, at, &mut draft, chip.as_ref(), may_setup),
             });
             flow.add(|at| {
+                if is_too_old {
+                    let close = Button::new(Some(Action::Cancel), "Close", Look::Outlined);
+                    return scene.buttons(at, &[close]);
+                }
                 let is_saving = draft.saving.is_some();
                 let save = (!is_saving).then_some(Action::Save);
                 let is_pair = matches!(question, Question::Pair(_));

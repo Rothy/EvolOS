@@ -87,7 +87,7 @@ pub use devices::{
     IntroductionState, JoinProblem, Joining, MAX_DEVICES, MAX_FOLDERS, MAX_LOST, MAX_MANAGERS,
     MAX_SAID, MAX_UNIT_NAME, ManagerInfo, Offers, PairingProblem, PairingStep, PartInfo, Plugged,
     PluggedState, Probe, ProbeProblem, Probed, Question, Said, Standing, UnitInfo, Update,
-    UpdateWait, Updates, unit_name,
+    UpdateWait, Updates, can_change_wifi, firmware_number, unit_name,
 };
 pub use disks::{DiskContent, DiskInfo};
 pub use driver::{Broken, CardLink, Ethernet, InputDriver, NetworkDriver, Started};

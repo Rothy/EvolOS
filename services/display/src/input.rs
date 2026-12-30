@@ -32,6 +32,8 @@ pub struct Input {
     height: u32,
     sources: BTreeMap<SourceId, Source>,
     caps_lock: bool,
+    /// A key for the menu that is down, as long as nothing else happened since.
+    alone: Option<u8>,
     repeat: Option<(SourceId, u8, Duration)>,
     x: u32,
     y: u32,
@@ -134,6 +136,7 @@ impl Input {
     pub fn take_held(&mut self) {
         self.is_taken = self.is_button_down();
         self.repeat = None;
+        self.alone = None;
     }
 
     fn free_released(&mut self) {
@@ -143,6 +146,7 @@ impl Input {
     /// Movements and devices are not returned, because only the last state counts.
     pub fn event(&mut self, id: SourceId, event: InputEvent, now: Duration) -> Vec<WindowEvent> {
         let mut events = Vec::new();
+        let is_first = !self.sources.values().any(|source| !source.keys.is_empty());
         let source = self.sources.entry(id).or_default();
         match event {
             InputEvent::Devices { keyboard, mouse } => {
@@ -150,6 +154,7 @@ impl Input {
                 source.mouse = mouse;
                 if !keyboard {
                     source.keys.clear();
+                    self.alone = None;
                     self.repeat = self.repeat.filter(|&(repeating, ..)| repeating != id);
                 }
                 if !mouse {
@@ -166,7 +171,15 @@ impl Input {
                     {
                         self.repeat = None;
                     }
-                } else if source.keys.insert(usage) && !is_modifier(usage) {
+                    if self.alone.take_if(|alone| *alone == usage).is_some() {
+                        events.push(self.key(keys::MENU));
+                    }
+                } else if source.keys.insert(usage) {
+                    // A combination such as Command + C is no order for the menu.
+                    self.alone = Some(usage).filter(|&usage| is_first && is_for_menu(usage));
+                    if is_modifier(usage) {
+                        return events;
+                    }
                     if usage == keys::CAPS_LOCK {
                         self.caps_lock = !self.caps_lock;
                     } else {
@@ -186,6 +199,7 @@ impl Input {
                 (self.x, self.y) = self.place(x, y);
             }
             InputEvent::Button { button, pressed } => {
+                self.alone = None;
                 let bit = 1u8.checked_shl(button.into()).unwrap_or(0);
                 if pressed {
                     source.buttons |= bit;
@@ -196,7 +210,10 @@ impl Input {
                 }
                 events.push(self.pointer_event());
             }
-            InputEvent::Wheel(steps) => events.push(WindowEvent::Wheel(steps.into())),
+            InputEvent::Wheel(steps) => {
+                self.alone = None;
+                events.push(WindowEvent::Wheel(steps.into()));
+            }
         }
         events
     }
@@ -204,6 +221,7 @@ impl Input {
     /// The driver has ended, so it can no longer report released keys.
     pub fn remove(&mut self, id: SourceId) {
         self.sources.remove(&id);
+        self.alone = None;
         if self.repeat.is_some_and(|(source, ..)| source == id) {
             self.repeat = None;
         }
@@ -241,6 +259,10 @@ impl Input {
     }
 }
 
+fn is_for_menu(usage: u8) -> bool {
+    matches!(usage, keys::LEFT_COMMAND | keys::RIGHT_COMMAND)
+}
+
 fn is_modifier(usage: u8) -> bool {
     usage >= keys::LEFT_CONTROL
 }
@@ -275,19 +297,66 @@ mod tests {
         input.event(id, pressed, NOW)
     }
 
-    fn release(input: &mut Input, id: SourceId, usage: u8) {
-        let released = InputEvent::Key {
-            usage,
-            pressed: false,
-        };
-        assert_eq!(input.event(id, released, NOW), []);
-    }
-
     fn key(event: &WindowEvent) -> Key {
         match event {
             WindowEvent::Key(key) => *key,
             _ => panic!("{event:?} is no key"),
         }
+    }
+
+    fn let_go(input: &mut Input, id: SourceId, usage: u8) -> Vec<WindowEvent> {
+        let released = InputEvent::Key {
+            usage,
+            pressed: false,
+        };
+        input.event(id, released, NOW)
+    }
+
+    /// Says nothing to the window, except for a key of the menu.
+    fn release(input: &mut Input, id: SourceId, usage: u8) {
+        assert_eq!(let_go(input, id, usage), []);
+    }
+
+    #[test]
+    fn a_key_for_the_menu_counts_when_it_goes_up_alone() {
+        let mut input = Input::new(100, 100);
+        for usage in [keys::LEFT_COMMAND, keys::RIGHT_COMMAND] {
+            assert!(press(&mut input, 1, usage).is_empty());
+            // A PS/2 keyboard says again and again that a key is down.
+            assert!(press(&mut input, 1, usage).is_empty());
+            assert_eq!(input.next_repeat(), None);
+            let events = let_go(&mut input, 1, usage);
+            assert_eq!(events.len(), 1);
+            assert_eq!(key(&events[0]).usage, keys::MENU);
+            assert!(let_go(&mut input, 1, usage).is_empty());
+        }
+    }
+
+    #[test]
+    fn a_combination_does_not_open_the_menu() {
+        let mut input = Input::new(100, 100);
+        let c = keys::A + 2;
+        for (first, second) in [
+            (keys::LEFT_COMMAND, c),
+            (c, keys::LEFT_COMMAND),
+            (keys::RIGHT_COMMAND, keys::LEFT_SHIFT),
+            (keys::LEFT_COMMAND, keys::RIGHT_COMMAND),
+        ] {
+            // They can be on two keyboards.
+            press(&mut input, 1, first);
+            press(&mut input, 2, second);
+            assert!(let_go(&mut input, 2, second).is_empty());
+            assert!(let_go(&mut input, 1, first).is_empty());
+        }
+        let click = |pressed| InputEvent::Button { button: 0, pressed };
+        for event in [click(true), click(false), InputEvent::Wheel(1)] {
+            press(&mut input, 1, keys::LEFT_COMMAND);
+            input.event(2, event, NOW);
+            assert!(let_go(&mut input, 1, keys::LEFT_COMMAND).is_empty());
+        }
+        press(&mut input, 1, keys::LEFT_COMMAND);
+        input.remove(1);
+        assert!(let_go(&mut input, 1, keys::LEFT_COMMAND).is_empty());
     }
 
     #[test]

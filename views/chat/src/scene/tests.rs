@@ -15,6 +15,8 @@ use evolos_protocol::{
 };
 use evolos_setup::Section;
 
+type Change = fn(&mut App);
+
 fn number(app: &mut App) -> u64 {
     app.view();
     app.scene_now().number
@@ -63,7 +65,7 @@ fn what_nobody_could_answer_makes_no_new_scene() {
 fn every_view_and_every_question_is_a_scene_of_its_own() {
     let mut app = connected();
     let mut last = number(&mut app);
-    let steps: [(&str, fn(&mut App)); 11] = [
+    let steps: [(&str, Change); 11] = [
         ("setup", |app| app.open(Section::Hardware)),
         ("question", |app| app.act(Action::Power)),
         ("no question", |app| app.act(Action::Cancel)),

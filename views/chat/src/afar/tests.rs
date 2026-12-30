@@ -84,7 +84,7 @@ fn id_of(app: &App) -> u32 {
 }
 
 /// The screen of the kitchen is open here, with a picture.
-fn looking() -> (App, u32) {
+pub(crate) fn looking() -> (App, u32) {
     let mut app = page_of(KITCHEN);
     let id = calls(&mut app);
     app.view();

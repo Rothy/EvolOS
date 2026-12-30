@@ -15,8 +15,10 @@ struct Outline {
     /// How far the question for the passphrase is, if it covers everything.
     unlock: Option<bool>,
     view: View,
-    /// The cell of the open view, and what stands in its place.
-    cell: Option<(u32, Option<(String, Option<Action>)>)>,
+    /// The number of the open view in a cell.
+    cell: Option<u32>,
+    /// What stands in its place, or above its last picture.
+    notice: Option<(String, Option<Action>)>,
     question: Option<(Question, u64)>,
     menu: Option<usize>,
     /// Whether the conversation is open, and the view has the whole screen.
@@ -56,6 +58,7 @@ impl App {
                 unlock: Some(self.unlock.asks()),
                 view: View::Chat,
                 cell: None,
+                notice: None,
                 question: None,
                 menu: None,
                 line: (false, false),
@@ -68,12 +71,10 @@ impl App {
         Outline {
             unlock: None,
             view: self.view,
-            cell: open.map(|open| {
-                let notice = open.notice().or_else(|| open.card());
-                let button = |action: (Action, String)| action.0;
-                let notice = notice.map(|one| (one.title, one.button.map(button)));
-                (open.content.serial, notice)
-            }),
+            cell: open.map(|open| open.content.serial),
+            notice: open
+                .and_then(|open| open.notice().or_else(|| open.card()))
+                .map(|one| (one.title, one.button.map(|(action, _)| action))),
             question: self.question.map(|one| (one, self.content_of(one))),
             menu: self.shown,
             line: (self.line.is_open, self.line.is_full),

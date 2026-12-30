@@ -325,7 +325,7 @@ const NO_ACCESS: &str =
 /// What its choice means for a person here, and whether that is only a note.
 fn allowed(says: &PcSays) -> Option<(bool, &'static str)> {
     let shows = says.level >= LEVEL_OF_SCREEN;
-    let see = Some(says.choice.of(What::See)).filter(|_| shows);
+    let see = shows.then_some(says.choice.of(What::See));
     Some(match (says.choice.of(What::Operate), see) {
         (Choice::Never, Some(Choice::Ask)) => (
             true,

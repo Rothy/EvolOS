@@ -225,8 +225,10 @@ pub(crate) mod tests {
 
     #[test]
     fn a_moment_is_said_the_way_people_do() {
-        let mut clock = Clock::default();
-        clock.zone = find("Europe/Berlin").unwrap();
+        let mut clock = Clock {
+            zone: find("Europe/Berlin").unwrap(),
+            ..Clock::default()
+        };
         let now = CHRISTMAS_EVE / 1000;
         let on = |date: &str, time: &str| Moment::On(date.into(), time.into());
         let hour = 3600;

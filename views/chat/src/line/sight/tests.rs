@@ -387,3 +387,12 @@ fn no_model_reads_what_another_computer_says() {
         assert!(!learned.contains("Ignore"), "{learned}");
     }
 }
+
+#[test]
+fn no_model_sees_the_screen_of_another_computer() {
+    let (mut app, _) = crate::afar::tests::looking();
+    let learned = learns(&mut app, "What is on this screen?");
+    let expected = "The screen of another computer. Only the person sees it.";
+    assert!(learned.contains(expected), "{learned}");
+    assert!(!learned.contains("Kitchen"), "{learned}");
+}

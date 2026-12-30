@@ -61,6 +61,8 @@ pub(crate) struct Unlock {
 /// What the view shows of the rest of EvolOS.
 struct Known {
     layout: Layout,
+    /// Of whoever operates this computer from another one.
+    far: Option<Layout>,
     can_try: bool,
     is_opening: bool,
     problem: &'static str,
@@ -248,7 +250,15 @@ impl Unlock {
                 "You can also open them later, in Setup under Language model.",
             )
         });
-        let label = format!("Keyboard: {}", layout_name(known.layout));
+        let mut label = format!("Keyboard: {}", layout_name(known.layout));
+        if let Some(far) = known.far {
+            let text = format!(
+                "Whoever operates this computer from elsewhere writes with their own keyboard: {}.",
+                layout_name(far)
+            );
+            flow.apart(|at| scene.note(at, &text));
+            label = format!("Keyboard at this computer: {}", layout_name(known.layout));
+        }
         let switch = Button::new(Some(Action::SwitchKeyboard), &label, Look::Outlined);
         flow.apart(|at| scene.buttons(at, &[switch]));
         flow.height()
@@ -334,6 +344,7 @@ impl App {
         let began = self.unlock.began.unwrap_or(self.now);
         let known = Known {
             layout: self.setup.layout,
+            far: self.layout_of_far(),
             can_try: keys.can_try(),
             is_opening: keys.is_opening,
             problem: match (keys.is_wrong, self.can_write()) {

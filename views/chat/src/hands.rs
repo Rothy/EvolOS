@@ -112,9 +112,14 @@ impl App {
     /// Of the keyboard that is used right now, so that each person gets the letters on
     /// their own keys.
     pub(crate) fn layout(&self) -> Layout {
-        let session = self.session_here().filter(|_| self.hands.is_far);
-        let theirs = session.and_then(|session| crate::afar::layout_of(&session.layout));
+        let theirs = self.layout_of_far().filter(|_| self.hands.is_far);
         theirs.unwrap_or(self.setup.layout)
+    }
+
+    /// Of the keyboard of whoever operates this computer, if this version knows it.
+    pub(crate) fn layout_of_far(&self) -> Option<Layout> {
+        let session = self.session_here().filter(|_| self.is_operated())?;
+        crate::afar::layout_of(&session.layout)
     }
 
     /// What only a person at this computer may do: let somebody in, and allow others more

@@ -128,6 +128,7 @@ impl Memory {
             .map(|(at, part)| ControlRequest::Keep {
                 data: part.to_vec(),
                 last: at + 1 == count,
+                at_once: false,
             })
             .collect();
         self.kept = notes;
@@ -226,7 +227,7 @@ mod tests {
         let (mut from, mut to) = (Memory::default(), Memory::default());
         from.keep(notes.clone());
         let mut arrived = None;
-        while let Some(ControlRequest::Keep { data, last }) = from.next() {
+        while let Some(ControlRequest::Keep { data, last, .. }) = from.next() {
             assert!(arrived.is_none() && data.len() <= MAX_TEXT);
             arrived = to.receive(&data, last);
         }

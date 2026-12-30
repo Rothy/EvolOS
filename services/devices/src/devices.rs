@@ -97,6 +97,8 @@ pub struct Devices {
     pub(crate) introducing: Introducing,
     /// Signs firmware, if it came from another manager of the unit.
     publisher: Option<[u8; 32]>,
+    /// Automation waits for the stick, so the devices do not change hands yet.
+    pub(crate) is_keeping: bool,
 }
 
 impl Devices {
@@ -149,7 +151,12 @@ impl Devices {
     /// Whether this EvolOS may talk to the devices now. They belong to the
     /// active manager only.
     pub fn may_visit(&self) -> bool {
-        !self.seat.is_passive() && (!self.seat.is_paused() || self.has_orders())
+        !self.seat.is_passive() && (!self.seat.is_paused() || self.is_waited_for())
+    }
+
+    /// Somebody waits for a device.
+    fn is_waited_for(&self) -> bool {
+        self.introducing.is_running() || self.all.iter().any(Device::has_orders)
     }
 
     /// What a device has to know about the unit, or about this EvolOS alone.
@@ -468,7 +475,9 @@ impl Devices {
             | DevicesRequest::LeaveUnit
             | DevicesRequest::ChangeActive(_)
             | DevicesRequest::TakeOver
-            | DevicesRequest::RunAutomation(_) => Vec::new(),
+            | DevicesRequest::RunAutomation(_)
+            // See `Automation`.
+            | DevicesRequest::StartAutomationOver => Vec::new(),
             DevicesRequest::RenameUnit(name) => {
                 if let Some(unit) = self.seat.own_unit() {
                     unit.members.rename(&name);
@@ -699,9 +708,8 @@ impl Part for Devices {
         self.all.is_empty()
     }
 
-    /// Somebody waits for a device.
     fn has_orders(&self) -> bool {
-        self.introducing.is_running() || self.all.iter().any(Device::has_orders)
+        self.is_keeping || self.is_waited_for()
     }
 
     /// `None` if no device has said it yet.

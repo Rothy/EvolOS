@@ -47,6 +47,8 @@ pub enum DeviceListEvent {
         last: bool,
     },
     SavingAutomation(Saving),
+    /// The answer to [`DeviceListRequest::ConfirmAutomation`] with this number.
+    AutomationConfirmed(u32),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -67,6 +69,11 @@ pub enum DeviceListRequest {
         data: Vec<u8>,
         last: bool,
     },
+    /// Wants an [`DeviceListEvent::AutomationConfirmed`] once the stick has what
+    /// `SaveAutomation` brought last, or something that came after it. It comes late if
+    /// the stick fails before, and never if there is nothing to wait for. The next number
+    /// takes the place of the last one.
+    ConfirmAutomation(u32),
 }
 
 /// What EvolOS does with new firmware for a device.
@@ -342,6 +349,12 @@ pub enum DevicesRequest {
     /// stay where they are. Only a person may cause it, and only on the active
     /// manager. See docs/adr/0056-automation-beside-devices.md
     RunAutomation(PublicKey),
+    /// Throws away what Automation has to remember, because another version wrote it and
+    /// this one cannot read it. Ask the person first, and tell them that it may be from a
+    /// newer EvolOS. Only a person may cause it. Does something only while there is such
+    /// a state, on the EvolOS with the devices, and if Automation runs there too.
+    /// Automation then hears of an empty [`crate::ControlEvent::State`].
+    StartAutomationOver,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]

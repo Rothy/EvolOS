@@ -137,6 +137,9 @@ fn with_files_from_before_all_agree_in_the_end() {
         }
         apart.pass(200);
         apart.assert_agreed(seed);
+        for mind in &apart.minds {
+            assert_eq!(mind.answers.len(), mind.wanted.len(), "{seed}");
+        }
     }
     assert!(moved > 20 && old > 40, "{moved} and {old}");
 }

@@ -176,7 +176,7 @@ fn leader() -> Alone {
 fn events(said: &[FromLeader]) -> Vec<ControlEvent> {
     let events = said.iter().filter_map(|message| match message {
         FromLeader::Event { event, .. } => Some(event.clone()),
-        FromLeader::Question { .. } | FromLeader::Taken { .. } => None,
+        _ => None,
     });
     events.collect()
 }
@@ -238,7 +238,7 @@ fn from(said: Vec<Vec<u8>>) -> Vec<FromLeader> {
     said.collect()
 }
 
-/// An older active manager skips the first message, because it cannot read it.
+/// An older active manager skips the first messages, because it cannot read them.
 #[test]
 fn whoever_runs_automation_says_first_that_it_knows_sensors() {
     let mut alone = Alone::member();
@@ -248,12 +248,13 @@ fn whoever_runs_automation_says_first_that_it_knows_sensors() {
     let said: Vec<ToLeader> = said.collect();
     let [
         ToLeader::Sensors { stream: first },
+        ToLeader::Confirms { stream: second },
         ToLeader::Begin { stream, .. },
     ] = said[..]
     else {
         panic!("{said:?}");
     };
-    assert_eq!(first, stream);
+    assert_eq!([first, second], [stream; 2]);
 
     let sensor = |measured| {
         ControlEvent::Sensor(DeviceSensor {

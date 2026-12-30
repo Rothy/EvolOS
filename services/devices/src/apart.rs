@@ -7,7 +7,7 @@
 
 use alloc::vec::Vec;
 use core::time::Duration;
-use evolos_protocol::{ControlEvent, Question, ThingId};
+use evolos_protocol::{ControlEvent, NotKept, Question, ThingId};
 use serde::{Deserialize, Serialize};
 
 /// More events are not on their way at once, so a slow network piles up nothing.
@@ -50,6 +50,12 @@ pub enum ToLeader {
     /// [`ControlEvent::Bus`]. An older one would not count them, and then no more events
     /// may be on their way.
     Sensors { stream: u32 },
+    /// Comes before the [`ToLeader::Begin`] with the same number as well: this EvolOS
+    /// knows the word with the same name from the other side, and [`FromLeader::Kept`].
+    Confirms { stream: u32 },
+    /// A person wrote something in the next [`ToLeader::State`], so it does not wait for
+    /// its turn. Only to whoever said [`FromLeader::Confirms`].
+    AtOnce { stream: u32 },
 }
 
 /// From the active manager to the EvolOS that runs Automation.
@@ -69,6 +75,16 @@ pub enum FromLeader {
     },
     /// The last piece of a [`ToLeader::State`] has arrived.
     Taken { stream: u32 },
+    /// The first answer to whoever said [`ToLeader::Confirms`]: each whole state gets a
+    /// [`FromLeader::Kept`]. Without this word, nobody ever says what became of one.
+    Confirms { stream: u32 },
+    /// What became of the first so many whole states of this visit, except for those with
+    /// an answer already. `Ok`: the stick here has the last one of them, or a newer one.
+    Kept {
+        stream: u32,
+        states: u32,
+        result: Result<(), NotKept>,
+    },
 }
 
 #[cfg(test)]
@@ -125,6 +141,8 @@ mod tests {
         };
         check(&answer, &[&[4, 5, 0xAC, 2, 1]]);
         check(&ToLeader::Sensors { stream }, &[&[5, 5]]);
+        check(&ToLeader::Confirms { stream }, &[&[6, 5]]);
+        check(&ToLeader::AtOnce { stream }, &[&[7, 5]]);
     }
 
     #[test]
@@ -225,6 +243,24 @@ mod tests {
             check(&event, &[&[0, 5, 4, 1], bytes]);
         }
         check(&FromLeader::Taken { stream: 300 }, &[&[2, 0xAC, 2]]);
+        check(&FromLeader::Confirms { stream: 300 }, &[&[3, 0xAC, 2]]);
+        let kept = |result| FromLeader::Kept {
+            stream: 5,
+            states: 300,
+            result,
+        };
+        check(&kept(Ok(())), &[&[4, 5, 0xAC, 2, 0]]);
+        let problems = [
+            NotKept::Stick,
+            NotKept::Unreachable,
+            NotKept::Passive,
+            NotKept::TooOld,
+            NotKept::Unfit,
+            NotKept::Busy,
+        ];
+        for (at, problem) in (0..).zip(problems) {
+            check(&kept(Err(problem)), &[&[4, 5, 0xAC, 2, 1, at]]);
+        }
         let ask = |question| FromLeader::Question {
             stream: 5,
             question,
@@ -339,7 +375,13 @@ mod tests {
             thing,
             on: true,
         };
+        let kept = FromLeader::Kept {
+            stream,
+            states: u32::MAX,
+            result: Err(NotKept::Busy),
+        };
         let lengths = [
+            postcard::to_allocvec(&kept),
             postcard::to_allocvec(&event),
             postcard::to_allocvec(&measured),
             postcard::to_allocvec(&question),
@@ -347,7 +389,7 @@ mod tests {
             postcard::to_allocvec(&wish),
         ];
         let lengths = lengths.map(|message| message.unwrap().len());
-        assert_eq!(lengths, [306, 184, 111, 709, 53]);
+        assert_eq!(lengths, [13, 306, 184, 111, 709, 53]);
         assert!(lengths.iter().all(|length| *length <= MOST_MESSAGE));
     }
 

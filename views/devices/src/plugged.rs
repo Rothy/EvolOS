@@ -174,6 +174,10 @@ fn not_paired(problem: &PairingProblem) -> String {
         PairingProblem::Changed => {
             "Something about the device is different now. Look at it again.".into()
         }
+        PairingProblem::OldFirmware => {
+            "The device is in another Wi-Fi. It needs newer firmware before it can change that."
+                .into()
+        }
     }
 }
 

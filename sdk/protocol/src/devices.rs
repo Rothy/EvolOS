@@ -601,8 +601,12 @@ pub enum PairingProblem {
     /// See [`Met::beside_input`]. Only for [`PairWifi::Known`].
     BesideInput,
     /// The person agreed to something that is not true any more. If the port is still
-    /// there, its new [`DevicesEvent::Met`] came right before.
+    /// there, its new [`DevicesEvent::Met`] came right before. Only if another device
+    /// answers at the port by now, it comes later, after a new talk.
     Changed,
+    /// The device is in another Wi-Fi, and its firmware is older than 0.9.1. It could
+    /// keep a new one that does not work, so it gets none.
+    OldFirmware,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

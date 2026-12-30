@@ -9,6 +9,8 @@ use evolos_secure::Identity;
 use evolos_unit::{FirstUnit, Unit, Unreadable};
 use serde::{Deserialize, Serialize};
 
+use crate::wifi_rules::SavedRule;
+
 /// Changes when an older EvolOS could not read the list any more.
 const VERSION: u8 = 1;
 /// Has a unit with one manager behind the list. Only read.
@@ -22,6 +24,8 @@ const WITH_UPDATES: u8 = 4;
 const WITH_PUBLISHER: u8 = 5;
 /// The same, but with that key or without one, and then the introductions.
 const WITH_INTRODUCTIONS: u8 = 6;
+/// The same, and then which Wi-Fi the devices should use. Only after a person said it.
+const WITH_WIFI_RULES: u8 = 7;
 
 #[derive(Serialize, Deserialize)]
 pub struct SavedDevice {
@@ -50,6 +54,9 @@ pub struct SavedList {
     /// Behind all of it, and only if there are any.
     #[serde(skip)]
     pub introductions: Vec<SavedIntroduction>,
+    /// The last thing, and only if there are any. Names of networks and no passwords.
+    #[serde(skip)]
+    pub wifi_rules: Vec<SavedRule>,
 }
 
 /// About new firmware for the devices.
@@ -87,6 +94,7 @@ impl SavedList {
         const FINE: &str = "a list can always be written";
         let has_updates = self.updates != SavedUpdates::default();
         let version = match unit {
+            _ if !self.wifi_rules.is_empty() => WITH_WIFI_RULES,
             _ if !self.introductions.is_empty() => WITH_INTRODUCTIONS,
             _ if self.publisher.is_some() => WITH_PUBLISHER,
             _ if has_updates => WITH_UPDATES,
@@ -95,7 +103,16 @@ impl SavedList {
         };
         let mut data = Vec::from([version]);
         data.extend(postcard::to_allocvec(self).expect(FINE));
-        if !self.introductions.is_empty() {
+        if !self.wifi_rules.is_empty() {
+            let more = (
+                unit,
+                &self.updates,
+                &self.publisher,
+                &self.introductions,
+                &self.wifi_rules,
+            );
+            data.extend(postcard::to_allocvec(&more).expect(FINE));
+        } else if !self.introductions.is_empty() {
             let more = (unit, &self.updates, &self.publisher, &self.introductions);
             data.extend(postcard::to_allocvec(&more).expect(FINE));
         } else if let Some(publisher) = &self.publisher {
@@ -122,6 +139,7 @@ impl SavedList {
                     updates: SavedUpdates::default(),
                     publisher: None,
                     introductions: Vec::new(),
+                    wifi_rules: Vec::new(),
                 };
                 Ok((list, None))
             }
@@ -143,7 +161,11 @@ impl SavedList {
                 }
                 Ok((list, Some(unit)))
             }
-            Some((version @ (&WITH_UPDATES | &WITH_PUBLISHER | &WITH_INTRODUCTIONS), data)) => {
+            Some((
+                version
+                @ (&WITH_UPDATES | &WITH_PUBLISHER | &WITH_INTRODUCTIONS | &WITH_WIFI_RULES),
+                data,
+            )) => {
                 let (list, more) = postcard::take_from_bytes(data).map_err(|_| Unreadable)?;
                 let mut list: SavedList = list;
                 let unit: Option<Unit>;
@@ -154,8 +176,17 @@ impl SavedList {
                         (unit, list.updates, publisher) = whole(more)?;
                         list.publisher = Some(publisher);
                     }
-                    _ => {
+                    WITH_INTRODUCTIONS => {
                         (unit, list.updates, list.publisher, list.introductions) = whole(more)?;
+                    }
+                    _ => {
+                        (
+                            unit,
+                            list.updates,
+                            list.publisher,
+                            list.introductions,
+                            list.wifi_rules,
+                        ) = whole(more)?;
                     }
                 }
                 if unit.as_ref().is_some_and(|unit| !unit.is_valid()) {

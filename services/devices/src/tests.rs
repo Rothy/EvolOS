@@ -11,7 +11,7 @@ use evolos_embedded::{Asker, Node};
 use evolos_fake_device::FakeBoard;
 use evolos_protocol::{
     DeviceInfo, DeviceListRequest, DeviceProblem, DevicesEvent, DevicesRequest, FIRST_RIGHTS, Harm,
-    MAX_DEVICES, MAX_SAID, MAX_TAGS, Said, Tag, read_tags, tags_text,
+    MAX_DEVICES, MAX_SAID, MAX_TAGS, MAX_WIFI_RULES, Said, Tag, WifiName, read_tags, tags_text,
 };
 use evolos_unit::Part;
 
@@ -836,6 +836,20 @@ fn the_longest_list_fits_on_the_stick() {
             .collect();
         devices.know(key, &functions, &long);
     }
+    for index in 0..MAX_WIFI_RULES {
+        let place = (index > 0).then(|| Tag {
+            group: Some(format!("{index:02}{}", "x".repeat(30))),
+            value: "x".repeat(32),
+        });
+        let network = Some(WifiName("x".repeat(32)));
+        let id = 1;
+        let request = DevicesRequest::SetWifi { id, place, network };
+        let outputs = devices.handle(Input::Chat(request), Duration::ZERO);
+        assert_eq!(
+            outputs.last(),
+            Some(&Output::Chat(DevicesEvent::Done { id }))
+        );
+    }
     let data = devices.save();
     assert!(data.len() <= evolos_saved::DEVICES.most, "{}", data.len());
     let mut again = Devices::default();
@@ -871,7 +885,8 @@ fn a_damaged_list_is_not_replaced() {
     home.devices.load(&[]).unwrap();
     let shown = home.devices.handle(Input::ChatConnected, home.now);
     let is_device = |one: &Output| matches!(one, Output::Chat(DevicesEvent::Device(_)));
-    assert!(shown.len() == 2 && !shown.iter().any(is_device));
+    // The folders, the unit and the rules for the Wi-Fi, all of them empty.
+    assert!(shown.len() == 3 && !shown.iter().any(is_device));
 }
 
 /// Everything the storage is told now, as a list for each save.

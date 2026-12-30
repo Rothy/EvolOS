@@ -411,6 +411,10 @@ impl Device {
         is_new
     }
 
+    pub fn tags(&self) -> &[Tag] {
+        &self.tags
+    }
+
     /// Takes all of these tags or none.
     pub fn tag(&mut self, tags: Vec<Tag>) -> Outcome {
         let is_fine = tags.len() <= MAX_TAGS && tags.iter().all(Tag::is_valid);

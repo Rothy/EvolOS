@@ -20,7 +20,7 @@ use crate::{
     moving,
     saved::SavedList,
     updating::Updating,
-    wifi_rules,
+    wifi_rules::Rules,
 };
 
 /// The connection proves the key before anything arrives here.
@@ -99,7 +99,9 @@ pub enum NotAdded {
 pub struct Devices {
     pub(crate) all: Vec<Device>,
     /// The groups of tags that make folders, from the outside to the inside.
-    folders: Vec<String>,
+    pub(crate) folders: Vec<String>,
+    /// Which Wi-Fi the devices should use.
+    pub(crate) wifi_rules: Rules,
     /// With it, this EvolOS proves to devices who it is. Nobody else may see it.
     private_key: Option<[u8; 32]>,
     /// The place of this EvolOS in the unit.
@@ -162,6 +164,7 @@ impl Devices {
         new.updating = Updating::from_saved(saved.updates);
         new.introducing = Introducing::from_saved(saved.introductions, &new.all);
         new.publisher = saved.publisher;
+        new.wifi_rules = Rules::from_saved(saved.wifi_rules);
         new
     }
 
@@ -344,6 +347,7 @@ impl Devices {
             updates: self.updating.to_saved(&self.all),
             publisher: self.publisher,
             introductions: self.introducing.to_saved(),
+            wifi_rules: self.wifi_rules.to_saved(),
         }
     }
 
@@ -459,6 +463,7 @@ impl Devices {
                 let devices = self.all.iter().flat_map(Device::show);
                 let events = [folders, self.show_unit()].into_iter().chain(devices);
                 let events = events.chain(self.introducing.show());
+                let events = events.chain(self.wifi_rules.show());
                 events.map(Output::Chat).collect()
             }
             Input::Chat(request) => self.request(request, now),
@@ -617,9 +622,7 @@ impl Devices {
             | DevicesRequest::Probe { .. }
             | DevicesRequest::StopProbe
             | DevicesRequest::Install { .. } => Vec::new(),
-            DevicesRequest::SetWifi { id, place, network } => {
-                wifi_rules::set(id, place.as_ref(), network.as_ref())
-            }
+            DevicesRequest::SetWifi { id, place, network } => self.set_wifi(id, place, network),
             DevicesRequest::Move { id, last, .. } => moving::begin(id, last),
             DevicesRequest::StopMoving => Vec::new(),
             DevicesRequest::Updates { device, updates } => {

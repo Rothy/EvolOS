@@ -144,11 +144,11 @@ fn explain(problem: KeepProblem) -> &'static str {
         }
         KeepProblem::Disk => {
             "The disk did not take the file. Check that it is plugged in and has room, then \
-             connect to the network again."
+             enter the password once more."
         }
         KeepProblem::Random => "This PC has no secure random numbers to encrypt it with.",
         KeepProblem::Memory => {
-            "There is not enough free memory. Restart the PC, then connect to the network again."
+            "There is not enough free memory. Restart the PC, then enter the password once more."
         }
     }
 }

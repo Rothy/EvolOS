@@ -10,6 +10,7 @@ pub mod editor;
 pub mod emoji;
 pub mod field;
 mod fill;
+pub mod fit;
 pub mod flow;
 pub mod font;
 pub mod icon;

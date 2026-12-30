@@ -1,13 +1,16 @@
 //! What the view does with the messages of the program and of the camera.
 
 use alloc::{collections::VecDeque, vec::Vec};
-use evolos_elements::style::GROUND;
+use evolos_elements::{
+    fit::{Fit, place},
+    style::GROUND,
+};
 use evolos_protocol::{
     Area, CameraEvent, CameraMode, CameraProblem, CameraRequest, FromView, MAX_PICTURE, MAX_VIEW,
     ToView,
 };
 
-use crate::{choice::in_order, fit, picture::Picture};
+use crate::{choice::in_order, picture::Picture};
 
 const ENGINE: &str = concat!("EvolOS camera ", env!("CARGO_PKG_VERSION"));
 /// How many modes may stay without a picture before the view gives up.
@@ -229,22 +232,28 @@ impl Viewer {
             return;
         }
         let window = &mut memory[..points];
+        let area = Area {
+            x: 0,
+            y: 0,
+            width: width as u32,
+            height: height as u32,
+        };
         match &self.picture {
-            Some(picture) => fit::draw(picture, window, width, GROUND),
+            Some(picture) => {
+                let size = (picture.width, picture.height);
+                let fit = Fit::new(size, place(size, self.size));
+                fit.surround(window, width, GROUND);
+                let line = |y| picture.line(y);
+                fit.draw(line, |it| u32::from_le_bytes(*it), window, width, area);
+            }
             None if self.has_drawn => window.fill(GROUND),
             None => return,
         }
         (self.is_changed, self.is_busy, self.has_drawn) = (false, true, true);
-        let (width, height) = (width as u32, height as u32);
         self.says.push_back(FromView::Drawn {
-            width,
-            height,
-            area: Area {
-                x: 0,
-                y: 0,
-                width,
-                height,
-            },
+            width: area.width,
+            height: area.height,
+            area,
         });
     }
 

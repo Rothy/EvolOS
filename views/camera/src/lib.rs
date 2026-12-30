@@ -5,7 +5,6 @@
 extern crate alloc;
 
 mod choice;
-mod fit;
 mod picture;
 mod viewer;
 

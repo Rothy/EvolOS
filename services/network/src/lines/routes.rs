@@ -12,7 +12,7 @@ use evolos_protocol::{
 };
 use smoltcp::wire::Ipv4Cidr;
 
-use super::{Entry, LineId, Network};
+use super::{Entry, Line, LineId, Network};
 use crate::{
     Allowed, Side, Sites,
     choice::Reach,
@@ -159,6 +159,62 @@ impl Network {
                 entry.line.close(side, id);
             }
         }
+    }
+
+    /// From now on, another cell has this connection of [`Side::Units`]. Only its end is
+    /// still told to the one that opened it. False if there is none, or if somebody has it
+    /// already.
+    pub fn pass(&mut self, id: u32) -> bool {
+        self.unit_line(id)
+            .is_some_and(|line| line.units().0.pass(id))
+    }
+
+    /// Whether it is still there. All the following ones are for such a connection.
+    pub fn has_passed(&mut self, id: u32) -> bool {
+        self.unit_line(id)
+            .is_some_and(|line| line.units().0.has_passed(id))
+    }
+
+    /// Whether it can carry more.
+    pub fn takes(&mut self, id: u32) -> bool {
+        self.unit_line(id)
+            .is_some_and(|line| line.units().0.takes(id))
+    }
+
+    pub fn take_passed(&mut self, id: u32) -> Option<Vec<u8>> {
+        let (connections, sockets) = self.unit_line(id)?.units();
+        connections.take_passed(id, sockets)
+    }
+
+    /// Whether the other side says nothing more. What it said before can still be here.
+    pub fn has_left(&mut self, id: u32) -> bool {
+        self.unit_line(id).is_none_or(|line| {
+            let (connections, sockets) = line.units();
+            connections.has_left(id, sockets)
+        })
+    }
+
+    /// Nothing more leaves after what was sent, and then the connection ends.
+    pub fn finish(&mut self, id: u32) {
+        if let Some(line) = self.unit_line(id) {
+            line.units().0.finish(id);
+        }
+    }
+
+    /// Ends it at once, and says so to the one that opened it.
+    pub fn give_up(&mut self, id: u32) {
+        if self.has_passed(id) {
+            self.close(Side::Units, id);
+            let closed = UnitConnectionEvent::Connection(ConnectionEvent::Closed { id });
+            self.ready.push((Side::Units, closed));
+        }
+    }
+
+    fn unit_line(&mut self, id: u32) -> Option<&mut Line> {
+        let mut routes = self.routes.iter();
+        let route = routes.find(|route| (route.side, route.id) == (Side::Units, id))?;
+        let line = route.line;
+        self.entry(line).map(|entry| &mut entry.line)
     }
 
     /// Ends everything that runs on this side for another cell.

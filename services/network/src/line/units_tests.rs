@@ -11,6 +11,8 @@ use evolos_protocol::{
     UnitConnectionEvent as Event,
 };
 
+mod passed;
+
 const STEP: Duration = Duration::from_millis(50);
 
 /// The first part of an address says who it is.
@@ -68,7 +70,11 @@ impl Home {
     }
 
     fn pass(&mut self, seconds: u64) {
-        let end = self.now + Duration::from_secs(seconds);
+        self.pass_for(Duration::from_secs(seconds));
+    }
+
+    fn pass_for(&mut self, time: Duration) {
+        let end = self.now + time;
         while self.now < end {
             self.now += STEP;
             for at in 0..self.all.len() {

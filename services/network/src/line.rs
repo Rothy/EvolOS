@@ -19,7 +19,7 @@ use crate::{
     PATIENCE, Side, arp,
     check::Check,
     choice::Reach,
-    connections::Connections,
+    connections::{Connections, SEND},
     frames::Frames,
     instant,
     internet::Internet,
@@ -133,8 +133,8 @@ impl Line {
             sockets,
             dhcp,
             check,
-            home: Connections::new(RECEIVE, CONNECT_LIMIT),
-            devices: Connections::new(RECEIVE, CONNECT_LIMIT),
+            home: Connections::new((RECEIVE, SEND), CONNECT_LIMIT),
+            devices: Connections::new((RECEIVE, SEND), CONNECT_LIMIT),
             units: Units::new(number),
             internet: Internet::new(names),
             sites: Internet::new(names),
@@ -361,6 +361,11 @@ impl Line {
     /// Lets others connect also without an announcement.
     pub fn listen(&mut self, is_wanted: bool) {
         self.units.listen(is_wanted, &mut self.sockets);
+    }
+
+    /// The connections to other managers, for what another cell has of them.
+    pub fn units(&mut self) -> (&mut Connections, &mut Sockets) {
+        (&mut self.units.connections, &mut self.sockets)
     }
 
     /// Looks for units.

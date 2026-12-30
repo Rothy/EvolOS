@@ -11,12 +11,12 @@ extern crate alloc;
 use alloc::vec::Vec;
 use core::time::Duration;
 use evolos_cell::{Handle, api::Error, log, now, random, wait};
-use evolos_network::{Allowed, LineId, Network, Side, Sites, is_known};
+use evolos_network::{Allowed, LineId, Network, Passed, Side, Sites, is_known};
 use evolos_protocol::{
     CardState, ConnectionEvent, ConnectionRequest, DeviceConnectionRequest, FrameEvent, FrameJoin,
     FrameRequest, FromManager, InternetRequest, Link, MANAGER, MAX_LINES, NetworkRequest,
-    NetworkState, ROUND, Service, TimeServerEvent, TimeServerRequest, ToManager,
-    UnitConnectionEvent, UnitConnectionRequest, VERSION, split_frame,
+    NetworkState, PassedEvent, PassedRequest, ROUND, Service, TimeServerEvent, TimeServerRequest,
+    ToManager, UnitConnectionEvent, UnitConnectionRequest, VERSION, split_frame,
 };
 
 use serde::{Serialize, de::DeserializeOwned};
@@ -51,6 +51,8 @@ struct Cell {
     picker: Option<Link<ConnectionEvent, ConnectionRequest>>,
     devices: Option<Link<ConnectionEvent, DeviceConnectionRequest>>,
     units: Option<Link<UnitConnectionEvent, UnitConnectionRequest>>,
+    /// Connections of units that small cells have now.
+    passed: Passed<Link<PassedEvent, PassedRequest>>,
     fetcher: Option<Link<ConnectionEvent, InternetRequest>>,
     web: Option<Link<ConnectionEvent, InternetRequest>>,
     clock: Option<Link<TimeServerEvent, TimeServerRequest>>,
@@ -70,6 +72,7 @@ fn main() {
         picker: None,
         devices: None,
         units: None,
+        passed: Passed::default(),
         fetcher: None,
         web: None,
         clock: None,
@@ -102,6 +105,7 @@ fn main() {
             cell.units = None;
             cell.forget(Side::Units);
         }
+        cell.passed.serve(&mut cell.network, now());
         let for_fetcher = match cell.network.is_internet_busy() {
             true => Ok(Vec::new()),
             false => read(&mut cell.fetcher),
@@ -213,6 +217,9 @@ impl Cell {
                         Service::UnitConnections => {
                             self.forget(Side::Units);
                             self.units = Some(Link::new(channel));
+                        }
+                        Service::PassedLine(side) => {
+                            self.passed.connected(side, Link::new(channel));
                         }
                         Service::Internet => {
                             self.forget(Side::Internet);
@@ -348,8 +355,7 @@ impl Cell {
                     log!("members can call: {is_wanted}");
                     network.listen(is_wanted);
                 }
-                // No session leads to it yet.
-                UnitConnectionRequest::Pass { .. } => {}
+                UnitConnectionRequest::Pass { id } => self.passed.pass(id, network, now()),
             }
         }
         network.poll(now());
@@ -496,6 +502,18 @@ impl Cell {
             if units.is_behind() {
                 limit = limit.min(RETRY);
             }
+        }
+        handles.extend(
+            self.passed
+                .speakers(&mut self.network)
+                .into_iter()
+                .map(Link::handle),
+        );
+        if self.passed.is_behind() {
+            limit = limit.min(RETRY);
+        }
+        if let Some(until) = self.passed.deadline() {
+            limit = limit.min(until.saturating_sub(now()));
         }
         if let Some(fetcher) = &self.fetcher {
             // Its messages wait until the servers took the last ones.

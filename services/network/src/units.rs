@@ -15,11 +15,14 @@ use smoltcp::{
 
 use crate::{
     connections::{Connections, is_place},
-    line::{CONNECT_LIMIT, RECEIVE},
+    line::CONNECT_LIMIT,
     mdns::{self, Packet},
     sockets::Sockets,
 };
 
+/// In both directions. With less, the picture of another computer needs three times as
+/// long, measured in QEMU.
+pub const BUFFERS: (usize, usize) = (64 << 10, 64 << 10);
 /// Of multicast DNS.
 const PORT: u16 = 5353;
 const ALL_SIX: Ipv6Addr = Ipv6Addr::new(0xFF02, 0, 0, 0, 0, 0, 0, 0xFB);
@@ -69,7 +72,7 @@ pub struct Units {
 impl Units {
     pub fn new(line: u8) -> Units {
         Units {
-            connections: Connections::new(RECEIVE, CONNECT_LIMIT).numbered(line),
+            connections: Connections::new(BUFFERS, CONNECT_LIMIT).numbered(line),
             own: None,
             is_listening: false,
             search: None,

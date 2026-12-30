@@ -13,6 +13,7 @@ mod internet;
 mod line;
 mod lines;
 mod mdns;
+mod passed;
 #[cfg(test)]
 mod router;
 mod search;
@@ -24,6 +25,7 @@ mod units;
 pub use connections::Allowed;
 pub use internet::is_known;
 pub use lines::{LineId, Network};
+pub use passed::{Passed, SmallCell};
 pub use sites::Sites;
 
 use alloc::string::String;

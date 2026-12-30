@@ -1,7 +1,7 @@
 //! Connections to servers in the internet, and the few that EvolOS uses itself.
 
 use crate::{
-    connections::{Connections, MOST},
+    connections::{Connections, MOST, SEND},
     sockets::Sockets,
 };
 use alloc::vec::Vec;
@@ -53,7 +53,7 @@ impl Internet {
         Internet {
             names,
             questions: Vec::new(),
-            connections: Connections::new(RECEIVE, CONNECT_LIMIT),
+            connections: Connections::new((RECEIVE, SEND), CONNECT_LIMIT),
         }
     }
 

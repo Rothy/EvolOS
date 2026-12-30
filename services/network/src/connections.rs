@@ -14,12 +14,17 @@ pub const MOST: usize = 8;
 /// Of those, so many can come from others. The rest is for the own ones.
 pub const MOST_ACCEPTED: usize = 6;
 /// How many others can connect in the same moment.
-const LISTENERS: usize = 2;
+pub const LISTENERS: usize = 2;
 /// How many numbers a line has for connections that others open.
 const NUMBERS: u32 = 1 << 28;
-const SEND: usize = 32 << 10;
+/// For what this PC sends on most connections.
+pub const SEND: usize = 32 << 10;
 /// Most that may wait for a slow server.
 pub const MOST_WAITING: usize = 128 << 10;
+/// For a connection that was passed on. Its cell waits as long as so much is here.
+const PASSED_WAITING: usize = 16 << 10;
+/// How long the last words of such a connection may take.
+pub const GOODBYE: Duration = Duration::from_secs(2);
 /// Notices a server that was switched off.
 const KEEP_ALIVE: smoltcp::time::Duration = smoltcp::time::Duration::from_secs(10);
 const TIMEOUT: smoltcp::time::Duration = smoltcp::time::Duration::from_secs(30);
@@ -68,11 +73,22 @@ struct Connection {
     since: Duration,
     is_open: bool,
     waiting: VecDeque<u8>,
+    /// Another cell has it now.
+    passed: Option<Passed>,
+}
+
+#[derive(Default)]
+struct Passed {
+    /// This side has said everything.
+    is_ending: bool,
+    /// It ends soon in any case.
+    fades: bool,
+    until: Option<Duration>,
 }
 
 pub struct Connections {
-    /// Size of the memory for what a server sends.
-    receive: usize,
+    /// Size of the memory for what the other side sends, and for what this one does.
+    buffers: (usize, usize),
     /// How long a server may take to answer.
     connect_limit: Duration,
     all: Vec<Connection>,
@@ -88,9 +104,9 @@ pub struct Connections {
 }
 
 impl Connections {
-    pub fn new(receive: usize, connect_limit: Duration) -> Connections {
+    pub fn new(buffers: (usize, usize), connect_limit: Duration) -> Connections {
         Connections {
-            receive,
+            buffers,
             connect_limit,
             all: Vec::new(),
             port: None,
@@ -120,7 +136,7 @@ impl Connections {
         if is_known || id >= FIRST_ACCEPTED || self.all.len() >= MOST {
             return self.refuse(id);
         }
-        let Some(socket) = sockets.connect(interface, to, (self.receive, SEND)) else {
+        let Some(socket) = sockets.connect(interface, to, self.buffers) else {
             return self.refuse(id);
         };
         set_up(sockets.get(socket));
@@ -131,6 +147,7 @@ impl Connections {
             since: now,
             is_open: false,
             waiting: VecDeque::new(),
+            passed: None,
         });
     }
 
@@ -140,18 +157,24 @@ impl Connections {
         self.fill(sockets);
     }
 
-    /// Also ends what others opened.
+    /// Also ends what others opened. What was passed on has time for a goodbye.
     pub fn stop_listening(&mut self, sockets: &mut Sockets) {
         self.port = None;
         self.listeners.drain(..).for_each(|one| sockets.end(one));
-        self.close_some(sockets, |one| one.id >= FIRST_ACCEPTED);
+        self.close_some(sockets, |one| {
+            one.id >= FIRST_ACCEPTED && one.passed.is_none()
+        });
+        let of_others = self.all.iter_mut().filter(|one| one.id >= FIRST_ACCEPTED);
+        for passed in of_others.filter_map(|one| one.passed.as_mut()) {
+            passed.fades = true;
+        }
     }
 
     fn fill(&mut self, sockets: &mut Sockets) {
         while let Some(port) = self.port
             && self.listeners.len() < LISTENERS
         {
-            let Some(socket) = sockets.wait(port, (self.receive, SEND)) else {
+            let Some(socket) = sockets.wait(port, self.buffers) else {
                 return;
             };
             set_up(sockets.get(socket));
@@ -192,6 +215,7 @@ impl Connections {
                 since: now,
                 is_open: true,
                 waiting: VecDeque::new(),
+                passed: None,
             });
             self.callers.push((id, to.ip()));
             self.events.push_back(ConnectionEvent::Opened { id });
@@ -289,6 +313,27 @@ impl Connections {
                 };
                 connection.waiting.drain(..count);
             }
+            let Some(passed) = &mut connection.passed else {
+                return true;
+            };
+            if passed.is_ending && connection.waiting.is_empty() {
+                socket.close();
+            }
+            if passed.is_ending || passed.fades {
+                passed.until.get_or_insert(now + GOODBYE);
+            }
+            // In these states, the other side has everything or will never get it.
+            let has_all = matches!(
+                socket.state(),
+                tcp::State::FinWait2 | tcp::State::TimeWait | tcp::State::Closed
+            );
+            let is_over = passed.is_ending && has_all;
+            if is_over || passed.until.is_some_and(|until| now >= until) {
+                let id = connection.id;
+                sockets.end(connection.socket);
+                events.push_back(ConnectionEvent::Closed { id });
+                return false;
+            }
             true
         });
     }
@@ -303,9 +348,10 @@ impl Connections {
                  id,
                  socket,
                  is_open,
+                 ref passed,
                  ..
              }| {
-                if !is_open || !self.events.is_empty() {
+                if !is_open || passed.is_some() || !self.events.is_empty() {
                     return true;
                 }
                 let stream = sockets.get(socket);
@@ -327,6 +373,71 @@ impl Connections {
             },
         );
         events
+    }
+}
+
+#[cfg(test)]
+impl Connections {
+    pub fn count(&self) -> usize {
+        self.all.len()
+    }
+}
+
+/// For the cell that got a connection from the one that opened it.
+impl Connections {
+    /// From now on, its data is only for [`Connections::take_passed`]. False if there is
+    /// no such connection, or if somebody has it already.
+    pub fn pass(&mut self, id: u32) -> bool {
+        let is_it = |one: &&mut Connection| one.id == id && one.is_open && one.passed.is_none();
+        let connection = self.all.iter_mut().find(is_it);
+        connection
+            .map(|one| one.passed = Some(Passed::default()))
+            .is_some()
+    }
+
+    fn passed(&self, id: u32) -> Option<&Connection> {
+        let mut all = self.all.iter();
+        all.find(|one| one.id == id && one.passed.is_some())
+    }
+
+    pub fn has_passed(&self, id: u32) -> bool {
+        self.passed(id).is_some()
+    }
+
+    /// Whether it can carry more. Otherwise, whoever sends has to wait.
+    pub fn takes(&self, id: u32) -> bool {
+        self.passed(id)
+            .is_some_and(|one| one.waiting.len() < PASSED_WAITING)
+    }
+
+    /// What arrived next. The rest stays with the other side.
+    pub fn take_passed(&mut self, id: u32, sockets: &mut Sockets) -> Option<Vec<u8>> {
+        let stream = sockets.get(self.passed(id)?.socket);
+        let mut data = vec![0; MAX_TEXT];
+        let count = stream
+            .recv_slice(&mut data)
+            .ok()
+            .filter(|count| *count > 0)?;
+        data.truncate(count);
+        Some(data)
+    }
+
+    /// Whether the other side says nothing more. What it said before can still be here.
+    pub fn has_left(&self, id: u32, sockets: &mut Sockets) -> bool {
+        use tcp::State::{Established, FinWait1, FinWait2};
+        self.passed(id).is_none_or(|one| {
+            let state = sockets.get(one.socket).state();
+            !matches!(state, Established | FinWait1 | FinWait2)
+        })
+    }
+
+    /// This side says nothing more. What it said still leaves, for [`GOODBYE`] at most,
+    /// and then [`ConnectionEvent::Closed`] comes.
+    pub fn finish(&mut self, id: u32) {
+        let connection = self.all.iter_mut().find(|one| one.id == id);
+        if let Some(passed) = connection.and_then(|one| one.passed.as_mut()) {
+            passed.is_ending = true;
+        }
     }
 }
 

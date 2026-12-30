@@ -1,6 +1,6 @@
 # ADR 0074: One mixer for all sound, from one headset to a broadcast
 
-- **Status:** Accepted by the maintainer on 2026-12-29. Built: the driver for built-in sound, and `sound` with one output and Main. The rest is not
+- **Status:** Accepted by the maintainer on 2026-12-29. Built: the driver for built-in sound, `sound` with one output and Main, and the player for sound. The rest is not
 - **Date:** 2026-12-29
 
 ## Context
@@ -51,6 +51,15 @@ With one headset, the page shows one volume, one microphone and what plays. Tabs
 - **Each output runs by its own clock.** The service adapts every input to it. Two devices are never exactly equally fast, and without this they would click after a few minutes.
 - **Built-in sound comes first,** then USB headsets. One driver serves the whole class HD Audio.
 
+### The player
+
+- **It is as calm as possible.** A list of the music, and one bar with play, position and volume. Everything else is a sentence, such as `jump to minute three`.
+- **It is open for formats, and MP3 matters most.** [Symphonia](https://github.com/pdeljanov/Symphonia) decodes MP3, FLAC, Ogg Vorbis and WAV. It is written in Rust, without a library in C.
+- **The cell `player` has no rights,** because strangers make the files. The `storage` lends it the one file that a person opened, only to read. A file that takes the cell over learns nothing about the others and can tell nobody.
+- **It needs the standard library of Rust,** like the cell for web pages. Both use [the same small part](../../sdk/std) of it.
+- **Nothing is searched before a person wants music.** Then EvolOS looks on everything that can be plugged in, not on the disks inside the PC, which can hold another system.
+- **A folder plays to its end,** then it is quiet.
+
 ### Hearing yourself comes later
 
 We estimate 40 to 60 ms from the microphone to the headphones, because drivers look for news only every 4 to 5 ms and work with a reserve. Hearing yourself needs less than about 10 ms. We measure first and then decide about the kernel. Until then, people hear themselves through their audio interface, if it can do that.
@@ -76,4 +85,5 @@ The [roadmap for sound](https://github.com/Rothy/EvolOS/issues/100) has them in 
 ## Open
 
 - Whether the timing of the kernel is enough for sound without gaps while the model works. The first driver counts them.
+- Whether the player gets Opus, which Symphonia does not know, and AAC, which has patents.
 - How quiet Main gets when many inputs are loud at once.

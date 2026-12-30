@@ -5,6 +5,7 @@ use alloc::{format, string::String, vec::Vec};
 use evolos_elements::{
     content::Tone,
     flow::{At, Flow},
+    names::{has_letters, small},
     scene::{Button, Look},
 };
 use evolos_protocol::{DevicesState, Proof, Sensor, Use, Watched};
@@ -14,7 +15,7 @@ use crate::{
     sensors::Group,
     state::{Action, Automation},
     view::Scene,
-    words::{has_letters, long_ago, small},
+    words::long_ago,
 };
 
 const QUESTION: &str = "What is this for?";

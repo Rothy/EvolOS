@@ -4,10 +4,12 @@
 
 use alloc::{collections::BTreeMap, vec::Vec};
 use core::{cmp::Ordering, ops::Range};
-use evolos_elements::paint::Rect;
+use evolos_elements::{
+    names::{in_order, same_letters},
+    paint::Rect,
+};
 
 use super::model::{Net, Node, What};
-use crate::words::{in_order, same_letters};
 
 pub(super) const SPOT: (i32, i32) = (280, 48);
 /// Between two columns, with room for the word on a connection.

@@ -20,6 +20,7 @@ from urllib.request import Request, urlopen
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
+import std_cell  # noqa: E402
 from build import ROOT, find_cargo, host_target  # noqa: E402
 
 PAGE = ROOT / "views" / "page"
@@ -38,19 +39,7 @@ STYLO_PLACE = "global_style_data.rs"
 STYLO_OLD = '#[cfg(all(target_arch = "wasm32", not(feature = "gecko")))]'
 STYLO_NEW = '#[cfg(not(any(all(unix, not(target_arch = "wasm32")), windows, feature = "gecko")))]'
 STYLO_TIMES = 4
-# Keeps the part of `std` for a system with one thread and no other help.
-CELL_FLAGS = (
-    '--cfg=getrandom_backend="rdrand"',
-    "-Cdefault-linker-libraries=no",
-    "-Clink-args=--no-pie",
-    "-Clink-args=--image-base=0x8000000000 -z separate-code",
-)
-# Cargo looks here instead of in the toolchain.
-SOURCE_OF_STD = "__CARGO_TESTS_ONLY_SRC_ROOT"
-CELL_ARGUMENTS = (
-    "--bin", "page", "--features", "cell", "--target", "cell-target.json", "-Zjson-target-spec",
-    "-Zbuild-std=std,panic_abort", "-Zbuild-std-features=compiler-builtins-mem",
-)
+CELL_ARGUMENTS = ("--bin", "page", "--features", "cell", *std_cell.ARGUMENTS)
 
 
 def git(*arguments: str) -> str:
@@ -111,11 +100,6 @@ def changed(stylo: Path, version: str) -> str:
     return text.replace(STYLO_OLD, STYLO_NEW)
 
 
-def sysroot() -> Path:
-    asked = subprocess.run(["rustc", "--print", "sysroot"], cwd=ROOT, capture_output=True, text=True, check=True)
-    return Path(asked.stdout.strip())
-
-
 def environment(**more: str) -> dict[str, str]:
     """On Windows with the GNU tools, a package needs `dlltool`, and `llvm-ar` can do its work."""
     variables = os.environ | {"CARGO_TARGET_DIR": str(OUTPUT)} | more
@@ -125,17 +109,13 @@ def environment(**more: str) -> dict[str, str]:
         if not tool.exists():
             subprocess.run(["rustup", "component", "add", "llvm-tools"], cwd=ROOT, check=True)
             tool.parent.mkdir(exist_ok=True)
-            shutil.copyfile(sysroot() / "lib" / "rustlib" / host / "bin" / "llvm-ar.exe", tool)
+            shutil.copyfile(std_cell.sysroot() / "lib" / "rustlib" / host / "bin" / "llvm-ar.exe", tool)
         variables["PATH"] = str(tool.parent) + os.pathsep + variables["PATH"]
     return variables
 
 
 def for_cell() -> dict[str, str]:
-    has_source = (sysroot() / "lib" / "rustlib" / "src" / "rust" / "library").exists()
-    if not has_source and SOURCE_OF_STD not in os.environ:
-        subprocess.run(["rustup", "component", "add", "rust-src"], cwd=ROOT, check=True)
-    # Stable Rust only builds `std` itself with this variable.
-    return environment(RUSTC_BOOTSTRAP="1", CARGO_ENCODED_RUSTFLAGS="\x1f".join(CELL_FLAGS))
+    return environment(**std_cell.variables())
 
 
 def cargo(*arguments: str, variables: dict[str, str]) -> None:
@@ -153,7 +133,7 @@ def digest(files: list[Path]) -> dict[str, str]:
 
 def own_files() -> set[Path]:
     files = {file for file in PAGE.rglob("*") if file.is_file() and file.suffix not in (".md", ".pyc")}
-    return files | {ROOT / "rust-toolchain.toml", Path(__file__).resolve()}
+    return files | {ROOT / "rust-toolchain.toml", std_cell.TARGET, Path(std_cell.__file__).resolve(), Path(__file__).resolve()}
 
 
 def used_files() -> set[Path]:

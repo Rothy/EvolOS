@@ -941,8 +941,8 @@ dependencies = [
  "data-url",
  "evolos-cell",
  "evolos-protocol",
+ "evolos-std",
  "keyboard-types",
- "linked_list_allocator",
  "parley",
  "peniko",
  "web-time",
@@ -956,6 +956,14 @@ dependencies = [
  "evolos-device",
  "postcard",
  "serde",
+]
+
+[[package]]
+name = "evolos-std"
+version = "0.2.0"
+dependencies = [
+ "evolos-cell",
+ "linked_list_allocator",
 ]
 
 [[package]]

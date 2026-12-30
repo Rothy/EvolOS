@@ -402,6 +402,7 @@ impl App {
             | View::Devices
             | View::Automation
             | View::Tasks
+            | View::Music
             | View::Workshop
             | View::Analysis => false,
             View::Made(origin) => view.of == Some(origin),

@@ -61,9 +61,12 @@ impl App {
             View::Chat => false,
             // The first start leads through a few steps, one after the other.
             View::Setup => self.setup.is_finished,
-            View::Devices | View::Automation | View::Tasks | View::Workshop | View::Analysis => {
-                true
-            }
+            View::Devices
+            | View::Automation
+            | View::Tasks
+            | View::Music
+            | View::Workshop
+            | View::Analysis => true,
             View::Made(_) => !self.line.is_full && !self.is_covered(),
         }
     }
@@ -223,6 +226,7 @@ impl App {
             View::Devices => self.devices.leave_focus(),
             View::Automation => self.automation.leave_focus(),
             View::Tasks => self.tasks.leave_focus(),
+            View::Music => self.player.leave_focus(),
             View::Workshop => self.workshop.leave_focus(),
             View::Analysis => self.analysis.leave_focus(),
             View::Made(_) => _ = self.on_screen(|view| view.leave()),
@@ -237,6 +241,7 @@ impl App {
             View::Devices => self.devices.is_at_end(forward),
             View::Automation => self.automation.is_at_end(forward),
             View::Tasks => self.tasks.is_at_end(forward),
+            View::Music => self.player.is_at_end(forward),
             View::Workshop => self.workshop.is_at_end(forward),
             View::Analysis => self.analysis.is_at_end(forward),
             View::Made(_) => self.on_screen(|view| view.step(forward)) != Some(true),
@@ -250,6 +255,7 @@ impl App {
             View::Devices => self.devices.move_focus(forward),
             View::Automation => self.automation.move_focus(forward),
             View::Tasks => self.tasks.move_focus(forward),
+            View::Music => self.player.move_focus(forward),
             View::Workshop => self.workshop.move_focus(forward),
             View::Analysis => self.analysis.move_focus(forward),
             View::Chat | View::Made(_) => {}

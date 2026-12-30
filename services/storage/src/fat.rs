@@ -527,11 +527,32 @@ pub fn short_name(name: &str) -> Option<[u8; 11]> {
 }
 
 /// The short name of an entry as in "A.TXT".
-fn name_of(entry: &[u8; ENTRY]) -> String {
+pub fn name_of(entry: &[u8; ENTRY]) -> String {
     let [name, ending] = [&entry[..8], &entry[8..11]].map(String::from_utf8_lossy);
     match ending.trim_end() {
         "" => name.trim_end().into(),
         ending => format!("{}.{ending}", name.trim_end()),
+    }
+}
+
+/// The same as a person wrote it. Windows gives no long name to one like
+/// "song.mp3" and only notes that both parts are in small letters.
+pub fn written_name_of(entry: &[u8; ENTRY]) -> String {
+    const IS_SMALL: u8 = 0x08;
+    const IS_ENDING_SMALL: u8 = 0x10;
+    let name = name_of(entry);
+    let (stem, ending) = name.split_once('.').unwrap_or((&name, ""));
+    let written = |text: &str, sign| {
+        if entry[12] & sign == 0 {
+            text.into()
+        } else {
+            text.to_ascii_lowercase()
+        }
+    };
+    let stem = written(stem, IS_SMALL);
+    match ending {
+        "" => stem,
+        ending => format!("{stem}.{}", written(ending, IS_ENDING_SMALL)),
     }
 }
 
@@ -554,13 +575,17 @@ fn long_name(name: &str, short: &[u8]) -> Option<[u8; ENTRY]> {
     Some(entry)
 }
 
-/// Whether this part is the whole name.
-fn has_long_name(entry: &[u8; ENTRY], name: &str) -> bool {
+/// The letters in a part of a long name, as UTF-16.
+pub fn units_of(entry: &[u8; ENTRY]) -> impl Iterator<Item = u16> {
     let units = LETTERS
         .iter()
         .flat_map(|range| entry[range.clone()].as_chunks::<2>().0);
-    let units = units.map(|unit| u16::from_le_bytes(*unit));
-    let letters = units.take_while(|unit| *unit != 0);
+    units.map(|unit| u16::from_le_bytes(*unit))
+}
+
+/// Whether this part is the whole name.
+fn has_long_name(entry: &[u8; ENTRY], name: &str) -> bool {
+    let letters = units_of(entry).take_while(|unit| *unit != 0);
     entry[0] == ONLY_PART
         && letters
             .map(|unit| u8::try_from(unit).unwrap_or_default().to_ascii_lowercase())
@@ -568,7 +593,7 @@ fn has_long_name(entry: &[u8; ENTRY], name: &str) -> bool {
 }
 
 /// Ties a long name to the short one behind it.
-fn checksum(entry: &[u8]) -> u8 {
+pub fn checksum(entry: &[u8]) -> u8 {
     let short = entry[..11].iter();
     short.fold(0, |sum: u8, letter| {
         sum.rotate_right(1).wrapping_add(*letter)
@@ -649,12 +674,12 @@ pub(crate) mod tests {
             }
         }
 
-        fn put(&mut self, block: u64, place: usize, bytes: &[u8]) {
+        pub fn put(&mut self, block: u64, place: usize, bytes: &[u8]) {
             let data = self.blocks.entry(block).or_insert(vec![0; BLOCK]);
             data[place..place + bytes.len()].copy_from_slice(bytes);
         }
 
-        fn link(&mut self, cluster: u32, next: u32) {
+        pub fn link(&mut self, cluster: u32, next: u32) {
             let place = cluster as usize * 4;
             let block = START + RESERVED + (place / BLOCK) as u64;
             self.put(block, place % BLOCK, &next.to_le_bytes());
@@ -688,6 +713,29 @@ pub(crate) mod tests {
                 self.link(index, index + 1);
             }
             self.link(cluster + count - 1, LAST_CLUSTER);
+        }
+    }
+
+    impl Stick {
+        /// A folder with these entries instead of the old ones, in one cluster.
+        pub fn add_folder_at(&mut self, cluster: u32, entries: &[[u8; ENTRY]]) {
+            let mut data = entries.as_flattened().to_vec();
+            data.resize(PER_CLUSTER as usize * BLOCK, 0);
+            self.add_content(&[cluster], &data);
+        }
+
+        /// The content of a file in these clusters.
+        pub fn add_content(&mut self, clusters: &[u32], content: &[u8]) {
+            let parts = content.chunks(PER_CLUSTER as usize * BLOCK);
+            for (index, (cluster, part)) in clusters.iter().zip(parts).enumerate() {
+                self.link(
+                    *cluster,
+                    clusters.get(index + 1).copied().unwrap_or(u32::MAX),
+                );
+                for (index, data) in part.chunks(BLOCK).enumerate() {
+                    self.put(block_of(*cluster) + index as u64, 0, data);
+                }
+            }
         }
     }
 

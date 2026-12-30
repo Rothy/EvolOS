@@ -97,7 +97,7 @@ impl App {
 
     fn dialog_of_view(&self) -> Option<u64> {
         match self.view {
-            View::Chat | View::Tasks | View::Made(_) => None,
+            View::Chat | View::Tasks | View::Music | View::Made(_) => None,
             View::Setup => self.setup.question_key(),
             View::Devices => self.devices.question_key(),
             View::Automation => self.automation.question_key(),

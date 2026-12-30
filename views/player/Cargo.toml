@@ -1,0 +1,13 @@
+[package]
+name = "evolos-player-view"
+version = "0.1.0"
+edition = "2024"
+license = "GPL-3.0-or-later"
+publish = false
+description = "Shows the music on a stick and plays it"
+
+[dependencies]
+evolos-actions = { path = "../../sdk/actions" }
+evolos-elements = { path = "../../elements" }
+evolos-protocol = { path = "../../sdk/protocol" }
+evolos-setup = { path = "../setup" }

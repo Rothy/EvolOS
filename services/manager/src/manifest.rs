@@ -414,6 +414,16 @@ const SERVICES: &[Manifest] = &[
         grants: &[],
         essential: false,
     },
+    // It reads files that strangers made, so it reaches only the open one. Its
+    // heap grows in large steps.
+    Manifest {
+        name: "player",
+        file: "PLAYER.ELF",
+        priority: Priority::Interactive,
+        memory_limit: 64 * MIB,
+        grants: &[],
+        essential: false,
+    },
     // It holds a copy of the screen and talks to another computer, so it reaches
     // nothing else. It starts for one session.
     Manifest {
@@ -769,6 +779,22 @@ const BETWEEN_SERVICES: &[Connection] = &[
         service: Service::Mixer,
     },
     Connection {
+        cells: ["chat", "storage"],
+        service: Service::OwnFiles,
+    },
+    Connection {
+        cells: ["chat", "player"],
+        service: Service::Player,
+    },
+    Connection {
+        cells: ["storage", "player"],
+        service: Service::OpenFile,
+    },
+    Connection {
+        cells: ["player", "sound"],
+        service: Service::Sound,
+    },
+    Connection {
         cells: ["install", "chat"],
         service: Service::Install,
     },
@@ -911,7 +937,7 @@ mod tests {
             [
                 "display", "picker", "network", "fetcher", "storage", "clock", "library",
                 "sharing", "keys", "devices", "automate", "tasks", "workshop", "analysis",
-                "updates", "web", "wifi", "sound", "install"
+                "updates", "web", "wifi", "sound", "player", "install"
             ]
         );
     }
@@ -1029,8 +1055,20 @@ mod tests {
     fn the_sound_holds_no_rights_at_all() {
         let sound = CELLS.iter().find(|cell| cell.name == "sound").unwrap();
         assert!(sound.grants.is_empty() && !sound.essential);
-        assert_eq!(neighbours("sound").collect::<Vec<_>>(), ["chat", "hda"]);
+        assert_eq!(
+            neighbours("sound").collect::<Vec<_>>(),
+            ["chat", "player", "hda"]
+        );
         assert_eq!(neighbours("hda").collect::<Vec<_>>(), ["sound"]);
+    }
+
+    /// A damaged file could take it over.
+    #[test]
+    fn the_player_holds_no_rights_at_all() {
+        let player = CELLS.iter().find(|cell| cell.name == "player").unwrap();
+        assert!(player.grants.is_empty() && !player.essential);
+        let around: Vec<_> = neighbours("player").collect();
+        assert_eq!(around, ["chat", "storage", "sound"]);
     }
 
     #[test]
@@ -1204,8 +1242,8 @@ mod tests {
         assert_eq!(
             neighbours("storage").collect::<Vec<_>>(),
             [
-                "chat", "library", "keys", "model", "devices", "tasks", "analysis", "install",
-                "nvme", "usb"
+                "chat", "library", "keys", "model", "devices", "tasks", "analysis", "player",
+                "install", "nvme", "usb"
             ]
         );
         assert_eq!(neighbours("nvme").collect::<Vec<_>>(), ["storage"]);

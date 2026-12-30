@@ -23,6 +23,7 @@ evolos-elements = { path = "../../elements" }
 evolos-handbook = { path = "../../sdk/handbook" }
 evolos-made = { path = "../made" }
 evolos-view-parts = { path = "../../sdk/parts" }
+evolos-player-view = { path = "../player" }
 evolos-protocol = { path = "../../sdk/protocol" }
 evolos-saved = { path = "../../sdk/saved" }
 evolos-setup = { path = "../setup" }

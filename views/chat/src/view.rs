@@ -95,6 +95,7 @@ impl App {
             | View::Devices
             | View::Automation
             | View::Tasks
+            | View::Music
             | View::Workshop
             | View::Analysis => {
                 let mut items = self.draw_system(&mut fonts, size);
@@ -158,6 +159,10 @@ impl App {
             View::Tasks => {
                 self.tasks.set_zone(self.setup.clock.zone);
                 self.tasks.view(fonts, size)
+            }
+            View::Music => {
+                self.player.set_sound(self.setup.loudness());
+                self.player.view(fonts, size)
             }
             View::Workshop => {
                 self.name_strong_model();

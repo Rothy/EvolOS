@@ -16,6 +16,7 @@ mod kept;
 mod line;
 mod listed;
 mod made;
+mod music;
 mod remote;
 pub mod scene;
 mod share;

@@ -12,9 +12,9 @@ use evolos_actions::Call;
 use evolos_analysis_view::Analysis;
 use evolos_protocol::{
     AnalysisRequest, AutomationRequest, CellInfo, CellState, DevicesRequest, End, FetchEvent,
-    FetchRequest, FromManager, InstallEvent, LibraryEvent, ModelRequest, Server, SettingsEvent,
-    SharingRequest, Speed, TasksRequest, ToManager, UsbDevice, ViewsRequest, WebRequest,
-    WorkshopRequest,
+    FetchRequest, FromManager, InstallEvent, LibraryEvent, ModelRequest, OwnFilesRequest,
+    PlayerRequest, Server, SettingsEvent, SharingRequest, Speed, TasksRequest, ToManager,
+    UsbDevice, ViewsRequest, WebRequest, WorkshopRequest,
 };
 
 use evolos_automation_view::{Action as ThingChange, Automation};
@@ -26,6 +26,7 @@ use evolos_elements::{
     layout::Page,
     paint::Rect,
 };
+use evolos_player_view::Player;
 use evolos_setup::{Action as Change, Effect as Request, Section, Setup};
 use evolos_tasks_view::Tasks;
 use evolos_workshop_view::Workshop;
@@ -123,7 +124,7 @@ pub enum Action {
     AnswerInstead,
     /// Opens a view of the menu.
     OpenKept(u32),
-    /// The chat, the devices, the automation and the tasks are in the menu too.
+    /// What belongs to EvolOS is in the menu too.
     OpenChat,
     OpenDevices,
     OpenAutomation,
@@ -132,6 +133,7 @@ pub enum Action {
     /// The person has seen the alert.
     SeeAlert,
     OpenTasks,
+    OpenMusic,
     /// Opens the menu with the views, for the keyboard.
     ShowViews,
     /// Opens the question whether to share the view of this message.
@@ -176,6 +178,8 @@ pub enum View {
     Devices,
     Automation,
     Tasks,
+    /// The music on a stick.
+    Music,
     Workshop,
     /// Gives an old device a second life.
     Analysis,
@@ -215,6 +219,8 @@ pub enum Effect {
     Tasks(TasksRequest),
     Workshop(WorkshopRequest),
     Analysis(AnalysisRequest),
+    OwnFiles(OwnFilesRequest),
+    Player(PlayerRequest),
     /// Starts a driver that the person keeps, in the cell with this number.
     Run {
         number: u8,
@@ -299,6 +305,9 @@ pub struct App {
     /// Where the tasks lead back to.
     pub(crate) before_tasks: View,
     pub(crate) tasks: Tasks,
+    /// Where the music leads back to.
+    pub(crate) before_music: View,
+    pub(crate) player: Player,
     pub(crate) workshop: Workshop,
     pub(crate) drivers: Drivers,
     /// The one that the person opened last.
@@ -434,6 +443,8 @@ impl App {
             scene_seen: SceneSeen::default(),
             before_tasks: View::default(),
             tasks: Tasks::default(),
+            before_music: View::default(),
+            player: Player::default(),
             workshop: Workshop::default(),
             analysis: Analysis::default(),
             lookup: Lookup::default(),
@@ -516,6 +527,9 @@ impl App {
         self.orders_of_analysis();
         self.use_helper();
         let mut effects = self.effects_of_workshop();
+        // Some of them change the volume.
+        let of_player = self.orders_of_player();
+        effects.extend(of_player);
         let of_setup = self.setup.take_effects();
         if of_setup.iter().any(|it| matches!(it, Request::Fetch(_))) {
             self.shelf.displaced();
@@ -551,7 +565,7 @@ impl App {
             || self.is_afar()
             || self.is_shown_to_others();
         // A new chat would not ask for the passphrase again.
-        !is_busy && !(chat && (self.is_used() || self.unlock.is_open()))
+        !is_busy && !(chat && (self.is_used() || self.unlock.is_open() || self.player.plays()))
     }
 
     /// Has to come before `view`, with the steady clock.
@@ -823,6 +837,12 @@ impl App {
                 _ => View::Chat,
             };
         }
+        if view == View::Music && self.view != View::Music {
+            self.before_music = match before {
+                View::Made(_) => before,
+                _ => View::Chat,
+            };
+        }
         if self.line.changes && core::mem::take(&mut self.sends_when_ready) {
             // Elsewhere, the text would become a question.
             self.hint = None;
@@ -855,12 +875,14 @@ impl App {
             self.before_devices,
             self.before_automation,
             self.before_tasks,
+            self.before_music,
         );
         self.show(view);
         (
             self.before_devices,
             self.before_automation,
             self.before_tasks,
+            self.before_music,
         ) = before;
     }
 

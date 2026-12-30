@@ -39,6 +39,8 @@ pub(crate) struct Look {
     state: RemoteAway,
     /// How mouse and keyboard get on there.
     hands: Hands,
+    /// The connection was slow just before that.
+    was_slow: bool,
     /// How the view shows it, if a person can choose.
     real_size: Option<bool>,
     /// Nobody sees it any more. It ends now, at the latest at this time.
@@ -155,6 +157,12 @@ impl Look {
                 |name| format!("Somebody at {name} is using it. Your mouse and keyboard wait."),
                 "Somebody there is using it. Your mouse and keyboard wait.",
             ),
+            Hands::MissedClick if self.was_slow => {
+                "The connection was slow. Please click again.".into()
+            }
+            Hands::MissedKey if self.was_slow => {
+                "The connection was slow. Please press the key again.".into()
+            }
             Hands::MissedClick => "The screen there has just changed. Please click again.".into(),
             Hands::MissedKey => {
                 "The screen there has just changed. Please press the key again.".into()
@@ -280,9 +288,10 @@ fn ended(end: &RemoteEnd, name: Name) -> Notice {
             "The EvolOS that started the unit took over",
         ),
         RemoteEnd::Choice => name.put(
-            // It can still be possible after a question there.
-            |name| format!("Somebody at {name} changed what others may do"),
-            "Somebody there changed what others may do",
+            // It can still be possible after a question there, and whoever operated that
+            // computer can have done it.
+            |name| format!("What others may do at {name} has changed"),
+            "What others may do there has changed",
         ),
         RemoteEnd::Unit => name.put(
             |name| format!("{name} is not in your unit any more"),
@@ -354,6 +363,7 @@ impl App {
             name,
             state: RemoteAway::Calls,
             hands: Hands::Fine,
+            was_slow: false,
             real_size: None,
             closes: None,
         };
@@ -480,6 +490,7 @@ impl App {
     pub(crate) fn hands_are(&mut self, serial: u32, hands: Hands) {
         let look = self.looks().find(|(view, _)| view.serial == serial);
         if let Some((_, look)) = look {
+            look.was_slow = look.hands == Hands::Slow;
             look.hands = hands;
         }
     }

@@ -462,6 +462,20 @@ fn the_person_reads_what_was_missed_until_something_works() {
     assert_eq!(test.news(at(500)), Some(Hands::Fine));
 }
 
+/// The person reads another reason then, so the connection has to be fine before.
+#[test]
+fn a_late_answer_is_not_what_the_connection_has_dropped() {
+    let mut test = operating();
+    test.key(key(keys::ENTER), at(1000));
+    leaving(&mut test, at(1000));
+    assert_eq!(test.news(at(2000)), Some(Hands::Slow));
+    test.missed(Missed::Key);
+    test.took(1).unwrap();
+    assert_eq!(test.news(at(2100)), Some(Hands::Fine));
+    assert_eq!(test.news(at(2100)), Some(Hands::MissedKey));
+    assert_eq!(test.news(at(2100)), None);
+}
+
 #[test]
 fn a_hand_there_is_what_the_person_reads() {
     let mut test = operating();

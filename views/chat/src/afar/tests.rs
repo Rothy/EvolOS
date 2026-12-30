@@ -442,7 +442,8 @@ fn the_last_picture_stays_with_a_card() {
         (Closed, "The connection is closed"),
         (StoppedThere, "Somebody at Kitchen stopped it"),
         (Replaced("Attic".into()), "Attic took over"),
-        (Choice, "Somebody at Kitchen changed what others may do"),
+        // It can also have been the person here.
+        (Choice, "What others may do at Kitchen has changed"),
         (Unit, "Kitchen is not in your unit any more"),
         (Line, "The connection ended"),
         (Fault, "Something did not work, so the connection ended"),
@@ -762,6 +763,32 @@ fn the_line_above_says_how_mouse_and_keyboard_get_on() {
         }
         app.toggle_full();
         assert!(!all_text(&mut app).contains(operates));
+    }
+}
+
+/// It was not the screen there that has changed.
+#[test]
+fn what_a_slow_connection_has_dropped_is_named_so() {
+    let (mut app, _) = operating(KITCHEN);
+    let changed = "The screen there has just changed.";
+    let slow = "The connection was slow.";
+    for (missed, again) in [
+        (Hands::MissedClick, "Please click again."),
+        (Hands::MissedKey, "Please press the key again."),
+    ] {
+        // The answer was only late.
+        for hands in [Hands::Slow, Hands::Fine, missed] {
+            app.view_event(0, FromView::Hands(hands));
+        }
+        assert_sees(&mut app, changed);
+        app.view_event(0, FromView::Hands(Hands::Slow));
+        assert_sees(&mut app, "The connection is slow.");
+        for (reason, other) in [(slow, changed), (changed, slow)] {
+            app.view_event(0, FromView::Hands(missed));
+            assert_sees(&mut app, reason);
+            assert_sees(&mut app, again);
+            assert!(!all_text(&mut app).contains(other));
+        }
     }
 }
 

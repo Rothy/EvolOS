@@ -62,7 +62,8 @@ pub enum Hands {
     HandThere,
     /// The last one did nothing, see [`Missed::Click`]. It comes again for each, and
     /// [`Hands::Fine`] as soon as another click or key worked. A movement is neither, or
-    /// the person could never read it.
+    /// the person could never read it. Right after [`Hands::Slow`], it never left, because
+    /// the connection was slow. If only the answer was late, [`Hands::Fine`] comes between.
     MissedClick,
     /// See [`Missed::Key`].
     MissedKey,

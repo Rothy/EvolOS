@@ -165,7 +165,8 @@ fn the_person_hears_how_it_goes() {
     test.say(ToLooker::Missed(Missed::Click));
     test.say(ToLooker::Took(1));
     test.say(ToLooker::Took(2));
-    assert_eq!(test.news(), [Hands::MissedClick]);
+    // The answer was only late, so the connection is not the reason.
+    assert_eq!(test.news(), [Hands::Fine, Hands::MissedClick]);
     test.say(ToLooker::HandThere(true));
     assert_eq!(test.news(), [Hands::HandThere]);
     test.say(ToLooker::HandThere(false));

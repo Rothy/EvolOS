@@ -61,6 +61,8 @@ struct Sent {
 #[derive(Clone, Copy)]
 struct Lost {
     missed: Missed,
+    /// It never left, because the connection is slow.
+    is_dropped: bool,
     /// How many the person had made when they heard of it. Only what they do after that
     /// shows that it works again.
     told: Option<u32>,
@@ -101,8 +103,6 @@ pub struct Operating {
     is_hand_there: bool,
     /// Until another click or key worked.
     lost: Option<Lost>,
-    /// It was lost because the connection is slow, which has to be said first.
-    was_slow: bool,
     told: Hands,
 }
 
@@ -417,13 +417,20 @@ impl Operating {
     }
 
     fn miss(&mut self, missed: Missed) {
-        self.lost = Some(Lost { missed, told: None });
+        self.lose(missed, false);
     }
 
     /// It never leaves, because the connection is slow.
     fn miss_slow(&mut self, missed: Missed) {
-        self.miss(missed);
-        self.was_slow = true;
+        self.lose(missed, true);
+    }
+
+    fn lose(&mut self, missed: Missed, is_dropped: bool) {
+        self.lost = Some(Lost {
+            missed,
+            is_dropped,
+            told: None,
+        });
     }
 
     pub fn hand_there(&mut self, is_there: bool) {
@@ -436,23 +443,32 @@ impl Operating {
 
     /// How it goes, if the person has to hear something new. There can be more to say.
     pub fn news(&mut self, now: Duration) -> Option<Hands> {
-        let was_slow = self.was_slow && self.told != Hands::Slow;
-        let state = match self.lost.map(|lost| lost.missed) {
+        let (was_slow, is_slow) = (self.told == Hands::Slow, self.is_slow(now));
+        let state = match &mut self.lost {
             _ if self.is_hand_there => Hands::HandThere,
-            _ if self.is_slow(now) || was_slow => Hands::Slow,
-            Some(Missed::Click) => Hands::MissedClick,
-            Some(Missed::Key) => Hands::MissedKey,
-            Some(Missed::HandThere) | None => Hands::Fine,
+            _ if is_slow => Hands::Slow,
+            None => Hands::Fine,
+            Some(lost) => {
+                let missed = match lost.missed {
+                    Missed::Key => Hands::MissedKey,
+                    Missed::Click | Missed::HandThere => Hands::MissedClick,
+                };
+                if self.told == missed && lost.told.is_some() {
+                    return None;
+                }
+                // What comes before it says why, see `Hands::MissedClick`.
+                match (lost.is_dropped, was_slow) {
+                    (true, false) => Hands::Slow,
+                    (false, true) => Hands::Fine,
+                    _ => {
+                        lost.told.get_or_insert(self.made);
+                        self.told = missed;
+                        return Some(missed);
+                    }
+                }
+            }
         };
-        self.was_slow = false;
-        let mut is_again = false;
-        if matches!(state, Hands::MissedClick | Hands::MissedKey)
-            && let Some(lost) = &mut self.lost
-        {
-            is_again = lost.told.is_none();
-            lost.told.get_or_insert(self.made);
-        }
-        let is_new = self.told != state || is_again;
+        let is_new = self.told != state;
         self.told = state;
         is_new.then_some(state)
     }

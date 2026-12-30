@@ -430,6 +430,10 @@ fn a_person_at_the_screen_stops_it() {
     assert!(world.remote.is_none());
     world.until("no frame", |world| !world.has_frame());
     assert_eq!(world.keys, 1, "the window has not heard of it");
+    world.until("the line that tests/qemu/sees.py waits for", |_| {
+        let alone = "shows this screen to nobody any more";
+        kernel::log().iter().filter(|line| *line == alone).count() == 1
+    });
     // The one that looks notices only that the line is gone, and keeps the picture.
     let line = [SessionEvent::Works, ended(RemoteEnd::Line)];
     world.until("the end", |world| world.side(Looker).events == line);

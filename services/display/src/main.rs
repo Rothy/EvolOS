@@ -125,6 +125,8 @@ struct Display {
     /// What the window knows.
     told_pointer: Option<WindowEvent>,
     told_devices: Option<WindowEvent>,
+    /// At the end of the last round.
+    was_shared: bool,
 }
 
 fn main() {
@@ -136,6 +138,7 @@ fn main() {
         shown: None,
         told_pointer: None,
         told_devices: None,
+        was_shared: false,
     };
     loop {
         display.sleep();
@@ -144,6 +147,7 @@ fn main() {
         display.serve_viewer();
         display.serve_window();
         display.show_state();
+        display.log_the_end();
     }
 }
 
@@ -232,9 +236,14 @@ impl Display {
         let Some(Shown { stage, .. }) = &mut self.shown else {
             return;
         };
-        let was_shared = stage.is_shared();
         stage.serve_viewer();
-        if was_shared && !stage.is_shared() {
+    }
+
+    /// Whatever ended it: a person here, the cell `remote`, or a message to it that
+    /// failed.
+    fn log_the_end(&mut self) {
+        let is_shared = self.stage().is_some_and(|stage| stage.is_shared());
+        if core::mem::replace(&mut self.was_shared, is_shared) && !is_shared {
             log!("shows this screen to nobody any more");
         }
     }

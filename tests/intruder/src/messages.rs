@@ -10,7 +10,8 @@ use evolos_protocol::{
     Harm, Key, MAX_TEXT, Missed, PassedEvent, PassedRequest, PcOrder, Question, RemoteAnswer,
     RemoteAway, RemoteChoice, RemoteEnd, RemoteSecret, RemoteSession, RemoteSide, Scene, Seed,
     Service, SessionEvent, SessionRequest, SessionStart, ShowEvent, ShowRequest, Thing, ThingId,
-    ThingKind, ToManager, UnitConnectionRequest, VERSION, What, WindowEvent, WindowRequest, keys,
+    ThingKind, ToManager, UnitConnectionRequest, VERSION, What, WifiName, WindowEvent,
+    WindowRequest, keys,
 };
 use serde::Serialize;
 
@@ -125,6 +126,18 @@ pub fn foreign() -> Vec<Vec<u8>> {
         encode(&DevicesRequest::CloseRemote(RemoteSide::Looker)),
         encode(&DevicesRequest::ReadVisits),
         encode(&DevicesRequest::CloseFromAfar),
+        encode(&DevicesRequest::SetWifi {
+            id: 7,
+            place: None,
+            network: Some(WifiName("intruder".into())),
+        }),
+        encode(&DevicesRequest::Move {
+            id: 7,
+            network: WifiName("intruder".into()),
+            devices: vec![device],
+            last: true,
+        }),
+        encode(&DevicesRequest::StopMoving),
         encode(&SessionRequest::Start(SessionStart {
             secret: RemoteSecret([7; 32]),
             seed: Seed([7; 32]),

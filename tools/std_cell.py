@@ -4,6 +4,7 @@ import os
 import subprocess
 from pathlib import Path
 
+import turn
 from build import ROOT, build_environment, find_cargo
 
 STD = ROOT / "sdk" / "std"
@@ -38,7 +39,7 @@ def variables() -> dict[str, str]:
 
 def cargo(order: str, program: str, *more: str, for_test: dict[str, str] | None = None) -> None:
     """For a program of the workspace. Its feature `cell` keeps it out of all other builds."""
-    subprocess.run(
+    turn.run(
         [
             find_cargo(), order, "--release", "--locked", "--package", f"evolos-{program}", "--bin", program,
             "--features", "cell", *ARGUMENTS, *more,

@@ -16,6 +16,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
+import turn  # noqa: E402
 from build import ROOT, find_cargo, host_target  # noqa: E402
 
 PACKAGE = "evolos-espressif"
@@ -146,7 +147,7 @@ def cargo(chip: str, command: str, *arguments: str) -> None:
         # The library supports only 3.0 and newer without this. What is known
         # about older ones is in embedded/espressif/SOURCES.md.
         environment["ESP_HAL_CONFIG_MIN_CHIP_REVISION"] = "100"
-    subprocess.run([*line, *arguments], cwd=ROOT, env=environment, check=True)
+    turn.run([*line, *arguments], cwd=ROOT, env=environment, check=True)
 
 
 def build(chip: str) -> Path:

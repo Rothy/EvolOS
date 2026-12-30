@@ -7,6 +7,7 @@ import sys
 import tomllib
 from pathlib import Path
 
+import turn
 from firmware import place
 from versions import KERNEL, LIST_FILE, build_environment, gets_updates, write_list
 
@@ -61,7 +62,7 @@ def compile_package(
     *more: str,
     for_test: dict[str, str] | None = None,
 ) -> Path:
-    subprocess.run(
+    turn.run(
         [
             find_cargo(), "build", "--release", "--locked", "--package", package,
             "--target", target, "--target-dir", str(folder), *more,

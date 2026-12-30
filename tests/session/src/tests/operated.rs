@@ -113,7 +113,14 @@ fn a_click_and_a_key_go_the_whole_way_and_back() {
     world.until("the reason", |world| world.news() == [Hands::MissedClick]);
     world.missed = None;
     world.point(30, 30, false);
+    world.until_hand(pointer(30, 30, false));
+    // The letter was for whatever the click would have chosen.
     world.write(keys::A);
+    world.wait(100);
+    assert_eq!(world.heard().last(), Some(&pointer(30, 30, false)));
+    world.write(keys::TAB);
+    world.write(keys::A);
+    world.until_hand(Hand::Key(key(keys::A)));
     world.until("the next one that works", |world| {
         world.news() == [Hands::MissedClick, Hands::Fine]
     });
@@ -177,10 +184,19 @@ fn a_press_here_comes_after_the_one_from_far_away_was_let_go() {
     assert_eq!(world.heard().len(), count, "a hand here goes first");
     // After two seconds, it goes on by itself.
     world.until("that nobody is here any more", |world| {
-        world.news() == [Hands::HandThere, Hands::Fine]
+        world.news() == [Hands::HandThere, Hands::MissedPart]
     });
+    // Nothing came of the click, so nobody knows where a letter would go.
+    world.write(keys::A);
+    world.wait(100);
+    assert_eq!(world.heard().len(), count);
+    world.point(100, 90, true);
+    world.point(100, 90, false);
     world.write(keys::A);
     world.until_hand(Hand::Key(key(keys::A)));
+    world.until("that all is fine", |world| {
+        world.news() == [Hands::HandThere, Hands::MissedPart, Hands::Fine]
+    });
 }
 
 #[test]

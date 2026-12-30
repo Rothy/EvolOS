@@ -739,12 +739,31 @@ fn the_line_above_says_how_mouse_and_keyboard_get_on() {
         for (hands, text) in [
             (Hands::Slow, "The connection is slow."),
             (Hands::HandThere, somebody),
-            (Hands::MissedClick, "Please click again."),
-            (Hands::MissedKey, "Please press the key again."),
+            (
+                Hands::MissedClick,
+                "Your last click did not count. Please click again. Until then, nothing you \
+                 type arrives.",
+            ),
+            (
+                Hands::MissedKey,
+                "Your last key did not count. Please press it again. Until then, nothing you \
+                 type arrives.",
+            ),
+            (
+                Hands::MissedPart,
+                "Not everything arrived. Please click where to go on. Until then, \
+                 nothing you type arrives.",
+            ),
         ] {
             app.view_event(0, FromView::Hands(hands));
             assert_sees(&mut app, text);
             assert!(!all_text(&mut app).contains(operates));
+            // Nothing is cut off, wherever there is no room for it in the header.
+            app.view_event(0, FromView::RealSize(Some(false)));
+            for width in [999, 1000, 1024, 1100, 1200, 1280] {
+                app.window(WindowEvent::Surface { width, height: 800 });
+                assert_sees(&mut app, text);
+            }
             // Without a header, too.
             app.toggle_full();
             assert_sees(&mut app, text);
@@ -766,29 +785,23 @@ fn the_line_above_says_how_mouse_and_keyboard_get_on() {
     }
 }
 
-/// It was not the screen there that has changed.
+/// The place is still the right one, so nobody has to click again.
 #[test]
-fn what_a_slow_connection_has_dropped_is_named_so() {
+fn letters_that_a_slow_connection_has_dropped_are_named_so() {
     let (mut app, _) = operating(KITCHEN);
-    let changed = "The screen there has just changed.";
-    let slow = "The connection was slow.";
-    for (missed, again) in [
-        (Hands::MissedClick, "Please click again."),
-        (Hands::MissedKey, "Please press the key again."),
-    ] {
-        // The answer was only late.
-        for hands in [Hands::Slow, Hands::Fine, missed] {
-            app.view_event(0, FromView::Hands(hands));
-        }
-        assert_sees(&mut app, changed);
-        app.view_event(0, FromView::Hands(Hands::Slow));
-        assert_sees(&mut app, "The connection is slow.");
-        for (reason, other) in [(slow, changed), (changed, slow)] {
-            app.view_event(0, FromView::Hands(missed));
-            assert_sees(&mut app, reason);
-            assert_sees(&mut app, again);
-            assert!(!all_text(&mut app).contains(other));
-        }
+    let letters = "Not everything that you typed arrived. Please check the text there.";
+    let somewhere = "Please click where to go on.";
+    // The answer was only late.
+    for hands in [Hands::Slow, Hands::Fine, Hands::MissedPart] {
+        app.view_event(0, FromView::Hands(hands));
+    }
+    assert_sees(&mut app, somewhere);
+    app.view_event(0, FromView::Hands(Hands::Slow));
+    assert_sees(&mut app, "The connection is slow.");
+    for (text, other) in [(letters, somewhere), (somewhere, letters)] {
+        app.view_event(0, FromView::Hands(Hands::MissedPart));
+        assert_sees(&mut app, text);
+        assert!(!all_text(&mut app).contains(other));
     }
 }
 

@@ -11,14 +11,18 @@ use crate::{
 use evolos_actions::Layout;
 use evolos_elements::paint::{Rect, Shape};
 use evolos_protocol::{
-    AutomationEvent, Choice, Contact, DevicesState, KeysEvent, KeysRequest, KeysState,
-    RemoteChoice, Safety, Watched, WifiEvent, WifiNetwork, WifiRequest, WifiState,
+    AutomationEvent, Choice, Contact, DevicesEvent, DevicesState, KeysEvent, KeysRequest,
+    KeysState, Plugged, PluggedState, RemoteChoice, RemoteQuestion, RemoteWish, Safety, Watched,
+    WifiEvent, WifiNetwork, WifiRequest, WifiState,
 };
 use evolos_setup::Effect as Request;
 
 const OPERATE: &str = "remote: Operate was accepted";
 const FIRST: &str = "The EvolOS that started the unit";
-const CLICK_AGAIN: &str = "The screen there has just changed. Please click again.";
+const PRESS_AGAIN: &str = "Your last key did not count. Please press it again. Until then, \
+                           nothing you type arrives.";
+const CLICK_AGAIN: &str = "Your last click did not count. Please click again. Until then, nothing \
+                           you type arrives.";
 /// The gear at the upper right corner, which opens Setup, and closes it as an X.
 const GEAR: (u32, u32) = (SIZE.0 - 30, 16);
 const CONTROL_ESCAPE: Key = Key {
@@ -124,6 +128,57 @@ impl Home {
             _ => None,
         });
         names.collect()
+    }
+
+    /// A form there has the fields for a name, a Wi-Fi and its password, and the first one
+    /// is chosen.
+    fn with_form(&mut self, at: usize) {
+        let app = &mut self.all[at].app;
+        app.device(DevicesEvent::Plugged(Plugged {
+            port: 3,
+            name: "A board".into(),
+            state: PluggedState::Embedded {
+                name: String::new(),
+                chip: "ESP32-C3".into(),
+                firmware: "0.6.0".into(),
+                id: [2; 6],
+            },
+        }));
+        self.write(0, "show devices\n");
+        let pair = self.place_of(at, "Pair");
+        self.click_there(0, pair);
+    }
+
+    /// All fields of that form, one after another.
+    #[track_caller]
+    fn assert_form(&mut self, at: usize, name: &str, network: &str) {
+        let or = |text: &str, hint: &str| String::from(if text.is_empty() { hint } else { text });
+        let name = or(name, "For example: Balcony");
+        let network = or(network, "Empty to keep the one it has");
+        // Nothing is in the last one.
+        let all =
+            format!("Name {name} Your Wi-Fi {network} Password of the Wi-Fi The device keeps it");
+        self.assert_sees(at, &all);
+    }
+
+    /// Without a moment for the picture or for an answer.
+    fn write_at_once(&mut self, at: usize, text: &str) {
+        write(&mut self.all[at].app, text);
+        self.settle();
+    }
+
+    /// Another computer wants to see this one, or does not any more.
+    fn ask_there(&mut self, at: usize, asks: bool) {
+        let question = asks.then(|| RemoteQuestion {
+            number: 7,
+            from: "Study".into(),
+            wish: RemoteWish::Session(What::See),
+            seconds: Some(60),
+        });
+        let event = DevicesEvent::RemoteQuestion(question);
+        let app = &mut self.all[at].app;
+        app.device(event);
+        app.tick(app.now);
     }
 
     /// Setup there has these networks in its list, and is open.
@@ -378,7 +433,15 @@ fn a_hand_there_in_the_middle_of_a_click_ends_it() {
     home.pass(3);
     assert_eq!(home.all[1].app.view, View::Chat, "nothing is pressed");
     assert_eq!(home.all[1].app.editor.text(), "h");
+    // Whoever is there may have chosen something else, so letters wait for a click.
+    home.assert_sees(0, "Not everything arrived. Please click where to go on.");
+    home.write(0, "x");
+    assert_eq!(home.all[1].app.editor.text(), "h");
+    let (x, y) = home.place_of(1, "h");
+    home.click_there(0, (x + 40, y));
     home.assert_sees(0, "You operate kitchen.");
+    home.write(0, "i");
+    assert_eq!(home.all[1].app.editor.text(), "hi");
 
     // The other one clicks while the button here is down: that is theirs alone.
     let new = GEAR;
@@ -715,4 +778,122 @@ fn the_keys_of_the_test_in_qemu_lead_through_it() {
     home.key(0, CONTROL_ESCAPE);
     home.assert_logged(1, "remote: over: Closed");
     home.assert_sees(0, "All parts work.");
+}
+
+/// What does not lead to the next field.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Astray {
+    DroppedTab,
+    DroppedClick,
+    RefusedTab,
+    RefusedEnter,
+    RefusedClick,
+}
+
+/// Whoever writes a password at once after a Tab or a click must not find it in clear text
+/// in the field before.
+#[test]
+fn what_is_written_after_a_lost_tab_or_click_is_in_no_field() {
+    for astray in [
+        Astray::DroppedTab,
+        Astray::DroppedClick,
+        Astray::RefusedTab,
+        Astray::RefusedEnter,
+        Astray::RefusedClick,
+    ] {
+        let mut home = Home::operated(2);
+        home.with_form(1);
+        home.write(0, "anna");
+        home.assert_form(1, "anna", "");
+        let mut network = home.place_of(1, "Your Wi-Fi");
+        network.1 += 30;
+
+        home.be_late(0);
+        if matches!(astray, Astray::DroppedTab | Astray::DroppedClick) {
+            home.press_at_once(0, (keys::RIGHT, false));
+            home.pass(2);
+            home.assert_sees(0, "The connection is slow.");
+        }
+        match astray {
+            Astray::DroppedTab | Astray::RefusedTab => home.press_at_once(0, TAB),
+            Astray::RefusedEnter => home.press_at_once(0, ENTER),
+            Astray::DroppedClick | Astray::RefusedClick => {
+                home.hold(0, network);
+                home.release(0, network);
+            }
+        }
+        home.write_at_once(0, "secret");
+        match astray {
+            Astray::DroppedTab | Astray::DroppedClick => {}
+            Astray::RefusedTab | Astray::RefusedEnter => {
+                let kitchen = &mut home.all[1].app;
+                kitchen.automation_connected();
+                kitchen.automation(AutomationEvent::Devices(DevicesState::Active));
+                let since = Duration::ZERO;
+                kitchen.automation(freezer(Watched::Alert { since }));
+            }
+            Astray::RefusedClick => home.ask_there(1, true),
+        }
+        home.arrive();
+        if astray == Astray::RefusedClick {
+            home.assert_sees(1, "Study");
+            home.ask_there(1, false);
+        }
+        home.pass(1);
+        home.assert_form(1, "anna", "");
+        let is_click = matches!(astray, Astray::DroppedClick | Astray::RefusedClick);
+        let again = if is_click { CLICK_AGAIN } else { PRESS_AGAIN };
+        home.assert_sees(0, again);
+
+        // Whoever did not read it and goes on writes nowhere, even with a space.
+        home.write(0, "secret and more");
+        home.assert_form(1, "anna", "");
+        home.assert_sees(0, again);
+
+        match astray {
+            Astray::DroppedTab | Astray::RefusedTab => home.press(0, &[TAB]),
+            Astray::DroppedClick | Astray::RefusedClick => home.click_there(0, network),
+            Astray::RefusedEnter => {
+                home.press(0, &[ENTER]);
+                home.assert_sees(1, "Leave the cable where it is.");
+                home.assert_sees(0, "You operate kitchen.");
+                continue;
+            }
+        }
+        home.assert_sees(0, "You operate kitchen.");
+        home.write(0, "harbour");
+        home.assert_form(1, "anna", "harbour");
+    }
+}
+
+/// The picture there changes with each key, and each answer takes a moment.
+#[test]
+fn fast_typing_from_field_to_field_loses_nothing() {
+    for is_late in [false, true] {
+        let mut home = Home::operated(2);
+        home.with_form(1);
+        for round in 0..4 {
+            for (at, key) in ["an", "\t", "home", "\u{8}"].into_iter().enumerate() {
+                if is_late {
+                    home.be_late(0);
+                }
+                match key {
+                    "\t" => home.press_at_once(0, TAB),
+                    "\u{8}" => home.press_at_once(0, BACK),
+                    _ => home.write_at_once(0, key),
+                }
+                let port = 10 + round * 4 + at as u32;
+                let state = PluggedState::Silent;
+                let name = format!("Board {port}");
+                let plugged = Plugged { port, name, state };
+                home.all[1].app.device(DevicesEvent::Plugged(plugged));
+                home.now += STEP;
+                home.turn();
+                home.arrive();
+            }
+        }
+        home.pass(1);
+        home.assert_form(1, "anananan", "homehomehomehome");
+        home.assert_sees(0, "You operate kitchen.");
+    }
 }

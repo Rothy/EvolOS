@@ -109,16 +109,12 @@ impl Look {
     }
 
     /// The line in the header. While somebody sees this computer too, Control and Escape
-    /// first stop that, so another way out is named. What is wrong needs room, see
-    /// [`Look::trouble_for`].
-    pub fn line(&self, has_picture: bool, is_seen_too: bool, has_room: bool) -> (String, u32) {
+    /// first stop that, so another way out is named.
+    pub fn line(&self, has_picture: bool, is_seen_too: bool) -> (String, u32) {
         let text = match self.state {
             RemoteAway::Ended(_) if has_picture => return (LAST_PICTURE.into(), AMBER),
             RemoteAway::Open(What::Operate) if has_picture => {
-                return match self.trouble().filter(|_| has_room) {
-                    Some(text) => (text, AMBER),
-                    None => (self.operates(is_seen_too), MUTED),
-                };
+                return (self.operates(is_seen_too), MUTED);
             }
             RemoteAway::Open(What::See) if has_picture && is_seen_too => {
                 "You see this screen. The arrow leads back."
@@ -157,20 +153,26 @@ impl Look {
                 |name| format!("Somebody at {name} is using it. Your mouse and keyboard wait."),
                 "Somebody there is using it. Your mouse and keyboard wait.",
             ),
-            Hands::MissedClick if self.was_slow => {
-                "The connection was slow. Please click again.".into()
+            // They are true for each reason: the screen there has changed, the connection was
+            // slow, or nobody there knew any more whether the button is still down.
+            Hands::MissedClick => "Your last click did not count. Please click again. Until then, \
+                                   nothing you type arrives."
+                .into(),
+            Hands::MissedKey => "Your last key did not count. Please press it again. Until then, \
+                                 nothing you type arrives."
+                .into(),
+            // Only letters are missing, and the next ones arrive.
+            Hands::MissedPart if self.was_slow => {
+                "Not everything that you typed arrived. Please check the text there.".into()
             }
-            Hands::MissedKey if self.was_slow => {
-                "The connection was slow. Please press the key again.".into()
-            }
-            Hands::MissedClick => "The screen there has just changed. Please click again.".into(),
-            Hands::MissedKey => {
-                "The screen there has just changed. Please press the key again.".into()
-            }
+            Hands::MissedPart => "Not everything arrived. Please click where to go on. \
+                                  Until then, nothing you type arrives."
+                .into(),
         })
     }
 
-    /// The same, for a full screen without a header, or one that is too narrow.
+    /// The same, only while it matters. It goes into the header, or above the picture if
+    /// it is too long for that.
     pub fn trouble_for(&self, has_picture: bool) -> Option<String> {
         self.trouble().filter(|_| self.is_operating(has_picture))
     }

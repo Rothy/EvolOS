@@ -170,9 +170,14 @@ fn the_person_hears_how_it_goes() {
     test.say(ToLooker::HandThere(true));
     assert_eq!(test.news(), [Hands::HandThere]);
     test.say(ToLooker::HandThere(false));
+    assert_eq!(test.news(), [Hands::MissedClick], "it is still missing");
+    test.press(keys::ENTER);
+    assert_eq!(test.hands().len(), 1);
+    test.say(ToLooker::Took(3));
     assert_eq!(test.news(), [Hands::Fine]);
     // An answer to something that never left.
-    test.say(ToLooker::Took(3));
+    test.say(ToLooker::Took(4));
+
     assert_eq!(test.heard(), [ToShown::Bye(RemoteEnd::Fault)]);
     assert_eq!(test.event(), ended(RemoteEnd::Fault));
 }

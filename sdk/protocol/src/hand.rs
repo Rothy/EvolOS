@@ -37,6 +37,11 @@ pub enum Hand {
 }
 
 /// Why nothing came of a [`Hand`].
+///
+/// After it, no letter counts until another click or aimed key worked. Otherwise a password
+/// could end up in clear text in the field that had the focus before. The view of the person
+/// takes care of that: before a click or an aimed key has its answer, nothing that writes
+/// leaves. So everybody on the way, and the window, take each letter that arrives.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Missed {
     /// A click: what is there now is not what the person saw there.
@@ -56,24 +61,33 @@ pub enum Hands {
     #[default]
     Fine,
     /// The oldest one has no answer for a second. Clicks and aimed keys are not sent, and
-    /// letters wait, together with a space or a Tab between them.
+    /// neither are letters after one of these. All other letters wait, together with a space
+    /// or a Tab between them.
     Slow,
     /// See [`Missed::HandThere`]. It stays until nobody there does anything for a moment.
     HandThere,
-    /// The last one did nothing, see [`Missed::Click`]. It comes again for each, and
-    /// [`Hands::Fine`] as soon as another click or key worked. A movement is neither, or
-    /// the person could never read it. Right after [`Hands::Slow`], it never left, because
-    /// the connection was slow. If only the answer was late, [`Hands::Fine`] comes between.
+    /// The last one did nothing, for whatever reason. It comes again for each, and
+    /// [`Hands::Fine`] as soon as another click or aimed key worked. Until then, no letter
+    /// arrives. A movement does not end it, or the person could never read it. Right after
+    /// [`Hands::Slow`], it never left, because the connection was slow. If only the answer
+    /// was late, [`Hands::Fine`] comes between.
     MissedClick,
-    /// See [`Missed::Key`].
+    /// The same for an aimed key.
     MissedKey,
+    /// Not everything arrived, and nobody can say where it goes on: somebody there was at
+    /// the mouse or the keyboard, or it was a letter that did nothing. No letter arrives
+    /// until a click or an aimed key worked. Right after [`Hands::Slow`], only letters are
+    /// missing, because too many waited, and the next ones arrive.
+    MissedPart,
 }
 
 impl Key {
     /// Whether it answers a question or chooses something, so that it counts only for what
-    /// the person sees. All others write, or do no harm anywhere. Only the window knows
-    /// whether a space would press something or just write. If it writes, it is a letter
-    /// like all others, or the words of a quick person would lose it.
+    /// the person sees. All others write, or do no harm anywhere. They count wherever the
+    /// focus is, so nobody may send them after a click or an aimed key that did nothing, see
+    /// [`Missed`]. Only the window knows whether a space would press something or just
+    /// write. If it writes, it is a letter like all others, or the words of a quick person
+    /// would lose it.
     pub fn is_aimed(self) -> bool {
         matches!(
             self.usage,

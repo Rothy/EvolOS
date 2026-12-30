@@ -114,6 +114,7 @@ fn operates(folder: &Path) {
         (Hands::Slow, "slow"),
         (Hands::HandThere, "hand-there"),
         (Hands::MissedClick, "missed"),
+        (Hands::MissedPart, "missed-part"),
     ] {
         all.app.view_event(0, FromView::Hands(hands));
         with_picture(&mut all, &format!("operate-{name}"));

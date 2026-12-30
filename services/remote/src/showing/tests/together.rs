@@ -14,6 +14,24 @@ const BEGIN: Duration = Duration::from_secs(10);
 
 type Place = (u32, u32);
 
+/// Where letters go: the last click, and all keys since then.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+struct Field {
+    /// `None`: of somebody at this computer, or none at all.
+    click: Option<Place>,
+    keys: Vec<Key>,
+}
+
+/// What the person far away believes about it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum Belief {
+    At(Field),
+    /// They have read that something is missing, and have done nothing since.
+    Lost,
+    /// They have looked where it is.
+    Somewhere,
+}
+
 #[derive(Clone)]
 struct Paper(Rc<RefCell<Vec<u32>>>);
 
@@ -88,7 +106,9 @@ struct Window {
     /// The keys that choose something, and what they did.
     chose: Vec<(Key, u64)>,
     here: Vec<Place>,
-    letters: Vec<u8>,
+    /// A click and a key that did something, from wherever, lead to another one.
+    field: Field,
+    letters: Vec<(Key, Field)>,
 }
 
 fn action(scene: u64) -> u64 {
@@ -103,6 +123,7 @@ impl Window {
                 match (self.button, pressed) {
                     (None, true) => {
                         self.here.push((x, y));
+                        self.field = Field::default();
                         self.button = Some((false, (x, y), None));
                     }
                     (Some((is_far, ..)), _) if is_far => panic!("it ends the click of another"),
@@ -133,16 +154,25 @@ impl Window {
                     // Only what is still there at the end.
                     let did = on.filter(|on| *on == action(self.scene));
                     self.did.extend(did.map(|did| (began, did)));
+                    if did.is_none() {
+                        return on.map(|_| Missed::Click);
+                    }
+                    self.field = Field {
+                        click: Some(began),
+                        keys: Vec::new(),
+                    };
                 }
                 _ => {}
             },
-            Hand::Key(key) if key.is_aimed() => {
+            // It is always in a text.
+            Hand::Key(key) if key.is_aimed() && key.usage != keys::SPACE => {
                 if scene == 0 || action(scene) != action(self.scene) {
                     return Some(Missed::Key);
                 }
                 self.chose.push((key, action(scene)));
+                self.field.keys.push(key);
             }
-            Hand::Key(key) => self.letters.push(key.usage),
+            Hand::Key(key) => self.letters.push((key, self.field.clone())),
             Hand::Wheel(_) => {}
             Hand::LetGo => self.button = None,
         }
@@ -161,6 +191,20 @@ fn nth_key(number: usize) -> Key {
         alt: held & 4 != 0,
         alt_graph: held & 8 != 0,
         caps_lock: held & 16 != 0,
+    }
+}
+
+/// A letter or a space. They look the same again only after a long time as well.
+fn nth_letter(number: usize, is_space: bool) -> Key {
+    let usage = keys::A + (number / 16 % 26) as u8;
+    Key {
+        usage: if is_space { keys::SPACE } else { usage },
+        shift: number & 1 != 0,
+        alt_graph: number & 2 != 0,
+        caps_lock: number & 4 != 0,
+        // With only one of both, it would be a shortcut.
+        control: number & 8 != 0,
+        alt: number & 8 != 0,
     }
 }
 
@@ -192,7 +236,10 @@ struct Both {
     /// Each press has a place of its own, and what the person means with it.
     presses: Vec<(Place, Option<u64>)>,
     chosen: Vec<(Key, Option<u64>)>,
-    typed: Vec<u8>,
+    /// Before the first picture, there is nothing to click on.
+    has_begun: bool,
+    belief: Belief,
+    typed: Vec<(Key, Belief)>,
     is_down_here: bool,
     real_presses: usize,
     said: Vec<Hands>,
@@ -237,6 +284,8 @@ impl Both {
             is_down_there: false,
             presses: Vec::new(),
             chosen: Vec::new(),
+            has_begun: false,
+            belief: Belief::At(Field::default()),
             typed: Vec::new(),
             is_down_here: false,
             real_presses: 0,
@@ -334,7 +383,7 @@ impl Both {
         while let Some(message) = self.looking.viewer.next_message() {
             match message {
                 FromView::Drawn { .. } => self.is_drawn = true,
-                FromView::Hands(hands) => self.said.push(hands),
+                FromView::Hands(hands) => self.reads(hands),
                 _ => {}
             }
         }
@@ -370,6 +419,18 @@ impl Both {
         self.stage.show_pointer();
     }
 
+    fn reads(&mut self, hands: Hands) {
+        let is_hole = hands == Hands::MissedPart && self.said.last() == Some(&Hands::Slow);
+        self.belief = match hands {
+            Hands::MissedPart if is_hole => return self.said.push(hands),
+            Hands::MissedClick | Hands::MissedKey | Hands::MissedPart => Belief::Lost,
+            // Whoever is there can click elsewhere.
+            Hands::HandThere => Belief::Somewhere,
+            Hands::Slow | Hands::Fine => self.belief.clone(),
+        };
+        self.said.push(hands);
+    }
+
     /// The program far away has the picture on its screen now.
     fn shown(&mut self) {
         if !core::mem::take(&mut self.is_drawn) {
@@ -380,6 +441,7 @@ impl Both {
         let is_new = self.fronts.last().is_none_or(|last| last.0 != scene);
         if self.is_visible && is_new && scene != Some(0) {
             self.fronts.push((scene, self.now));
+            self.has_begun = true;
         }
     }
 
@@ -405,25 +467,36 @@ impl Both {
                 if self.is_down_there {
                     let meant = self.meant();
                     self.presses.push((own, meant));
+                    if self.has_begun {
+                        self.belief = Belief::At(Field {
+                            click: Some(own),
+                            keys: Vec::new(),
+                        });
+                    }
                 }
                 let place = if self.is_down { own } else { other };
                 self.point(place, self.is_down);
             }
             6..10 => self.point(other, self.is_down),
             10..13 if self.is_visible => {
-                let usage = keys::A + self.below(26) as u8;
-                self.typed.push(usage);
-                let key = Key {
-                    usage,
-                    ..Key::default()
-                };
-                self.looking
-                    .take(ToView::Key { key, letter: None }, self.now);
+                // Whether a space makes up for something is not what this is about.
+                let has_space = self.below(26) < 12 && self.belief != Belief::Lost;
+                for is_space in [false, has_space, false] {
+                    let key = nth_letter(self.typed.len(), is_space);
+                    self.typed.push((key, self.belief.clone()));
+                    self.looking
+                        .take(ToView::Key { key, letter: None }, self.now);
+                }
             }
             27 | 28 if self.is_visible => {
                 let key = nth_key(self.chosen.len());
                 let meant = self.meant();
                 self.chosen.push((key, meant));
+                match &mut self.belief {
+                    _ if !self.has_begun => {}
+                    Belief::At(field) => field.keys.push(key),
+                    belief => *belief = Belief::Somewhere,
+                }
                 self.looking
                     .take(ToView::Key { key, letter: None }, self.now);
             }
@@ -484,7 +557,7 @@ impl Both {
 fn whatever_two_people_do_nothing_happens_that_nobody_meant() {
     let (mut clicks, mut chose, mut refused, mut letters) = (0, 0, 0, 0);
     // The last one clicks on a picture with parts of two scenes.
-    for seed in (1..=60).chain([3708]) {
+    for seed in (1..=80).chain([3708]) {
         let mut both = Both::new(seed);
         both.change();
         for _ in 0..1500 {
@@ -517,9 +590,16 @@ fn whatever_two_people_do_nothing_happens_that_nobody_meant() {
             .filter(|it| **it == Hands::MissedClick)
             .count();
         let mut typed = both.typed.iter();
-        let mut heard = both.window.letters.iter();
-        assert!(heard.all(|one| typed.any(|it| it == one)), "{seed}");
+        for (key, field) in &both.window.letters {
+            let (_, meant) = typed.find(|(own, _)| own == key).expect("in their order");
+            match meant {
+                Belief::At(meant) => assert_eq!(meant, field, "{seed}: {key:?}"),
+                Belief::Lost => panic!("{seed}: {key:?} is for no field"),
+                Belief::Somewhere => {}
+            }
+        }
         letters += both.window.letters.len();
+
         assert_eq!(both.window.here.len(), both.real_presses, "{seed}");
         assert_eq!(both.window.button, None, "{seed}: nothing stays down");
         let last = both.said.last();
@@ -545,6 +625,73 @@ fn whatever_two_people_do_nothing_happens_that_nobody_meant() {
         .zip([300, 300, 100, 1000])
         .all(|(one, least)| *one > least);
     assert!(is_enough, "{all:?}");
+}
+
+/// The connection is good, and the picture there changes all the time, but not what the
+/// person clicks at. Every letter arrives, in the field for which it was typed.
+#[test]
+fn fast_typing_loses_nothing_while_the_picture_changes() {
+    for delay in [1, 5, 20] {
+        let mut both = Both::new(delay);
+        both.change();
+        both.delay = delay;
+        both.calm_down();
+        let mut field = Field::default();
+        for step in 0..3000 {
+            if step % 4 == 0 {
+                // Another scene with the same button.
+                both.window.scene += 2;
+                both.change();
+            }
+            let number = both.typed.len() + both.chosen.len();
+            if step % 5 == 0 && step < 2000 {
+                let (event, key) = if number % 60 == 31 {
+                    let place = (20 + number as u32 / 60, 50);
+                    both.presses.push((place, None));
+                    both.point(place, true);
+                    both.point(place, false);
+                    field = Field {
+                        click: Some(place),
+                        keys: Vec::new(),
+                    };
+                    (nth_letter(both.typed.len(), false), None)
+                } else if number % 7 == 6 {
+                    // Right after a letter.
+                    let key = Key {
+                        usage: keys::TAB,
+                        ..nth_key(both.chosen.len())
+                    };
+                    field.keys.push(key);
+                    (key, Some(key))
+                } else {
+                    (nth_letter(both.typed.len(), number % 7 == 3), None)
+                };
+                match key {
+                    Some(key) => both.chosen.push((key, None)),
+                    None => both.typed.push((event, Belief::At(field.clone()))),
+                }
+                let (key, letter) = (event, None);
+                both.looking.take(ToView::Key { key, letter }, both.now);
+            }
+            // A key each 50 ms.
+            both.now += at(10);
+            both.round();
+            both.shown();
+            both.answer();
+        }
+        let news = both.said.iter().filter(|it| **it != Hands::Fine);
+        assert_eq!(news.count(), 0, "{:?}", both.said);
+        let typed = both.typed.iter().map(|(key, belief)| match belief {
+            Belief::At(field) => (*key, field.clone()),
+            _ => panic!("everything counts"),
+        });
+        let typed: Vec<_> = typed.collect();
+        for (one, other) in typed.iter().zip(&both.window.letters) {
+            assert_eq!(one, other, "{delay}");
+        }
+        assert_eq!(typed.len(), both.window.letters.len());
+        assert!(both.typed.len() > 300 && both.window.did.len() > 5);
+    }
 }
 
 /// The line breaks at each moment of a click, and of what the person does around it.

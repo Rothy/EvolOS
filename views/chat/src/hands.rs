@@ -2,7 +2,8 @@
 //! docs/adr/0073-operate-another-evolos.md
 //!
 //! A click or a key that answers something counts only for what stood there in the
-//! picture that this person saw. Letters always count.
+//! picture that this person saw. All letters count here, because the view far away sends none
+//! after a click or a key that did nothing.
 
 mod marks;
 #[cfg(test)]

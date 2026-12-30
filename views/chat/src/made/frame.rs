@@ -90,16 +90,16 @@ impl App {
             );
         }
         self.draw_line(&mut scene, &places);
-        if self.has_header() {
-            self.draw_title(&mut scene, whole, origin);
-        }
+        let trouble = self.trouble_there();
+        let is_said =
+            self.has_header() && self.draw_title(&mut scene, whole, origin, trouble.as_deref());
         if let Some((views, cells)) = menus {
             self.draw_menu(&mut scene, views);
             self.draw_panel(&mut scene, cells);
         }
         let mut drawn = scene.finish();
         items.append(&mut drawn.items);
-        if let Some(text) = self.trouble_there(whole.width) {
+        if let Some(text) = trouble.filter(|_| !is_said) {
             // It takes no click away from what is below it. A very low view has no room
             // for a sentence.
             let is_low = places.view.height < 2 * HEADER;
@@ -110,19 +110,23 @@ impl App {
         Drawn { items, ..drawn }
     }
 
-    /// What the header has no room to say.
-    fn trouble_there(&self, width: i32) -> Option<String> {
-        if self.has_header() && width >= ROOMY {
-            return None;
-        }
+    /// Why mouse and keyboard do nothing on another computer right now.
+    fn trouble_there(&self) -> Option<String> {
         let open = self.open.last()?;
         let look = open.look.as_ref()?;
         look.trouble_for(open.content.has_picture())
     }
 
     /// The header stays above every view. Below the title are the news, or where
-    /// the view comes from.
-    fn draw_title(&self, scene: &mut Scene, whole: Rect, origin: Origin) {
+    /// the view comes from. Trouble on another computer goes before them, if there is
+    /// room for all of it. The answer is whether it stands there.
+    fn draw_title(
+        &self,
+        scene: &mut Scene,
+        whole: Rect,
+        origin: Origin,
+        trouble: Option<&str>,
+    ) -> bool {
         let (is_roomy, is_narrow) = (whole.width >= ROOMY, whole.width < NARROW);
         let y = (HEADER - BUTTON) / 2;
         let header = Rect::new(0, 0, whole.width, HEADER);
@@ -163,14 +167,20 @@ impl App {
             right -= BESIDE;
         }
 
+        let trouble = trouble.filter(|text| {
+            let shown = scene.shortened(SMALL, Face::Regular, text, right - left);
+            shown == **text
+        });
+        let (line, color) = trouble.map_or((&line[..], color), |text| (text, AMBER));
         let y = (HEADER - BODY.1 - SMALL.1) / 2;
         for (y, size, face, color, text) in [
-            (y, BODY, Face::Bold, TEXT, &title),
-            (y + BODY.1, SMALL, Face::Regular, color, &line),
+            (y, BODY, Face::Bold, TEXT, &title[..]),
+            (y + BODY.1, SMALL, Face::Regular, color, line),
         ] {
             let text = scene.shortened(size, face, text, right - left);
             scene.text((left, y), size, face, color, &text);
         }
+        trouble.is_some()
     }
 
     fn head(&self, origin: Origin, width: i32) -> Head {
@@ -234,11 +244,7 @@ impl App {
         }
         if let Some((view, look)) = open.and_then(|open| Some((&open.content, open.look.as_ref()?)))
         {
-            let (line, color) = look.line(
-                view.has_picture(),
-                self.is_shown_to_others(),
-                width >= ROOMY,
-            );
+            let (line, color) = look.line(view.has_picture(), self.is_shown_to_others());
             let real = look.real_size().map(|is_real| {
                 let label = short("Real size");
                 own(Action::ToggleRealSize, label, Icon::Search, is_real)

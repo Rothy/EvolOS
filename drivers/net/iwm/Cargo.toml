@@ -1,0 +1,16 @@
+[package]
+name = "evolos-iwm"
+version = "0.1.0"
+edition = "2024"
+license = "GPL-3.0-or-later AND ISC AND BSD-3-Clause"
+publish = false
+
+[[bin]]
+name = "iwm"
+path = "src/main.rs"
+test = false
+
+[dependencies]
+evolos-cell = { path = "../../../sdk/cell" }
+evolos-intel-wifi = { path = "../intel-wifi" }
+evolos-protocol = { path = "../../../sdk/protocol" }

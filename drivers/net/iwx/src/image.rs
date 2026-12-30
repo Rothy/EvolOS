@@ -1,31 +1,25 @@
 //! Reads the files with the program for the card and its extra settings. Both
 //! are lists of parts, each with a type and a length.
 
-use crate::bytes::{u16_at, u32_at};
 use alloc::vec::Vec;
+use evolos_intel_wifi::bytes::{u16_at, u32_at};
+use evolos_intel_wifi::image::{
+    CALIBRATION, DAMAGED, NEXT_PROCESSOR, PIECE, RADIO, UNKNOWN_VERSION, VERSION, parts, program,
+};
 
-const MAGIC: u32 = 0x0a4c_5749;
-const HEADER: usize = 88;
 /// The messages of the card are only known for this version.
 const KNOWN_VERSION: u32 = 77;
 
-const PIECE: u32 = 19;
-const CALIBRATION: u32 = 22;
-const RADIO: u32 = 23;
-const VERSION: u32 = 36;
 const LOADER: u32 = 52;
 const HARDWARE: u32 = 58;
 const EXTRA_FOR: u32 = 64;
 
-/// Marks between the pieces, in the place of an address.
-const NEXT_PROCESSOR: u32 = 0xffff_cccc;
+/// More marks between the pieces, in the place of an address.
 const NEXT_IS_SWAPPED: u32 = 0xaaaa_bbbb;
 const OLD_MARK: u32 = 0xdddd_eeee;
 
 /// The table in the memory of the card has room for so many pieces.
 pub const MAX_PIECES: usize = 64;
-
-const DAMAGED: &str = "has a program that is damaged";
 
 /// The program for the card.
 #[derive(Default)]
@@ -40,25 +34,11 @@ pub struct Image<'a> {
     pub calibration: [u8; 8],
 }
 
-/// The parts of a file. It ends early if a part is longer than the file.
-fn parts(mut data: &[u8]) -> impl Iterator<Item = (u32, &[u8])> {
-    core::iter::from_fn(move || {
-        let (kind, length) = (u32_at(data, 0)?, u32_at(data, 4)? as usize);
-        let part = data[8..].get(..length)?;
-        let next = 8 + length.next_multiple_of(4);
-        data = data.get(next..).unwrap_or_default();
-        Some((kind, part))
-    })
-}
-
 impl<'a> Image<'a> {
     pub fn read(file: &'a [u8]) -> Result<Image<'a>, &'static str> {
-        if u32_at(file, 0) != Some(0) || u32_at(file, 4) != Some(MAGIC) {
-            return Err(DAMAGED);
-        }
         let mut image = Image::default();
         let (mut marks, mut version) = (0, 0);
-        for (kind, part) in parts(file.get(HEADER..).unwrap_or_default()) {
+        for (kind, part) in program(file)? {
             match kind {
                 PIECE => match u32_at(part, 0).ok_or(DAMAGED)? {
                     NEXT_PROCESSOR | NEXT_IS_SWAPPED => marks += 1,
@@ -80,7 +60,7 @@ impl<'a> Image<'a> {
             }
         }
         if version != KNOWN_VERSION {
-            return Err("has a program of a version that EvolOS does not know");
+            return Err(UNKNOWN_VERSION);
         }
         let groups = [
             &image.radio_processor,
@@ -99,14 +79,6 @@ impl<'a> Image<'a> {
     pub fn pieces(&self) -> impl Iterator<Item = &'a [u8]> {
         let first = self.radio_processor.iter().chain(&self.main_processor);
         first.chain(&self.swapped).copied()
-    }
-
-    pub fn sending_paths(&self) -> u8 {
-        (self.radio >> 16 & 0xf) as u8
-    }
-
-    pub fn receiving_paths(&self) -> u8 {
-        (self.radio >> 20 & 0xf) as u8
     }
 }
 
@@ -139,13 +111,8 @@ pub fn extra(file: &[u8], card: [u32; 3], kind: u16, radio: u16) -> Option<Vec<&
 #[cfg(test)]
 pub mod tests {
     use super::*;
-    use crate::bytes::Bytes;
-
-    pub fn part(kind: u32, data: &[u8]) -> Vec<u8> {
-        let bytes = Bytes::default().u32(kind).u32(data.len() as u32).put(data);
-        let length = bytes.0.len().next_multiple_of(4);
-        bytes.until(length).0
-    }
+    use evolos_intel_wifi::bytes::Bytes;
+    use evolos_intel_wifi::fake::{file, part};
 
     fn piece(address: u32, data: &[u8]) -> Vec<u8> {
         part(PIECE, &Bytes::default().u32(address).put(data).0)
@@ -153,9 +120,7 @@ pub mod tests {
 
     /// A made-up program with the parts the driver looks at.
     pub fn program(is_new: bool) -> Vec<u8> {
-        let header = Bytes::default().u32(0).u32(MAGIC);
         let mut parts = vec![
-            header.until(HEADER).0,
             piece(0x100, &[1; 10]),
             piece(NEXT_PROCESSOR, &[]),
             piece(0x200, &[2; 5000]),
@@ -170,7 +135,7 @@ pub mod tests {
         if is_new {
             parts.push(part(LOADER, &[5; 20]));
         }
-        parts.concat()
+        file(&parts)
     }
 
     pub const CARD: [u32; 3] = [7, 8, 9];
@@ -208,7 +173,6 @@ pub mod tests {
         assert_eq!(image.swapped, [[4; 100]]);
         assert_eq!(image.loader, [5; 20]);
         assert_eq!(image.calibration, [1, 2, 3, 4, 5, 6, 7, 8]);
-        assert_eq!((image.sending_paths(), image.receiving_paths()), (3, 3));
         assert_eq!(image.pieces().count(), 4);
     }
 

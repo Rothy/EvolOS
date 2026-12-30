@@ -166,6 +166,9 @@ class Site:
             name = f"{file.stem}-{wide}.webp"
             shutil.copyfile(version, self.out / "images" / name)
             choice.append(f"/images/{name} {wide}w")
+        # Some pictures lie between two widths of the service. The original is the sharp one then.
+        if choice and width > max(versions(file)):
+            choice.append(f"{place} {width}w")
         # The text is 1056 pixels wide, or as wide as the screen without its margins.
         smaller = f' srcset="{", ".join(choice)}" sizes="min({width}px, 1056px, 100vw - 24px)"' if choice else ""
         when = ' fetchpriority="high"' if first else ' loading="lazy"'
@@ -348,6 +351,10 @@ class Site:
             if page.get("devices"):
                 content = content.replace("</h1>", '</h1><p><a href="#devices">See the devices</a></p>', 1)
                 content += f'<h2 id="devices">Devices</h2><p><strong>{SAFETY}</strong> Each page says what a person has really tried.</p>{self.device_list()}<p><a href="{CODE}/tree/main/upcycling#add-a-device">Add a device</a></p>'
+            if "headline" in page:
+                # The title of the wiki makes room for one that names the subject.
+                titles = f'<h1>{html.escape(page["headline"])}</h1>', f'<h2 id="{slug(page["section"])}">{html.escape(page["section"])}</h2>'
+                content = re.sub(r"<h1[^>]*>.*?</h1>", lambda _: "".join(titles), content, count=1, flags=re.S)
             if "lead" in page:
                 content = content.replace("</h1>", f'</h1><p class="lead">{html.escape(page["lead"])}</p>', 1)
             if "answers" in page:

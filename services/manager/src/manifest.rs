@@ -892,7 +892,9 @@ mod tests {
     fn dangerous_rights_stay_where_they_belong() {
         assert_eq!(
             holders(Grant::Dma),
-            ["hda", "nvme", "e1000e", "igc", "iwx", "virtnet", "usb"]
+            [
+                "hda", "nvme", "e1000e", "igc", "iwm", "iwx", "virtnet", "usb"
+            ]
         );
         assert_eq!(
             holders_of(|grant| matches!(grant, Grant::Device(_))),
@@ -1028,25 +1030,28 @@ mod tests {
         assert_eq!(wifi.grants, [Grant::Random]);
         assert!(!wifi.essential);
         let around: Vec<_> = neighbours("wifi").collect();
-        assert_eq!(around, ["chat", "keys", "iwx"]);
-        let around: Vec<_> = neighbours("iwx").collect();
-        assert_eq!(around, ["network", "wifi"]);
+        assert_eq!(around, ["chat", "keys", "iwm", "iwx"]);
+        for driver in ["iwm", "iwx"] {
+            let around: Vec<_> = neighbours(driver).collect();
+            assert_eq!(around, ["network", "wifi"]);
+        }
         let readers = holders_of(|grant| matches!(grant, Grant::DeviceFiles(_)));
-        assert_eq!(readers, ["devices", "iwx"]);
-        // Neither can read the files of the other.
-        let iwx = CELLS.iter().find(|cell| cell.name == "iwx").unwrap();
-        assert!(iwx.grants.iter().all(|grant| match grant {
-            Grant::DeviceFiles(names) => names.iter().all(|name| !name.ends_with(".EFW")),
-            _ => true,
-        }));
-        for (service, cells) in [
-            (Service::Radio, ["iwx", "wifi"]),
-            (Service::Wifi, ["chat", "wifi"]),
-            (Service::WifiKeys, ["keys", "wifi"]),
+        assert_eq!(readers, ["devices", "iwm", "iwx"]);
+        // None of them can read the files of another.
+        for (driver, start) in [("iwm", "IWM"), ("iwx", "IWX")] {
+            let driver = CELLS.iter().find(|cell| cell.name == driver).unwrap();
+            assert!(driver.grants.iter().all(|grant| match grant {
+                Grant::DeviceFiles(names) => names.iter().all(|name| name.starts_with(start)),
+                _ => true,
+            }));
+        }
+        for (service, expected) in [
+            (Service::Radio, &[["iwm", "wifi"], ["iwx", "wifi"]][..]),
+            (Service::Wifi, &[["chat", "wifi"]]),
+            (Service::WifiKeys, &[["keys", "wifi"]]),
         ] {
-            let mut all = CONNECTIONS.iter().filter(|it| it.service == service);
-            assert_eq!(all.next().unwrap().cells, cells);
-            assert!(all.next().is_none());
+            let all = CONNECTIONS.iter().filter(|it| it.service == service);
+            assert_eq!(all.map(|it| it.cells).collect::<Vec<_>>(), expected);
         }
     }
 
@@ -1281,8 +1286,8 @@ mod tests {
         assert_eq!(
             neighbours("network").collect::<Vec<_>>(),
             [
-                "chat", "picker", "fetcher", "clock", "devices", "web", "e1000e", "igc", "iwx",
-                "virtnet"
+                "chat", "picker", "fetcher", "clock", "devices", "web", "e1000e", "igc", "iwm",
+                "iwx", "virtnet"
             ]
         );
         assert_eq!(neighbours("virtnet").collect::<Vec<_>>(), ["network"]);
@@ -1331,6 +1336,9 @@ mod tests {
         for id in [0x2723, 0x2725, 0xA0F0, 0x51F0] {
             assert_eq!(name_of_driver(device(0x8086, id, 0x02_8000)), Some("iwx"));
         }
+        for id in [0x08B1, 0x095A, 0x3166, 0x24FB] {
+            assert_eq!(name_of_driver(device(0x8086, id, 0x02_8000)), Some("iwm"));
+        }
         assert_eq!(name_of_driver(device(0x1AF4, 0x1042, 0x01_0000)), None);
         assert_eq!(name_of_driver(device(0x8086, 0x1041, 0x02_0000)), None);
         assert_eq!(name_of_driver(device(0x8086, 0x1000, 0x02_0000)), None);
@@ -1350,7 +1358,9 @@ mod tests {
         assert_eq!(unneeded[8..12], DRIVER_CELLS);
         assert_eq!(
             unneeded[12..],
-            ["hda", "nvme", "e1000e", "igc", "iwx", "virtnet", "usb"]
+            [
+                "hda", "nvme", "e1000e", "igc", "iwm", "iwx", "virtnet", "usb"
+            ]
         );
         let waits_for_a_person =
             |cell: &Manifest| cell.is_for_a_person() || VIEW_CELLS.contains(&cell.name);

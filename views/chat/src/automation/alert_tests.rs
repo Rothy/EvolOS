@@ -39,7 +39,7 @@ const WARM: Watched = Watched::Alert {
     since: Duration::ZERO,
 };
 
-fn alarmed(view: Action) -> App {
+pub(crate) fn alarmed(view: Action) -> App {
     let mut app = at_home();
     app.act(view);
     app.automation(freezer(WARM));

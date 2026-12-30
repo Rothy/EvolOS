@@ -97,6 +97,11 @@ impl Unlock {
         matches!(self.phase, Phase::Waiting | Phase::Asking)
     }
 
+    /// Whether it wants the passphrase now.
+    pub(crate) fn asks(&self) -> bool {
+        self.phase == Phase::Asking
+    }
+
     pub(crate) fn rest(&self, now: Duration) -> Option<Duration> {
         let began = self.began.filter(|_| self.phase == Phase::Waiting)?;
         let waited = now.saturating_sub(began);

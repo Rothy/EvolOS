@@ -221,6 +221,7 @@ impl App {
         if let Ok(call) = call {
             self.answers_order = Some((place, self.asked.clone()));
             self.request(call, is_named);
+            self.model_wants = true;
         }
     }
 

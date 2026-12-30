@@ -3,7 +3,7 @@
 //! card, so no cell can wear anybody out with questions.
 
 #[cfg(test)]
-mod alert_tests;
+pub(crate) mod alert_tests;
 #[cfg(test)]
 mod apart_tests;
 #[cfg(test)]
@@ -157,6 +157,11 @@ impl App {
             }
             _ => self.tell_devices(question.number, false),
         }
+    }
+
+    pub(crate) fn number_of_automation(&self) -> Option<u32> {
+        let (question, _) = self.asked_by_automation.question.as_ref()?;
+        Some(question.number)
     }
 
     pub(crate) fn waits_for_automation(&self) -> bool {

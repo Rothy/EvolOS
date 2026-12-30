@@ -42,6 +42,7 @@ use crate::{
     listed::ListedDrivers,
     made::{Built, Open, Origin},
     remote::Remote,
+    scene::Seen as SceneSeen,
     share::Sharing,
     shelf::Shelf,
     shown::Shown,
@@ -294,6 +295,7 @@ pub struct App {
     pub(crate) shown_to: Shown,
     /// Which other screen this computer shows.
     pub(crate) afar: Afar,
+    pub(crate) scene_seen: SceneSeen,
     /// Where the tasks lead back to.
     pub(crate) before_tasks: View,
     pub(crate) tasks: Tasks,
@@ -353,6 +355,8 @@ pub struct App {
     /// The cell with its details, while the cells are shown beside the chat.
     pub(crate) shown: Option<usize>,
     pub(crate) question: Option<Question>,
+    /// The model wants what the open question is about, and not the person.
+    pub(crate) model_wants: bool,
     /// Of a card that opened by itself.
     pub(crate) card_seen: Seen,
     /// Cells of a new version wait to take over, the chat among them or not.
@@ -427,6 +431,7 @@ impl App {
             remote: Remote::default(),
             shown_to: Shown::default(),
             afar: Afar::default(),
+            scene_seen: SceneSeen::default(),
             before_tasks: View::default(),
             tasks: Tasks::default(),
             workshop: Workshop::default(),
@@ -468,6 +473,7 @@ impl App {
             in_words: false,
             shown: None,
             question: None,
+            model_wants: false,
             card_seen: Seen::No,
             hint: None,
             sends_when_ready: false,

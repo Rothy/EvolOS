@@ -50,6 +50,11 @@ impl Asked {
         self.why == Why::Send
     }
 
+    /// The page wants to go there, and the person may only have clicked on it.
+    pub fn is_of_page(&self) -> bool {
+        matches!(self.why, Why::Follow | Why::Send)
+    }
+
     pub fn is_for_files(&self) -> bool {
         self.why == Why::Files
     }

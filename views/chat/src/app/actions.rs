@@ -163,6 +163,7 @@ impl App {
 
     /// Asks the user first where the action needs it.
     pub(super) fn request(&mut self, call: Call, by_user: bool) {
+        self.model_wants = false;
         let asks = match call.consent() {
             Consent::Never => false,
             Consent::ForOthers => !by_user,

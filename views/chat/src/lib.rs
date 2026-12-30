@@ -17,6 +17,7 @@ mod line;
 mod listed;
 mod made;
 mod remote;
+pub mod scene;
 mod share;
 mod shelf;
 mod shown;

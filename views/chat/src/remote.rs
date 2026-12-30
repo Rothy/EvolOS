@@ -140,6 +140,10 @@ impl App {
         self.remote.question = Some(question);
     }
 
+    pub(crate) fn number_of_manager(&self) -> Option<u32> {
+        Some(self.remote.question.as_ref()?.number)
+    }
+
     pub(crate) fn waits_for_manager(&self) -> bool {
         self.remote.question.is_some()
     }

@@ -17,7 +17,7 @@ use evolos_elements::flow::Scroll;
 use evolos_protocol::{
     FetchProblem, MAX_SHARING, SharingEvent, SharingProblem, SharingRequest, SignIn, parts,
 };
-use evolos_setup::{Consent, Part};
+use evolos_setup::{Consent, Part, key_of};
 use evolos_view_parts::Parts;
 use evolos_views::shareable;
 use offer::Offer;
@@ -67,6 +67,13 @@ pub(crate) struct Sharing {
 }
 
 impl Sharing {
+    /// What the open question is about.
+    pub(crate) fn question_key(&self) -> u64 {
+        let offers: Vec<_> = self.offers.iter().map(|offer| offer.message).collect();
+        let others = (self.driver.is_some(), self.old_device_offer.is_some());
+        key_of(&(&self.sign_in, self.page, offers, others))
+    }
+
     /// The person said no, so nothing of it stays in the question.
     pub(crate) fn forget_offer(&mut self) {
         self.driver = None;

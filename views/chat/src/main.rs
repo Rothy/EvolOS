@@ -22,6 +22,7 @@ use evolos_cell::{
 };
 use evolos_chat::{
     app::{App, Effect, input::Moves},
+    scene::news,
     turn::Turn,
 };
 use evolos_elements::paint::{Item, Picture, Rect, damage};
@@ -29,7 +30,7 @@ use evolos_protocol::{
     AnalysisEvent, AnalysisRequest, Area, AutomationEvent, AutomationRequest, DevicesEvent,
     DevicesRequest, DriverNews, FetchEvent, FetchRequest, FromManager, InstallEvent, KeysEvent,
     KeysRequest, LibraryEvent, LibraryRequest, Link, MANAGER, MixerRequest, MixerState, ModelEvent,
-    ModelRequest, ModelsEvent, ModelsRequest, NetworkRequest, NetworkState, ROUND, Service,
+    ModelRequest, ModelsEvent, ModelsRequest, NetworkRequest, NetworkState, ROUND, Scene, Service,
     SettingsEvent, SettingsRequest, SharingEvent, SharingRequest, TasksEvent, TasksRequest,
     TimeEvent, TimeRequest, ToManager, UpdateRequest, UpdateState, VERSION, ViewsEvent,
     ViewsRequest, WifiEvent, WifiRequest, WindowEvent, WindowRequest, WorkshopEvent,
@@ -66,6 +67,8 @@ struct Window {
     surface: Option<*mut u32>,
     picture: Picture,
     items: Vec<Item>,
+    /// What the display knows about the questions in the picture.
+    told: Option<Scene>,
     /// The display still copies from the surface.
     busy: bool,
 }
@@ -265,6 +268,7 @@ impl Chat {
                             surface: None,
                             picture: Picture::new(0, 0),
                             items: Vec::new(),
+                            told: None,
                             busy: false,
                         });
                     }
@@ -862,9 +866,10 @@ impl Chat {
         };
         let items = self.app.view();
         let area = damage(&window.items, &items).intersection(window.picture.whole());
+        let (scene, area) = news(self.app.scene_now(), &mut window.told, area);
         if !area.is_empty() {
             window.picture.paint(&items, area, &mut self.app.fonts);
-            window.show(surface, area);
+            window.show(surface, area, scene);
         } else {
             // It is there already.
             self.app.card_is_shown();
@@ -903,7 +908,7 @@ impl Window {
         }
     }
 
-    fn show(&mut self, surface: *mut u32, area: Rect) {
+    fn show(&mut self, surface: *mut u32, area: Rect, scene: Option<Scene>) {
         for y in area.y..area.bottom() {
             let start = (y * self.picture.width + area.x) as usize;
             let line = &self.picture.pixels[start..start + area.width as usize];
@@ -916,6 +921,12 @@ impl Window {
             width: area.width as u32,
             height: area.height as u32,
         };
+        // It belongs to the picture that comes right after it.
+        if let Some(scene) = scene
+            && self.link.send(&WindowRequest::Scene(scene)).is_err()
+        {
+            self.told = None;
+        }
         self.busy = self.link.send(&WindowRequest::Damage(area)).is_ok();
     }
 }

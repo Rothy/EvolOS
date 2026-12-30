@@ -72,6 +72,28 @@ fn it_is_above_every_view_and_leads_to_its_card() {
     }
 }
 
+/// A task about the same thing is the first one in its list.
+#[test]
+fn it_does_not_hide_the_beginning_of_a_view() {
+    for view in [
+        Action::OpenDevices,
+        Action::OpenAutomation,
+        Action::OpenTasks,
+    ] {
+        let app = alarmed(view);
+        let (area, _) = *app
+            .hits
+            .iter()
+            .rfind(|(_, one)| *one == Action::ShowAlert)
+            .unwrap();
+        assert!(area.y > app.size.1 / 2, "{view:?}: {area:?}");
+        assert!(
+            area.bottom() < app.places().view.bottom(),
+            "{view:?}: {area:?}"
+        );
+    }
+}
+
 #[test]
 fn it_goes_once_somebody_has_seen_it_or_it_is_over() {
     let mut app = alarmed(Action::OpenDevices);

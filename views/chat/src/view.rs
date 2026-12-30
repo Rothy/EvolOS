@@ -101,7 +101,9 @@ impl App {
         };
         if let Some(alert) = self.alert_to_show() {
             let mut scene = self.scene(&mut fonts, whole);
-            draw_alert(&mut scene, whole, &alert);
+            // Above the list of a view, it would hide what the alert is about.
+            let place = (self.view != View::Chat).then_some(places.view);
+            draw_alert(&mut scene, whole, place, &alert);
             let above = scene.finish();
             drawn.items.extend(above.items);
             drawn.hits.extend(above.hits);

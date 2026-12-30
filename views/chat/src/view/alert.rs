@@ -25,25 +25,29 @@ impl App {
     }
 }
 
-/// Below the buttons at the top, so that all of them can still be used.
-pub(super) fn draw_alert(scene: &mut Scene, whole: Rect, alert: &Alert) {
+/// At the lower edge of a view, or else below the buttons at the top, so that all of
+/// them can still be used.
+pub(super) fn draw_alert(scene: &mut Scene, whole: Rect, view: Option<Rect>, alert: &Alert) {
+    let whole = view.unwrap_or(whole);
     let width = WIDTH.min(whole.width - 2 * MARGIN).max(1);
-    let at = At::new((whole.width - width) / 2, HEADER + NEAR, width);
-    let inner = At::new(at.x + PADDING, at.y + PADDING, width - 2 * PADDING);
+    let x = whole.x + (whole.width - width) / 2;
+    let inner = |y| At::new(x + PADDING, y + PADDING, width - 2 * PADDING);
     let buttons = [
         Button::new(Some(Action::ShowAlert), "Show", Look::Strong),
         Button::new(Some(Action::SeeAlert), "Got it", Look::Outlined),
     ];
-    let draw = |scene: &mut Scene| {
-        let mut flow = Flow::new(inner);
+    let draw = |scene: &mut Scene, y| {
+        let mut flow = Flow::new(inner(y));
         flow.add(|at| scene.alert(at, Tone::Danger, &alert.title, &alert.text));
         flow.near(|at| scene.buttons(at, &buttons));
         flow.height()
     };
-    let height = scene.measure(draw) + 2 * PADDING;
-    let area = Rect::new(at.x, at.y, width, height);
+    let height = scene.measure(|scene| draw(scene, 0)) + 2 * PADDING;
+    let top = HEADER + NEAR;
+    let y = view.map_or(top, |view| (view.bottom() - NEAR - height).max(top));
+    let area = Rect::new(x, y, width, height);
     scene.fill(area, RADIUS, RAISED_MORE);
     scene.outline(area, RADIUS, EDGE, 1);
     scene.hit(area, Action::Nothing);
-    draw(scene);
+    draw(scene, y);
 }

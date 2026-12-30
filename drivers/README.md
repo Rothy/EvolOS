@@ -78,6 +78,8 @@ What a model gets explains everything else: the [rules](../services/workshop/src
 
 A driver from the [workshop](../docs/adr/0035-workshop-for-drivers.md) can become a pull request in the name of the person who built it ([ADR 0038](../docs/adr/0038-shared-drivers.md)). Its folder in `usb` or `pci` has only `driver.toml`, `program.js`, `SOURCES.md` and `REPORT.md`. A [workflow](../.github/workflows/shared.yml) checks these files without running the program. The model may have worked [from what it knows](../docs/adr/0062-reviewer-for-drivers.md), and `SOURCES.md` says so. The other rules above apply as well, and the maintainer who merges it answers for them.
 
+**If EvolOS already drives the device, also by its class, the work still counts.** The maintainer merges the pull request, so the person stays its author. In the same push, they take what is useful into the driver that is there, such as a number, a special case or the report about a real device, and remove the rest. Two drivers for one device do not stay.
+
 After the merge, the maintainer puts a driver for USB into the [signed list of drivers](../docs/release.md#drivers). Whoever has the device can then load it in EvolOS, without a new version ([ADR 0054](../docs/adr/0054-drivers-from-a-signed-list.md)). The list cannot have drivers for PCI yet. It also cannot have a driver for several devices, because the report of a person names only one.
 
 ## `driver.toml`

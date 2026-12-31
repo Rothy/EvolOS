@@ -29,7 +29,7 @@ SERVICES = 1710
 RUNNING = b"\x6f\xd3\xb5"
 END = (1552, 1042)
 AGAIN = (776, 580)
-FIRST_VIEW = (78, 285)
+FIRST_VIEW = (187, 285)
 
 
 def trust_test_sites(stick: Path) -> None:

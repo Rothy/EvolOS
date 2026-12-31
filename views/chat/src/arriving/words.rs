@@ -115,6 +115,15 @@ fn unreached(name: &str) -> String {
     )
 }
 
+/// The rule for all devices is not the Wi-Fi of this computer.
+fn differs(all: &str, mine: &str) -> String {
+    let (all, mine) = (plain(all), plain(mine));
+    format!(
+        "Your devices should all be in \"{all}\", and this computer is in \"{mine}\". If \
+         \"{mine}\" is your new Wi-Fi, change it for all devices first."
+    )
+}
+
 /// Anybody can send letters that change the text around them.
 pub(super) fn plain(text: &str) -> String {
     let letters = text.chars().filter(|letter| !letter.is_control());
@@ -179,6 +188,7 @@ const fn does(act: Act, label: &'static str, kind: Kind) -> (Option<Action>, &'s
 }
 
 const OTHER_WIFI: (Option<Action>, &str, Kind) = does(Act::OtherWifi, "Another Wi-Fi", Kind::Other);
+const RULES: (Option<Action>, &str, Kind) = does(Act::Rules, "Change it for all", Kind::Other);
 
 impl App {
     /// The name of a device in the list, for a sentence.
@@ -322,6 +332,12 @@ impl App {
                 words.buttons = Vec::from([show, CLOSE]);
                 self.offer_to_save(&mut words);
             }
+        }
+        if matches!(card.stage, Stage::Offer | Stage::Failed)
+            && let (Some(mine), Some(all), false) = (&card.differs, card.way_name(), card.is_chosen)
+        {
+            words.body.push(differs(all, mine));
+            words.buttons.push(RULES);
         }
         words.body.retain(|text| !text.is_empty());
         Some(words)

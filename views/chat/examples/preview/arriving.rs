@@ -5,9 +5,9 @@ use evolos_device::{Change, Link, NetworkProblem, NetworkStatus, PublicKey, Righ
 use evolos_devices_view::{Action as Page, WifiAct};
 use evolos_protocol::{
     AutomationEvent, DeviceInfo, DeviceKind, DeviceWifi, DevicesEvent, DevicesRequest,
-    DevicesState, Key, KeysEvent, KeysRequest, KeysState, KnownWifi, Measured, Met, MoveState,
-    Offers, PairingProblem, Sensor, Standing, Tag, ThingId, Update, Updates, Watched, WifiName,
-    WifiRule, WindowEvent,
+    DevicesState, ForDevices, Key, KeysEvent, KeysRequest, KeysState, KnownWifi, Measured, Met,
+    MoveState, Offers, PairingProblem, Safety, Sensor, Standing, Tag, ThingId, Update, Updates,
+    Watched, WifiEvent, WifiName, WifiRule, WifiState, WindowEvent,
 };
 use evolos_setup::Effect as Request;
 use std::{path::Path, time::Duration};
@@ -65,7 +65,7 @@ pub fn show(folder: &Path) {
     keys(all, &["Garage", "Home", "Home office"], KeysState::Open);
     plug(all, 3, false);
     save(all, "choose");
-    all.pictures.app.device(rule_of_garage());
+    all.pictures.app.device(rule("Garage", Some(tag("Garage"))));
     save(all, "choose-group");
     // Behind "Not now" and the three names.
     for _ in 0..4 {
@@ -74,6 +74,21 @@ pub fn show(folder: &Path) {
     press(all, evolos_protocol::keys::ENTER);
     save(all, "offer-group");
     unplug(all, 3);
+
+    let app = &mut all.pictures.app;
+    app.device(rule("Garage", None));
+    app.wifi(in_wifi(WifiState::Joined {
+        name: "Home".into(),
+        signal: -50,
+        safety: Safety::Wpa2,
+        for_devices: ForDevices::Fits,
+    }));
+    plug(all, 3, false);
+    save(all, "old-rule");
+    unplug(all, 3);
+    let app = &mut all.pictures.app;
+    app.wifi(in_wifi(WifiState::Idle));
+    app.device(rule("Garage", Some(tag("Garage"))));
 
     keys(all, &[], KeysState::Locked);
     plug(all, 4, false);
@@ -142,12 +157,17 @@ fn tag(room: &str) -> Tag {
     }
 }
 
-fn rule_of_garage() -> DevicesEvent {
+fn in_wifi(state: WifiState) -> WifiEvent {
+    let looking = false;
+    WifiEvent::State { state, looking }
+}
+
+fn rule(network: &str, place: Option<Tag>) -> DevicesEvent {
     DevicesEvent::WifiRules {
         first: true,
         rules: vec![WifiRule {
-            place: Some(tag("Garage")),
-            network: WifiName("Garage".into()),
+            place,
+            network: WifiName(network.into()),
         }],
         last: true,
     }

@@ -2,12 +2,12 @@
 
 use alloc::string::String;
 use evolos_device::Access;
-use evolos_devices_view::access;
+use evolos_devices_view::{Action as Change, WifiAct, access};
 use evolos_protocol::{DevicesRequest, KeysRequest, KeysState, PairWifi};
 use evolos_setup::{Effect as Request, Section};
 
 use super::{Act, LETS, Stage, Way, guess::Usable, words};
-use crate::app::{App, Effect};
+use crate::app::{App, Effect, View};
 
 impl App {
     /// The button that agrees.
@@ -83,6 +83,12 @@ impl App {
                 self.finish_card();
             }
             Act::Show => self.show_arrived(),
+            Act::Rules => {
+                self.arriving.later = self.arriving.card.as_ref().map(|card| card.port);
+                self.finish_card();
+                self.show(View::Devices);
+                self.devices.act(Change::Wifi(WifiAct::Open));
+            }
             Act::Save => {
                 self.finish_card();
                 self.open(Section::Network);

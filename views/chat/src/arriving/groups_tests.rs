@@ -1,11 +1,13 @@
 //! The rules for the Wi-Fi of the devices, on the card for a new one.
 
-use evolos_protocol::{DevicesEvent, DevicesRequest, KeysState, PairWifi, WifiName, WifiRule};
+use evolos_protocol::{
+    DevicesEvent, DevicesRequest, KeysState, PairWifi, Safety, WifiName, WifiRule,
+};
 use std::{vec, vec::Vec};
 
 use super::{
     tests::{
-        NEW, assert_says, assert_silent, is_paired, lets, meets, ready_for, sent, settle,
+        NEW, assert_says, assert_silent, is_paired, joined, lets, meets, ready_for, sent, settle,
         thermometer, wanted_from_keys,
     },
     *,
@@ -35,6 +37,7 @@ fn rules(app: &mut App, all: &[(&str, &str)]) {
     });
 }
 
+const AWAY: PublicKey = PublicKey([8; 32]);
 const NETWORKS: [&str; 3] = ["Attic", "Garage", "Home"];
 const OTHER: Action = Action::Device(Act::OtherWifi);
 
@@ -54,6 +57,67 @@ fn a_new_device_gets_the_wifi_for_all_devices() {
     assert_eq!(sent(&mut app), [], "a rule alone gives nothing away");
     click(&mut app, Action::Agree);
     assert_eq!(lets(&mut app).1, PairWifi::Known("Home".into()));
+}
+
+/// The router is a new one, and the rule still names the Wi-Fi of the old one.
+#[test]
+fn a_rule_that_the_pc_does_not_follow_can_change_first() {
+    const RULES: Action = Action::Device(Act::Rules);
+    let differs = "Your devices should all be in \"Garage\", and this computer is in \"Home\". If \
+                   \"Home\" is your new Wi-Fi, change it for all devices first.";
+    let begin = |known: Option<PublicKey>| {
+        let mut app = ready_for(&NETWORKS, KeysState::Open);
+        app.wifi(joined("Home", ForDevices::Fits, Safety::Wpa2));
+        rules(&mut app, &[("", "Garage"), ("Attic", "Attic")]);
+        for (key, name, tags) in [(NEW, "Gate", vec![]), (AWAY, "Roof", vec![tag("Attic")])] {
+            let mut device = info(key, name);
+            (device.tags, device.is_connected) = (tags, false);
+            app.device(DevicesEvent::Device(device));
+        }
+        let met = Met {
+            known,
+            ..thermometer(1)
+        };
+        meets(&mut app, met);
+        app
+    };
+    for (known, offer) in [
+        (None, "It joins your Wi-Fi \"Garage\""),
+        (Some(NEW), "Give it \"Garage\"?"),
+    ] {
+        let mut app = begin(known);
+        assert_says(&mut app, offer);
+        assert_says(&mut app, differs);
+        // Whoever chooses one for this device only does not need it.
+        click(&mut app, OTHER);
+        settle(&mut app);
+        click(&mut app, Action::Device(Act::Choose(0)));
+        settle(&mut app);
+        assert_silent(&mut app, "Your devices should");
+    }
+    // Its group has a Wi-Fi of its own.
+    let mut app = begin(Some(AWAY));
+    assert_says(&mut app, "Give it \"Attic\"?");
+    assert_silent(&mut app, "Your devices should");
+
+    let mut app = begin(Some(NEW));
+    click(&mut app, Action::Agree);
+    let (id, _) = lets(&mut app);
+    let problem = PairingProblem::Network(NetworkProblem::NotFound);
+    app.device(DevicesEvent::NotPaired { id, problem });
+    settle(&mut app);
+    assert_says(&mut app, "The device does not find \"Garage\".");
+    assert_says(&mut app, differs);
+    click(&mut app, RULES);
+    settle(&mut app);
+    assert_says(&mut app, "Wi-Fi of your devices");
+    assert_silent(&mut app, "The device does not find");
+    assert_eq!(sent(&mut app), [], "nothing has changed yet");
+    // The card comes back with the new one.
+    rules(&mut app, &[("", "Home")]);
+    settle(&mut app);
+    assert_says(&mut app, "Give it \"Home\"?");
+    assert_silent(&mut app, "Your devices should");
 }
 
 /// The rules can come after the card, and nobody has chosen anything yet.

@@ -58,6 +58,8 @@ pub enum Act {
     Show,
     /// Opens Setup, which keeps the password in a file.
     Save,
+    /// Opens the page with the Wi-Fi of all devices.
+    Rules,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -139,6 +141,8 @@ struct Card {
     is_chosen: bool,
     /// The group that the person chose together with it.
     tag: Option<Tag>,
+    /// The Wi-Fi of this PC, if the rule for all devices proposes another one.
+    differs: Option<String>,
 }
 
 /// The newest talk with the device at one port.
@@ -154,6 +158,8 @@ pub(crate) struct Arriving {
     talks: Vec<Talk>,
     /// The ports that need no card any more.
     done: Vec<u32>,
+    /// The card for this port comes back as soon as the rules are other ones.
+    later: Option<u32>,
     networks: Vec<KnownWifi>,
     /// The networks that allowed only WPA3 when this PC joined them, since the start.
     /// Whoever joins one of these names with less gives the password to somebody else.
@@ -171,6 +177,7 @@ impl Default for Arriving {
         Arriving {
             talks: Vec::new(),
             done: Vec::new(),
+            later: None,
             networks: Vec::new(),
             only_wpa3: Vec::new(),
             card: None,
@@ -237,7 +244,8 @@ impl Arriving {
         };
         let met = self.met(card.port).map(shown);
         let way = card.way.as_ref().map(Way::name);
-        key_of(&(card.port, stage, way, &card.problem, met, &card.tag))
+        let choice = (&card.tag, &card.differs);
+        key_of(&(card.port, stage, way, &card.problem, met, choice))
     }
 }
 
@@ -458,6 +466,19 @@ impl App {
         self.around().guess(&met.network, met.known.is_some(), rule)
     }
 
+    /// The Wi-Fi of this PC, if the card proposes another one because of the rule for all
+    /// devices. After a new router, the rule can be the old one.
+    fn wifi_that_differs(&self, port: u32, way: Option<&Way>) -> Option<String> {
+        let known = self.arriving.met(port)?.known;
+        let all = self.devices.wifi_of_all()?;
+        let is_because = way?.name() == all && self.devices.wanted_wifi(known) == Some(all);
+        let mine = self
+            .around()
+            .fits()
+            .filter(|mine| is_because && *mine != all);
+        mine.map(String::from)
+    }
+
     /// The Wi-Fi of this PC is another one, or it says more about it.
     pub(crate) fn note_wifi(&mut self) {
         if let WifiState::Joined {
@@ -488,7 +509,8 @@ impl App {
         };
         if is_guess
             && let Some((stage, way, _)) = self.propose(card.port)
-            && (&stage, &way) != (&card.stage, &card.way)
+            && ((&stage, &way) != (&card.stage, &card.way)
+                || self.wifi_that_differs(card.port, way.as_ref()) != card.differs)
         {
             self.begin(card.port, String::new());
         }
@@ -683,6 +705,7 @@ impl App {
         let old = self.arriving.card.as_ref().filter(|_| is_open);
         let is_chosen = old.is_some_and(|old| old.is_chosen && old.way == way);
         let tag = old.filter(|_| is_chosen).and_then(|old| old.tag.clone());
+        let differs = self.wifi_that_differs(port, way.as_ref());
         self.arriving.forget_secrets();
         self.arriving.card = Some(Card {
             port,
@@ -692,6 +715,7 @@ impl App {
             is_hidden: false,
             is_chosen,
             tag,
+            differs,
         });
         self.card_says_something_else(self.focus_of_arrival());
     }

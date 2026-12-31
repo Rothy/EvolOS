@@ -57,6 +57,9 @@ impl App {
     /// The rules are other ones. `groups` stood on the card before.
     pub(crate) fn note_rules(&mut self, groups: &[(Tag, String)]) {
         self.propose_again();
+        if let Some(port) = self.arriving.later.take() {
+            self.arriving.done.retain(|&one| one != port);
+        }
         if self.groups_on_card() != groups {
             // Another group can be below the finger now.
             self.card_says_something_else(self.focus_of_arrival());

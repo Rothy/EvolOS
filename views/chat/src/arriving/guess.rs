@@ -110,6 +110,12 @@ impl<'a> Around<'a> {
         matches!(self.wifi, WifiState::Joined { name: mine, .. } if mine == name)
     }
 
+    /// The network of this PC, if devices can join it.
+    pub fn fits(self) -> Option<&'a str> {
+        let mine = self.mine().filter(|(_, fits, _)| *fits == ForDevices::Fits);
+        mine.map(|(name, ..)| name)
+    }
+
     /// Whether this PC is about to find out if devices can join this network.
     pub fn is_joining(self, name: &str) -> bool {
         matches!(self.wifi, WifiState::Joining(mine) if mine == name)

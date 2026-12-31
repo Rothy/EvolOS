@@ -116,8 +116,9 @@ def switch_thing(guest: Guest, person: Person, device: FakeDevice, own: str) -> 
 
 
 def show_things(person: Person) -> None:
+    """The list beside the net of automations."""
     chat = person.look()
-    person.ask("show automation")
+    person.ask("show my things")
     person.wait("the things", lambda now: now != chat)
     person.look()
 

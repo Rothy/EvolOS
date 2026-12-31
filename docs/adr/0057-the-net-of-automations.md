@@ -1,6 +1,6 @@
 # ADR 0057: Automations are shown as a net
 
-- **Status:** Accepted by the maintainer on 2026-12-28. A [first version](#what-is-built) is built
+- **Status:** Accepted by the maintainer on 2026-12-28. Changed on 2026-12-30: the net is the surface of Automation. [Most of it](#what-is-built) is built
 - **Date:** 2026-12-28
 
 ## Context
@@ -107,14 +107,16 @@ In the net, in one of two ways that lead to the same place:
 
 ## What is built
 
-Since 2026-12-29, [`net`](../../views/automation/src/net.rs) shows the net in the view of Automation, behind the button "Show the net".
+Since 2026-12-31, [`net`](../../views/automation/src/net.rs) is what `show automation` opens. The first version of 2026-12-29, a picture to zoom and to move, is replaced by it. The list of all outputs, contacts, sensors and groups is a page beside it, "Things".
 
-- **It has only the automations that exist,** which are those of [sensors](0052-automation.md#plug-it-in-it-works). The parts for clock times, sun, events, tasks and the rules of other systems are there and tested with invented automations, but nothing fills them yet.
-- **In the whole net, each room can be read alone.** A start or a person that belongs to several rooms stands in each of them. Beside one selected thing, a start is there once.
-- **A room is what opens.** From far away, it shows its name, how many things it has and what is wrong. If the whole net can be read at once, all rooms are open from the beginning.
-- **Not built:** the line to the AI that knows what is selected, and a proposal in the net.
+- **It has all automations that exist:** those that a person makes in it, those of [sensors](0052-automation.md#plug-it-in-it-works), and the [groups](0056-automation-beside-devices.md#groups) that EvolOS watches.
+- **What is on the right gets its kind from its name,** by a short list of words such as "lamp" or "heating". Everything else is under "Other".
+- **The model gets the open net in words:** what is selected, the things with their room and state, and each automation with its last run. It writes a proposal with three [actions](../../sdk/actions/src/plan.rs). The plainest sentences in English and German work without a model.
+- **At most 16 nets and 200 automations.**
+- **Below about 760 pixels,** the net is a list.
+- **Not built:** starts at sunrise and sunset, "tell me" as something that a person can choose in an automation, floors as a filter, rules of other systems, and nets for other places. Until device management names the tags of each device, only its room can bring it into a net by itself.
 
-Placing 1000 things in 125 rooms took about 10 ms on a development PC, and drawing them about 50 ms. With 300 things, all names of the rooms can be read on a usual screen, and with 1000 only in small letters. It was not tried on a slow PC.
+With 500 devices and 200 automations, a new picture took at most 11 ms on a development PC. It was not tried on a slow PC, and nobody without technical knowledge has tried it yet.
 
 ## Alternatives
 
@@ -126,11 +128,9 @@ Placing 1000 things in 125 rooms took about 10 ms on a development PC, and drawi
 ## Consequences
 
 - The picture of the cells and this net should share their code for nodes, lines and states.
-- The elements need zooming and moving with mouse, keys and later touch.
-
 - The work is in [#75](https://github.com/Rothy/EvolOS/issues/75).
 
 ## Open
 
-- From how many things on the whole net becomes too slow or unreadable. We try it with 50, 300 and 1000.
+- How a contact can start something at once. Devices do not call EvolOS by themselves today.
 - Whether people without technical knowledge understand it. We watch somebody who sees it for the first time.

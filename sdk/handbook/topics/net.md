@@ -1,5 +1,5 @@
 # Your automations as a net
 
-> Search: show the net, automations as a net, what starts my freezer alert, what follows, netz der automatisierungen, netz anzeigen, was löst das aus
+> Search: show the net, automations as a net, what starts my light, what switches my light, what happens by itself, my automations, netz der automatisierungen, netz anzeigen, was löst das aus, was passiert von selbst, meine automatisierungen
 
-Select **Show the net** in the view that `show automation` opens. On the left is what starts something, in the middle the thing, on the right what follows. Select a neighbor to put it in the middle, or a word on a line to read more. The whole net shows your rooms: drag it, and come closer with the wheel or plus and minus. So far, it has only the automations of sensors. Red with a sign means that something is wrong or not reached.
+Write `show automation`. On the left is what starts something: times, contacts and values. In the middle are your rooms, on the right is what happens. The filters above work together. Select something, and its way lights up with a sentence that says what it does. Red means that something is wrong or not reached. Then **Change**, **Try it now**, **Stop** or **Remove** it. In the line below, ask why something happens.

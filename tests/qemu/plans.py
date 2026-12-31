@@ -1,0 +1,99 @@
+"""A person writes what shall happen by itself. The light goes on at that time and off
+again, and it also follows a window. The clock comes from the network."""
+
+from __future__ import annotations
+
+import time
+from typing import TYPE_CHECKING
+
+from automation import SAVED, allow_control, say_harmless
+from devices import start_paired
+from fake_device import LIGHT, FakeDevice
+from fake_network import FakeNetwork
+from fake_time import AHEAD
+from qemu import Guest
+
+if TYPE_CHECKING:
+    from boot_test import Person
+
+BOOT_TIMEOUT = 300
+REPLY_TIMEOUT = 60
+# A contact is read about every ten seconds here, and a visit can come in between.
+CONTACT_TIMEOUT = 90
+MINUTE = 60
+# Until the person has written the sentence and saved it.
+TIME_TO_WRITE = 100
+
+
+def carry_out(guest: Guest, person: Person, network: FakeNetwork) -> None:
+    start_paired(guest, person, network, make_automations)
+
+
+def make_automations(guest: Guest, person: Person, device: FakeDevice, own: str) -> None:
+    guest.expect("[automate] things: 0, ready", BOOT_TIMEOUT)
+    allow_control(person, device, own, ("parts", LIGHT, "window"))
+    guest.expect("[automate] things: 2, ready", REPLY_TIMEOUT)
+
+    say_harmless(person)
+    starts = next_minute(TIME_TO_WRITE)
+    log = len(guest.output)
+    propose(person, f"turn the {LIGHT} on for 1 minute at {clock(starts)}")
+    assert not device.light_is_on() and SAVED not in guest.output[log:], "nobody agreed yet"
+    save(guest, person, 1)
+    assert "chat gets a question" not in guest.output[log:]
+    wait_until(starts - 5)
+    assert not device.light_is_on(), "it is too early"
+    guest.expect("[automate] plan 1 turns on: 1", 30, log)
+    guest.expect("[automate] measured on", REPLY_TIMEOUT, log)
+    assert device.light_is_on() and time.time() + AHEAD >= starts - 1
+    person.look()
+    guest.expect("[automate] plan 1 turns off: 1", 2 * MINUTE, log)
+    guest.expect("[automate] measured off", REPLY_TIMEOUT, log)
+    assert not device.light_is_on()
+    person.press("esc")
+
+    # It is still there after the cell began anew, and does nothing for a time that is over.
+    log = len(guest.output)
+    person.open_cells()
+    person.restart_cell("automate")
+    guest.expect("[automate] nets: 1, plans: 1", REPLY_TIMEOUT, log)
+    guest.key("esc")
+    person.wait("the chat", lambda now: not now.shows_panel())
+    propose(person, f"when the window goes off turn the {LIGHT} on")
+    save(guest, person, 2)
+    log = len(guest.output)
+    device.move_window(is_open=True)
+    guest.expect("[automate] plan 2 turns on: 1", CONTACT_TIMEOUT, log)
+    guest.expect("[automate] measured on", REPLY_TIMEOUT, log)
+    assert device.light_is_on() and "plan 1" not in guest.output[log:]
+    person.look()
+    person.press("esc")
+    person.shut_down()
+
+
+def propose(person: Person, sentence: str) -> None:
+    chat = person.look()
+    person.ask(sentence)
+    person.wait("the proposal in the net", lambda now: now != chat)
+    person.look()
+
+
+def save(guest: Guest, person: Person, count: int) -> None:
+    log = len(guest.output)
+    person.press("ret")
+    guest.expect(SAVED, REPLY_TIMEOUT, log)
+    guest.expect(f"[automate] nets: 1, plans: {count}", REPLY_TIMEOUT, log)
+    person.look()
+
+
+def next_minute(after: int) -> int:
+    """In seconds since 1970, on the clock of the guest, which is ahead of this PC."""
+    return (int(time.time()) + AHEAD + after) // MINUTE * MINUTE + MINUTE
+
+
+def clock(moment: int) -> str:
+    return time.strftime("%H:%M", time.gmtime(moment))
+
+
+def wait_until(moment: int) -> None:
+    time.sleep(max(0, moment - AHEAD - time.time()))

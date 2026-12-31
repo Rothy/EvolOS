@@ -320,7 +320,7 @@ impl Chat {
                     }
                     Service::Keys => {
                         self.keys = Some(Link::new(channel));
-                        self.app.setup.keys_lost();
+                        self.app.keys_lost();
                     }
                     Service::Views => {
                         self.views = Some(Link::new(channel));
@@ -585,11 +585,11 @@ impl Chat {
                 return;
             };
             match keys.flush().and_then(|()| keys.receive()) {
-                Ok(Some((event, _))) => self.app.setup.keys(event),
+                Ok(Some((event, _))) => self.app.keys(event),
                 Ok(None) => return,
                 Err(_) => {
                     self.keys = None;
-                    self.app.setup.keys_lost();
+                    self.app.keys_lost();
                 }
             }
         }
@@ -816,7 +816,7 @@ impl Chat {
                     let sent = self.keys.as_mut().map(|keys| keys.send(&request));
                     if !matches!(sent, Some(Ok(()))) {
                         self.keys = None;
-                        self.app.setup.keys_lost();
+                        self.app.keys_lost();
                     }
                 }
                 Effect::Setup(Request::Updates(request)) => {

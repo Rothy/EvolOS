@@ -778,6 +778,11 @@ const BETWEEN_SERVICES: &[Connection] = &[
         cells: ["keys", "wifi"],
         service: Service::WifiKeys,
     },
+    // Only for a network that a person let devices have.
+    Connection {
+        cells: ["devices", "keys"],
+        service: Service::DeviceWifi,
+    },
     Connection {
         cells: ["chat", "sound"],
         service: Service::Mixer,
@@ -1019,7 +1024,10 @@ mod tests {
         assert_eq!(keys.grants, [Grant::Random, Grant::Date]);
         assert!(!keys.essential);
         let around: Vec<_> = neighbours("keys").collect();
-        assert_eq!(around, ["chat", "storage", "picker", "fetcher", "wifi"]);
+        assert_eq!(
+            around,
+            ["chat", "storage", "picker", "fetcher", "wifi", "devices"]
+        );
         for (service, cells) in [
             (Service::CloudPosts, ["keys", "fetcher"]),
             (Service::KeyFile, ["storage", "keys"]),
@@ -1028,6 +1036,22 @@ mod tests {
             assert_eq!(all.next().unwrap().cells, cells);
             assert!(all.next().is_none());
         }
+    }
+
+    /// It carries passwords, so neither a view nor Automation nor a web page gets it.
+    #[test]
+    fn only_device_management_gets_a_wifi_password_for_devices() {
+        let is_meant = |it: &&Connection| it.service == Service::DeviceWifi;
+        let mut all = CONNECTIONS.iter().filter(is_meant);
+        assert_eq!(all.next().unwrap().cells, ["devices", "keys"]);
+        assert!(all.next().is_none());
+        // Nothing else goes between the two.
+        let between = |it: &&Connection| {
+            let mut cells = it.cells;
+            cells.sort_unstable();
+            cells == ["devices", "keys"]
+        };
+        assert_eq!(CONNECTIONS.iter().filter(between).count(), 1);
     }
 
     #[test]
@@ -1099,7 +1123,9 @@ mod tests {
         assert_eq!(devices.grants, [Grant::Random, firmware, Grant::Remote]);
         assert!(!devices.essential);
         let around: Vec<_> = neighbours("devices").collect();
-        let expected = ["chat", "network", "storage", "clock", "automate", "usb"];
+        let expected = [
+            "chat", "network", "storage", "clock", "automate", "keys", "usb",
+        ];
         assert_eq!(around, expected);
         let mut ports = CONNECTIONS
             .iter()

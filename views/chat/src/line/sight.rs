@@ -8,6 +8,7 @@ use alloc::{
 use evolos_actions::{Call, about_view, view_change, view_steps};
 use evolos_elements::paint::{Item, Shape};
 use evolos_protocol::ViewKind;
+use evolos_setup::Section;
 
 use crate::{
     app::{App, View},
@@ -53,6 +54,15 @@ impl App {
                         says.\n"
                     .into();
             }
+            // The names of networks are nobody's business outside of this PC.
+            View::Setup if self.setup.section() == Section::Network => {
+                return "The networks of this computer are open. Only the person can see their \
+                        names.\n"
+                    .into();
+            }
+            View::Devices if self.devices.asks_for_wifi() => {
+                return "The person gives a device its Wi-Fi. Only they can see its name.\n".into();
+            }
             view => {
                 let name = match view {
                     View::Setup => "The setup of EvolOS",
@@ -66,7 +76,9 @@ impl App {
                 let places = self.places();
                 let mut fonts = core::mem::take(&mut self.fonts);
                 let size = (places.view.width, places.view.height);
+                self.devices.hide_wifi(true);
                 let items = self.draw_system(&mut fonts, size);
+                self.devices.hide_wifi(false);
                 self.fonts = fonts;
                 // The net says more than its picture, such as what is selected and why.
                 let shown = match view {
@@ -198,3 +210,5 @@ fn cut(text: &str, most: usize) -> String {
 
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod wifi_tests;

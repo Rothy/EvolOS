@@ -57,6 +57,8 @@ fn questions_about_this_computer_find_their_topic() {
         ("Where do I put my API key?", "cloud"),
         ("Wohin kommt mein API Schlüssel?", "cloud"),
         ("Does it have wifi?", "network"),
+        ("I have a new router. What about my sensors?", "device-wifi"),
+        ("Mein Sensor findet das WLAN nicht mehr", "device-wifi"),
         ("How do I set a static IP?", "network"),
         ("How do I pair a device?", "devices"),
         ("Wie kann ich ein Gerät koppeln?", "devices"),

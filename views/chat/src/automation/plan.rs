@@ -144,7 +144,7 @@ impl App {
             return false;
         };
         let has_model = self.can_ask() || self.is_model_coming();
-        match self.propose(&wish, Meant::New) {
+        match self.propose_plan(&wish, Meant::New) {
             Ok(()) => {
                 self.editor.clear();
                 self.show_plan();
@@ -163,7 +163,7 @@ impl App {
         true
     }
 
-    fn propose(&mut self, wish: &PlanWish, about: Meant) -> Result<(), NoPlan> {
+    fn propose_plan(&mut self, wish: &PlanWish, about: Meant) -> Result<(), NoPlan> {
         // What was selected during an earlier visit says nothing about this wish.
         if self.view != View::Automation {
             self.automation.look_away();
@@ -210,7 +210,7 @@ impl App {
                 Some(Err(what)) => (missing(what).into(), false, true),
                 Some(Ok(wish)) => {
                     let about = meant.filter(|_| call == Call::ChangeAutomation);
-                    match self.propose(&wish, about.unwrap_or_default()) {
+                    match self.propose_plan(&wish, about.unwrap_or_default()) {
                         Ok(()) => (here(&self.asked).into(), true, false),
                         Err(problem) => {
                             let (text, asks) = why_not(&problem);

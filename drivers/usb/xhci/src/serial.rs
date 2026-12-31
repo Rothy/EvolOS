@@ -2,6 +2,7 @@
 //! before it with requests of their own.
 
 use alloc::{vec, vec::Vec};
+use evolos_protocol::MAX_SERIAL;
 
 /// How the port wants its requests.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -14,6 +15,13 @@ pub enum Kind {
         names_port: bool,
     },
     Ch340,
+}
+
+/// Whether a port with packets of this size works here. On the lanes of USB 3, they have
+/// to be longer. Whoever says something else there is not honest, and nothing could tell
+/// which keyboard is at the same plug.
+pub const fn is_usable(packet: u16, is_fast: bool) -> bool {
+    !is_fast && packet as usize <= MAX_SERIAL
 }
 
 pub const SLOWEST: u32 = 1200;
@@ -226,6 +234,14 @@ mod tests {
     const FTDI: Kind = Kind::Ftdi { names_port: false };
     const FTDI_TWO: Kind = Kind::Ftdi { names_port: true };
     const ALL: [Kind; 5] = [Kind::Standard, Kind::Cp210x, FTDI, FTDI_TWO, Kind::Ch340];
+
+    #[test]
+    fn nothing_on_the_lanes_of_usb_3_is_a_serial_port() {
+        for packet in [8, 64, 512] {
+            assert!(is_usable(packet, false) && !is_usable(packet, true));
+        }
+        assert!(!is_usable(1024, false) && !is_usable(1024, true));
+    }
 
     #[test]
     fn usual_speeds_work_everywhere() {

@@ -274,6 +274,23 @@ impl Devices {
         (format!("Remove {name} from the unit?"), text.into())
     }
 
+    /// Its own file of keys stays with it.
+    pub(crate) fn wifi_of_manager(&self, key: PublicKey) -> String {
+        let mut managers = self.unit.iter().flat_map(|unit| &unit.managers);
+        match managers.find(|one| one.key == key) {
+            Some(one) if !one.name.is_empty() => format!(
+                "The computer {} still knows your Wi-Fi. Only a new password for the Wi-Fi shuts \
+                 it out.",
+                one.name
+            ),
+            _ => {
+                "That computer still knows your Wi-Fi. Only a new password for the Wi-Fi shuts it \
+                  out."
+                    .into()
+            }
+        }
+    }
+
     fn draw_unit_buttons(&self, scene: &mut Scene, at: At, is_saving: bool) -> i32 {
         let cancel = Button::new(Some(Action::Cancel), "Cancel", Look::Outlined);
         let save = (!is_saving).then_some(Action::Save);

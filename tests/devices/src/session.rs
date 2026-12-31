@@ -361,7 +361,7 @@ fn show_for(what: What, finish: fn(&mut Both, Small) -> RemoteEnd) {
     assert_eq!(visit.what, what);
     assert!(visit.began.unwrap() > 1_800_000_100, "with the date");
     both.pass(5);
-    let until = both.machine.until;
+    let until = both.machine.cell.until;
     assert!(until.is_none_or(|until| until > now()), "it sleeps");
 }
 

@@ -129,6 +129,7 @@ fn wifi_gets_its_passwords_and_loses_them_with_the_file() {
     assert_eq!(wifi(world.0.handle(missing())), []);
 
     world.0.networks.push(Network {
+        joins: Joins::Pc,
         name: "Home".into(),
         password: Zeroizing::new("secret".into()),
     });
@@ -174,6 +175,7 @@ fn after_a_restart_from_far_away_wifi_has_its_network_without_the_file() {
 
     // This file knows it with another password, and says so once it is open.
     world.0.networks.push(Network {
+        joins: Joins::Pc,
         name: "Home".into(),
         password: Zeroizing::new("second".into()),
     });

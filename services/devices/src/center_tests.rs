@@ -39,6 +39,10 @@ impl Thing {
             delay: Duration::ZERO,
         }
     }
+
+    pub fn place(&self) -> SocketAddr {
+        self.address
+    }
 }
 
 /// One end of a connection, on the side of the device.
@@ -225,6 +229,14 @@ impl Home {
             let effects = self.center.network(event, self.now);
             self.follow(effects);
         }
+    }
+
+    pub fn count_sockets(&self) -> usize {
+        self.sockets.len()
+    }
+
+    pub fn has_socket(&self, number: usize) -> bool {
+        self.sockets.values().any(|socket| socket.thing == number)
     }
 
     pub fn switch(&mut self, number: usize, on: bool) {

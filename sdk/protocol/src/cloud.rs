@@ -5,7 +5,7 @@ use alloc::{string::String, vec::Vec};
 use core::fmt;
 use serde::{Deserialize, Serialize};
 
-use crate::{MAX_MODEL_NAME, PostEvent, RemoteModel, WifiLogin};
+use crate::{KnownWifi, MAX_MODEL_NAME, PostEvent, RemoteModel, WifiLogin};
 
 /// A company that answers for its models on the internet.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
@@ -110,15 +110,27 @@ pub enum KeysRequest {
     /// Makes a file for the keys, if there is none. Its passphrase has at least
     /// [`MIN_PASSPHRASE`] letters. Takes some seconds.
     Create(String),
+    /// Devices may have the password of this network from now on, until this cell or
+    /// EvolOS ends. The answer is a [`KeysEvent::Let`] with this number.
+    LetDevices {
+        id: u32,
+        name: String,
+        /// What the person typed for devices. It counts more than the file, but it gets
+        /// there only once a device joined with it. Without it, the password is one of
+        /// those in [`KeysEvent::Networks`].
+        password: Option<String>,
+    },
 }
 
-/// Says nothing about the passphrase, wherever this is printed.
+/// Says nothing about a passphrase, a network or its password, wherever this is
+/// printed.
 impl fmt::Debug for KeysRequest {
     fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
         f.write_str(match self {
             KeysRequest::Open(_) => "Open",
             KeysRequest::Look => "Look",
             KeysRequest::Create(_) => "Create",
+            KeysRequest::LetDevices { .. } => "LetDevices",
         })
     }
 }
@@ -142,6 +154,20 @@ pub enum KeysEvent {
     List(ModelList),
     /// Sent with every state.
     Keeping(Keeping),
+    /// The networks that a device can use: those in the file while it is open, and what
+    /// was typed since the start. Sent first and after every change, before the state
+    /// that belongs to it. At most [`crate::MAX_NETWORKS`], in parts of at most
+    /// [`crate::NETWORKS_PER_MESSAGE`].
+    Networks {
+        /// Forgets all networks before.
+        first: bool,
+        networks: Vec<KnownWifi>,
+        last: bool,
+    },
+    /// The answer to the [`KeysRequest::LetDevices`] with this number. False: the
+    /// password is not known now, or no device takes it, see [`WifiLogin::for_device`].
+    /// Without an answer, this cell has ended and nothing was let.
+    Let { id: u32, is_let: bool },
 }
 
 /// How far passwords of Wi-Fi networks are on their way into the file.

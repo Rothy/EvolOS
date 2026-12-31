@@ -27,6 +27,8 @@ pub(crate) struct Sensors {
     changing: Option<u32>,
     /// What was said about this one is not saved.
     not_saved: Option<u32>,
+    /// The values of this device are at the top, because a person has just plugged it in.
+    first: Option<[u8; 16]>,
 }
 
 /// All values of one device.
@@ -91,9 +93,22 @@ impl Sensors {
             .map(|(_, sensor)| sensor)
     }
 
+    /// With their numbers.
+    pub fn all(&self) -> impl Iterator<Item = (u32, &Sensor)> {
+        self.all.values().map(|(number, sensor)| (*number, sensor))
+    }
+
+    pub fn show_first(&mut self, owner: [u8; 16]) {
+        self.first = Some(owner);
+    }
+
+    pub fn show_none_first(&mut self) {
+        self.first = None;
+    }
+
     /// Those that a person wants to hear of.
     pub fn watched(&self) -> impl Iterator<Item = (u32, &Sensor)> {
-        let all = self.all.values().map(|(number, sensor)| (*number, sensor));
+        let all = self.all();
         all.filter(|(_, sensor)| sensor.limit.is_some() && !sensor.is_quiet)
     }
 
@@ -107,6 +122,9 @@ impl Sensors {
             room: sensor.room.as_deref().map(texts),
             ..sensor
         };
+        if sensor.what_for.is_some() {
+            self.first.take_if(|owner| *owner == sensor.id.owner);
+        }
         if let Some((number, known)) = self.all.get_mut(&sensor.id) {
             // It was saved after all, or somebody else said something.
             if known.what_for != sensor.what_for {
@@ -162,7 +180,11 @@ impl Sensors {
                 .chain(card.others.iter().copied());
             words.is_empty() || all.any(|one| words.iter().all(|word| fits(one, word)))
         });
-        cards.sort_by_key(Card::rank);
+        cards.sort_by_key(|card| {
+            let owner = card.one().map(|sensor| sensor.id.owner);
+            let is_first = self.first.is_some() && owner == self.first;
+            (!is_first, card.rank())
+        });
         cards
     }
 
@@ -252,11 +274,6 @@ impl Sensors {
         let all = self.all.range(ThingId { owner, name }..);
         let own = all.take_while(move |(id, _)| id.owner == owner);
         own.map(|(_, (number, sensor))| (*number, sensor))
-    }
-
-    pub fn all(&self) -> impl Iterator<Item = (u32, &Sensor)> {
-        let all = self.all.values();
-        all.map(|(number, sensor)| (*number, sensor))
     }
 
     /// Slow. Only for what a person selects.

@@ -12,6 +12,9 @@ mod answers;
 mod apart;
 #[cfg(test)]
 mod apart_tests;
+mod arrivals;
+#[cfg(test)]
+mod arrivals_tests;
 mod automation;
 mod center;
 #[cfg(test)]
@@ -23,6 +26,8 @@ mod control;
 mod control_tests;
 mod device;
 mod devices;
+#[cfg(test)]
+mod goodbye_tests;
 mod guest;
 mod host;
 mod installing;
@@ -33,6 +38,8 @@ mod introducing;
 mod introducing_tests;
 #[cfg(test)]
 mod joined_tests;
+#[cfg(test)]
+mod joining_tests;
 mod keeper;
 #[cfg(test)]
 mod leading_tests;
@@ -40,6 +47,7 @@ mod lines;
 mod list_file;
 #[cfg(test)]
 mod managers_tests;
+mod meeting;
 #[cfg(test)]
 mod operating_tests;
 mod pairing;
@@ -67,9 +75,11 @@ mod unit_tests;
 mod updating;
 #[cfg(test)]
 mod updating_tests;
+mod wire;
 
 pub use evolos_unit::Unreadable;
 
+pub use arrivals::{Agreed, Arrivals};
 pub use center::{Center, Effect};
 pub use control::retry_after;
 pub use devices::{Devices, Input, NotAdded, Output};

@@ -14,9 +14,10 @@ use evolos_actions::Call;
 use evolos_automation_view::Action as ThingChange;
 use evolos_protocol::{
     Addressing, AnalysisEvent, AnalysisState, AnalysisStep, AutomationEvent, AutomationRequest,
-    Choice, DeviceIds, DevicesEvent, DevicesRequest, End, FromView, Joining, KeysEvent, KeysState,
-    NetworkCard, PcOrder, RemoteAnswer, RemoteChoice, RemoteEnd, RemoteQuestion, RemoteSession,
-    RemoteWish, Safety, Sensor, Step, ThingId, ToManager, Watched, WifiEvent, WifiState,
+    Choice, DeviceIds, DevicesEvent, DevicesRequest, End, ForDevices, FromView, Joining, KeysEvent,
+    KeysState, NetworkCard, PcOrder, RemoteAnswer, RemoteChoice, RemoteEnd, RemoteQuestion,
+    RemoteSession, RemoteWish, Safety, Sensor, Step, ThingId, ToManager, Watched, WifiEvent,
+    WifiState,
 };
 use evolos_setup::{Action as SetupChange, Marked, Section};
 use std::{string::String, time::Duration, vec, vec::Vec};
@@ -175,7 +176,8 @@ fn after(question: Option<Question>) -> Option<Question> {
         Some(Question::Automation) => Question::Group,
         Some(Question::Group) => Question::Remote,
         Some(Question::Remote) => Question::Stopped,
-        Some(Question::Stopped) => return None,
+        Some(Question::Stopped) => Question::Device,
+        Some(Question::Device) => return None,
     })
 }
 
@@ -234,6 +236,15 @@ fn way_to(question: Question) -> (App, Change) {
                 app.take_effects();
                 let thing = crate::automation::tests::question(5, "heater", true);
                 app.device(DevicesEvent::Question(Some(thing)));
+                app.tick(app.now);
+            })
+        }
+        Question::Device => {
+            let mut app = operated();
+            crate::arriving::tests::tell_keys(&mut app, &["Home"], KeysState::Open);
+            (app, |app| {
+                let met = crate::arriving::tests::thermometer(1);
+                app.device(DevicesEvent::Met(Box::new(met)));
                 app.tick(app.now);
             })
         }
@@ -878,6 +889,7 @@ fn whoever_operates_this_computer_hears_what_ends_the_way_to_it() {
                 name: "Guests".into(),
                 signal: -50,
                 safety: Safety::Open,
+                for_devices: ForDevices::Fits,
             };
             let looking = false;
             app.wifi(WifiEvent::State { state, looking });

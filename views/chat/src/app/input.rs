@@ -169,6 +169,7 @@ impl App {
         self.peek();
         let above = hit_at(&self.hits, place);
         if button && !self.button {
+            self.notices();
             self.is_in_view = above.is_none();
             self.began_on = self.question;
             // The person still saw another picture.
@@ -196,7 +197,11 @@ impl App {
                     Action::Agree | Action::AskHere | Action::AllowNothing
                 )
             };
-            let is_early = |action| changes_something(action) && self.is_card_new();
+            // The card for a new device comes while somebody does something else, so nothing
+            // on it counts too early.
+            let is_of_device = self.question == Some(super::Question::Device);
+            let is_early =
+                |action| (is_of_device || changes_something(action)) && self.is_card_new();
             self.pressed = hit.filter(|&action| !self.is_spent && !is_early(action));
             if hit.is_some() {
                 self.leave_focus();
@@ -278,6 +283,9 @@ impl App {
     }
 
     fn key(&mut self, key: Key) {
+        if self.writes_on_without_card() {
+            return;
+        }
         if self.leads_back(key) || self.goes_there(key) {
             return;
         }
@@ -345,6 +353,9 @@ impl App {
         }
         if self.is_on_screen() {
             self.key_on_screen(key);
+            return;
+        }
+        if self.key_on_card(key) {
             return;
         }
         match key.usage {
@@ -417,7 +428,7 @@ impl App {
         }
     }
 
-    fn move_focus(&mut self, forward: bool) {
+    pub(crate) fn move_focus(&mut self, forward: bool) {
         let is_at_end = !self.stops.is_empty() && is_at_end(&self.stops, self.focus, forward);
         let has_field = self.question.is_none() && !self.is_covered();
         if is_at_end && has_field {

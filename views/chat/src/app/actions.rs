@@ -33,6 +33,11 @@ impl App {
                 self.question = Some(Question::Power);
                 self.focus = Some(Action::Cancel);
             }
+            Action::Cancel if self.question == Some(Question::Device) => {
+                if !self.is_card_new() {
+                    self.leave_arrival();
+                }
+            }
             Action::Cancel => {
                 match self.question.take() {
                     Some(Question::SignIn) => self.stop_sharing(),
@@ -156,7 +161,9 @@ impl App {
             Action::ShowPart(offer, part) => self.show_page(Page::Part(offer, part)),
             Action::BackToOffers => _ = self.leave_page(),
             Action::Share => self.share(),
-            Action::Agree | Action::AskHere | Action::AllowNothing if self.is_card_new() => {}
+            Action::Agree | Action::AskHere | Action::AllowNothing | Action::Device(_)
+                if self.is_card_new() => {}
+            Action::Device(act) => self.act_on_arrival(act),
             Action::Agree if self.waits_for_a_hand(Deed::Chat(action)) => {}
             Action::Agree if self.question == Some(Question::Automation) => {
                 self.question = None;
@@ -167,6 +174,7 @@ impl App {
             Action::Agree if self.question == Some(Question::Remote) => {
                 self.answer_manager(true);
             }
+            Action::Agree if self.question == Some(Question::Device) => self.agree_to_arrival(),
             Action::Agree => self.agree(),
             Action::OpenAgain => self.open_again(),
             Action::FollowMove => self.follow_move(),

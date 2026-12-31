@@ -190,7 +190,7 @@ impl App {
     }
 
     /// Asks the user first where the action needs it.
-    pub(super) fn request(&mut self, call: Call, by_user: bool) {
+    pub(crate) fn request(&mut self, call: Call, by_user: bool) {
         self.model_wants = false;
         let asks = match call.consent() {
             Consent::Never => false,
@@ -213,7 +213,7 @@ impl App {
         }
         self.setup.run(call);
         match call {
-            Call::SetKeyboard(_) | Call::SetTimeZone(Some(_)) => {}
+            Call::SetKeyboard(_) | Call::SetTimeZone(Some(_)) | Call::Set(..) | Call::Undo => {}
             Call::SetTimeZone(None) => self.open_zones(""),
             Call::SetAddress(_) | Call::CheckNetwork => self.open(Section::Network),
             Call::FindModels(_) => {
@@ -322,6 +322,7 @@ impl App {
         } else if let Some(wish) = self.music_wish(&text) {
             self.editor.clear();
             self.follow_music(&wish);
+        } else if self.follow_setting(&text) {
         } else if let Some(is_on) = wanted_camera(&text) {
             self.order_camera(is_on);
         } else if let Some(address) = web::typed(&text) {

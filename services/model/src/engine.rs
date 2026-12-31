@@ -412,6 +412,9 @@ fn pieces(text: &str) -> impl Iterator<Item = &str> {
 }
 
 #[cfg(test)]
+mod tree_tests;
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use crate::session::Session;
@@ -468,7 +471,11 @@ mod tests {
     #[ignore = "needs the real model"]
     fn the_real_model_has_room_for_all_actions() {
         let model = real_model();
-        println!("{} of {ORDERS} tokens", model.actions.len());
+        let bytes = about_orders().len();
+        println!(
+            "{bytes} bytes are {} of {ORDERS} tokens",
+            model.actions.len()
+        );
         assert!(model.marks.is_some());
     }
 
@@ -914,7 +921,7 @@ mod tests {
         assert_eq!(say("I want to count my push-ups", true).0, Answer::Words);
     }
 
-    fn real_model() -> LanguageModel<'static> {
+    pub(super) fn real_model() -> LanguageModel<'static> {
         // All tests share the file, because it is large.
         static BLOB: LazyLock<&[u8]> = LazyLock::new(|| {
             let file = concat!(env!("CARGO_MANIFEST_DIR"), "/../../models/MODEL.GGU");

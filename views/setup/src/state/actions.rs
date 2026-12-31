@@ -39,6 +39,8 @@ impl Setup {
                 self.forget_model();
                 self.effects.extend(self.models.find(computer));
             }
+            Call::Set(id, change) => self.set(id, change),
+            Call::Undo => self.undo(),
             Call::SetTimeZone(None)
             | Call::FindModels(_)
             | Call::OpenSettings
@@ -193,8 +195,6 @@ impl Setup {
             Action::Update(mode) => self.set_update_mode(mode, true),
             Action::FindUpdate => self.ask_updates(UpdateRequest::Check),
             Action::InstallUpdate => self.ask_updates(UpdateRequest::Install),
-            Action::Volume(louder) => self.change_volume(louder),
-            Action::Mute => self.mute(),
             Action::TrySound => self.effects.push(Effect::Sound(MixerRequest::Try)),
             Action::StopUpdate => self.ask_updates(UpdateRequest::Stop),
             Action::Install(number) => {

@@ -1,6 +1,7 @@
 //! What Setup says about sound: how loud it is, and whether it can be heard.
 
 use alloc::{format, string::String};
+use evolos_actions::{Call, Change, SettingId, SettingValue};
 use evolos_elements::{
     content::Tone,
     flow::Flow,
@@ -10,15 +11,16 @@ use evolos_protocol::{MixerRequest, MixerState};
 
 use crate::{Action, Effect, Setup};
 
-/// Between two steps of the volume.
-const STEP: u8 = 10;
-
 #[derive(Default)]
 pub struct Sound {
     /// `None` until its cell says something.
     pub(crate) state: Option<MixerState>,
     /// What a person chose. A new cell has to be told.
     chosen: Option<Loudness>,
+    /// Before a person began to move the volume, until they let go.
+    moved_from: Option<Loudness>,
+    /// Before the last change, for whoever wants it back.
+    before: Option<Loudness>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -79,6 +81,7 @@ impl Setup {
         if is_last {
             self.set_loudness(loudness);
         } else {
+            self.sound.moved_from = self.sound.moved_from.or(self.sound.loudness());
             self.restore_loudness(loudness);
         }
     }
@@ -96,26 +99,47 @@ impl Setup {
     }
 
     pub(crate) fn set_loudness(&mut self, loudness: Loudness) {
+        let now = self.sound.loudness();
+        self.sound.before = self.sound.moved_from.take().or(now);
         self.restore_loudness(loudness);
         self.effects.extend(self.settings.sound(loudness));
     }
 
-    /// Whoever changes the volume wants to hear something.
-    pub(crate) fn change_volume(&mut self, louder: bool) {
-        if let Some(Loudness { volume, .. }) = self.sound.loudness() {
-            let volume = match louder {
-                true => volume.saturating_add(STEP).min(100),
-                false => volume.saturating_sub(STEP),
-            };
-            let is_muted = false;
-            self.set_loudness(Loudness { volume, is_muted });
+    /// The value now, or why nobody can change it.
+    pub(crate) fn sound_value(&self, id: SettingId) -> Result<SettingValue, &'static str> {
+        let (has_output, volume, is_muted) = self
+            .loudness()
+            .ok_or("The sound of this PC is not ready yet.")?;
+        match id {
+            _ if !has_output => Err("EvolOS has nothing to play on in this PC."),
+            SettingId::Volume => Ok(SettingValue::Percent(volume)),
+            SettingId::Mute => Ok(SettingValue::On(is_muted)),
         }
     }
 
-    pub(crate) fn mute(&mut self) {
-        if let Some(Loudness { volume, is_muted }) = self.sound.loudness() {
-            let is_muted = !is_muted;
-            self.set_loudness(Loudness { volume, is_muted });
+    pub(crate) fn set_sound(&mut self, value: SettingValue) {
+        let Some(now) = self.sound.loudness() else {
+            return;
+        };
+        self.set_loudness(match value {
+            // Whoever changes the volume wants to hear something.
+            SettingValue::Percent(volume) => Loudness {
+                volume,
+                is_muted: false,
+            },
+            SettingValue::On(is_muted) => Loudness { is_muted, ..now },
+        });
+    }
+
+    pub(crate) fn can_restore_sound(&self) -> bool {
+        self.sound.before.is_some()
+    }
+
+    pub(crate) fn undo_sound(&mut self) {
+        if let Some(before) = self.sound.before.take() {
+            self.set_loudness(before);
+            // Taking it back is no change that somebody wants to take back.
+            self.sound.before = None;
         }
     }
 
@@ -132,10 +156,12 @@ impl Setup {
         }
         let Loudness { volume, is_muted } = loudness;
         let shown = format!("{volume} %");
-        let less = (volume > 0).then_some(Action::Volume(false));
-        let more = (volume < 100).then_some(Action::Volume(true));
+        let volume_by = |change| Action::Run(Call::Set(SettingId::Volume, change));
+        let less = (volume > 0).then_some(volume_by(Change::Less));
+        let more = (volume < 100).then_some(volume_by(Change::More));
         flow.add(|at| scene.counter(at, "Volume", &shown, less, more));
-        flow.add(|at| scene.switch(at, "Mute", is_muted, Some(Action::Mute)));
+        let mute = Action::Run(Call::Set(SettingId::Mute, Change::Flip));
+        flow.add(|at| scene.switch(at, "Mute", is_muted, Some(mute)));
         let label = if state.is_trying {
             "Playing"
         } else {
@@ -152,7 +178,16 @@ impl Setup {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use evolos_protocol::SettingsRequest;
+    use crate::{Marked, Section, state::tests::Screen};
+    use evolos_protocol::{SettingsRequest, keys};
+
+    const LOUDER: Call = Call::Set(SettingId::Volume, Change::More);
+    const FLIP: Call = Call::Set(SettingId::Mute, Change::Flip);
+    const QUIETER: Call = Call::Set(SettingId::Volume, Change::Less);
+
+    fn mute(on: bool) -> Call {
+        Call::Set(SettingId::Mute, Change::To(SettingValue::On(on)))
+    }
 
     fn state(outputs: &[&str]) -> MixerState {
         MixerState {
@@ -177,16 +212,16 @@ mod tests {
     fn a_choice_is_told_saved_and_told_again() {
         let mut setup = Setup::default();
         assert_eq!(setup.sound.summary(), "Starting");
-        setup.act(Action::Volume(true));
+        setup.run(LOUDER);
         assert_eq!(setup.take_effects(), [], "nobody plays yet");
         setup.sound(state(&[]));
         assert_eq!(setup.sound.summary(), "Nothing to play on");
         setup.sound(state(&["Built-in sound"]));
         assert_eq!(setup.sound.summary(), "50 %");
-        setup.act(Action::Volume(true));
+        setup.run(LOUDER);
         let [volume, mute] = told(60, false);
         assert_eq!(setup.take_effects(), [volume, mute, saved("60")]);
-        setup.act(Action::Mute);
+        setup.run(FLIP);
         let [volume, mute] = told(60, true);
         assert_eq!(setup.take_effects(), [volume, mute, saved("60 muted")]);
         assert_eq!(setup.sound.summary(), "Muted");
@@ -196,7 +231,7 @@ mod tests {
         let [volume, mute] = told(60, false);
         assert_eq!(setup.take_effects(), [volume, mute, saved("60")]);
         assert_eq!(setup.loudness(), Some((true, 60, false)));
-        setup.act(Action::Mute);
+        setup.run(FLIP);
         setup.take_effects();
         // Its cell started again.
         setup.sound_lost();
@@ -208,17 +243,77 @@ mod tests {
     fn the_volume_has_two_ends_and_ends_the_silence() {
         let mut setup = Setup::default();
         setup.sound(state(&["Built-in sound"]));
-        setup.act(Action::Mute);
+        setup.run(FLIP);
         for _ in 0..12 {
-            setup.act(Action::Volume(false));
+            setup.run(QUIETER);
         }
         assert_eq!(setup.sound.summary(), "0 %");
         for _ in 0..12 {
-            setup.act(Action::Volume(true));
+            setup.run(LOUDER);
         }
         assert_eq!(setup.sound.summary(), "100 %");
         setup.take_effects();
         setup.act(Action::TrySound);
         assert_eq!(setup.take_effects(), [Effect::Sound(MixerRequest::Try)]);
+    }
+
+    #[test]
+    fn the_last_change_can_be_taken_back() {
+        let mut setup = Setup::default();
+        setup.sound(state(&["Built-in sound"]));
+        assert!(!setup.can_undo());
+        setup.run(mute(true));
+        setup.run(LOUDER);
+        assert_eq!(setup.loudness(), Some((true, 60, false)));
+        setup.take_effects();
+        setup.run(Call::Undo);
+        assert_eq!(setup.loudness(), Some((true, 50, true)), "it was silent");
+        let [volume, muted] = told(50, true);
+        assert_eq!(setup.take_effects(), [volume, muted, saved("50 muted")]);
+        assert!(!setup.can_undo());
+        setup.run(Call::Undo);
+        assert_eq!(setup.take_effects(), []);
+        // Not to where the finger was a moment ago.
+        for volume in [40, 30, 20] {
+            setup.play_at(volume, volume == 20);
+        }
+        setup.run(Call::Undo);
+        assert_eq!(setup.loudness(), Some((true, 50, true)));
+    }
+
+    #[test]
+    fn nobody_sets_what_is_not_there() {
+        let mut setup = Setup::default();
+        let louder = |setup: &Setup| setup.after(SettingId::Volume, Change::More);
+        assert!(louder(&setup).unwrap_err().contains("not ready"));
+        setup.sound(state(&[]));
+        assert!(louder(&setup).unwrap_err().contains("nothing to play on"));
+        setup.run(LOUDER);
+        assert_eq!(setup.take_effects(), []);
+        setup.sound(state(&["Built-in sound"]));
+        assert_eq!(louder(&setup), Ok(SettingValue::Percent(60)));
+        assert_eq!(setup.facts("Tell me a joke"), "");
+        let facts = setup.facts("How loud is it?");
+        assert_eq!(facts, "This computer now has Sound, Volume: 50 %.\n");
+    }
+
+    #[test]
+    fn the_keyboard_stays_at_the_switch() {
+        let mut screen = Screen::full();
+        screen.setup.sound(state(&["Built-in sound"]));
+        screen.open(Section::Sound);
+        let mute = Action::Run(Call::Set(SettingId::Mute, Change::Flip));
+        assert!(screen.is_shown(mute));
+        let before = screen.setup.mark(mute);
+        screen.setup.focus = Some(mute);
+        assert_eq!(screen.press(keys::ENTER), Some(mute));
+        assert_eq!(screen.setup.focus, Some(mute));
+        assert_eq!(screen.setup.loudness(), Some((true, 50, true)));
+        assert!(screen.is_shown(mute));
+        assert_ne!(
+            screen.setup.mark(mute),
+            before,
+            "an old click must not end the silence"
+        );
     }
 }

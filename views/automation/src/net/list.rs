@@ -1,178 +1,133 @@
-//! The net as a list in three parts, for a small window. From the top, it reads
-//! like the picture from left to right.
+//! Shows the net in a small window: a sentence for each automation, below its room.
 
+use core::{cell::Cell, mem::take};
 use evolos_elements::{
     flow::{At, Flow},
     font::Face,
     paint::Rect,
-    style::{BODY, CARD_RADIUS, INSET, MUTED, NEAR, RADIUS, ROW_WITH_DETAIL, SMALL, TEXT},
+    scene::{Button, Look},
+    style::{BESIDE, BODY, CARD_RADIUS, GAP, HEADING, LINE, MARGIN, NEAR, PINK, STROKE},
 };
 
+use evolos_setup::key_of;
+
 use super::{
-    columns::{Neighbor, neighbors},
-    model::Mood,
-    nodes::{Card, Look, color},
+    editor::{centered_buttons, color_of},
     state::Step,
-    view::is_below,
+    view::{EDGES, draw_pills},
     words,
 };
 use crate::{
     state::{Action, Automation},
-    view::Scene,
+    view::{STRIP, Scene, is_seen},
 };
 
-const WIDTH: i32 = 640;
-const MIDDLE: i32 = 164;
+const ROW: i32 = 40;
 
 impl Automation {
-    pub(super) fn draw_as_list(&mut self, scene: &mut Scene) {
-        let mut scroll = core::mem::take(&mut self.net.scroll);
-        scene.scroll(self.net.area, WIDTH, &mut scroll, |scene, at| {
-            match self.net.selected {
-                Some(selected) => self.draw_parts(scene, at, selected),
-                None => self.draw_rooms_as_list(scene, at),
-            }
-        });
-        self.net.scroll = scroll;
-    }
-
-    fn draw_parts(&self, scene: &mut Scene, at: At, selected: u32) -> i32 {
-        let net = &self.net.net;
-        let clock = self.net.clock(self.now);
-        let Some(card) = Card::new(net, selected, &clock) else {
-            return 0;
+    pub(super) fn draw_net_list(&mut self, scene: &mut Scene, whole: Rect) {
+        let mut scroll = take(&mut self.net.list);
+        // The nets stay, beside the button that closes.
+        let room = (whole.width - STRIP - MARGIN).max(1);
+        let head = self.draw_nets(scene, At::new(MARGIN, EDGES, room)) + EDGES;
+        let whole = Rect::new(whole.x, head, whole.width, (whole.height - head).max(0));
+        let mut draft = self.draft_taken();
+        let width = whole.width - 2 * MARGIN;
+        let meant = self.net.meant();
+        let source = match meant[..] {
+            [path] if draft.is_none() => Some(self.net.model.paths[path].source),
+            _ => None,
         };
-        let [left, right] = neighbors(net, selected);
-        let mut flow = Flow::new(at);
-        let what = &card.node.what;
-        for (title, side, none) in [
-            (words::before(what), left, words::NO_START),
-            (words::after(what), right, words::NO_END),
-        ] {
-            let is_left = none == words::NO_START;
-            if !is_left {
-                flow.add(|at| {
-                    let area = Rect::new(at.x, at.y, at.width, MIDDLE);
-                    card.draw_selected(scene, area);
-                    let action = Action::Net(Step::Select(selected));
-                    scene.active(area, CARD_RADIUS, action);
-                    MIDDLE
+        let now = source.map(|source| (key_of(&source), whole.height));
+        // A model or somebody else can have selected what is far below.
+        let is_new = now.is_some() && self.net.in_sight != now;
+        self.net.in_sight = now;
+        let card = Cell::new(None);
+        let mut draw = |scene: &mut Scene, at: At| {
+            let mut flow = Flow::new(at);
+            flow.add(|at| {
+                let ways = [
+                    (Step::Things, words::THINGS),
+                    (Step::Devices, words::DEVICES),
+                ];
+                let ways = ways.map(|(step, label)| {
+                    Button::new(Some(Action::Net(step)), label, Look::Outlined)
                 });
-                if self.net.explained.is_none() {
-                    flow.near(|at| self.draw_sentence(scene, at, None));
+                scene.buttons(at, &ways)
+            });
+            flow.add(|at| self.draw_notice(scene, at));
+            if let Some(draft) = &mut draft {
+                flow.add(|at| self.draw_small_draft(scene, at, draft));
+                return flow.height();
+            }
+            // What is selected stands below with its room.
+            if meant.is_empty() {
+                flow.add(|at| self.draw_meant(scene, at));
+            } else {
+                flow.add(|at| centered_buttons(scene, at, &[self.new_button()]));
+            }
+            flow.add(|at| {
+                let mut flow = Flow::new(at);
+                // The name of the net stands above, and alone it is no choice.
+                for pills in self.filters().into_iter().filter(|pills| pills.len() > 1) {
+                    flow.near(|at| draw_pills(scene, at, &pills, false));
                 }
+                flow.height()
+            });
+            flow.add(|at| self.draw_sentences(scene, at, &card));
+            flow.height()
+        };
+        if is_new {
+            let height = scene.measure(|scene| draw(scene, At::new(MARGIN, 0, width)));
+            scroll.fit(height + 2 * MARGIN, whole);
+            let (top, bottom) = card.get().unwrap_or_default();
+            if top < scroll.top || bottom > scroll.top + whole.height - 2 * MARGIN {
+                scroll.top = (top - BESIDE).clamp(0, scroll.limit);
             }
-            if title.is_empty() {
+        }
+        scene.scroll(whole, width, &mut scroll, draw);
+        if draft.is_some() {
+            self.net.draft = draft;
+        }
+        self.net.list = scroll;
+    }
+
+    /// Room by room. The one that a person has picked says more.
+    fn draw_sentences(&self, scene: &mut Scene, at: At, card: &Cell<Option<(i32, i32)>>) -> i32 {
+        let model = &self.net.model;
+        let meant = self.net.meant();
+        let mut y = at.y;
+        for (number, place) in model.places.iter().enumerate() {
+            let paths = model.paths.iter().enumerate();
+            let mut paths = paths
+                .filter(|(_, path)| path.place == number && self.net.shows(path))
+                .peekable();
+            if paths.peek().is_none() {
                 continue;
             }
-            flow.add(|at| scene.heading(at, 3, title));
-            if side.is_empty() {
-                flow.near(|at| scene.note(at, none));
+            y += if y > at.y { GAP } else { 0 };
+            if is_seen(scene, Rect::new(at.x, y, at.width, HEADING.1)) {
+                let name = words::capital(&place.name);
+                let name = scene.shortened(BODY, Face::Bold, &name, at.width);
+                let color = color_of(place.is_red);
+                scene.text((at.x, y), BODY, Face::Bold, color, &name);
             }
-            for one in &side {
-                flow.near(|at| self.draw_row(scene, at, one, is_left));
+            y += BODY.1 + NEAR;
+            for (index, path) in paths {
+                if meant[..] != [index] {
+                    self.draw_row(scene, Rect::new(at.x, y, at.width, ROW), path);
+                    y += ROW;
+                    continue;
+                }
+                let inner = At::new(at.x + BESIDE, y + BESIDE, at.width - 2 * BESIDE);
+                let height = self.draw_path(scene, inner, path, false) + 2 * BESIDE;
+                let area = Rect::new(at.x, y, at.width, height);
+                scene.outline(area, CARD_RADIUS, PINK, STROKE);
+                card.set(Some((y, y + height)));
+                y += height;
             }
+            scene.fill(Rect::new(at.x, y, at.width, 1), 0, LINE);
         }
-        flow.height()
-    }
-
-    /// A neighbor and the words of its connections, in the order of the sentence.
-    fn draw_row(&self, scene: &mut Scene, at: At, one: &Neighbor, is_left: bool) -> i32 {
-        let mut flow = Flow::new(at);
-        if is_left {
-            flow.near(|at| self.draw_entry(scene, at, one));
-        }
-        for &link in &one.links {
-            flow.near(|at| self.draw_link_row(scene, at, link));
-            if self.net.explained == Some(link) {
-                flow.near(|at| {
-                    let at = At::new(at.x + INSET, at.y, at.width - INSET);
-                    self.draw_sentence(scene, at, Some(link))
-                });
-            }
-        }
-        if !is_left {
-            flow.near(|at| self.draw_entry(scene, at, one));
-        }
-        flow.height()
-    }
-
-    fn draw_entry(&self, scene: &mut Scene, at: At, one: &Neighbor) -> i32 {
-        let clock = self.net.clock(self.now);
-        let Some(card) = Card::new(&self.net.net, one.node, &clock) else {
-            return 0;
-        };
-        let area = Rect::new(at.x, at.y, at.width, ROW_WITH_DETAIL);
-        let action = Action::Net(Step::Select(one.node));
-        let is_itself = self.net.selected == Some(one.node);
-        let look = Look {
-            is_hovered: !is_itself && is_below(scene, action),
-            ..Look::USUAL
-        };
-        card.draw(scene, area, look, one.leads_back, 0);
-        if !is_itself {
-            let is_thing = card.node.what.is_thing();
-            let radius = if is_thing { RADIUS } else { area.height / 2 };
-            scene.active(area, radius, action);
-        }
-        ROW_WITH_DETAIL
-    }
-
-    /// The action and its addition on one line.
-    fn draw_link_row(&self, scene: &mut Scene, at: At, number: u32) -> i32 {
-        let Some(link) = self.net.net.links().get(number as usize) else {
-            return 0;
-        };
-        let clock = self.net.clock(self.now);
-        let (x, y) = (at.x + INSET, at.y + (BODY.1 - SMALL.1) / 2);
-        let does = words::does(&link.does);
-        let width = scene.text((x, y), SMALL, Face::Bold, TEXT, &does);
-        let below = words::below(link, &clock);
-        let room = at.width - INSET - width - INSET;
-        let below = scene.shortened(SMALL, Face::Regular, &below, room);
-        let color = match link.state.mood() {
-            Mood::Well => MUTED,
-            mood => color(mood),
-        };
-        let place = (x + width + INSET, y);
-        let below = scene.text(place, SMALL, Face::Regular, color, &below);
-        let area = Rect::new(x - NEAR, at.y, width + INSET + below + 2 * NEAR, BODY.1);
-        scene.active(area, NEAR, Action::Net(Step::Explain(number)));
-        BODY.1
-    }
-
-    /// The whole net: the things of each room below each other.
-    fn draw_rooms_as_list(&self, scene: &mut Scene, at: At) -> i32 {
-        let net = &self.net.net;
-        let clock = self.net.clock(self.now);
-        let mut flow = Flow::new(at);
-        for room in &self.net.whole.rooms {
-            let spots = &self.net.whole.spots[room.spots.clone()];
-            let mut things: alloc::vec::Vec<Card> = spots
-                .iter()
-                .filter_map(|spot| Card::new(net, spot.node, &clock))
-                .filter(|card| card.node.what.is_thing())
-                .collect();
-            if things.is_empty() {
-                continue;
-            }
-            things.sort_by(|one, two| net.compare(one.number, two.number));
-            let name = room.name(net).unwrap_or(words::NO_ROOM);
-            flow.add(|at| scene.heading(at, 3, name));
-            for card in things {
-                flow.near(|at| {
-                    let area = Rect::new(at.x, at.y, at.width, ROW_WITH_DETAIL);
-                    let action = Action::Net(Step::Select(card.number));
-                    let look = Look {
-                        is_hovered: is_below(scene, action),
-                        ..Look::USUAL
-                    };
-                    card.draw(scene, area, look, None, 0);
-                    scene.active(area, RADIUS, action);
-                    ROW_WITH_DETAIL
-                });
-            }
-        }
-        flow.height()
+        y - at.y
     }
 }

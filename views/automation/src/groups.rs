@@ -23,7 +23,7 @@ use evolos_protocol::{
 };
 
 pub(crate) use how::{How, Known, Part, value_name};
-pub(crate) use name::{room_of_all, sort_of_contacts};
+pub(crate) use name::{LIGHT, Sort, has_one_of, sort_of_contacts};
 pub use steps::{GroupStep, Pick};
 #[cfg(test)]
 pub(crate) use switch::MOST_AT_ONCE;
@@ -98,10 +98,6 @@ impl Groups {
 
     pub fn all(&self) -> impl Iterator<Item = (u32, &KnownGroup)> {
         self.all.iter().map(|(number, known)| (*number, known))
-    }
-
-    pub fn is_empty(&self) -> bool {
-        self.all.is_empty()
     }
 
     pub fn len(&self) -> usize {

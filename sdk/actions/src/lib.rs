@@ -12,6 +12,7 @@ mod about;
 mod camera;
 mod computer;
 mod devices;
+mod plan;
 mod view;
 mod wish;
 
@@ -21,6 +22,10 @@ pub use computer::RemoteComputer;
 pub use devices::{
     DEVICE_ACTIONS, DeviceFunction, FunctionName, about_devices, is_written_in, wanted_state,
 };
+pub use plan::{
+    AUTOMATION_ACTIONS, NoWish, PlanWish, StartWish, about_automation, asks_for_answer,
+    is_about_plans, is_only_once, may_be_later, may_be_plan, names_state, plan_wish, wanted_plan,
+};
 pub use view::{Step, VIEW_ACTIONS, about_view, view_change, view_steps};
 pub use wish::{is_wish_for_change, is_wish_for_view};
 
@@ -29,6 +34,7 @@ use camera::SHOW_CAMERA;
 use core::net::Ipv4Addr;
 use evolos_protocol::{Address, Addressing};
 use evolos_zones::{Zone, named};
+use plan::{CHANGE_AUTOMATION, MAKE_AUTOMATION, REMOVE_AUTOMATION};
 use serde::{Deserialize, Deserializer, de::Error};
 use serde_json::Value;
 use view::{CHANGE_VIEW, STEPS, USE_VIEW};
@@ -59,6 +65,9 @@ pub enum Kind {
     /// Another computer, such as 192.168.1.30 or 192.168.1.30:11434.
     Computer,
     Text,
+    /// A text, but models also write a number, a list or `true`. Whoever reads it decides
+    /// what counts.
+    Loose,
     /// What to do in a view, see [`Step`].
     Steps,
 }
@@ -359,6 +368,12 @@ pub enum Call {
     UseView,
     /// Builds the open view anew, see [`view_change`].
     ChangeView,
+    /// Shows an automation that nobody has agreed to yet, see [`plan_wish`].
+    MakeAutomation,
+    /// The same in place of the selected one.
+    ChangeAutomation,
+    /// Asks whether the selected one shall go.
+    RemoveAutomation,
     ShowDevices,
     ReadDevice(DeviceFunction),
     SwitchDevice(DeviceFunction, bool),
@@ -392,6 +407,9 @@ impl Call {
             Call::OpenView => OPEN_VIEW,
             Call::UseView => USE_VIEW,
             Call::ChangeView => CHANGE_VIEW,
+            Call::MakeAutomation => MAKE_AUTOMATION,
+            Call::ChangeAutomation => CHANGE_AUTOMATION,
+            Call::RemoveAutomation => REMOVE_AUTOMATION,
             Call::ShowDevices => "show_devices",
             Call::ReadDevice(_) => "read_device",
             Call::SwitchDevice(..) => "switch_device",
@@ -412,6 +430,10 @@ impl Call {
             // What happens in a view stays in it.
             | Call::UseView
             | Call::ChangeView
+            // They change nothing. The person decides about them in the view.
+            | Call::MakeAutomation
+            | Call::ChangeAutomation
+            | Call::RemoveAutomation
             | Call::ShowDevices
             | Call::ReadDevice(_) => Consent::Never,
             Call::SetKeyboard(_)
@@ -474,10 +496,12 @@ fn written(answer: &str) -> Option<Option<Written>> {
     }
 }
 
-/// Also the ones that a model learns only with a device, a camera or an open view.
+/// Also the ones that a model learns only with a device, a camera, an open view or
+/// automations.
 fn all() -> impl Iterator<Item = &'static Action> {
     let more = DEVICE_ACTIONS.iter().chain(&CAMERA_ACTIONS);
-    ACTIONS.iter().chain(more).chain(&VIEW_ACTIONS)
+    let more = more.chain(&VIEW_ACTIONS).chain(&AUTOMATION_ACTIONS);
+    ACTIONS.iter().chain(more)
 }
 
 /// JSON that somebody wanted to read does not name an action.
@@ -544,8 +568,10 @@ impl Written {
         let action = all().find(|action| action.name == self.name)?;
         let is_known = |(name, value): (&String, &Value)| {
             let parameter = action.parameters.iter().find(|one| one.name == name);
-            parameter
-                .is_some_and(|one| one.kind == Kind::Steps || value.is_string() || value.is_null())
+            parameter.is_some_and(|one| {
+                let is_free = matches!(one.kind, Kind::Steps | Kind::Loose);
+                is_free || value.is_string() || value.is_null()
+            })
         };
         if !self.arguments.iter().all(is_known) {
             return None;
@@ -573,6 +599,10 @@ impl Written {
             OPEN_VIEW => self.argument("name").map(|_| Call::OpenView),
             USE_VIEW => self.steps().map(|_| Call::UseView),
             CHANGE_VIEW => self.argument("how").map(|_| Call::ChangeView),
+            // What is missing in them can be asked for, see `plan_wish`.
+            MAKE_AUTOMATION => Some(Call::MakeAutomation),
+            CHANGE_AUTOMATION => Some(Call::ChangeAutomation),
+            REMOVE_AUTOMATION => Some(Call::RemoveAutomation),
             "show_devices" => Some(Call::ShowDevices),
             "read_device" => self.function().map(Call::ReadDevice),
             "switch_device" => match self.argument("state")?.to_lowercase().as_str() {

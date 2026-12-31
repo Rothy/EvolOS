@@ -1,21 +1,17 @@
-//! A group in the net is one node, which opens.
+//! A group that EvolOS watches is an automation in the net: its contacts start it, and a
+//! person hears of it.
 
 use super::*;
-use crate::net::{Step, What};
+use crate::net::{Kind, NetView, Source, Step};
 
-fn shown(view: &mut Automation) -> Vec<What> {
+/// Selects the group with this number, wherever it stands.
+fn select(view: &mut Automation, number: u32) {
+    view.act(Action::Net(Step::Pick(Source::Group(number))));
     view.view(&mut Fonts::new(), SIZE);
-    let nodes = view.net.net.nodes().iter();
-    nodes.map(|node| node.what.clone()).collect()
 }
 
-fn go(view: &mut Automation, what: &What) {
-    let place = shown(view).iter().position(|one| one == what).unwrap();
-    view.act(Action::Net(Step::Select(place as u32)));
-}
-
-fn is_member(what: &What) -> bool {
-    matches!(what, What::Member(_))
+fn is_there(net: &NetView, number: u32) -> bool {
+    net.sources().contains(&Source::Group(number))
 }
 
 fn view(watched: Watched) -> Automation {
@@ -26,7 +22,7 @@ fn view(watched: Watched) -> Automation {
     let mut view = home(&all, Some(Tells::AfterAWhile), watched);
     let lamp = output(3, "lamp", "Hall", Some(true));
     view.event(AutomationEvent::Thing(lamp.clone()));
-    // Without an automation, it is not in the net.
+    // EvolOS does not watch it, so it is not in the net.
     tell(
         &mut view,
         8,
@@ -36,91 +32,63 @@ fn view(watched: Watched) -> Automation {
     let second = [Member::Thing(all[0].id.clone())];
     let second = group("One window", second, Some(Tells::AtOnce));
     tell(&mut view, 9, &second, Watched::Well);
-    view.act(Action::Net(Step::Open));
+    view.act(Action::Net(Step::ToNet));
+    view.view(&mut Fonts::new(), SIZE);
     view
 }
 
 #[test]
-fn a_group_is_one_node_that_opens() {
+fn a_group_starts_something_in_the_net() {
     let mut view = view(Watched::Well);
-    let all = shown(&mut view);
-    assert_eq!(
-        all.iter()
-            .filter(|one| matches!(one, What::Group(_)))
-            .count(),
-        2
-    );
-    assert!(!all.iter().any(is_member) && !all.contains(&What::Group(8)));
-
-    go(&mut view, &What::Group(7));
-    assert_eq!(
-        shown(&mut view).iter().filter(|one| is_member(one)).count(),
-        2
-    );
+    assert!(is_there(&view.net, 7) && is_there(&view.net, 9));
+    assert!(!is_there(&view.net, 8));
+    for text in ["Windows, Downstairs", "One window", "Bath", "You"] {
+        assert!(says(&mut view, text), "{text}");
+    }
+    select(&mut view, 7);
     for text in [
-        "One is open for 15 minutes",
-        "in",
-        "Windows, Downstairs",
-        "1 of 2 is open.",
-        "tells",
-        "You",
-        "belongs to",
+        "open for 15 minutes",
         "EvolOS tells you once one contact of \"Windows, Downstairs\" is open for 15 minutes.",
+        "Show it in Things",
     ] {
         assert!(says(&mut view, text), "{text}");
     }
-    // It stays open while one of its members is in the middle.
-    let member = shown(&mut view).into_iter().find(is_member).unwrap();
-    go(&mut view, &member);
-    assert!(shown(&mut view).contains(&member) && view.net.selected.is_some());
-    assert!(says(&mut view, "Windows, Downstairs"));
-    view.act(Action::Net(Step::ToWhole));
-    assert!(!shown(&mut view).iter().any(is_member), "and closes again");
-    go(&mut view, &What::Group(9));
-    assert_eq!(
-        shown(&mut view).iter().filter(|one| is_member(one)).count(),
-        1
-    );
+    // Its state and its contacts are on the other page.
+    view.act(Action::Net(Step::ShowThing));
+    assert!(says(&mut view, "1 of 2 is open: window of Board 1."));
+    assert!(says(&mut view, "Back to the net"));
 }
 
 #[test]
-fn the_only_group_is_in_the_middle_at_once() {
+fn a_group_without_an_automation_is_not_there_any_more() {
     let all = [window(1, "Bath", Some(false))];
     let mut view = home(&all, Some(Tells::AtOnce), Watched::Well);
-    view.act(Action::Net(Step::Open));
-    assert!(shown(&mut view).iter().any(is_member));
-    assert!(
-        !says(&mut view, "Show the whole net"),
-        "it says nothing more"
-    );
-    // It disappears while it is in the middle.
+    view.act(Action::Net(Step::ToNet));
+    select(&mut view, 7);
+    assert!(says(&mut view, "Show it in Things"));
+    // It disappears while a person looks at it.
     view.event(AutomationEvent::GroupGone(7));
-    assert!(says(&mut view, "No automations yet"));
+    assert!(says(&mut view, "Nothing happens by itself yet"));
+    assert!(!says(&mut view, "Show it in Things"));
 }
 
 #[test]
-fn each_state_of_a_group_has_its_look() {
+fn each_state_of_a_group_has_its_words() {
     let since = NOW - Duration::from_secs(25 * 60);
     for (watched, text) in [
-        (Watched::Alert { since }, "Should be closed, is open"),
-        (Watched::Silent { since }, "Not reached for 25 minutes"),
-        (Watched::Gone, "Something in it does not exist any more"),
+        (Watched::Alert { since }, "should be closed, is open"),
+        (Watched::Silent { since }, "not reached for 25 minutes"),
+        (Watched::Gone, "something in it is missing"),
         (
             Watched::Away { since },
             "EvolOS has not reached your devices for 25 minutes.",
         ),
     ] {
         let mut view = view(watched);
-        go(&mut view, &What::Group(7));
+        assert!(says(&mut view, text), "{text}");
+        // Up to its type.
+        view.act(Action::Net(Step::Starts(Some(Kind::Contacts))));
+        select(&mut view, 7);
         assert!(says(&mut view, text), "{text}");
     }
-}
-
-#[test]
-fn a_state_that_changes_is_seen_in_the_net() {
-    let mut view = view(Watched::Well);
-    go(&mut view, &What::Group(7));
-    assert!(says(&mut view, "1 of 2 is open."));
-    view.event(AutomationEvent::Thing(window(1, "Bath", Some(true))));
-    assert!(says(&mut view, "All 2 are closed."));
 }

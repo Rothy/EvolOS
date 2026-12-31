@@ -13,6 +13,7 @@ use alloc::{
     string::{String, ToString},
 };
 use evolos_actions::{Call, Consent, Layout, is_wish_for_change, is_wish_for_view, wanted_camera};
+use evolos_automation_view::{Action as ThingChange, net::Step};
 use evolos_elements::flow::Scroll;
 use evolos_protocol::{Choice, ModelRequest, ToManager};
 use evolos_setup::{Section, clock, models, network};
@@ -95,7 +96,19 @@ impl App {
             }
             Action::OpenChat => self.leave_view(),
             Action::OpenDevices => self.show_devices(""),
-            Action::OpenAutomation => self.show(View::Automation),
+            Action::OpenAutomation => {
+                self.show(View::Automation);
+                // Somebody may have left it at the page with all things.
+                if !self.automation.shows_net() {
+                    self.automation.leave_focus();
+                    self.change_thing(ThingChange::Net(Step::ToNet));
+                }
+            }
+            Action::OpenThings => {
+                self.show(View::Automation);
+                self.automation.leave_focus();
+                self.change_thing(ThingChange::Net(Step::Things));
+            }
             Action::ShowAlert => {
                 self.automation.see_alert();
                 self.automation.show_alerts();
@@ -213,7 +226,12 @@ impl App {
             Call::ShowHardware => self.open(Section::Hardware),
             Call::MakeTool => self.make_tool(),
             // Only an answer says more about them, and they happen there.
-            Call::OpenView | Call::UseView | Call::ChangeView => {}
+            Call::OpenView
+            | Call::UseView
+            | Call::ChangeView
+            | Call::MakeAutomation
+            | Call::ChangeAutomation
+            | Call::RemoveAutomation => {}
             Call::ShowDevices => {
                 let asked = self.asked.clone();
                 self.show_devices(&asked);
@@ -284,10 +302,11 @@ impl App {
                 Ok(_) => {}
                 Err(problem) => self.hint = Some((problem, true)),
             }
+        } else if self.order_plan(&text) {
         } else if let Some(device) = upcycling::wish(&text) {
             self.editor.clear();
             self.open_analysis(device);
-        } else if let Some(view) = self.own_tasks(&text) {
+        } else if let Some(view) = self.own_view(&text) {
             self.editor.clear();
             self.open_kept(view);
         } else if let Some(action) = command(&text) {
@@ -358,7 +377,9 @@ impl App {
         } else if self.can_send() {
             self.editor.clear();
             let text = text.trim().to_string();
-            if is_wish_for_view(&text) {
+            if self.is_about_net(&text) {
+                self.ask(text, false);
+            } else if is_wish_for_view(&text) {
                 self.ask_view(text, None, false);
             } else if let View::Made(of) = self.view
                 && !matches!(of, Origin::Camera | Origin::Remote(_))
@@ -376,10 +397,10 @@ impl App {
         }
     }
 
-    /// Many people build a view with the name "Tasks". Theirs comes first, and the
-    /// menu still leads to the list of EvolOS.
-    fn own_tasks(&self, text: &str) -> Option<u32> {
-        let is_meant = command(text) == Some(Action::OpenTasks);
+    /// Many people build a view with the name "Tasks" or "My things". Theirs comes first,
+    /// and the menu still leads to those of EvolOS.
+    fn own_view(&self, text: &str) -> Option<u32> {
+        let is_meant = matches!(command(text), Some(Action::OpenTasks | Action::OpenThings));
         is_meant.then(|| self.kept.named(text)).flatten()
     }
 }
@@ -416,6 +437,9 @@ fn command(text: &str) -> Option<Action> {
         | "show automations"
         | "my automations"
         | "show my automations" => Some(Action::OpenAutomation),
+        "things" | "show things" | "my things" | "show my things" | "show all my things" => {
+            Some(Action::OpenThings)
+        }
         "tasks" | "show tasks" | "open tasks" | "my tasks" | "show my tasks" => {
             Some(Action::OpenTasks)
         }

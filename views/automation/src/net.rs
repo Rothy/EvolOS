@@ -1,25 +1,38 @@
-//! Shows automations as a net: what starts something, the thing, and what follows,
-//! see docs/adr/0057-the-net-of-automations.md
+//! Shows automations as a net: what starts something, where it is, and what happens then.
+//! A person makes and changes them there, see docs/adr/0057-the-net-of-automations.md
 
-mod camera;
-mod columns;
-#[cfg(test)]
-mod example;
+mod arrange;
+mod choices;
+mod devices;
+mod dials;
+mod draft;
+mod drafting;
+mod editor;
+mod foot;
 mod groups;
+mod keyboard;
+mod kind;
 mod list;
 mod model;
-mod nodes;
+mod notice;
+mod paths;
 mod picture;
+mod propose;
 mod sensors;
+mod sentence;
 mod state;
+mod tell;
 #[cfg(test)]
 mod tests;
 mod view;
-mod whole;
 mod words;
 
-pub use model::{Addition, Away, Days, Does, Link, Mood, Net, Node, Pause, Start, State, What};
+pub use devices::EditStep;
+pub use draft::{Dial, DraftStep};
+pub use kind::Kind;
+pub use model::Source;
+pub use sentence::Part;
 pub use state::Step;
 
 pub(crate) use state::NetView;
-pub(crate) use words::SHOW;
+pub(crate) use words::TO_NET;

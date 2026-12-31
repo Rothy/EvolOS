@@ -96,7 +96,7 @@ pub(crate) fn with(members: &[&str]) -> App {
     app.automation(AutomationEvent::Devices(DevicesState::Active));
     all_are(&mut app, false);
     told_group(&mut app, members);
-    app.act(Action::OpenAutomation);
+    to_things(&mut app);
     app.view();
     app.take_effects();
     app

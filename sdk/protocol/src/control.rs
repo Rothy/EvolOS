@@ -14,7 +14,7 @@ use evolos_device::PublicKey;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
-use crate::Harm;
+use crate::{Harm, NetDevice};
 
 /// Something a person would name, such as a lamp or a window contact.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
@@ -106,7 +106,7 @@ pub const MAX_WISHES: usize = 4;
 /// The first byte of what Automation of this version keeps with
 /// [`ControlRequest::Keep`]. With another one, it is from another version, and
 /// Automation does not write over it.
-pub const STATE_FORM: u8 = 3;
+pub const STATE_FORM: u8 = 4;
 
 /// From this one up to [`STATE_FORM`], this version reads them all.
 pub const OLDEST_STATE_FORM: u8 = 1;
@@ -200,6 +200,12 @@ pub enum ControlEvent {
     /// after it. It can take long if the storage says nothing, so do not make a person
     /// wait for it without a limit.
     Kept(Result<(), NotKept>),
+    /// A device that a person paired, also without any function. Each one comes before
+    /// `Complete`, and then after every change of its name or its tags. An older EvolOS
+    /// sends none.
+    Device(NetDevice),
+    /// The device was removed.
+    DeviceGone([u8; 16]),
 }
 
 /// Why nobody can say that the stick has a state. It can still get there later. The same

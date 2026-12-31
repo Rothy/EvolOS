@@ -55,6 +55,8 @@ impl Home {
                 }
                 AutomationEvent::Chosen { id } => self.answers.push((id, true)),
                 AutomationEvent::NotChosen { id } => self.answers.push((id, false)),
+                // There is always a net.
+                AutomationEvent::Net { .. } => {}
                 other => panic!("{other:?}"),
             }
         }

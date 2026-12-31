@@ -248,6 +248,8 @@ impl Host {
             ControlEvent::Gone(_)
             | ControlEvent::SensorGone(_)
             | ControlEvent::Bus { .. }
+            | ControlEvent::Device(_)
+            | ControlEvent::DeviceGone(_)
             | ControlEvent::Complete => event,
             ControlEvent::Waiting { id } if self.open.contains(&id) => event,
             ControlEvent::Switched { id, on } => {

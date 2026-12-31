@@ -1,191 +1,170 @@
 //! What a person does in the net, without drawing it.
 
-use core::{
-    mem::{replace, take},
-    time::Duration,
-};
-use evolos_actions::Layout;
-use evolos_elements::{
-    editor::Edit,
-    flow::{Scroll, Stop},
-    paint::Rect,
-};
-use evolos_protocol::{Key, keys};
-use evolos_setup::{key_of, keyboard};
+use alloc::vec::Vec;
+use core::{mem::take, time::Duration};
+use evolos_elements::flow::{Scroll, Stop};
+use evolos_protocol::AutomationRequest;
+use evolos_setup::key_of;
 
 use super::{
-    camera::Camera,
-    groups,
-    model::{Does, Net, What},
-    sensors,
-    whole::{Whole, arrange},
+    devices::{EditStep, NetEdit},
+    draft::{Draft, DraftStep},
+    kind::Kind,
+    model::{End, Key, Model, Source},
     words::Clock,
 };
-use crate::state::{Action, Automation};
+use crate::{
+    nets::About,
+    state::{Action, Automation},
+};
 
-/// From here on, a room is open and its things have names.
-pub(super) const OPEN: i32 = 550;
-/// A hand trembles so far during a click.
-const STILL: i32 = 6;
-/// How far a key moves the picture.
-const KEY: i32 = 80;
-
-/// What a person does in the net. All numbers are places in the net that is shown.
+/// What a person does in the net. A node has a number that it keeps whatever changes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Step {
-    Open,
-    ToList,
-    ToWhole,
-    /// Puts a node into the middle.
-    Select(u32),
-    /// The same for one of the places that a node has in the whole net.
-    Spot(u32),
-    /// Comes closer to a room until it opens.
-    Room(u32),
-    /// Says more about a connection, or no longer.
-    Explain(u32),
+    /// The page with everything that is there, room by room.
+    Things,
+    /// The same page, for whoever has read that something there needs them.
+    Notice,
+    ToNet,
+    /// Shows the net with this number.
+    Net(u32),
+    NewNet,
+    Devices,
+    Starts(Option<Kind>),
+    Everywhere,
+    Effects(Option<Kind>),
+    Node(u64),
+    MoreRooms,
+    /// One automation of several.
+    Pick(Source),
+    New,
+    Change,
+    Try,
+    Runs(bool),
+    AskToRemove(bool),
+    Remove,
+    /// Goes from an automation without a sentence to change to its card.
+    ShowThing,
     /// Leaves what was opened last.
     Back,
-    ShowAll,
-    Closer,
-    Farther,
+    Draft(DraftStep),
+    Edit(EditStep),
 }
 
-/// How the net is on the screen now.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub(super) enum Form {
-    /// The whole net, to zoom and to move.
+pub(crate) enum Page {
     #[default]
-    Picture,
-    /// One node with its neighbors.
-    Columns,
-    /// Either of them in a small window.
-    List,
+    Net,
+    Things,
+    /// A net that a person makes or changes.
+    Devices,
 }
 
-struct Grabbed {
-    from: (i32, i32),
-    last: (i32, i32),
-    is_moving: bool,
-}
+/// The columns of the net.
+pub(super) const COLUMNS: usize = 3;
 
 #[derive(Default)]
 pub(crate) struct NetView {
-    pub(super) is_open: bool,
-    /// In place of the automations of this view.
-    given: Option<Net>,
-    pub(crate) net: Net,
-    pub(super) whole: Whole,
-    /// Something has changed since the net was made.
+    pub(crate) page: Page,
+    pub(super) model: Model,
+    /// Something has changed since the model was made.
     is_stale: bool,
-    pub(crate) selected: Option<u32>,
-    /// What was in the middle last. It stays bright in the whole net.
-    pub(super) marked: Option<u32>,
-    pub(super) explained: Option<u32>,
-    /// The group that shows its members.
-    opened: Option<u32>,
-    pub(super) form: Form,
-    pub(super) camera: Camera,
-    /// Where the picture is on the screen.
-    pub(super) area: Rect,
-    pub(super) scroll: Scroll,
+    /// What the person wants to see.
+    pub(super) starts: Option<Kind>,
+    pub(super) place: Option<Key>,
+    pub(super) effects: Option<Kind>,
+    pub(super) all_rooms: bool,
+    /// The start or the effect that the person has selected.
+    pub(super) selected: Option<u64>,
+    /// One automation, if there are several with what is selected.
+    pub(super) source: Option<Source>,
+    /// The plan that the person perhaps wants to remove.
+    pub(crate) asked: Option<u32>,
+    pub(crate) draft: Option<Draft>,
+    pub(crate) edit: Option<NetEdit>,
+    /// Of each column, of the sentences, and of a whole page.
+    pub(super) columns: [Scroll; COLUMNS],
+    pub(super) foot: Scroll,
+    pub(super) list: Scroll,
+    /// The height of the bar with the sentence in the last picture.
+    pub(super) foot_height: i32,
+    pub(super) is_small: bool,
+    /// The automation that is in sight, and how high the net was then.
+    pub(super) in_sight: Option<(u64, i32)>,
     pointer: (i32, i32),
-    grabbed: Option<Grabbed>,
+    /// Where the Tab key goes first, after something was proposed.
+    pub(crate) next: Option<Step>,
     /// The time on the wall and the steady clock at the same moment.
     wall: Option<(Duration, Duration)>,
 }
 
 impl NetView {
-    /// The sensors are other ones now, or have another state.
+    /// What it shows is another one now, or has another state.
     pub fn changed(&mut self) {
         self.is_stale = true;
+        if let Some(draft) = &mut self.draft {
+            draft.things_changed();
+        }
+        if let Some(edit) = &mut self.edit {
+            edit.things_changed();
+        }
     }
 
-    /// Whoever opens the view again begins with the list.
+    /// Whoever opens the view again begins with the net. What they have not saved stays.
     pub fn close(&mut self) {
-        self.is_open = false;
-        self.let_go();
+        self.page = Page::Net;
+        self.foot_height = 0;
+        self.look_away();
     }
 
-    pub fn let_go(&mut self) {
-        self.grabbed = None;
+    pub fn look_away(&mut self) {
+        (self.starts, self.place, self.effects) = (None, None, None);
+        self.all_rooms = false;
+        self.next = None;
+        self.forget_selection();
+        self.begin_columns();
+        self.changed();
     }
 
-    pub fn wheel(&mut self, steps: i32) {
-        match self.form {
-            Form::Picture => {
-                let is_inside = self.area.contains(self.pointer);
-                let place = if is_inside {
-                    self.pointer
-                } else {
-                    self.center()
-                };
-                self.camera.closer(steps, place);
-            }
-            Form::Columns | Form::List => self.scroll.wheel(steps),
-        }
-    }
-
-    /// Follows the pointer. Returns whether it moves the picture, so that the end of
-    /// the click selects nothing.
-    pub fn point(&mut self, place: (i32, i32), button: bool, begins: bool) -> bool {
+    pub fn point(&mut self, place: (i32, i32)) {
         self.pointer = place;
-        if !button || self.form != Form::Picture {
-            self.grabbed = None;
-            return false;
-        }
-        if begins && self.area.contains(place) {
-            self.grabbed = Some(Grabbed {
-                from: place,
-                last: place,
-                is_moving: false,
-            });
-        }
-        let Some(grabbed) = &mut self.grabbed else {
-            return false;
-        };
-        let far = |one: i32, two: i32| (one - two).abs() > STILL;
-        grabbed.is_moving |= far(place.0, grabbed.from.0) || far(place.1, grabbed.from.1);
-        if grabbed.is_moving {
-            let last = replace(&mut grabbed.last, place);
-            self.camera.drag(place.0 - last.0, place.1 - last.1);
-        }
-        grabbed.is_moving
     }
 
-    /// What a step means now. Its number is another one as soon as the net is built anew.
-    pub(crate) fn about(&self, step: Step) -> u64 {
-        let node = |number: u32| self.net.node(number).map(|node| (&node.what, &node.name));
-        match step {
-            Step::Select(number) => key_of(&node(number)),
-            Step::Spot(number) => {
-                let spot = self.whole.spots.get(number as usize);
-                key_of(&spot.and_then(|spot| node(spot.node)))
-            }
-            Step::Room(number) => {
-                let room = self.whole.rooms.get(number as usize);
-                key_of(&room.map(|room| room.name(&self.net)))
-            }
-            Step::Explain(number) => {
-                let link = self.net.links().get(number as usize);
-                key_of(&link.map(|link| (node(link.from), &link.does, node(link.to))))
-            }
-            Step::Back => key_of(&(self.explained.is_some(), self.selected.and_then(node))),
-            Step::Open
-            | Step::ToList
-            | Step::ToWhole
-            | Step::ShowAll
-            | Step::Closer
-            | Step::Farther => 0,
+    fn scrolls(&mut self) -> Vec<&mut Scroll> {
+        if self.page == Page::Devices {
+            return self.edit.iter_mut().map(|edit| &mut edit.scroll).collect();
+        }
+        let choices = self.draft.iter_mut().map(|draft| &mut draft.scroll);
+        let mut all: Vec<&mut Scroll> = choices.collect();
+        if self.is_small {
+            all.push(&mut self.list);
+        } else {
+            all.push(&mut self.foot);
+            all.extend(&mut self.columns);
+        }
+        all
+    }
+
+    /// Scrolls what is below the pointer.
+    pub fn wheel(&mut self, steps: i32) {
+        let pointer = self.pointer;
+        let mut all = self.scrolls().into_iter();
+        if let Some(scroll) = all.find(|one| one.area.contains(pointer) && one.limit > 0) {
+            scroll.wheel(steps);
+        }
+    }
+
+    pub(super) fn page_by(&mut self, down: bool) {
+        let mut all = self.scrolls().into_iter();
+        if let Some(scroll) = all.find(|one| one.limit > 0) {
+            scroll.page(down);
         }
     }
 
     /// Brings what has the focus now into sight.
     pub fn show(&mut self, stop: &Stop<Action>) {
-        if self.form != Form::Picture {
-            self.scroll.show(stop);
-        } else if stop.clip == self.area {
-            self.camera.show(stop.area);
+        for scroll in self.scrolls() {
+            scroll.show(stop);
         }
     }
 
@@ -197,60 +176,24 @@ impl NetView {
         }
     }
 
-    /// The whole net says nothing more than its only thing.
-    pub(super) fn has_several(&self) -> bool {
-        self.only_thing().is_none()
+    /// Where all automations of the open net come from.
+    #[cfg(test)]
+    pub(crate) fn sources(&self) -> Vec<Source> {
+        self.model.paths.iter().map(|path| path.source).collect()
     }
 
-    fn only_thing(&self) -> Option<u32> {
-        let mut things = (0..).zip(self.net.nodes());
-        let mut things = things
-            .by_ref()
-            .filter(|(number, node)| node.what.is_thing() && !self.is_only_member(*number));
-        let (first, _) = things.next()?;
-        things.next().is_none().then_some(first)
+    pub(super) fn has_filter(&self) -> bool {
+        self.starts.is_some() || self.place.is_some() || self.effects.is_some()
     }
 
-    /// It is there because its group is open, and has no automation of its own.
-    fn is_only_member(&self, node: u32) -> bool {
-        let net = &self.net;
-        let from = net.links_from(node);
-        let belongs = |link: &u32| net.links()[*link as usize].does == Does::BelongsTo;
-        !from.is_empty() && from.iter().all(belongs) && net.links_to(node).is_empty()
+    fn forget_selection(&mut self) {
+        (self.selected, self.source, self.asked) = (None, None, None);
+        self.foot = Scroll::default();
     }
 
-    /// A group is open while it or one of its members is in the middle.
-    fn open_group(&mut self) {
-        let selected = self.selected.and_then(|node| self.net.node(node));
-        let opened = match selected.map(|node| &node.what) {
-            Some(What::Group(number)) => Some(*number),
-            Some(_) => self.opened.filter(|&number| {
-                let group = self.net.find(&What::Group(number));
-                let links = self.selected.map(|node| self.net.links_from(node));
-                let mut links = links.into_iter().flatten();
-                links.any(|&link| Some(self.net.links()[link as usize].to) == group)
-            }),
-            None => None,
-        };
-        if opened != self.opened {
-            self.opened = opened;
-            self.changed();
-        }
-    }
-
-    fn center(&self) -> (i32, i32) {
-        let area = self.area;
-        (area.x + area.width / 2, area.y + area.height / 2)
-    }
-
-    /// Where the keyboard goes on in the whole net.
-    fn place_of(&self, node: u32) -> Option<Step> {
-        let spot = self.whole.spots.iter().position(|spot| spot.node == node)?;
-        Some(if self.camera.zoom >= OPEN {
-            Step::Spot(spot as u32)
-        } else {
-            Step::Room(self.whole.spots[spot].room)
-        })
+    fn begin_columns(&mut self) {
+        self.columns = Default::default();
+        self.list = Scroll::default();
     }
 }
 
@@ -262,248 +205,416 @@ impl Automation {
         self.net.wall = wall.map(|wall| (wall, self.now));
     }
 
-    /// Shows this net in place of the automations of this view.
-    pub fn show_net(&mut self, net: Net) {
-        self.net.given = Some(net);
-        self.net.changed();
-        self.act(Action::Net(Step::Open));
-    }
-
+    /// The net or the devices in it, and not the list of things.
     pub(crate) fn is_net_shown(&self) -> bool {
-        self.net.is_open && (self.net.given.is_some() || !self.is_empty())
+        self.net.page != Page::Things && !self.is_empty()
     }
 
-    pub(super) fn refresh_net(&mut self) {
-        if !take(&mut self.net.is_stale) {
-            return;
+    pub(crate) fn is_picture_shown(&self) -> bool {
+        self.net.page == Page::Net && !self.is_empty()
+    }
+
+    pub(crate) fn refresh_net(&mut self) {
+        if take(&mut self.net.is_stale) {
+            self.net.model = self.make_model();
         }
-        let given = self.net.given.clone();
-        let new = given.unwrap_or_else(|| {
-            let mut net = sensors::net(&self.sensors);
-            groups::add(&mut net, self, self.net.opened);
-            net
-        });
-        if new.is_built_like(&self.net.net) {
-            self.net.net = new;
-            return;
+    }
+
+    pub(super) fn selected_end(&self) -> Option<&End> {
+        self.net.model.find(self.net.selected?)
+    }
+
+    /// Makes sure that the filters show the automation that is meant.
+    pub(super) fn show_source(&mut self) {
+        self.net.changed();
+        self.refresh_net();
+        let net = &self.net;
+        let path = net.source.and_then(|source| net.model.path(source));
+        if path.is_some_and(|path| !net.shows(path)) {
+            (self.net.starts, self.net.place, self.net.effects) = (None, None, None);
+            self.net.changed();
         }
-        let old_whole = replace(&mut self.net.whole, arrange(&new));
-        let old = replace(&mut self.net.net, new);
-        let (net, whole) = (&self.net.net, &self.net.whole);
-        let node = |number: u32| net.find(&old.node(number)?.what);
-        let link = |number: u32| {
-            let old = old.links().get(number as usize)?;
-            let ends = (node(old.from)?, node(old.to)?);
-            let is_it = |one: &&u32| {
-                let link = &net.links()[**one as usize];
-                (link.from, link.to) == ends && link.does == old.does
-            };
-            net.links_to(ends.1).iter().find(is_it).copied()
-        };
-        let spot = |number: u32| {
-            let node = node(old_whole.spots.get(number as usize)?.node)?;
-            whole.spots.iter().position(|spot| spot.node == node)
-        };
-        let room = |number: u32| {
-            let name = old_whole.rooms.get(number as usize)?.name(&old);
-            whole.rooms.iter().position(|room| room.name(net) == name)
-        };
-        let focus = match self.focus {
-            Some(Action::Net(step)) => match step {
-                Step::Select(number) => node(number).map(Step::Select),
-                Step::Explain(number) => link(number).map(Step::Explain),
-                Step::Spot(number) => spot(number).map(|spot| Step::Spot(spot as u32)),
-                Step::Room(number) => room(number).map(|room| Step::Room(room as u32)),
-                step => Some(step),
-            }
-            .map(Action::Net),
-            other => other,
-        };
-        let selected = self.net.selected.and_then(node);
-        let marked = self.net.marked.and_then(node);
-        let explained = self.net.explained.and_then(link);
-        (self.net.selected, self.net.marked) = (selected, marked);
-        self.net.explained = explained;
-        self.go(focus);
-        // The old numbers mean something else now.
-        (self.hover, self.pressed) = (None, None);
+    }
+
+    pub(crate) fn foot_height(&self) -> i32 {
+        if self.is_net_shown() {
+            self.net.foot_height
+        } else {
+            0
+        }
+    }
+
+    /// The one plan that is meant now. `None` as long as the person makes or changes
+    /// something: then the draft is meant.
+    pub(crate) fn meant_plan(&self) -> Option<u32> {
+        match self.net.meant()[..] {
+            [path] => match self.net.model.paths[path].source {
+                Source::Plan(number) => Some(number),
+                _ => None,
+            },
+            _ => None,
+        }
     }
 
     pub(crate) fn step(&mut self, step: Step) {
-        let has_focus = self.focus.is_some();
+        let had_focus = self.focus.is_some();
+        self.net.next = None;
+        self.refresh_net();
         let next = match step {
-            Step::Open => {
-                self.net.is_open = true;
-                self.net.selected = None;
-                self.net.open_group();
-                self.refresh_net();
-                self.net.selected = self.net.only_thing();
-                self.net.open_group();
-                (self.net.marked, self.net.explained) = (None, None);
-                self.net.camera = Camera::default();
-                self.net.scroll = Scroll::default();
-                self.net.selected.map(Step::Select)
+            Step::Draft(did) => return self.draft_step(did),
+            Step::Edit(did) => return self.edit_step(did),
+            Step::New => return self.begin_draft(),
+            Step::NewNet => return self.begin_net(None),
+            Step::Devices => {
+                let open = self.nets.open().map(|(number, _)| number);
+                return self.begin_net(open);
             }
-            Step::ToList => {
-                self.net.close();
-                Some(Step::Open)
+            Step::Back => {
+                self.step_back();
+                return;
             }
-            Step::ToWhole => {
-                self.net.marked = self.net.selected.take().or(self.net.marked);
-                self.net.explained = None;
-                self.net.open_group();
-                self.net.scroll = Scroll::default();
-                self.show_marked();
-                let marked = self.net.marked;
-                marked.and_then(|node| match self.net.form {
-                    Form::List => Some(Step::Select(node)),
-                    _ => self.net.place_of(node),
-                })
+            Step::Things | Step::Notice | Step::ShowThing => {
+                if step == Step::ShowThing
+                    && let Some(Source::Group(number)) = self.meant_source()
+                {
+                    self.groups.to_show = Some(number);
+                }
+                self.net.page = Page::Things;
+                self.net.asked = None;
+                self.list = Scroll::default();
+                self.hover = None;
+                Step::ToNet
             }
-            Step::Select(node) => {
-                if self.net.net.node(node).is_none() {
+            Step::ToNet => {
+                self.net.page = Page::Net;
+                self.net.changed();
+                self.put_choice_aside();
+                self.hover = None;
+                Step::Things
+            }
+            Step::Net(number) => {
+                if self.nets.get(number).is_none() {
                     return;
                 }
-                if self.net.selected != Some(node) {
-                    self.net.explained = None;
-                    self.net.scroll = Scroll::default();
-                }
-                self.net.selected = Some(node);
-                self.net.open_group();
-                Some(step)
+                self.forget_untouched_draft();
+                self.nets.choose(number);
+                self.net.all_rooms = false;
+                (self.net.starts, self.net.place, self.net.effects) = (None, None, None);
+                self.filtered();
+                step
             }
-            Step::Spot(spot) => {
-                if let Some(spot) = self.net.whole.spots.get(spot as usize) {
-                    self.step(Step::Select(spot.node));
+            Step::Starts(kind) => {
+                self.net.starts = kind;
+                self.filtered();
+                step
+            }
+            Step::Effects(kind) => {
+                self.net.effects = kind;
+                self.filtered();
+                step
+            }
+            Step::Everywhere => {
+                (self.net.place, self.net.all_rooms) = (None, false);
+                self.filtered();
+                step
+            }
+            Step::MoreRooms => {
+                self.net.all_rooms = true;
+                self.net.columns[1] = Scroll::default();
+                Step::Everywhere
+            }
+            Step::Node(id) => match self.select_node(id) {
+                Some(step) => step,
+                None => return,
+            },
+            Step::Pick(source) => {
+                self.net.source = (self.net.source != Some(source)).then_some(source);
+                self.net.asked = None;
+                self.net.foot = Scroll::default();
+                match self.net.source {
+                    Some(Source::Plan(_)) => Step::Change,
+                    Some(_) => Step::ShowThing,
+                    None => step,
+                }
+            }
+            Step::Change => {
+                if self.show_unsaved() {
+                    return;
+                }
+                let known = self.meant_plan().and_then(|number| self.nets.plan(number));
+                if let Some(known) = known.filter(|_| self.may_change_nets()) {
+                    let draft = Draft::of(known);
+                    self.net.source = None;
+                    self.open_draft(draft);
                 }
                 return;
             }
-            Step::Room(room) => {
-                let Some(room) = self.net.whole.rooms.get(room as usize) else {
-                    return;
-                };
-                self.net.camera.go_to(room.area, OPEN);
-                Some(Step::Spot(room.spots.start as u32))
+            Step::Try => {
+                let plan = self.meant_plan().filter(|_| self.may_change_nets());
+                if let Some(number) = plan.filter(|&number| !self.nets.is_tried(number)) {
+                    self.nets.begin_trial(number, self.now);
+                    self.effects.push(AutomationRequest::TryPlan(number));
+                }
+                return;
             }
-            Step::Explain(link) => {
-                let is_open = self.net.explained == Some(link);
-                self.net.explained = (!is_open).then_some(link);
-                Some(step)
+            Step::Runs(runs) => {
+                self.let_run(runs);
+                return;
             }
-            Step::Back => {
-                return if self.net.explained.take().is_some() {
-                } else if self.net.selected.is_some() && self.net.has_several() {
-                    self.step(Step::ToWhole);
-                } else {
-                    self.step(Step::ToList);
-                };
+            Step::AskToRemove(is_asked) => {
+                self.net.asked = self.meant_plan().filter(|_| is_asked);
+                if !is_asked {
+                    self.go_on_with_draft();
+                }
+                Step::AskToRemove(!is_asked)
             }
-            Step::ShowAll => {
-                self.net.camera.show_all();
-                Some(step)
-            }
-            Step::Closer | Step::Farther => {
-                let steps = if step == Step::Closer { 1 } else { -1 };
-                self.net.camera.closer(steps, self.net.center());
-                Some(step)
+            Step::Remove => {
+                let number = self.net.asked.filter(|_| self.may_change_nets());
+                if let Some(number) = number.filter(|one| Some(*one) == self.meant_plan()) {
+                    let id = self.next_id();
+                    self.nets.begin(id, About::Gone(number), self.now);
+                    self.effects
+                        .push(AutomationRequest::RemovePlan { id, number });
+                }
+                self.net.asked = None;
+                self.go_on_with_draft();
+                Step::New
             }
         };
         // Whoever uses the mouse sees no focus.
-        if has_focus {
-            self.go(next.map(Action::Net));
+        if had_focus {
+            self.go(Some(Action::Net(next)));
         }
     }
 
-    fn show_marked(&mut self) {
-        let net = &mut self.net;
-        let spots = &net.whole.spots;
-        if let Some(spot) = spots.iter().find(|spot| Some(spot.node) == net.marked) {
-            let place = net.camera.place(spot.area);
-            if net.camera.is_moved() {
-                net.camera.show(place);
-            }
+    /// A question came while the person made something. It is still there.
+    fn go_on_with_draft(&mut self) {
+        if self.net.draft.is_some() {
+            self.net.forget_selection();
+            self.net.changed();
         }
     }
 
-    pub(crate) fn key_in_net(&mut self, key: Key, layout: Layout) -> Option<Action> {
-        let is_picture = self.net.form == Form::Picture && self.net.selected.is_none();
-        match key.usage {
-            keys::ESCAPE => return Some(Action::Net(Step::Back)),
-            keys::TAB => self.move_focus(!key.shift),
-            keys::LEFT | keys::RIGHT | keys::UP | keys::DOWN => {
-                let direction = match key.usage {
-                    keys::LEFT => (-1, 0),
-                    keys::RIGHT => (1, 0),
-                    keys::UP => (0, -1),
-                    _ => (0, 1),
-                };
-                if is_picture && key.shift {
-                    let (right, down) = direction;
-                    self.net.camera.drag(-KEY * right, -KEY * down);
-                } else {
-                    self.go_toward(direction);
-                }
-            }
-            keys::PAGE_UP | keys::PAGE_DOWN if is_picture => {
-                let down = if key.usage == keys::PAGE_DOWN { -1 } else { 1 };
-                self.net.camera.drag(0, down * self.net.area.height * 3 / 4);
-            }
-            keys::PAGE_UP | keys::PAGE_DOWN => {
-                self.net.scroll.page(key.usage == keys::PAGE_DOWN);
-            }
-            keys::HOME if is_picture => self.net.camera.show_all(),
-            keys::ENTER | keys::KEYPAD_ENTER | keys::SPACE => return self.enter(),
-            _ if is_picture => {
-                if let Some(Edit::Insert(letter)) = keyboard::edit(layout, key) {
-                    self.letter_in_net(letter);
-                }
-            }
-            _ => {}
-        }
-        None
+    fn filtered(&mut self) {
+        self.net.forget_selection();
+        self.net.begin_columns();
+        self.net.changed();
     }
 
-    pub(crate) fn letter_in_net(&mut self, letter: char) {
-        let center = self.net.center();
-        match letter {
-            // The same key as the plus, without Shift.
-            '+' | '=' => self.net.camera.closer(1, center),
-            '-' => self.net.camera.closer(-1, center),
-            '0' => self.net.camera.show_all(),
-            _ => {}
+    /// The one automation that is meant, wherever it comes from.
+    pub(super) fn meant_source(&self) -> Option<Source> {
+        match self.net.meant()[..] {
+            [path] => Some(self.net.model.paths[path].source),
+            _ => None,
         }
     }
 
-    /// Goes to the closest one in a direction, rather straight than sideways.
-    fn go_toward(&mut self, (right, down): (i32, i32)) {
-        let now = self.focus;
-        let from = self.stops.iter().find(|stop| Some(stop.action) == now);
-        let from = from.map_or(Rect::default(), |stop| stop.area);
-        if now.is_none() || from.is_empty() {
-            // Into the net and not to the buttons above it.
-            let is_in_net = |stop: &&Stop<Action>| stop.area.y >= self.net.area.y;
-            let first = self.stops.iter().find(is_in_net).copied();
-            return self.go_to_stop(first);
-        }
-        let middle = |area: Rect| (area.x + area.width / 2, area.y + area.height / 2);
-        let start = middle(from);
-        let distance = |stop: &Stop<Action>| {
-            let (x, y) = middle(stop.area);
-            let (across, below) = (x - start.0, y - start.1);
-            let along = across * right + below * down;
-            let aside = (across * down).abs() + (below * right).abs();
-            (along > 0 && Some(stop.action) != now).then_some(along + 3 * aside)
+    fn let_run(&mut self, runs: bool) {
+        let known = self.meant_plan().and_then(|number| self.nets.plan(number));
+        let Some(known) = known.filter(|_| self.may_change_nets()) else {
+            return;
         };
-        let stops = self.stops.iter();
-        let found = stops.filter_map(|stop| Some((distance(stop)?, *stop)));
-        let found = found.min_by_key(|(distance, _)| *distance);
-        self.go_to_stop(found.map(|(_, stop)| stop));
+        let about = About::Runs(known.number);
+        if known.plan.runs == runs || self.nets.is_saving(about) {
+            return;
+        }
+        let (number, mut plan) = (known.number, known.plan.clone());
+        plan.runs = runs;
+        let id = self.next_id();
+        let request = self.nets.save_plan(id, about, Some(number), plan, self.now);
+        self.effects.push(request);
     }
 
-    fn go_to_stop(&mut self, stop: Option<Stop<Action>>) {
-        if let Some(stop) = stop {
-            self.go(Some(stop.action));
-            self.net.show(&stop);
+    /// A room, a type, or something that starts or happens. Returns where the keyboard
+    /// goes, or nothing if it is not there.
+    fn select_node(&mut self, id: u64) -> Option<Step> {
+        use super::arrange::What;
+        let step = Step::Node(id);
+        let model = &self.net.model;
+        if let Some(place) = model.places.iter().find(|place| place.id == id) {
+            let is_same = self.net.place.as_ref() == Some(&place.key);
+            self.net.place = (!is_same).then(|| place.key.clone());
+            self.filtered();
+            return Some(step);
         }
+        if let Some(end) = model.find(id) {
+            let (key, is_start) = (end.key.clone(), model.is_start(id));
+            if self.fill_draft(&key, is_start) {
+                return None;
+            }
+            let is_same = self.net.selected == Some(id) && self.net.source.is_none();
+            self.net.forget_selection();
+            self.net.selected = (!is_same).then_some(id);
+            // A bundle can stand there with the one that was meant before.
+            self.net.changed();
+            return Some(step);
+        }
+        match self.net.bundle(id)? {
+            What::Starts(kind) => {
+                self.net.starts = Some(kind);
+                self.filtered();
+                Some(Step::Starts(Some(kind)))
+            }
+            What::Effects(kind) => {
+                self.net.effects = Some(kind);
+                self.filtered();
+                Some(Step::Effects(Some(kind)))
+            }
+            What::StartRoom(place) | What::EffectRoom(place) => {
+                self.net.place = Some(self.net.model.places.get(place)?.key.clone());
+                self.filtered();
+                Some(Step::Everywhere)
+            }
+            _ => None,
+        }
+    }
+
+    /// Each time closes what was opened last.
+    fn step_back(&mut self) {
+        let has_focus = self.focus.is_some();
+        if self.net.page == Page::Devices {
+            return self.edit_step(EditStep::Cancel);
+        }
+        let open = self.draft().map(|draft| draft.open);
+        let next = match open {
+            Some(Some(part)) => return self.draft_step(DraftStep::Open(part)),
+            // Only "Cancel" gives up what the person has made.
+            Some(None) if self.has_unsaved() => return,
+            Some(None) => return self.draft_step(DraftStep::Cancel),
+            None if self.net.asked.is_some() => {
+                self.net.asked = None;
+                self.go_on_with_draft();
+                Step::AskToRemove(true)
+            }
+            None if self.net.source.is_some() => {
+                let source = self.net.source.take();
+                self.net.changed();
+                match (source, self.net.selected) {
+                    (_, None) | (None, _) => Step::New,
+                    (Some(source), _) => Step::Pick(source),
+                }
+            }
+            None if self.net.selected.is_some() => {
+                let selected = self.net.selected;
+                self.net.forget_selection();
+                self.net.changed();
+                selected.map_or(Step::New, Step::Node)
+            }
+            None if self.net.place.is_some() => {
+                let place = self.net.place.take();
+                self.filtered();
+                place.map_or(Step::New, |place| Step::Node(place.id()))
+            }
+            None if self.net.has_filter() || self.net.all_rooms => {
+                (self.net.starts, self.net.effects) = (None, None);
+                self.net.all_rooms = false;
+                self.filtered();
+                Step::Starts(None)
+            }
+            None => return,
+        };
+        if has_focus {
+            self.go(Some(Action::Net(next)));
+        }
+    }
+
+    /// Whether there is something that Escape closes before the view itself.
+    pub(super) fn can_go_back(&self) -> bool {
+        let net = &self.net;
+        if net.page == Page::Net
+            && let Some(draft) = self.draft()
+        {
+            // It is still there when the person comes back.
+            return draft.open.is_some() || !self.has_unsaved();
+        }
+        net.page == Page::Devices
+            || net.asked.is_some()
+            || net.source.is_some()
+            || net.selected.is_some()
+            || net.has_filter()
+            || net.all_rooms
+    }
+
+    /// What a step means now, for somebody who sees an older picture.
+    pub(crate) fn about_net_step(&self, step: Step) -> u64 {
+        let net = &self.net;
+        let plan = || {
+            let source = self.meant_source();
+            let plan = self.meant_plan().and_then(|number| self.nets.plan(number));
+            key_of(&(source, plan.map(|known| &known.plan), net.asked))
+        };
+        let name = |number: u32| self.nets.get(number).map(|net| &net.name);
+        match step {
+            // The second click takes back the first one.
+            Step::Node(id) => {
+                let is_place = net.place.as_ref().is_some_and(|place| place.id() == id);
+                key_of(&(net.selected == Some(id), is_place))
+            }
+            Step::Net(number) => key_of(&name(number)),
+            Step::Devices | Step::New => key_of(&self.nets.open().map(|(_, net)| &net.name)),
+            Step::Pick(source) => {
+                let path = net.model.path(source);
+                key_of(&(net.source == Some(source), path.map(|path| path.sentence())))
+            }
+            Step::Change
+            | Step::Try
+            | Step::Runs(_)
+            | Step::AskToRemove(_)
+            | Step::Remove
+            | Step::ShowThing => plan(),
+            Step::Back => key_of(&(net.page as u8, net.selected, net.source, net.asked)),
+            Step::Draft(did) => self.about_draft(did),
+            Step::Edit(did) => self.about_edit(did),
+            Step::Things
+            | Step::Notice
+            | Step::ToNet
+            | Step::NewNet
+            | Step::Starts(_)
+            | Step::Everywhere
+            | Step::Effects(_)
+            | Step::MoreRooms => 0,
+        }
+    }
+
+    fn about_draft(&self, step: DraftStep) -> u64 {
+        let Some(draft) = &self.net.draft else {
+            return 0;
+        };
+        let of = (draft.net, draft.number());
+        match step {
+            DraftStep::Contact(number) | DraftStep::Output(number) => {
+                key_of(&(of, self.things.id_of(number)))
+            }
+            DraftStep::Value(number) => key_of(&(of, self.sensors.id_of(number))),
+            DraftStep::Group(number) => {
+                let known = self.groups.get(number);
+                key_of(&(
+                    of,
+                    known.map(|known| (&known.group.name, &known.group.members)),
+                ))
+            }
+            // This opens and closes, and a day goes on and off.
+            DraftStep::Open(part) => key_of(&(of, draft.open == Some(part))),
+            DraftStep::Day(_) | DraftStep::Save => {
+                key_of(&(of, draft.plan(), draft.is_new_elsewhere, draft.is_gone))
+            }
+            _ => key_of(&(of, draft.open)),
+        }
+    }
+
+    /// The question that is open in the net, if there is one.
+    pub(crate) fn question_in_net(&self) -> Option<u64> {
+        if self.net.page == Page::Devices {
+            let edit = self.net.edit.as_ref()?;
+            return Some(key_of(&("net", edit.number(), edit.is_asked)));
+        }
+        if let Some(draft) = self.draft() {
+            return Some(key_of(&("plan", draft.net, draft.number())));
+        }
+        let number = self
+            .net
+            .asked
+            .filter(|one| Some(*one) == self.meant_plan())?;
+        Some(key_of(&("remove", number)))
     }
 }

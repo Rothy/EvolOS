@@ -1,5 +1,8 @@
 mod grouping;
+mod nets;
+mod plans;
 mod remembering;
+mod running;
 mod sensing;
 
 use super::*;
@@ -7,8 +10,8 @@ use core::time::Duration;
 use evolos_device::MAX_NAME;
 use evolos_protocol::{
     AutomationEvent, AutomationRequest, ControlEvent, ControlProblem, ControlRequest, DeviceThing,
-    DevicesState, Harm, KnownGroup, MAX_SAID, MAX_TAG, MAX_TEXT, MAX_THINGS, MAX_WISHES, Parts,
-    STATE_FORM, Sensor, Thing, ThingId, ThingKind,
+    DevicesState, Harm, KnownGroup, KnownPlan, MAX_SAID, MAX_TAG, MAX_TEXT, MAX_THINGS, MAX_WISHES,
+    Net, NetDevice, Parts, STATE_FORM, Sensor, Thing, ThingId, ThingKind,
 };
 use std::{collections::BTreeMap, format, string::String, vec, vec::Vec};
 
@@ -39,6 +42,9 @@ struct Home {
     things: BTreeMap<ThingId, Thing>,
     sensors: BTreeMap<ThingId, Sensor>,
     groups: BTreeMap<u32, KnownGroup>,
+    nets: BTreeMap<u32, Net>,
+    plans: BTreeMap<u32, KnownPlan>,
+    devices: BTreeMap<[u8; 16], NetDevice>,
     /// The parts of the next one.
     arriving: Parts,
     /// All that the chat heard since a test looked.
@@ -87,6 +93,9 @@ impl Home {
             things: BTreeMap::new(),
             sensors: BTreeMap::new(),
             groups: BTreeMap::new(),
+            nets: BTreeMap::new(),
+            plans: BTreeMap::new(),
+            devices: BTreeMap::new(),
             arriving: Parts::default(),
             heard: Vec::new(),
             asked: Vec::new(),
@@ -114,6 +123,9 @@ impl Home {
         self.things.clear();
         self.sensors.clear();
         self.groups.clear();
+        self.nets.clear();
+        self.plans.clear();
+        self.devices.clear();
         self.arriving = Parts::default();
         self.go_on();
     }
@@ -153,7 +165,10 @@ impl Home {
         }
         let mut is_telling = false;
         while let Some(event) = self.automation.next_for_chat(self.time) {
-            let is_group = matches!(event, AutomationEvent::Group { .. });
+            let is_group = matches!(
+                event,
+                AutomationEvent::Group { .. } | AutomationEvent::Net { .. }
+            );
             assert!(is_group || !is_telling, "nothing comes in between");
             match &event {
                 AutomationEvent::Group { data, last } => {
@@ -165,6 +180,38 @@ impl Home {
                 }
                 AutomationEvent::GroupGone(number) => {
                     assert!(self.groups.remove(number).is_some(), "the chat knew it");
+                }
+                AutomationEvent::Net { data, last } => {
+                    assert!(data.len() <= MAX_TEXT);
+                    if let Some(net) = self.arriving.add::<(u32, Net)>(data, *last) {
+                        let (number, net) = net.expect("a net");
+                        self.nets.insert(number, net);
+                    }
+                }
+                AutomationEvent::NetGone(number) => {
+                    assert!(self.nets.remove(number).is_some(), "the chat knew it");
+                    let mut plans = self.plans.values();
+                    assert!(
+                        plans.all(|known| known.plan.net != *number),
+                        "they go first"
+                    );
+                }
+                AutomationEvent::Plan(known) => {
+                    assert!(
+                        self.nets.contains_key(&known.plan.net),
+                        "its net comes first"
+                    );
+                    let old = self.plans.insert(known.number, known.clone());
+                    assert_ne!(old.as_ref(), Some(known), "that is no news");
+                }
+                AutomationEvent::PlanGone(number) => {
+                    assert!(self.plans.remove(number).is_some(), "the chat knew it");
+                }
+                AutomationEvent::NetDevice(device) => {
+                    self.devices.insert(device.owner, device.clone());
+                }
+                AutomationEvent::NetDeviceGone(owner) => {
+                    assert!(self.devices.remove(owner).is_some(), "the chat knew it");
                 }
                 AutomationEvent::Devices(state) => self.state = Some(*state),
                 AutomationEvent::Thing(thing) => {
@@ -291,14 +338,18 @@ fn the_chat_hears_the_state_first_and_is_ready_after_all_things() {
     assert_eq!(light.from, "balcony");
     assert_eq!(light.room.as_deref(), Some("Garden"));
 
-    // The next chat learns the same, and that it has everything comes last.
+    // The next chat learns the same, and that it has all things comes after them. The nets
+    // and their devices follow.
     home.heard.clear();
     home.connect_chat();
     let missing = AutomationEvent::Devices(DevicesState::Missing);
     let active = AutomationEvent::Devices(DevicesState::Active);
     assert_eq!(home.heard.first(), Some(&missing));
-    assert_eq!(home.heard.last(), Some(&active));
-    assert_eq!(home.heard.len(), 4);
+    assert_eq!(home.heard[3], active);
+    assert!(matches!(
+        home.heard[4..],
+        [AutomationEvent::NetDevice(_), AutomationEvent::Net { .. }]
+    ));
 }
 
 #[test]

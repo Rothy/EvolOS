@@ -25,7 +25,7 @@ use crate::{
         GroupStep,
         words::{GO_ON, NEW, list},
     },
-    net::{SHOW, Step},
+    net::{Step, TO_NET},
     rooms::Room,
     state::{Action, Automation, Paired},
     things::Kept,
@@ -48,8 +48,8 @@ const MOST_LOST: usize = 5;
 /// From the upper edge of a row to its first text.
 const ABOVE: i32 = (ROW - BODY.1) / 2;
 
-const INTRO: &str = "The outputs and contacts of your devices, sorted by room. EvolOS switches \
-                     nothing here by itself.";
+const INTRO: &str = "The outputs and contacts of your devices, sorted by room. What EvolOS \
+                     switches by itself is in the net.";
 const RULES: &str = "If a device has a rule of its own for an output, switching it here stops that \
                      rule until the device starts again.";
 const NOT_KNOWN: &str = "Not known";
@@ -182,8 +182,8 @@ impl Automation {
                 Look::Outlined,
             ));
         }
-        let show = Some(Action::Net(Step::Open));
-        buttons.push(Button::new(show, SHOW, Look::Outlined));
+        let show = Some(Action::Net(Step::ToNet));
+        buttons.push(Button::new(show, TO_NET, Look::Outlined));
         let own = buttons.iter().map(|one| scene.width_of(one) + BESIDE);
         let own = own.sum::<i32>() - BESIDE;
         // Beside the title, but not below the button that closes the view.

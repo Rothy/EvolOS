@@ -29,6 +29,14 @@ pub enum Note {
     Groups(usize),
     /// What somebody said about a group could not be saved.
     GroupNotSaved,
+    /// The same for nets, and how many plans are in all of them.
+    Nets(usize, usize),
+    NetNotSaved,
+    PlanNotSaved,
+    /// The plan with this number switches so many outputs on, or off.
+    PlanSwitches(u32, bool, usize),
+    /// It started, but there is nothing that it may switch.
+    PlanCannot(u32),
     /// In how many groups something is open, silent or gone, and a person wants to
     /// hear of it.
     GroupsNeed(usize),
@@ -64,6 +72,12 @@ impl fmt::Display for Note {
             Note::NotSaved => f.write_str("what a sensor is for was not saved"),
             Note::Groups(count) => write!(f, "groups: {count}"),
             Note::GroupNotSaved => f.write_str("a group was not saved"),
+            Note::Nets(nets, plans) => write!(f, "nets: {nets}, plans: {plans}"),
+            Note::NetNotSaved => f.write_str("a net was not saved"),
+            Note::PlanNotSaved => f.write_str("a plan was not saved"),
+            Note::PlanSwitches(plan, true, count) => write!(f, "plan {plan} turns on: {count}"),
+            Note::PlanSwitches(plan, false, count) => write!(f, "plan {plan} turns off: {count}"),
+            Note::PlanCannot(plan) => write!(f, "plan {plan} may switch nothing"),
             Note::GroupsNeed(count) => write!(f, "groups that need a person: {count}"),
             Note::Needs(count) => write!(f, "sensors that need a person: {count}"),
             Note::CannotRemember => f.write_str("cannot read what was wanted"),

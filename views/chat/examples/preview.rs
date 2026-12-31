@@ -1315,6 +1315,9 @@ fn automation(all: &mut Pictures, device: PublicKey) {
     all.app.act(Action::ShowViews);
     all.save("automation-menu", OLD);
     all.app.act(Action::OpenAutomation);
+    all.app
+        .change_thing(ThingChange::Net(evolos_automation_view::net::Step::Things));
+    all.save("automation-things", USUAL);
     all.app.change_thing(ThingChange::Switch(1, true));
     all.app.device(DevicesEvent::Question(Some(Question {
         number: 1,

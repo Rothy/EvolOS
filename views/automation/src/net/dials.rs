@@ -1,0 +1,223 @@
+//! The choices of a part that is a time, a day or a length: large numbers to turn and to
+//! write, and buttons for what people choose most.
+
+use alloc::format;
+use evolos_elements::{
+    field::{Field, NumberActions},
+    flow::{At, Flow},
+    font::Face,
+    icon::Icon,
+    layout::Size,
+    paint::Rect,
+    scene::{Button, Look},
+    style::{
+        BESIDE, BODY, BUTTON, EDGE, GAP, MUTED, NEAR, PINK, RADIUS, RAISED, RAISED_MORE, SMALL,
+        STROKE, TEXT,
+    },
+};
+use evolos_protocol::{EVERY_DAY, PlanDoes, PlanStart, WORKDAYS};
+
+use super::{
+    draft::{Dial, Draft, DraftStep},
+    editor::{act, centered_buttons},
+    sentence::Part,
+    words,
+};
+use crate::{state::Action, view::Scene};
+
+/// Large enough for a finger, and to be read from far away.
+const NUMBER: Size = Size(34, 44);
+const DIAL: (i32, i32) = (64, 52);
+
+/// The way from a time to a contact, and back.
+pub(super) fn draw_other_start(scene: &mut Scene, at: At) -> i32 {
+    let other = Some(act(DraftStep::Open(Part::Start)));
+    let done = Some(act(DraftStep::Done));
+    let buttons = [
+        Button::new(done, words::DONE, Look::Outlined),
+        Button::new(other, words::OTHER_START, Look::Quiet),
+    ];
+    centered_buttons(scene, at, &buttons)
+}
+
+/// A large hour and a large minute.
+fn draw_clock(scene: &mut Scene, (x, y): (i32, i32), minute: u16, dials: [Dial; 2]) -> i32 {
+    let mut left = x;
+    for (dial, number) in dials.into_iter().zip([minute / 60, minute % 60]) {
+        let button = |scene: &mut Scene, x, up| {
+            let icon = if up { Icon::Plus } else { Icon::Minus };
+            let step = Some(act(DraftStep::Turn(dial, up)));
+            let rect = Rect::new(x, y + (DIAL.1 - BUTTON) / 2, BUTTON, BUTTON);
+            scene.shortened_button(rect, &Button::new(step, "", Look::Quiet).icon(icon));
+        };
+        if !dial.is_hour() {
+            let place = (left, y + (DIAL.1 - NUMBER.1) / 2 - 2);
+            scene.text(place, NUMBER, Face::Bold, TEXT, ":");
+            left += 14;
+        }
+        button(scene, left, false);
+        left += BUTTON + 2;
+        let area = Rect::new(left, y, DIAL.0, DIAL.1);
+        let write = act(DraftStep::Dial(dial));
+        let is_hovered = scene.active(area, RADIUS, write);
+        scene.fill(area, RADIUS, if is_hovered { RAISED_MORE } else { RAISED });
+        let has_focus = scene.focus == Some(write);
+        let (edge, width) = if has_focus { (PINK, STROKE) } else { (EDGE, 1) };
+        scene.outline(area, RADIUS, edge, width);
+        let text = format!("{number:02}");
+        let own = scene.fonts.width(NUMBER.style(Face::Bold), &text) as i32;
+        let place = (
+            area.x + (DIAL.0 - own) / 2,
+            area.y + (DIAL.1 - NUMBER.1) / 2,
+        );
+        scene.text(place, NUMBER, Face::Bold, TEXT, &text);
+        left += DIAL.0 + 2;
+        button(scene, left, true);
+        left += BUTTON;
+    }
+    left - x
+}
+
+/// The width of a clock.
+const CLOCK: i32 = 2 * (2 * BUTTON + DIAL.0 + 4) + 14;
+
+pub(super) fn draw_time(scene: &mut Scene, at: At, draft: &Draft) -> i32 {
+    let Some(PlanStart::At { minute, days }) = draft.start else {
+        return 0;
+    };
+    let mut flow = Flow::new(at);
+    flow.add(|at| {
+        let x = at.x + ((at.width - CLOCK) / 2).max(0);
+        draw_clock(scene, (x, at.y), minute, [Dial::Hour, Dial::Minute]);
+        DIAL.1
+    });
+    flow.add(|at| draw_days(scene, at, days));
+    flow.add(|at| draw_other_start(scene, at));
+    flow.height()
+}
+
+fn draw_days(scene: &mut Scene, at: At, days: u8) -> i32 {
+    const DAY: i32 = 56;
+    const SPACE: i32 = 4;
+    let day = DAY.min((at.width - 6 * SPACE) / 7);
+    let mut x = at.x + ((at.width - 7 * day - 6 * SPACE) / 2).max(0);
+    for (index, name) in (0..).zip(words::DAYS) {
+        let area = Rect::new(x, at.y, day, BUTTON);
+        x += day + SPACE;
+        let is_on = days >> index & 1 == 1;
+        toggle(scene, area, name, is_on, act(DraftStep::Day(index)));
+    }
+    let look = |is_it| if is_it { Look::Filled } else { Look::Quiet };
+    let buttons = [
+        (EVERY_DAY, words::ALL_DAYS),
+        (WORKDAYS, words::WORKING_DAYS),
+    ]
+    .map(|(set, label)| {
+        let step = Some(act(DraftStep::Days(set)));
+        Button::new(step, label, look(set == days))
+    });
+    let place = At::new(at.x, at.y + BUTTON + NEAR, at.width);
+    BUTTON + NEAR + centered_buttons(scene, place, &buttons)
+}
+
+/// Something small that is chosen or not.
+pub(super) fn toggle(scene: &mut Scene, area: Rect, label: &str, is_on: bool, action: Action) {
+    use evolos_elements::style::ON_PINK;
+    let is_hovered = scene.active(area, RADIUS, action);
+    let (ground, color) = match (is_on, is_hovered) {
+        (true, _) => (Some(PINK), ON_PINK),
+        (_, true) => (Some(RAISED_MORE), TEXT),
+        _ => (None, TEXT),
+    };
+    match ground {
+        Some(ground) => scene.fill(area, RADIUS, ground),
+        None => scene.outline(area, RADIUS, EDGE, 1),
+    }
+    let label = scene.shortened(BODY, Face::Regular, label, area.width - NEAR);
+    let own = scene.fonts.width(BODY.style(Face::Regular), &label) as i32;
+    let place = (
+        area.x + (area.width - own) / 2,
+        area.y + (area.height - BODY.1) / 2,
+    );
+    scene.text(place, BODY, Face::Regular, color, &label);
+}
+
+pub(super) fn draw_long(scene: &mut Scene, at: At, draft: &mut Draft) -> i32 {
+    let buttons = words::LENGTHS.map(|(seconds, label)| {
+        let look = if draft.does == PlanDoes::OnFor(seconds) {
+            Look::Filled
+        } else {
+            Look::Outlined
+        };
+        Button::new(Some(act(DraftStep::Long(seconds))), label, look)
+    });
+    let limits = draft.limits();
+    let actions = NumberActions {
+        less: act(DraftStep::Turn(Dial::Long, false)),
+        write: act(DraftStep::Dial(Dial::Long)),
+        more: act(DraftStep::Turn(Dial::Long, true)),
+    };
+    let mut flow = Flow::new(at);
+    flow.add(|at| {
+        let (first, second) = buttons.split_at(4);
+        let first = centered_buttons(scene, at, first) + BESIDE;
+        let next = At {
+            y: at.y + first,
+            ..at
+        };
+        first + centered_buttons(scene, next, second)
+    });
+    flow.add(|at| {
+        let own = 220.min(at.width);
+        let place = At::new(at.x + (at.width - own) / 2, at.y, own);
+        let field = Field {
+            label: words::HOW_LONG,
+            ..Field::default()
+        };
+        scene.number(place, &field, &mut draft.number, limits, Some(actions))
+    });
+    flow.add(|at| {
+        let done = Button::new(Some(act(DraftStep::Done)), words::DONE, Look::Outlined);
+        centered_buttons(scene, at, &[done])
+    });
+    flow.height()
+}
+
+pub(super) fn draw_between(scene: &mut Scene, at: At, draft: &Draft) -> i32 {
+    let Some((from, to)) = draft.between else {
+        return 0;
+    };
+    let both = [
+        (words::FROM, from, [Dial::FromHour, Dial::FromMinute]),
+        (words::TO, to, [Dial::ToHour, Dial::ToMinute]),
+    ];
+    let mut flow = Flow::new(at);
+    flow.add(|at| {
+        let is_beside = 2 * CLOCK + 2 * GAP <= at.width;
+        let own = if is_beside {
+            2 * CLOCK + 2 * GAP
+        } else {
+            CLOCK
+        };
+        let x = at.x + ((at.width - own) / 2).max(0);
+        for (index, (label, minute, dials)) in (0..).zip(both) {
+            let (x, y) = if is_beside {
+                (x + index * (CLOCK + 2 * GAP), at.y)
+            } else {
+                (x, at.y + index * (SMALL.1 + DIAL.1 + BESIDE))
+            };
+            scene.text((x + BUTTON + 2, y), SMALL, Face::Regular, MUTED, label);
+            draw_clock(scene, (x, y + SMALL.1), minute, dials);
+        }
+        let one = SMALL.1 + DIAL.1;
+        if is_beside { one } else { 2 * one + BESIDE }
+    });
+    flow.add(|at| {
+        let buttons = [
+            Button::new(Some(act(DraftStep::Done)), words::DONE, Look::Outlined),
+            Button::new(Some(act(DraftStep::AnyTime)), words::ANY_TIME, Look::Quiet),
+        ];
+        centered_buttons(scene, at, &buttons)
+    });
+    flow.height()
+}

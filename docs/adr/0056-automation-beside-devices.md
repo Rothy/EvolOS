@@ -76,6 +76,19 @@ How it works inside:
 
 **We call it a group, not a unit,** because a [unit](0051-units.md) is already the name for several EvolOS that work together, and a person sees that word in the list of devices.
 
+### Automations in EvolOS itself
+
+A rule on a device is the goal, because it works without EvolOS. Not everything fits there: a time of day needs a clock, and "all lights off" needs several devices. Since 2026-12-30, `automate` can carry out an automation itself.
+
+- **It switches only what a person called harmless.** Everything else asks a person each time, and nobody answers at three in the morning. Such an output cannot be chosen, and the view says why.
+- **It works only while EvolOS runs,** and says so where a person saves it.
+- **What a contact starts can take a minute.** Device management reads a contact every ten seconds with up to six devices, and less often with more. A short press can be missed. So a light switch belongs on the device, see [ADR 0050](0050-devices-talk-directly.md).
+- **It does not fight with people.** Whatever somebody switches in between stays until the next start. An automation that lasts as long as its start does switches off only what an automation has switched on.
+- **It catches up on nothing.** If EvolOS was off at 22:00, nothing happens when it starts at 23:00. Only an output that was on for a limited time goes off. A contact that was not reached for ten minutes or longer starts nothing when it comes back. What lasts as long as its start does is the exception: after a restart, it goes on if its start is so now.
+- **A time of day is the one of the place.** What summer time leaves out happens right after the jump, and what comes twice happens once.
+
+Once device management can [keep a rule on a device](#who-does-what), an automation that fits moves there. The sentence stays the same.
+
 ### Desired and reported, for everything
 
 Every thing that can be switched has [both states](0046-desired-and-reported.md). If the other system knows only one, EvolOS keeps the desired one itself and compares.
@@ -144,11 +157,11 @@ The [net](0057-the-net-of-automations.md) shows all of it, and [views](0058-view
 
 ## What is built
 
-Step 1 on 2026-12-28, step 2 on 2026-12-29, and [groups](#groups) on 2026-12-30.
+Step 1 on 2026-12-28, step 2 on 2026-12-29, [groups](#groups) on 2026-12-30, and [automations in EvolOS itself](#automations-in-evolos-itself) on 2026-12-31.
 
-**One list of things.** The cell [`automate`](../../services/automate/src/lib.rs) keeps it, and `show automation` opens it as a [view](../../views/automation/src/lib.rs), sorted by room. It has every output and every contact of a paired device whose functions a person accepted, with the name, the device, the room, and the desired and the reported state. A person can switch an output there. What was not measured is shown as not known.
+**One list of things.** The cell [`automate`](../../services/automate/src/lib.rs) keeps it, and `show my things` opens it as a [view](../../views/automation/src/lib.rs), sorted by room. It has every output and every contact of a paired device whose functions a person accepted, with the name, the device, the room, and the desired and the reported state. A person can switch an output there. What was not measured is shown as not known.
 
-**The cell has no rights and two channels,** to the chat and to device management. The second one is `Service::Control`, with the messages in [`control.rs`](../../sdk/protocol/src/control.rs). Automation can wish one thing there: switch an output. It can also hand over a state to keep, and gets an answer to each one. Device management takes it only if its first byte names a version that this EvolOS reads, and reads nothing else of it. No message contains a key, an address or a password. A device has a number there that does not lead back to its key.
+**The cell has no rights and four channels:** to the chat, the tasks, the clock and device management. The last one is `Service::Control`, with the messages in [`control.rs`](../../sdk/protocol/src/control.rs). Automation can wish one thing there: switch an output. It can also hand over a state to keep, and gets an answer to each one. Device management takes it only if its first byte names a version that this EvolOS reads, and reads nothing else of it. No message contains a key, an address or a password. A device has a number there that does not lead back to its key.
 
 **It also gets what sensors measure,** and does not use it yet. Each value of a part on the bus of a device is one sensor, with the time when it was measured. Firmware before 0.5.0 cannot say that time. Device management reads them every 30 seconds, less often if a device is slow or there are more devices than connections, and more often while the page of the device is open. Each time, it first compares the description of the device. Whoever needs the connection for another device comes first. It needs the right "observe" and a description that a person accepted. A sensor stays while its part or its device is away, and is gone if the device is removed or a person accepts a description without the bus. A device can have 32 of them. If a person accepts it anew, those that it does not measure any more make room for others. After a start of EvolOS or a change of the active manager, a sensor is known once its device was read. Automation hears before that which devices have a bus. If a device has none, its sensors ended while Automation was away.
 

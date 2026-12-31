@@ -82,17 +82,18 @@ def switch_thing(guest: Guest, person: Person, device: FakeDevice, own: str) -> 
     assert device.light_is_on()
     on = person.look()
     assert on != off, "the list shows what was measured"
-    person.press("esc")
+    leave_things(person)
 
     say_harmless(person)
     show_things(person)
+    choose_switch(person)
     log = len(guest.output)
-    person.press("ret")  # The focus is still on the switch.
+    person.press("ret")
     guest.expect("[automate] measured off", REPLY_TIMEOUT, log)
     assert not device.light_is_on()
     assert "the chat gets a question" not in guest.output[log:], "it is harmless"
     before = person.look()
-    person.press("esc")
+    leave_things(person)
 
     person.look()
     visits, log = device.visits, len(guest.output)
@@ -111,15 +112,23 @@ def switch_thing(guest: Guest, person: Person, device: FakeDevice, own: str) -> 
     assert device.light_is_on()
     assert guest.output.count("start devices\n") == 1 and device.visits == visits
     person.look()
-    person.press("esc")
+    leave_things(person)
     person.shut_down()
 
 
 def show_things(person: Person) -> None:
+    """The list beside the net of automations."""
     chat = person.look()
-    person.ask("show automation")
+    person.ask("show my things")
     person.wait("the things", lambda now: now != chat)
     person.look()
+
+
+def leave_things(person: Person) -> None:
+    """Escape leads to the net first, and from there to the chat."""
+    person.press("esc")
+    person.look()
+    person.press("esc")
 
 
 def choose_switch(person: Person) -> None:
@@ -139,11 +148,11 @@ def press_switch(guest: Guest, person: Person, device: FakeDevice, is_on: bool =
     assert device.light_is_on() == is_on, "nobody agreed yet"
 
 
-def say_harmless(person: Person) -> None:
+def say_harmless(person: Person, before: tuple[str, ...] = ("parts",)) -> None:
     """On the page of the device."""
     person.look()
     open_page(person, "balc")
-    for _ in ["All devices", "Tags", "parts", "Turn off", LIGHT]:
+    for _ in ["All devices", "Tags", *before, "Turn off", LIGHT]:
         person.press("tab")
     person.press("ret")
     person.look()

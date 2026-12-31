@@ -351,11 +351,14 @@ fn a_flooding_automation_can_be_ended_from_the_chat() {
     };
     // The list is open while it grows.
     (0..100).for_each(|_| flooded.round(None));
-    assert_eq!(flooded.app.view, View::Automation);
-    flooded.round(Some(WindowEvent::Key(evolos_protocol::Key {
-        usage: keys::ESCAPE,
-        ..Default::default()
-    })));
+    // The first Escape leads to the net, the second one to the chat.
+    for _ in 0..2 {
+        assert_eq!(flooded.app.view, View::Automation);
+        flooded.round(Some(WindowEvent::Key(evolos_protocol::Key {
+            usage: keys::ESCAPE,
+            ..Default::default()
+        })));
+    }
     assert_eq!(flooded.app.view, View::Chat);
     flooded.click(Action::ToggleCells);
     flooded.click(Action::SelectCell(3));

@@ -5,6 +5,7 @@
 mod later;
 mod parts;
 mod plain;
+mod when;
 
 use alloc::{
     format,
@@ -15,7 +16,7 @@ use serde_json::Value;
 
 use crate::{Action, Arguments, Choice, Kind, Parameter, written};
 pub use later::{is_only_once, may_be_later};
-use parts::{days, is_about_the_sun, limit, minute, minute_of_end, seconds, state};
+use parts::{days, is_about_the_sun, limit, minute, minute_of_end, opening, seconds, state};
 pub use plain::{asks_for_answer, is_about_plans, may_be_plan, names_state, wanted_plan};
 
 pub(crate) const MAKE_AUTOMATION: &str = "make_automation";
@@ -36,11 +37,17 @@ pub enum StartWish {
         name: String,
         on: bool,
     },
-    /// In thousandths of the unit.
+    /// Whether that is on or off depends on how the contact is connected.
+    Opening {
+        name: String,
+        opens: bool,
+    },
+    /// In thousandths of the unit. Without a unit, nobody said which one is meant.
     Value {
         name: String,
         side: Side,
         at: i32,
+        unit: &'static str,
     },
 }
 
@@ -111,7 +118,7 @@ const PLAN: &[Parameter] = &[
     },
     Parameter {
         name: "is",
-        description: "Not with a time. on or off for a contact, above 25 or below 18.5 for a value",
+        description: "Not with a time. open, closed, on or off for a contact, above 25 or below 18.5 for a value",
         kind: Kind::Loose,
         required: false,
     },
@@ -219,9 +226,16 @@ fn read(all: &Arguments) -> Result<PlanWish, NoWish> {
         let name = name(&when).ok_or(NoWish::Start)?;
         if let Some(on) = state(&is) {
             StartWish::Contact { name, on }
+        } else if let Some(opens) = opening(&is) {
+            StartWish::Opening { name, opens }
         } else {
-            let (side, at) = limit(&is).ok_or(NoWish::State)?;
-            StartWish::Value { name, side, at }
+            let (side, at, unit) = limit(&is).ok_or(NoWish::State)?;
+            StartWish::Value {
+                name,
+                side,
+                at,
+                unit,
+            }
         }
     } else if is_about_the_sun(&when) {
         return Err(NoWish::Sun);

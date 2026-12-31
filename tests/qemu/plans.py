@@ -1,5 +1,5 @@
 """A person writes what shall happen by itself. The light goes on at that time and off
-again, and it also follows a window. The clock comes from the network."""
+again, and it also follows a window. The clock comes from the network, and no model runs."""
 
 from __future__ import annotations
 
@@ -65,6 +65,18 @@ def make_automations(guest: Guest, person: Person, device: FakeDevice, own: str)
     guest.expect("[automate] plan 2 turns on: 1", CONTACT_TIMEOUT, log)
     guest.expect("[automate] measured on", REPLY_TIMEOUT, log)
     assert device.light_is_on() and "plan 1" not in guest.output[log:]
+    person.look()
+    person.press("esc")
+
+    # The way back is written, also without a model.
+    propose(person, f"When the window closes, turn the {LIGHT} off")
+    save(guest, person, 3)
+    assert device.light_is_on(), "the window is still open"
+    log = len(guest.output)
+    device.move_window(is_open=False)
+    guest.expect("[automate] plan 3 turns off: 1", CONTACT_TIMEOUT, log)
+    guest.expect("[automate] measured off", REPLY_TIMEOUT, log)
+    assert not device.light_is_on()
     person.look()
     person.press("esc")
     person.shut_down()

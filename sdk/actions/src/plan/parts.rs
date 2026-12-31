@@ -166,7 +166,7 @@ pub(super) fn days(text: &str) -> Option<u8> {
     (!is_part && !(is_every && is_joined)).then_some(days)
 }
 
-/// The state of a contact. What "open" means depends on how it is connected.
+/// The state of a contact.
 pub(super) fn state(text: &str) -> Option<bool> {
     let text = text.to_lowercase();
     let word = text.split_whitespace().next_back()?;
@@ -180,14 +180,39 @@ pub(super) fn state(text: &str) -> Option<bool> {
     }
 }
 
-/// Such as "above 21.5 °C", in thousandths. A unit that would need another number, such
-/// as °F or kW, is not read.
-pub(super) fn limit(text: &str) -> Option<(Side, i32)> {
-    const SIDES: [(&str, Side); 14] = [
+/// Whether a door or a window is open.
+pub(super) fn opening(text: &str) -> Option<bool> {
+    let text = text.to_lowercase();
+    let text = text.trim();
+    match text.strip_prefix("is ").unwrap_or(text) {
+        "open" | "opens" | "opened" | "offen" | "auf" => Some(true),
+        "closed" | "closes" | "close" | "shut" | "geschlossen" | "zu" => Some(false),
+        _ => None,
+    }
+}
+
+/// Such as "above 21.5 °C", in thousandths and with the unit as sensors say it, or without
+/// one. A unit that would need another number, such as °F or kW, is not read.
+pub(super) fn limit(text: &str) -> Option<(Side, i32, &'static str)> {
+    const WARM: [&str; 7] = [
+        "warmer", "hotter", "wärmer", "colder", "cooler", "kälter", "kühler",
+    ];
+    const SIDES: [(&str, Side); 25] = [
+        ("warmer than", Side::Above),
+        ("hotter than", Side::Above),
+        ("wärmer als", Side::Above),
+        ("higher than", Side::Above),
+        ("höher als", Side::Above),
+        ("colder than", Side::Below),
+        ("cooler than", Side::Below),
+        ("kälter als", Side::Below),
+        ("kühler als", Side::Below),
+        ("niedriger als", Side::Below),
+        ("weniger als", Side::Below),
+        ("fewer than", Side::Below),
         ("above", Side::Above),
         ("over", Side::Above),
         ("more than", Side::Above),
-        ("higher than", Side::Above),
         ("greater than", Side::Above),
         ("über", Side::Above),
         ("mehr als", Side::Above),
@@ -199,9 +224,18 @@ pub(super) fn limit(text: &str) -> Option<(Side, i32)> {
         ("unter", Side::Below),
         ("<", Side::Below),
     ];
-    const UNITS: [&str; 17] = [
-        "", "°c", "° c", "c", "°", "degrees", "grad", "celsius", "%", "percent", "prozent", "lx",
-        "lux", "w", "v", "ppm", "hpa",
+    const UNITS: [(&str, &str); 8] = [
+        ("", ""),
+        (
+            "°C",
+            "°c|° c|c|°|degrees|degree|grad|celsius|degrees celsius|grad celsius",
+        ),
+        ("%", "%|percent|prozent"),
+        ("lx", "lx|lux"),
+        ("W", "w|watt|watts"),
+        ("V", "v|volt|volts"),
+        ("ppm", "ppm"),
+        ("hPa", "hpa"),
     ];
     let text = text.to_lowercase();
     let text = text.trim();
@@ -214,11 +248,14 @@ pub(super) fn limit(text: &str) -> Option<(Side, i32)> {
     let is_in_number = |letter: char| letter.is_ascii_digit() || "+-−.,".contains(letter);
     let end = rest.find(|letter| !is_in_number(letter));
     let (number, unit) = rest.split_at(end.unwrap_or(rest.len()));
-    let is_known = UNITS.contains(&unit.trim());
-    is_known
-        .then(|| thousandths(number))
-        .flatten()
-        .map(|at| (side, at))
+    let is_unit = |names: &str| names.split('|').any(|name| name == unit.trim());
+    let (unit, _) = UNITS.into_iter().find(|(_, names)| is_unit(names))?;
+    let unit = match WARM.iter().any(|word| text.starts_with(word)) {
+        true if unit.is_empty() => "°C",
+        true if unit != "°C" => return None,
+        _ => unit,
+    };
+    Some((side, thousandths(number)?, unit))
 }
 
 /// Reads "21.5" and "21,5". Nobody knows whether "1,000" or "1.000" is one or a thousand,
@@ -247,6 +284,9 @@ fn thousandths(text: &str) -> Option<i32> {
 /// minutes, because that is what the argument is called.
 pub(super) fn seconds(text: &str) -> Option<u32> {
     let text = text.to_lowercase();
+    if let "half an hour" | "half hour" | "a half hour" | "eine halbe stunde" = text.trim() {
+        return Some(30 * 60);
+    }
     if let Some(alone) = thousandths(text.trim()) {
         return whole_seconds(alone, 60);
     }

@@ -137,6 +137,7 @@ This has to be looked at again when Automation has things of other systems, beca
 
 An automation is made in the chat. The AI gets the things, groups and automations as knowledge, also the rules of others. So it can say "the lamp in the hall already has a rule in Home Assistant".
 
+- **A plain sentence needs no model.** Fixed code reads one start and one order, in English and German, such as "when the front door opens, turn the hall light on for 5 minutes". It is quick, says the same each time, and works on a PC that is too weak for a model. If it does not understand every word, it leaves the sentence to a model and guesses nothing.
 - A home can have hundreds of things. The model gets a short overview and looks up the rest with actions that only read. So it works with a small model too.
 - It gets names, rooms, kinds and states, and no keys or addresses.
 - With a model in the cloud, EvolOS says before the first time that this knowledge leaves the home.

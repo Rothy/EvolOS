@@ -146,7 +146,7 @@ fn whoever_leaves_the_unit_forgets_its_notes() {
         apart.pass(20);
         assert_eq!(apart.kept(1), b"", "{is_removed}");
         assert_eq!(apart.minds[1].active, Some(true));
-        assert_eq!(apart.minds[1].state, None);
+        assert_eq!(apart.minds[1].state.as_deref(), Some(&b""[..]));
         // They stay where the things are.
         assert!(!apart.kept(0).is_empty());
         apart.keep(1, b"own ones");

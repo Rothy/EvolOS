@@ -286,7 +286,9 @@ fn a_bus_that_nobody_accepted_tells_nothing() {
     let is_part = |event: &DevicesEvent| matches!(event, DevicesEvent::Part { .. });
     assert!(home.events.iter().any(is_part));
     let events = hear(&mut home.center);
-    assert_eq!(events, [ControlEvent::Active(true), ControlEvent::Complete]);
+    let [first, second] = begin();
+    let all = [first, second, home.named(0), ControlEvent::Complete];
+    assert_eq!(events, all);
 }
 
 #[test]
@@ -353,6 +355,7 @@ fn a_device_that_is_away_keeps_its_value_and_a_removed_one_nothing() {
             ControlEvent::Gone(home.light(0)),
             ControlEvent::SensorGone(home.sensor(0)),
             home.has_bus(0, false),
+            ControlEvent::DeviceGone(owner(&device)),
         ];
         assert_eq!(hear(&mut home.center), gone);
         home.seconds(60);

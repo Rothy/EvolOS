@@ -74,6 +74,7 @@ impl Host {
             let stream = self.stream;
             results.say(to, &ToLeader::Sensors { stream });
             results.say(to, &ToLeader::Confirms { stream });
+            results.say(to, &ToLeader::Names { stream });
             let begin = ToLeader::Begin {
                 number: visit.number,
                 stream,

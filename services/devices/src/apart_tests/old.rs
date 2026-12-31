@@ -40,6 +40,7 @@ impl Apart {
         let active = self.active_minds();
         let keys: Vec<_> = active.iter().map(|at| self.home.own_key(*at)).collect();
         assert_eq!(keys, [runs_on(leader).unwrap()], "{seed}");
+        self.assert_named(active[0], leader);
     }
 }
 

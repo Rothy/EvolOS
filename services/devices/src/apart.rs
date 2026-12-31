@@ -56,6 +56,10 @@ pub enum ToLeader {
     /// A person wrote something in the next [`ToLeader::State`], so it does not wait for
     /// its turn. Only to whoever said [`FromLeader::Confirms`].
     AtOnce { stream: u32 },
+    /// Comes before the [`ToLeader::Begin`] with the same number, for the same reason as
+    /// [`ToLeader::Sensors`]: this EvolOS knows [`ControlEvent::Device`] and
+    /// [`ControlEvent::DeviceGone`].
+    Names { stream: u32 },
 }
 
 /// From the active manager to the EvolOS that runs Automation.
@@ -93,7 +97,8 @@ mod tests {
     use alloc::vec;
     use evolos_device::{MAX_NAME, PublicKey};
     use evolos_protocol::{
-        ControlProblem, DeviceSensor, DeviceThing, Harm, MAX_SAID, MAX_TAG, MAX_WISHES, ThingKind,
+        ControlProblem, DeviceSensor, DeviceThing, Harm, MAX_SAID, MAX_TAG, MAX_TAGS, MAX_WISHES,
+        NetDevice, Tag, ThingKind,
     };
     use evolos_unit::{Follower, MOST_MESSAGE, PART, WINDOW};
     use std::fmt::Debug;
@@ -102,6 +107,13 @@ mod tests {
         ThingId {
             owner: [7; 16],
             name: "lamp".into(),
+        }
+    }
+
+    fn tag(group: Option<&str>, value: &str) -> Tag {
+        Tag {
+            group: group.map(Into::into),
+            value: value.into(),
         }
     }
 
@@ -143,6 +155,7 @@ mod tests {
         check(&ToLeader::Sensors { stream }, &[&[5, 5]]);
         check(&ToLeader::Confirms { stream }, &[&[6, 5]]);
         check(&ToLeader::AtOnce { stream }, &[&[7, 5]]);
+        check(&ToLeader::Names { stream }, &[&[8, 5]]);
     }
 
     #[test]
@@ -199,7 +212,19 @@ mod tests {
             owner: [7; 16],
             is_accepted: true,
         };
-        let events: [(ControlEvent, &[u8]); 12] = [
+        let device = NetDevice {
+            owner: [7; 16],
+            name: "Hall".into(),
+            tags: vec![tag(Some("Room"), "Up"), tag(None, "new")],
+        };
+        let known: [&[u8]; 4] = [
+            &[7; 16],
+            b"\x04Hall",
+            b"\x02\x01\x04Room\x02Up",
+            b"\x00\x03new",
+        ];
+        let known = known.concat();
+        let events: [(ControlEvent, &[u8]); 15] = [
             (ControlEvent::Active(true), &[0, 1]),
             (ControlEvent::Thing(thing), &[&[1], &named[..]].concat()),
             (
@@ -233,6 +258,12 @@ mod tests {
                 &[&[10], &[7; 16][..], b"\x04lamp"].concat(),
             ),
             (bus, &[&[11], &[7; 16][..], &[1]].concat()),
+            (ControlEvent::Kept(Ok(())), &[12, 0]),
+            (ControlEvent::Device(device), &[&[13], &known[..]].concat()),
+            (
+                ControlEvent::DeviceGone([7; 16]),
+                &[&[14], &[7; 16][..]].concat(),
+            ),
         ];
         for (event, bytes) in events {
             let event = FromLeader::Event {
@@ -354,6 +385,16 @@ mod tests {
             sent: Duration::MAX,
             event: ControlEvent::Sensor(sensor),
         };
+        let long = "x".repeat(MAX_TAG);
+        let named = FromLeader::Event {
+            stream,
+            sent: Duration::MAX,
+            event: ControlEvent::Device(NetDevice {
+                owner: [u8::MAX; 16],
+                name: "x".repeat(MAX_NAME),
+                tags: vec![tag(Some(&long), &long); MAX_TAGS],
+            }),
+        };
         let question = FromLeader::Question {
             stream,
             question: Some(Question {
@@ -384,12 +425,13 @@ mod tests {
             postcard::to_allocvec(&kept),
             postcard::to_allocvec(&event),
             postcard::to_allocvec(&measured),
+            postcard::to_allocvec(&named),
             postcard::to_allocvec(&question),
             postcard::to_allocvec(&state),
             postcard::to_allocvec(&wish),
         ];
         let lengths = lengths.map(|message| message.unwrap().len());
-        assert_eq!(lengths, [13, 306, 184, 111, 709, 53]);
+        assert_eq!(lengths, [13, 306, 184, 600, 111, 709, 53]);
         assert!(lengths.iter().all(|length| *length <= MOST_MESSAGE));
     }
 
@@ -401,7 +443,7 @@ mod tests {
         // The length, what the encryption adds, and what is around the content.
         let sent = |content: usize| 2 + 16 + 4 + content;
         let list_and_copy = 2 * WINDOW * sent(PART);
-        let events = usize::from(ON_WAY) * sent(306);
+        let events = usize::from(ON_WAY) * sent(600);
         assert!(list_and_copy + events < MOST_WAITING);
         // To the active manager: one state, what was taken of the events, and the
         // wishes with the answer of a person.

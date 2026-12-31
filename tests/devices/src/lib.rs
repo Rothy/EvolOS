@@ -454,7 +454,8 @@ fn what_automation_keeps_reaches_the_stick_and_comes_back() {
         _ => true,
     });
     assert_eq!(again, state);
-    assert!(matches!(next, Some(ControlEvent::Thing(_))));
+    assert!(matches!(next, Some(ControlEvent::Device(_))));
+    assert!(matches!(heard.next(), Some(ControlEvent::Thing(_))));
     assert!(!machine.is_on(), "nothing is switched");
     machine.pass(20);
     assert_eq!(machine.kept, [], "nothing is new");

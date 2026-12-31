@@ -316,14 +316,14 @@ impl Automation {
     }
 
     fn give_state(&mut self, devices: &Devices) {
-        let record = devices.seat().follower();
-        let record = record.map_or(&[][..], |record| record.state());
+        let record = devices.seat().follower().map(|record| record.state());
         if self.is_through() {
             // The other side may have lost what it got last.
-            self.keeper.repeat(record);
+            self.keeper.repeat(record.unwrap_or_default());
         }
-        let state = self.keeper.newest().unwrap_or(record);
-        if !state.is_empty() {
+        // An empty one says that there is none, so Automation does not wait for it. If the
+        // stick could not be read, nobody knows that, and Automation may still know more.
+        if let Some(state) = self.keeper.newest().or(record) {
             self.state = events(state).collect();
         }
     }

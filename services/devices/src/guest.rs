@@ -23,6 +23,8 @@ pub struct Guest {
     visit: Option<Visit>,
     /// The line and the visit of the last [`ToLeader::Sensors`].
     knows_sensors: Option<(u32, u32)>,
+    /// The same for the last [`ToLeader::Names`].
+    knows_names: Option<(u32, u32)>,
     /// The same for the last [`ToLeader::Confirms`].
     knows_answers: Option<(u32, u32)>,
 }
@@ -56,6 +58,7 @@ impl Guest {
             control: Control::for_another(),
             visit: None,
             knows_sensors: None,
+            knows_names: None,
             knows_answers: None,
         }
     }
@@ -104,6 +107,10 @@ impl Guest {
             self.knows_sensors = Some((line, stream));
             return Vec::new();
         }
+        if let ToLeader::Names { stream } = message {
+            self.knows_names = Some((line, stream));
+            return Vec::new();
+        }
         if let ToLeader::Confirms { stream } = message {
             self.knows_answers = Some((line, stream));
             return Vec::new();
@@ -116,6 +123,8 @@ impl Guest {
                 self.control.connected(devices);
                 let knows_sensors = self.knows_sensors.take() == Some((line, stream));
                 self.control.without_sensors = !knows_sensors;
+                let knows_names = self.knows_names.take() == Some((line, stream));
+                self.control.without_names = !knows_names;
                 let knows_answers = self.knows_answers.take() == Some((line, stream));
                 self.visit = Some(Visit {
                     line,

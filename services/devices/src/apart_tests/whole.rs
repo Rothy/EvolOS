@@ -446,6 +446,25 @@ fn what_is_read_late_is_known_and_nothing_is_written_over_it() {
     assert_eq!(shown(&whole), expected);
 }
 
+/// Nobody can say then that nothing was saved, and Automation still knows it.
+#[test]
+fn without_a_readable_stick_automation_keeps_what_it_knows() {
+    let mut whole = Whole::new(1, 1);
+    whole.restart_without_record(0);
+    whole.switch(0, 0, true, true);
+    whole.pass(15);
+    // Only the cell `devices` starts again.
+    whole.home.switch_off(0);
+    whole.home.switch_on_without_record(0);
+    whole.home.connect_things(0);
+    let now = whole.home.now_of(0);
+    whole.cells[0].devices_connected(now);
+    let effects = whole.home.pcs[0].center.control_connected();
+    whole.home.follow(0, effects);
+    whole.pass(15);
+    assert_eq!(whole.shown(0, 0), WANTED);
+}
+
 #[test]
 fn a_late_record_that_names_another_evolos_keeps_its_notes() {
     let mut whole = Whole::new(2, 2);

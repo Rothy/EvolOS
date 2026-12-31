@@ -155,8 +155,8 @@ pub use sharing::{
 };
 pub use show::{SIGN_SIZE, Scene, ShowEvent, ShowRequest};
 pub use sound::{
-    MixerRequest, MixerState, SOUND_FRAMES, SOUND_RATE, SoundEvent, SoundRequest, SpeakerEvent,
-    SpeakerRequest,
+    MixerRequest, MixerState, PROGRAM_FRAMES, SOUND_FRAMES, SOUND_RATE, SoundEvent, SoundRequest,
+    SpeakerEvent, SpeakerRequest,
 };
 pub use tags::{MAX_TAG, MAX_TAGS, TYPE, Tag, add_tag, read_tags, tags_text};
 pub use tasks::{
@@ -195,7 +195,7 @@ pub use workshop::{
     MAX_SOURCE, MAX_WORDS, Paper, Step, TrialEvent, WorkshopEvent, WorkshopRequest, WorkshopState,
 };
 
-pub const VERSION: u32 = 9;
+pub const VERSION: u32 = 10;
 
 /// Handle of the channel to the manager in every cell. All other rights arrive
 /// through it, each with a message that says what it is.

@@ -9,8 +9,8 @@ use alloc::{string::String, vec::Vec};
 use core::time::Duration;
 use evolos_cell::{Handle, Registers, api::Rights, log, wait};
 use evolos_protocol::{
-    FromManager, Link, MANAGER, MixerRequest, MixerState, ROUND, SOUND_FRAMES, Service, SoundEvent,
-    SoundRequest, SpeakerEvent, SpeakerRequest, ToManager, VERSION,
+    FromManager, Link, MANAGER, MixerRequest, MixerState, PROGRAM_FRAMES, ROUND, SOUND_FRAMES,
+    Service, SoundEvent, SoundRequest, SpeakerEvent, SpeakerRequest, ToManager, VERSION,
 };
 use evolos_sound::{FRAME, Mixer, Source};
 
@@ -18,6 +18,7 @@ evolos_cell::main!(main, heap: 1 << 20);
 
 const RETRY: Duration = Duration::from_millis(5);
 const BYTES: u64 = (SOUND_FRAMES * FRAME) as u64;
+const PROGRAM_BYTES: usize = PROGRAM_FRAMES * FRAME;
 
 struct Program {
     link: Link<SoundEvent, SoundRequest>,
@@ -170,7 +171,7 @@ impl Cell {
                 match program.link.receive() {
                     Ok(Some((SoundRequest::Share, Some(handle)))) => {
                         let memory = Registers::map_to_read(&handle).ok();
-                        if let Some(memory) = memory.filter(|it| it.bytes() >= BYTES as usize) {
+                        if let Some(memory) = memory.filter(|it| it.bytes() >= PROGRAM_BYTES) {
                             program.source.share(memory);
                         }
                     }

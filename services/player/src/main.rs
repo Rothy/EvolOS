@@ -5,8 +5,9 @@
 use evolos_cell::{Handle, Registers, api::Rights, log, sync::Mutex, wait};
 use evolos_player::{Deck, File, Gone, Parts};
 use evolos_protocol::{
-    FromManager, Link, MANAGER, OpenFileEvent, OpenFileRequest, PIECE, PlayerRequest, PlayerState,
-    Playing, ROUND, SOUND_FRAMES, Service, SoundEvent, SoundRequest, ToManager, VERSION,
+    FromManager, Link, MANAGER, OpenFileEvent, OpenFileRequest, PIECE, PROGRAM_FRAMES,
+    PlayerRequest, PlayerState, Playing, ROUND, Service, SoundEvent, SoundRequest, ToManager,
+    VERSION,
 };
 use std::{collections::VecDeque, sync::Arc, time::Duration};
 
@@ -163,7 +164,7 @@ impl Cell {
     }
 
     fn connect_sound(&mut self, mut sound: Link<SoundRequest, SoundEvent>) {
-        let memory = Handle::memory((SOUND_FRAMES * 4) as u64);
+        let memory = Handle::memory((PROGRAM_FRAMES * 4) as u64);
         let shared = memory.and_then(|memory| Ok((Registers::map(&memory)?, memory)));
         match shared {
             Ok((place, memory)) => {

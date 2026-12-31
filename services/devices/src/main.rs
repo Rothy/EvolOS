@@ -29,11 +29,17 @@ const RETRY: Duration = Duration::from_millis(1);
 /// So long the USB driver has to be quiet before a password goes to a device. If much
 /// waits in the driver, the news of a keyboard comes only after the rest.
 const QUIET: Duration = Duration::from_millis(100);
+/// One click can be hundreds of requests, more than a channel holds. So long after each of
+/// them, the chat gets nothing new from another computer: a request must not look as if the
+/// person had seen something that came after the click.
+const SAME_CLICK: Duration = Duration::from_millis(50);
 
 struct Cell {
     center: Center,
     manager: Link<ToManager, FromManager>,
     chat: Option<Link<DevicesEvent, DevicesRequest>>,
+    /// Until then, it may still say more because of the same click.
+    chat_speaks_until: Duration,
     /// For the chat. A list of hundreds of devices is longer than a channel.
     events: Queue,
     storage: Option<Link<DeviceListRequest, DeviceListEvent>>,
@@ -88,6 +94,7 @@ fn main() {
         center: Center::new(evolos_random::fill),
         manager: Link::new(Handle::given(MANAGER)),
         chat: None,
+        chat_speaks_until: Duration::ZERO,
         events: Queue::default(),
         storage: None,
         ports: Ports::default(),
@@ -722,6 +729,7 @@ impl Cell {
             }
             match self.chat.as_mut().map(Link::receive) {
                 Some(Ok(Some((request, _)))) => {
+                    self.chat_speaks_until = now() + SAME_CLICK;
                     self.asked(request);
                     self.tell_chat();
                 }
@@ -937,10 +945,14 @@ impl Cell {
             self.events.clear();
             return;
         };
+        let is_silent = now() >= self.chat_speaks_until;
         let mut result = chat.flush();
         while result.is_ok()
             && !chat.is_behind()
-            && let Some(event) = self.events.pop().or_else(|| self.center.next_shown())
+            && let Some(event) = self.events.pop().or_else(|| {
+                // It counts as seen from now on.
+                is_silent.then(|| self.center.next_shown()).flatten()
+            })
         {
             self.arrivals.told(&event, now());
             result = chat.send(&event);
@@ -1000,7 +1012,9 @@ impl Cell {
             let installing = self.installing.as_ref();
             let installing = installing.map(|one| one.deadline(now()));
             let devices = self.center.deadline(now());
-            let all = [devices, ports, arrivals, pairing, probing, installing];
+            let until = self.chat_speaks_until;
+            let chat = (until > now()).then_some(until);
+            let all = [devices, ports, arrivals, pairing, probing, installing, chat];
             let deadline = all.into_iter().flatten().min();
             let limit = deadline.map(|deadline| deadline.saturating_sub(now()));
             let behind = self.control_behind;

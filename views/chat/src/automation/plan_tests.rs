@@ -129,6 +129,37 @@ fn a_plain_sentence_becomes_a_proposal() {
 }
 
 #[test]
+fn a_saved_proposal_asks_for_nothing_any_more() {
+    let propose = || {
+        let mut app = at_net();
+        app.view();
+        app.focus = app.field();
+        enter(&mut app, "At 10 pm turn the lamp off");
+        assert_eq!(app.status(), (HERE.into(), false));
+        app
+    };
+    let mut app = propose();
+    app.change_thing(ThingChange::Net(Step::Draft(DraftStep::Save)));
+    let effects = app.take_effects();
+    let [Effect::Automation(AutomationRequest::SavePlan { id, plan, .. })] = &effects[..] else {
+        panic!("{effects:?}");
+    };
+    assert_eq!(app.status(), (HERE.into(), false), "it is not saved yet");
+    app.automation(AutomationEvent::Plan(KnownPlan {
+        number: 9,
+        plan: plan.clone(),
+        state: PlanState::Ready,
+        last: None,
+    }));
+    app.automation(AutomationEvent::Chosen { id: *id });
+    assert_ne!(app.status().0, HERE);
+
+    let mut app = propose();
+    app.change_thing(ThingChange::Net(Step::Draft(DraftStep::Cancel)));
+    assert_ne!(app.status().0, HERE);
+}
+
+#[test]
 fn what_happens_when_a_door_opens_needs_no_model() {
     let mut app = at_net();
     let door = evolos_protocol::Thing {
@@ -246,8 +277,8 @@ fn what_is_missing_is_asked_once() {
             "When should it happen?",
         ),
         (
-            r#"{"when": "sunset", "what": "lamp", "does": "on"}"#,
-            "Sunrise and sunset",
+            r#"{"when": "dusk", "what": "lamp", "does": "on"}"#,
+            "Should it happen at sunrise or at sunset?",
         ),
         (r#"{"when": "7:00", "what": "lamp"}"#, "Should it turn on"),
         (
@@ -302,6 +333,7 @@ fn every_sentence_asks_at_most_one_thing() {
         (NoPlan::Unknown(nasty()), 1),
         (NoPlan::Several(nasty()), 1),
         (NoPlan::Unfit(nasty()), 0),
+        (NoPlan::NoPlace, 0),
         (NoPlan::Unsaved, 0),
         (NoPlan::Saving, 0),
         (NoPlan::Gone, 0),
@@ -683,12 +715,67 @@ fn select(app: &mut App) {
     assert_eq!(app.automation.meant(), Some(Meant::Plan(LAMP)));
 }
 
-/// EvolOS has nothing for a single time yet, and a daily one must not look like it.
+/// No model has to be there, and nobody has opened the view before.
+#[test]
+fn a_single_time_is_read_without_a_model() {
+    let mut app = at_net();
+    app.show(View::Chat);
+    enter(&mut app, "Turn the lamp off in 10 minutes");
+    let hint = |app: &App| app.hint.clone().unwrap().0;
+    assert!(hint(&app).contains("what time it is"), "{}", hint(&app));
+    app.editor.clear();
+    let started = 1_800_000_000_000;
+    let source = evolos_protocol::TimeSource::Network;
+    let time = evolos_protocol::TimeEvent::Time { started, source };
+    app.setup.clock.event(time);
+    enter(&mut app, "Turn the lamp off in 10 minutes");
+    assert_eq!(app.view, View::Automation);
+    assert_eq!(hint(&app), "Here it is. Look at it and select Save.");
+    app.view();
+    assert!(
+        texts(&mut app).join(" ").contains("Only today at"),
+        "{:?}",
+        texts(&mut app)
+    );
+}
+
+#[test]
+fn sunset_is_read_without_a_model_once_the_place_is_known() {
+    let mut app = at_net();
+    app.settings(evolos_protocol::SettingsEvent::AllSent);
+    app.show(View::Chat);
+    let sentence = "Turn the lamp on 30 minutes before sunset";
+    enter(&mut app, sentence);
+    let hint = |app: &App| app.hint.clone().unwrap().0;
+    assert!(hint(&app).contains("where you are"), "{}", hint(&app));
+    app.editor.clear();
+    let berlin = evolos_zones::named("Berlin");
+    app.act(Action::Run(evolos_actions::Call::SetTimeZone(berlin)));
+    enter(&mut app, sentence);
+    assert_eq!(app.view, View::Automation);
+    assert_eq!(hint(&app), "Here it is. Look at it and select Save.");
+    app.view();
+    app.take_effects();
+    app.change_thing(ThingChange::Net(Step::Draft(DraftStep::Save)));
+    let effects = app.take_effects();
+    let start = effects.iter().find_map(|effect| match effect {
+        Effect::Automation(AutomationRequest::SavePlan { plan, .. }) => Some(&plan.start),
+        _ => None,
+    });
+    let expected = PlanStart::Sun {
+        sets: true,
+        after: -30,
+        days: evolos_protocol::EVERY_DAY,
+    };
+    assert_eq!(start, Some(&expected));
+}
+
+/// A model can make a daily one out of it, and that must not look like what was wished.
 #[test]
 fn a_wish_for_one_time_does_not_get_a_daily_one_without_a_word() {
     let mut app = at_net();
     far(&mut app);
-    learns(&mut app, "Turn the lamp off tomorrow at 10 pm");
+    learns(&mut app, "Could you turn the lamp off tomorrow at 10 pm");
     answers(&mut app, MAKE);
     assert!(last(&app).contains("not only once"), "{}", last(&app));
     assert_eq!(app.take_effects(), []);
@@ -761,9 +848,9 @@ fn nothing_for_later_is_switched_at_once() {
     for text in [
         "Turn the lamp off at half past seven",
         "Turn the lamp off at 7",
-        "Turn the lamp on at sunset",
+        "Turn the lamp on at dusk",
         "Schalte die lamp um halb acht aus",
-        "Turn the lamp off in 10 minutes",
+        "lamp off in 10 minutes",
         "lamp off at 10 pm",
         "Schalte die lamp morgen aus",
         "Turn the lamp on tomorrow morning",

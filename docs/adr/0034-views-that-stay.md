@@ -12,7 +12,7 @@ A view belonged to the message that built it. A new chat or a restart ended it, 
 
 **A view is kept when it is opened for the first time.** From then on it is on the stick and in a menu on the left, next to the cells on the right. **EvolOS** at the top left opens both. Each view is an icon with its name, because an icon is found faster than a line in a list, also with a finger. A view without an icon shows its first letters.
 
-**What a person uses goes down from the top, and what sets up EvolOS stays at the bottom.** The chat is always first, because it is where a person begins. The tasks and the music are next to it. Then come the views of the user. EvolOS Setup is at the bottom left with the devices and the automation next to it, and later pages for administration join them there. The places of what belongs to EvolOS never move, so a person finds them without looking.
+**What a person uses goes down from the top, and what sets up EvolOS stays at the bottom.** The chat is always first, because it is where a person begins. The tasks, the music and [upcycling](0068-upcycling.md) follow. Then come the views of the user. EvolOS Setup is at the bottom left with the devices and the automation next to it, and later pages for administration join them there. The places of what belongs to EvolOS never move, so a person finds them without looking.
 
 **The order of the user's views is by use.** What was opened most often in the last 30 days comes first. With the same number, the last one opened wins. The interface does not explain this.
 

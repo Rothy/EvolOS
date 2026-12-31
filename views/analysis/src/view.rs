@@ -113,6 +113,11 @@ impl Analysis {
                 all.push(another);
                 all
             }
+            Step::Usb => {
+                let mut all = self.usb_buttons();
+                all.push(another);
+                all
+            }
             Step::End => Vec::from([strong(Action::Close, "Close"), another]),
             Step::Failed => Vec::from([strong(Action::Again, "Try again"), another]),
         }
@@ -263,6 +268,7 @@ impl Analysis {
                 flow.add(|at| self.draw_safety(scene, at));
             }
             Step::Measure | Step::Listen => self.draw_helper(scene, &mut flow),
+            Step::Usb => self.draw_usb(scene, &mut flow),
             Step::End => flow.add(|at| scene.heading(at, 2, "That was it")),
             Step::Failed => {
                 flow.add(|at| scene.alert(at, Tone::Warning, "", &self.problem));

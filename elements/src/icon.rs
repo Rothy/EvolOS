@@ -37,6 +37,8 @@ pub enum Icon {
     Play,
     Pause,
     Wifi,
+    /// Two arrows in a circle.
+    Renew,
 }
 
 /// Every icon is described in a square of this size.
@@ -62,7 +64,7 @@ enum Stroke {
 use Stroke::{Arc, Dot, Line, Ring, WideLine, WideRing};
 
 impl Icon {
-    pub const ALL: [Icon; 30] = [
+    pub const ALL: [Icon; 31] = [
         Icon::Gear,
         Icon::Power,
         Icon::Close,
@@ -93,6 +95,7 @@ impl Icon {
         Icon::Play,
         Icon::Pause,
         Icon::Wifi,
+        Icon::Renew,
     ];
 
     fn strokes(self) -> &'static [Stroke] {
@@ -232,6 +235,14 @@ impl Icon {
                 Arc([10.0, 15.6, 4.6], -2.356, -0.785),
                 Arc([10.0, 15.6, 8.4], -2.356, -0.785),
                 Arc([10.0, 15.6, 12.2], -2.356, -0.785),
+            ],
+            Icon::Renew => &[
+                Arc([10.0, 10.0, 7.6], 3.3, 5.878),
+                Line([17.0, 7.0, 17.0, 2.6]),
+                Line([17.0, 7.0, 12.6, 7.0]),
+                Arc([10.0, 10.0, 7.6], 0.16, 2.737),
+                Line([3.0, 13.0, 3.0, 17.4]),
+                Line([3.0, 13.0, 7.4, 13.0]),
             ],
             Icon::Switch => &[
                 Line([6.5, 5.0, 13.5, 5.0]),

@@ -214,6 +214,11 @@ impl Setup {
         }
     }
 
+    /// The report about the devices in this PC, once all of it is here.
+    pub fn report(&self) -> Option<&str> {
+        self.hardware.as_deref()
+    }
+
     pub fn network_connected(&mut self) {
         if let Some((addressing, card)) = self.addressing {
             self.ask_network(NetworkRequest::Set { addressing, card });

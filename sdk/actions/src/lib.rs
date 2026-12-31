@@ -23,7 +23,7 @@ pub use devices::{
     DEVICE_ACTIONS, DeviceFunction, FunctionName, about_devices, is_written_in, wanted_state,
 };
 pub use plan::{
-    AUTOMATION_ACTIONS, NoWish, PlanWish, StartWish, about_automation, asks_for_answer,
+    AUTOMATION_ACTIONS, NoWish, OneDay, PlanWish, StartWish, about_automation, asks_for_answer,
     is_about_plans, is_only_once, may_be_later, may_be_plan, names_state, plan_wish, wanted_plan,
 };
 pub use view::{Step, VIEW_ACTIONS, about_view, view_change, view_steps};

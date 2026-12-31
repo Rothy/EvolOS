@@ -5,8 +5,8 @@ use crate::{
 };
 use evolos_elements::{paint::Shape, style::BUTTON};
 use evolos_protocol::{
-    AnalysisState, Cloud, ModelEvent, RemoteModel, Server, ViewsEvent, ViewsRequest, WorkshopEvent,
-    WorkshopRequest, keys,
+    AnalysisState, Cloud, FromManager, ModelEvent, RemoteModel, Server, ViewsEvent, ViewsRequest,
+    WorkshopEvent, WorkshopRequest, keys,
 };
 use std::vec;
 
@@ -123,6 +123,57 @@ fn a_question_is_answered_right_away() {
     go_to(&mut app, AnalysisStep::Thinking);
     go_to(&mut app, AnalysisStep::Question);
     assert_eq!(app.focus, None, "the person is somewhere else");
+}
+
+/// The report comes in parts, about everything in the PC.
+fn hardware(app: &mut App, device: &str) {
+    let report = format!(
+        "EvolOS hardware report 1\n\nThis PC\nModel: Book\n\nNo driver yet\n\
+         Sound: Intel, 8086:a348, class 040300, PCI 00:1f.3\n{device}"
+    );
+    let (start, end) = report.split_at(60);
+    for (text, last) in [(start, false), (end, true)] {
+        let text = text.into();
+        app.manager(FromManager::Hardware { text, last });
+    }
+}
+
+#[test]
+fn what_a_person_connects_goes_to_the_analysis() {
+    const PLAYER: &str = "Other device: Player, 0451:6141, class ff0000, USB 1-2";
+    let mut app = started();
+    app.setup.models.restore(with_eyes());
+    hardware(&mut app, "");
+    write(&mut app, "upcycle\n");
+    go_to(&mut app, AnalysisStep::Usb);
+    assert!(app.asks_for_usb());
+    assert!(shows(&mut app, "Nothing new yet"));
+    hardware(&mut app, PLAYER);
+    assert!(shows(&mut app, "Player") && !shows(&mut app, "Sound"));
+    let is_told = |effect: &Effect| matches!(effect, Effect::Analysis(_));
+    assert!(!caused(&mut app).iter().any(is_told));
+    app.change_analysis(Change::Take);
+    let seen = tell(AnalysisRequest::Seen(PLAYER.into()));
+    assert!(caused(&mut app).contains(&seen));
+}
+
+#[test]
+fn the_menu_leads_to_the_old_device() {
+    let mut app = started();
+    app.setup.models.restore(with_eyes());
+    click(&mut app, Action::ToggleCells);
+    click(&mut app, Action::OpenUpcycling);
+    assert_eq!(app.view, View::Analysis);
+    assert!(shows(&mut app, "Which device do you have?"));
+    write(&mut app, "a gateway\n");
+    let begin = tell(AnalysisRequest::Begin("a gateway".into()));
+    assert!(caused(&mut app).contains(&begin));
+    go_to(&mut app, AnalysisStep::Question);
+    app.change_analysis(Change::Close);
+    assert_eq!(app.view, View::Chat);
+    click(&mut app, Action::ToggleCells);
+    click(&mut app, Action::OpenUpcycling);
+    assert!(shows(&mut app, "Write your answer"), "where it was left");
 }
 
 #[test]

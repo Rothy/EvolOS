@@ -50,6 +50,7 @@ from sensors import shorten_minutes, watch_freezer  # noqa: E402
 from introduction import introduce_devices  # noqa: E402
 from qemu import OLD_AMD, Guest, key_name, vt_d  # noqa: E402
 from music import MusicStick, play_music  # noqa: E402
+from nets import come_in_by_tag, two_devices  # noqa: E402
 from operates import operate_another_computer  # noqa: E402
 from remote import operate_other_computers  # noqa: E402
 from sees import see_another_computer  # noqa: E402
@@ -96,7 +97,7 @@ SCREEN = (1920, 1080)
 BACK = (230, 28)
 EVOLOS = (78, 28)
 # Behind the click on EvolOS, next to the chat.
-FIRST_VIEW = (78, 285)
+FIRST_VIEW = (187, 285)
 # On the table of the card game.
 STOCK = (548, 215)
 WASTE = (700, 270)
@@ -2011,7 +2012,7 @@ SCENES = [
     *((name, scene, None, around) for name, scene, around in arriving.SCENES),
     *((name, scene, None, around) for name, scene, around in device_wifi.SCENES),
     (
-        "makes a helper from a new board over USB, and measures an old device with it",
+        "makes a helper from a new board over USB, measures an old device with it, and sees another one at USB",
         make_helper,
         None,
         lambda: FakeNetwork(device=FakeDevice(has_cable=True)),
@@ -2039,6 +2040,12 @@ SCENES = [
         carry_out,
         None,
         lambda: FakeNetwork(device=FakeDevice(parts="window")),
+    ),
+    (
+        "takes a device into a net by itself after it got a tag",
+        come_in_by_tag,
+        None,
+        two_devices,
     ),
     (
         "is safe from an Automation that somebody has taken over",

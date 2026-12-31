@@ -46,7 +46,7 @@ enum Picture<'a> {
 }
 
 /// Before the views of the user, so their places never move.
-const FIRST: [Entry; 3] = [
+const FIRST: [Entry; 4] = [
     Entry {
         action: Action::OpenChat,
         name: "Chat",
@@ -64,6 +64,12 @@ const FIRST: [Entry; 3] = [
         name: "Music",
         color: EDGE,
         picture: Picture::Icon(Icon::Play),
+    },
+    Entry {
+        action: Action::OpenUpcycling,
+        name: "Upcycling",
+        color: EDGE,
+        picture: Picture::Icon(Icon::Renew),
     },
 ];
 /// From the left. New ones come behind the others.

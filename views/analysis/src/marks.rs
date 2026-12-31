@@ -2,6 +2,7 @@
 //! another one. See docs/adr/0073-operate-another-evolos.md
 
 use evolos_elements::paint::Rect;
+use evolos_protocol::AnalysisStep as Step;
 use evolos_setup::{Marked, key_of};
 
 use crate::{Action, Analysis};
@@ -31,6 +32,8 @@ impl Marked for Analysis {
             }
             // The board at USB can be another one by now, and it loses what is on it.
             Action::MakeHelper | Action::LookAtSpare => key_of(&(self.spare(), of_step())),
+            // Something else can be connected by now.
+            Action::Take if self.step() == Step::Usb => key_of(&(self.usb.seen(), of_step())),
             Action::Share | Action::WantToShare => {
                 key_of(&(self.wants_to_share(), self.sharing.button, of_step()))
             }
@@ -46,6 +49,8 @@ impl Marked for Analysis {
             | Action::HeardNothing
             | Action::CannotReach
             | Action::NoBoard
+            | Action::NothingAppears
+            | Action::CannotConnect
             | Action::OtherHelper
             | Action::ProbeAgain
             | Action::Again
@@ -65,7 +70,7 @@ impl Marked for Analysis {
 mod tests {
     use super::*;
     use crate::{Spare, tests::*};
-    use evolos_protocol::{AnalysisEvent, AnalysisStep as Step, Effort, Way};
+    use evolos_protocol::{AnalysisEvent, Effort, Way};
 
     #[test]
     fn a_way_at_the_same_place_can_be_another_one() {
@@ -92,6 +97,20 @@ mod tests {
         let empty = view.mark(Action::MakeHelper);
         view.set_spare(Some(Spare::Fits("My lamp".into())));
         assert!(view.mark(Action::MakeHelper).is_about_another(empty));
+    }
+
+    /// The AI gets what the person saw.
+    #[test]
+    fn what_goes_to_the_ai_is_what_was_there() {
+        let mut view = at(Step::Usb);
+        view.set_hardware(&report(&[]));
+        view.set_hardware(&report(&[
+            "Other device: Player, 0451:6141, class ff0000, USB 1-2",
+        ]));
+        let player = view.mark(Action::Take);
+        assert_eq!(view.mark(Action::Take), player);
+        view.set_hardware(&report(&["Disk: Stick, 0781:5567, class 080650, USB 1-3"]));
+        assert!(view.mark(Action::Take).is_about_another(player));
     }
 
     #[test]

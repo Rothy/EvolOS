@@ -2,6 +2,7 @@
 
 import base64
 import http.server
+import io
 import json
 import re
 import shutil
@@ -9,6 +10,7 @@ import sys
 import tempfile
 import threading
 import unittest
+import urllib.error
 from unittest import mock
 from pathlib import Path, PurePosixPath
 
@@ -16,6 +18,7 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "website"))
 
 import build  # noqa: E402
+import notify  # noqa: E402
 import pictures  # noqa: E402
 from shrink import Used, shrink  # noqa: E402
 
@@ -31,6 +34,7 @@ class Website(unittest.TestCase):
             (wiki / f"{name}.md").write_text(f"# {name}\n\n[[Embedded]]\n\n# Second\n\n<script>alert(1)</script>\n", encoding="utf-8")
         used = {page["picture"] for page in cls.site.pages if "picture" in page}
         used |= {name for file in build.HERE.glob("*.md") for name in re.findall(r"\(wiki:([^)]+)\)", file.read_text(encoding="utf-8"))}
+        used.add("chat.png")
         for name in used:
             shutil.copyfile(ROOT / "docs/images/chat.png", wiki / "images" / name)
         cls.site.build()
@@ -50,6 +54,41 @@ class Website(unittest.TestCase):
         file.write_text('<h1>x</h1><a href="/nothing/">x</a><a href="/docs/#nothing">x</a>', encoding="utf-8")
         self.assertEqual(len(build.problems(self.site.out)), 2)
         file.unlink()
+
+    def test_two_pictures_with_one_name_stop_the_build(self) -> None:
+        wiki = self.folder / "two"
+        (wiki / "images").mkdir(parents=True)
+        shutil.copyfile(ROOT / "docs/images/chat.png", wiki / "images/chat.png")
+        site = build.Site(wiki, self.folder / "two-site", live=False)
+        site.picture("wiki:chat.png", None)
+        site.picture("docs/images/chat.png", PurePosixPath("."))
+        with (wiki / "images/chat.png").open("ab") as file:
+            file.write(b"other")
+        with self.assertRaises(SystemExit):
+            site.picture("docs/images/chat.png", PurePosixPath("."))
+
+    def test_search_engines_hear_only_of_changed_pages(self) -> None:
+        before, now = self.folder / "before", self.folder / "now"
+        for folder, texts in ((before, {"": "a", "same": "b", "gone": "c"}), (now, {"": "new", "same": "b", "added": "d", "hidden": '<meta name="robots" content="noindex">'})):
+            for address, text in texts.items():
+                (folder / address).mkdir(parents=True, exist_ok=True)
+                (folder / address / "index.html").write_text(text, encoding="utf-8")
+        self.assertEqual(notify.changes(before, now), [f"{build.SITE}/", f"{build.SITE}/added/", f"{build.SITE}/gone/"])
+        self.assertEqual(notify.changes(now, now), [])
+
+    def test_the_workflow_keeps_folders_and_lists_apart(self) -> None:
+        workflow = (ROOT / ".github/workflows/website.yml").read_text(encoding="utf-8")
+        folders = set(re.findall(r"mkdir -p target/website/(\S+)", workflow))
+        lists = set(re.findall(r"> \.\./(\S+)", workflow))
+        self.assertTrue(folders and lists)
+        self.assertEqual(folders & lists, set())
+
+    def test_a_notice_carries_the_key(self) -> None:
+        with mock.patch("urllib.request.urlopen") as call:
+            call.return_value.__enter__.return_value.status = 202
+            self.assertEqual(notify.send([f"{build.SITE}/"]), 202)
+        order = json.loads(call.call_args.args[0].data)
+        self.assertEqual(order, {"host": "evolos.org", "key": build.INDEX_KEY, "urlList": ["https://evolos.org/"]})
 
     def test_every_device_has_a_page_and_is_listed(self) -> None:
         self.assertTrue(self.site.devices)
@@ -171,6 +210,41 @@ class Pictures(unittest.TestCase):
             text = site.image("docs/images/chat.png", PurePosixPath("."), "A chat", True)
         self.assertIn('srcset="/images/chat-480.webp 480w, /images/chat-1200.webp 1200w, /images/chat.png 1920w"', text)
         self.assertTrue((self.folder / "site/images/chat-1200.webp").is_file())
+
+    def run_main(self, count: int, *options: str, answers: list | None = None) -> tuple[mock.Mock, str]:
+        images = self.folder / "site/images"
+        images.mkdir(parents=True, exist_ok=True)
+        for number in range(count):
+            (images / f"{number:02}.png").write_bytes(b"picture %d" % number)
+        with (
+            mock.patch.object(pictures, "TARGET", self.folder), mock.patch.object(pictures, "PAUSE", 0),
+            mock.patch.object(pictures, "place", lambda picture: self.folder / "none"),
+            mock.patch.object(pictures, "make", side_effect=answers or [5] * count) as make,
+            mock.patch.dict("os.environ", APIZONE_KEY_ID="id", APIZONE_SECRET="secret"),
+            mock.patch("sys.argv", ["pictures.py", "--go", *options]), mock.patch("builtins.print"),
+        ):
+            try:
+                pictures.main()
+                return make, ""
+            except SystemExit as end:
+                return make, str(end)
+
+    def test_too_many_new_pictures_wait_for_a_person(self) -> None:
+        self.assertEqual(self.run_main(pictures.MOST)[0].call_count, pictures.MOST)
+        make, end = self.run_main(pictures.MOST + 1)
+        self.assertEqual(make.call_count, 0)
+        self.assertIn("Nothing was sent", end)
+        self.assertEqual(self.run_main(pictures.MOST + 1, "--most", "11")[0].call_count, 11)
+
+    def test_a_refused_picture_does_not_hold_back_the_others(self) -> None:
+        def answer(code: int) -> urllib.error.HTTPError:
+            return urllib.error.HTTPError("", code, "", None, io.BytesIO(b"{}"))
+
+        make, end = self.run_main(3, answers=[answer(422), 5, 5])
+        self.assertEqual((make.call_count, end), (3, "1 pictures were refused, the others are ready"))
+        make, end = self.run_main(3, answers=[answer(403), 5, 5])
+        self.assertEqual(make.call_count, 1)
+        self.assertIn("403", end)
 
     def test_larger_or_wrong_versions_are_not_used(self) -> None:
         self.content = b"<html>"

@@ -483,6 +483,7 @@ pub(super) fn is_in_menu(action: Action) -> bool {
             | Action::OpenAutomation
             | Action::OpenTasks
             | Action::OpenMusic
+            | Action::OpenUpcycling
     )
 }
 

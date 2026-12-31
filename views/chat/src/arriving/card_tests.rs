@@ -277,7 +277,7 @@ fn a_helper_needs_no_card() {
         step: AnalysisStep::Measure,
         ..AnalysisState::default()
     }));
-    assert!(app.asks_for_helper());
+    assert!(app.asks_for_usb());
     meets(&mut app, thermometer(1));
     assert_eq!(app.question, None);
     app.show(View::Chat);

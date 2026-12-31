@@ -140,6 +140,8 @@ pub enum Action {
     SeeAlert,
     OpenTasks,
     OpenMusic,
+    /// Opens the view for old devices, where it was left.
+    OpenUpcycling,
     /// Opens the menu with the views, for the keyboard.
     ShowViews,
     /// Opens the question whether to share the view of this message.
@@ -759,7 +761,13 @@ impl App {
                     self.cells.push(cell);
                 }
             }
-            FromManager::Hardware { text, last } => self.setup.hardware(&text, last),
+            FromManager::Hardware { text, last } => {
+                self.setup.hardware(&text, last);
+                if last {
+                    let report = self.setup.report().unwrap_or_default();
+                    self.analysis.set_hardware(report);
+                }
+            }
             FromManager::Unused(device) => self.setup.unused(device),
             FromManager::AllUnused => {
                 self.devices_without_driver();
@@ -996,6 +1004,7 @@ impl App {
     /// Does what the user chose in the list of things.
     pub fn change_thing(&mut self, change: ThingChange) {
         self.automation.act(change);
+        self.end_plan_hint();
         match change {
             ThingChange::Close => self.lead_back(self.before_automation),
             ThingChange::ShowDevices => self.show_devices(""),

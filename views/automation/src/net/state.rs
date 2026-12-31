@@ -3,15 +3,16 @@
 use alloc::vec::Vec;
 use core::{mem::take, time::Duration};
 use evolos_elements::flow::{Scroll, Stop};
-use evolos_protocol::AutomationRequest;
+use evolos_protocol::{AutomationRequest, PlanStart};
 use evolos_setup::key_of;
+use evolos_zones::Zone;
 
 use super::{
     devices::{EditStep, NetEdit},
     draft::{Draft, DraftStep},
     kind::Kind,
     model::{End, Key, Model, Source},
-    words::Clock,
+    words::{self, Clock},
 };
 use crate::{
     nets::About,
@@ -182,8 +183,23 @@ impl NetView {
         self.model.paths.iter().map(|path| path.source).collect()
     }
 
-    pub(super) fn has_filter(&self) -> bool {
-        self.starts.is_some() || self.place.is_some() || self.effects.is_some()
+    /// Whether the automation that the person chose is still there. It can be gone by itself,
+    /// and after a restart of Automation, it comes back.
+    fn shows_source(&self) -> bool {
+        self.source
+            .is_some_and(|source| self.model.path(source).is_some())
+    }
+
+    /// The same for a start or an effect.
+    fn shows_selected(&self) -> bool {
+        self.selected
+            .is_some_and(|selected| self.model.find(selected).is_some())
+    }
+
+    /// The same for a room.
+    fn shows_place(&self) -> bool {
+        let place = self.place.as_ref();
+        place.is_some_and(|place| self.model.place(place).is_some())
     }
 
     fn forget_selection(&mut self) {
@@ -201,8 +217,60 @@ impl Automation {
     /// What a clock on the wall shows at the moment of the last tick, in
     /// milliseconds since 1970. Without it, the net says how long ago something was.
     pub fn set_clock(&mut self, on_the_wall: Option<u64>) {
+        let before = self.today();
         let wall = on_the_wall.map(Duration::from_millis);
         self.net.wall = wall.map(|wall| (wall, self.now));
+        if self.today() != before {
+            // What was tomorrow is today.
+            self.net.changed();
+        }
+    }
+
+    /// The day since 1970 and its minute, as a clock on the wall shows them.
+    pub(super) fn day_and_minute(&self) -> Option<(u32, u16)> {
+        let wall = self.net.clock(self.now).wall?.as_secs();
+        let day = u32::try_from(wall / 86_400).ok()?;
+        Some((day, (wall % 86_400 / 60) as u16))
+    }
+
+    pub(super) fn today(&self) -> Option<u32> {
+        self.day_and_minute().map(|(day, _)| day)
+    }
+
+    fn place(&self) -> Option<&'static Zone> {
+        evolos_zones::find(self.nets.zone()?)
+    }
+
+    /// Whether anybody knows when the sun rises and sets here.
+    pub(super) fn has_sun(&self) -> bool {
+        self.place().is_some_and(Zone::has_sun)
+    }
+
+    /// The day and the minute on the wall that are so many minutes after the sun sets on
+    /// this day, or rises. In the far north, it can be the day after.
+    pub(super) fn by_sun(&self, day: u32, sets: bool, after: i16) -> Option<(u32, u16)> {
+        let place = self.place()?;
+        let at = place.sun(day.into(), sets)? + i64::from(after);
+        let offset = place.local(u64::try_from(at).ok()? * 60_000).offset_minutes;
+        let local = u64::try_from(at + i64::from(offset)).ok()?;
+        Some((u32::try_from(local / 1440).ok()?, (local % 1440) as u16))
+    }
+
+    /// When a time or the sun starts something next. Days are as in [`PlanStart::At`].
+    pub(super) fn next_time(&self, start: &PlanStart) -> Option<(u32, u16)> {
+        let now = self.day_and_minute()?;
+        let days = match *start {
+            PlanStart::At { days, .. } | PlanStart::Sun { days, .. } => days,
+            _ => return None,
+        };
+        let is_on = |day: &u32| days >> words::weekday(u64::from(*day)) & 1 == 1;
+        let some = (now.0.saturating_sub(1)..=now.0 + 7).filter(is_on);
+        let mut times = some.filter_map(|day| match *start {
+            PlanStart::Sun { sets, after, .. } => self.by_sun(day, sets, after),
+            PlanStart::At { minute, .. } => Some((day, minute)),
+            _ => None,
+        });
+        times.find(|time| *time > now)
     }
 
     /// The net or the devices in it, and not the list of things.
@@ -486,7 +554,7 @@ impl Automation {
                 self.go_on_with_draft();
                 Step::AskToRemove(true)
             }
-            None if self.net.source.is_some() => {
+            None if self.net.shows_source() => {
                 let source = self.net.source.take();
                 self.net.changed();
                 match (source, self.net.selected) {
@@ -494,18 +562,18 @@ impl Automation {
                     (Some(source), _) => Step::Pick(source),
                 }
             }
-            None if self.net.selected.is_some() => {
+            None if self.net.shows_selected() => {
                 let selected = self.net.selected;
                 self.net.forget_selection();
                 self.net.changed();
                 selected.map_or(Step::New, Step::Node)
             }
-            None if self.net.place.is_some() => {
+            None if self.net.shows_place() => {
                 let place = self.net.place.take();
                 self.filtered();
                 place.map_or(Step::New, |place| Step::Node(place.id()))
             }
-            None if self.net.has_filter() || self.net.all_rooms => {
+            None if self.net.starts.or(self.net.effects).is_some() || self.net.all_rooms => {
                 (self.net.starts, self.net.effects) = (None, None);
                 self.net.all_rooms = false;
                 self.filtered();
@@ -518,7 +586,8 @@ impl Automation {
         }
     }
 
-    /// Whether there is something that Escape closes before the view itself.
+    /// Whether there is something that Escape closes before the view itself. Only what the
+    /// person can see counts, or the key would seem to do nothing.
     pub(super) fn can_go_back(&self) -> bool {
         let net = &self.net;
         if net.page == Page::Net
@@ -529,9 +598,10 @@ impl Automation {
         }
         net.page == Page::Devices
             || net.asked.is_some()
-            || net.source.is_some()
-            || net.selected.is_some()
-            || net.has_filter()
+            || net.shows_source()
+            || net.shows_selected()
+            || net.shows_place()
+            || net.starts.or(net.effects).is_some()
             || net.all_rooms
     }
 

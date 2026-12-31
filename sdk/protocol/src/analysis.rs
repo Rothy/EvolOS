@@ -57,6 +57,9 @@ pub enum AnalysisRequest {
         text: String,
         last: bool,
     },
+    /// What appeared at USB after the person was asked to connect the device,
+    /// one line for each. The person has seen it. At most [`MAX_TEXT`] bytes.
+    Seen(String),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -130,6 +133,8 @@ pub enum AnalysisStep {
     Measure,
     /// The helper listens at a contact that was measured before.
     Listen,
+    /// The person connects the device to this PC with a USB cable.
+    Usb,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

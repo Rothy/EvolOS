@@ -12,6 +12,7 @@ mod question;
 mod saved;
 #[cfg(test)]
 mod tests;
+mod usb;
 
 use alloc::{format, string::String, vec::Vec};
 use core::mem;
@@ -217,6 +218,7 @@ impl Analysis {
             AnalysisRequest::Heard { speed, text, last } if step == Step::Listen => {
                 self.hear(speed, &text, last);
             }
+            AnalysisRequest::Seen(text) if step == Step::Usb => self.seen(&text),
             AnalysisRequest::Again if step == Step::Failed => self.ask_again(),
             AnalysisRequest::Clear if step != Step::Thinking => {
                 self.outputs.clear();

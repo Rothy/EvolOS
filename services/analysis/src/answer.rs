@@ -57,6 +57,7 @@ enum RawStep {
     Question,
     Measure,
     Listen,
+    Usb,
     End,
 }
 
@@ -109,6 +110,7 @@ pub fn read(text: &str) -> Option<Answer> {
             RawStep::Question => AnalysisStep::Question,
             RawStep::Measure => AnalysisStep::Measure,
             RawStep::Listen => AnalysisStep::Listen,
+            RawStep::Usb => AnalysisStep::Usb,
             RawStep::End => AnalysisStep::End,
         },
         task: line(&raw.task, MAX_REMARK),
@@ -116,7 +118,7 @@ pub fn read(text: &str) -> Option<Answer> {
         notes: cut(raw.notes.trim(), LONGEST_NOTES).into(),
     };
     let leads_on = match answer.step {
-        AnalysisStep::Photo | AnalysisStep::Task | AnalysisStep::Question => {
+        AnalysisStep::Photo | AnalysisStep::Task | AnalysisStep::Question | AnalysisStep::Usb => {
             !answer.task.is_empty()
         }
         // Nobody touches a contact in something dangerous.

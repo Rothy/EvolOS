@@ -273,7 +273,7 @@ fn what_is_not_clear_is_for_a_model() {
         "When I open the door in the evening, turn on the light",
         "Schalte um 6 Uhr abends das Licht an",
         "Wenn die Tür wieder aufgeht, mach das Licht an",
-        "Wenn die Sonne aufgeht, mach das Licht aus",
+        "Wenn der Mond aufgeht, mach das Licht aus",
         "When I press the light switch on the wall turn the lamp on",
         "When I push the front door, turn the light on",
         "When it is warmer than 60 % in the bath, turn the fan on",

@@ -108,39 +108,59 @@ macro_rules! next {
     };
 }
 
+impl Running {
+    fn start(program: fn()) -> Running {
+        let (cell, manager) = Cell::start(program);
+        let mut manager = Link::new(manager);
+        let seed = FromManager::Random(Some(Seed([7; 32])));
+        manager.send(&seed).unwrap();
+        let seconds = 1_800_000_000;
+        manager.send(&FromManager::Date { seconds }).unwrap();
+        Running { cell, manager }
+    }
+}
+
+/// As the manager does it, with all channels of one cell or of everybody. Returns the ends
+/// that belong to somebody who is played here.
+fn connect(
+    cells: &mut BTreeMap<&'static str, Running>,
+    channels: &mut BTreeMap<u32, (Service, &'static str)>,
+    only: Option<&str>,
+) -> Vec<(Service, Handle)> {
+    let mut ends: Vec<(Service, Handle)> = Vec::new();
+    for connection in CONNECTIONS {
+        let service = connection.service;
+        let is_wanted = only.is_none_or(|cell| connection.cells.contains(&cell));
+        if !is_wanted || !SERVICES.contains(&service) || ends.iter().any(|(one, _)| *one == service)
+        {
+            continue;
+        }
+        let (here, there) = Handle::channel();
+        for (cell, end) in connection.cells.into_iter().zip([here, there]) {
+            channels.insert(end.end(), (service, cell));
+            match cells.get_mut(cell) {
+                Some(running) => {
+                    let version = VERSION;
+                    let message = FromManager::Connect { service, version };
+                    let given = running.manager.give(&message, end, Rights::ALL);
+                    given.unwrap();
+                }
+                None => ends.push((service, end)),
+            }
+        }
+    }
+    ends
+}
+
 impl Pc {
     /// Its power comes on. Nothing of what it knew is left, except on its stick.
     pub fn start(stick: Stick, air: Option<Air>) -> Pc {
-        let mut cells = BTreeMap::new();
-        for (name, program) in PROGRAMS {
-            let (cell, manager) = Cell::start(program);
-            let mut manager = Link::new(manager);
-            let seed = FromManager::Random(Some(Seed([7; 32])));
-            manager.send(&seed).unwrap();
-            let seconds = 1_800_000_000;
-            manager.send(&FromManager::Date { seconds }).unwrap();
-            cells.insert(name, Running { cell, manager });
-        }
-        let (mut channels, mut ends) = (BTreeMap::new(), Vec::new());
-        for connection in CONNECTIONS {
-            let service = connection.service;
-            if !SERVICES.contains(&service) || ends.iter().any(|(one, _)| *one == service) {
-                continue;
-            }
-            let (here, there) = Handle::channel();
-            for (cell, end) in connection.cells.into_iter().zip([here, there]) {
-                channels.insert(end.end(), (service, cell));
-                match cells.get_mut(cell) {
-                    Some(running) => {
-                        let version = VERSION;
-                        let message = FromManager::Connect { service, version };
-                        let given = running.manager.give(&message, end, Rights::ALL);
-                        given.unwrap();
-                    }
-                    None => ends.push((service, end)),
-                }
-            }
-        }
+        let programs = PROGRAMS.into_iter();
+        let mut cells = programs
+            .map(|(name, program)| (name, Running::start(program)))
+            .collect();
+        let mut channels = BTreeMap::new();
+        let mut ends = connect(&mut cells, &mut channels, None);
         let mut pc = Pc {
             app: App::at_start(),
             air,
@@ -202,7 +222,25 @@ impl Pc {
         app.automation_connected();
     }
 
+    /// The cell `keys` crashes, and the manager starts it again. Its file is closed then.
+    pub fn crash_keys(&mut self) {
+        self.cells.remove("keys");
+        let keys = Running::start(crate::keys_cell::start);
+        self.cells.insert("keys", keys);
+        let mut ends = connect(&mut self.cells, &mut self.channels, Some("keys"));
+        self.keys = Link::new(take(&mut ends, Service::Keys));
+        self.key_file = Link::new(take(&mut ends, Service::KeyFile));
+        self.parts.keys.clear();
+        self.app.keys_lost();
+        self.read_keys();
+    }
+
     fn read_stick(&mut self) {
+        self.read_keys();
+        self.read_lists();
+    }
+
+    fn read_keys(&mut self) {
         match &self.stick.keys {
             Some(file) => {
                 for (data, last) in parts(file) {
@@ -212,6 +250,9 @@ impl Pc {
             }
             None => self.key_file.send(&KeyFileEvent::Missing).unwrap(),
         }
+    }
+
+    fn read_lists(&mut self) {
         for (data, last) in parts(&self.stick.devices) {
             let part = DeviceListEvent::Content { data, last };
             self.list.send(&part).unwrap();
@@ -382,8 +423,7 @@ impl Pc {
             let mut sensors = sensors.iter_mut();
             let event = match request {
                 DeviceConnectionRequest::Open { id, to } => {
-                    let found = sensors
-                        .find(|one| one.address == to.ip() && one.is_connected() && !one.is_apart);
+                    let found = sensors.find(|one| one.is_at(to.ip()));
                     match found {
                         Some(sensor) => {
                             sensor.lines.insert((at, id), Default::default());
@@ -513,6 +553,7 @@ impl Pc {
     /// On a keyboard for English.
     pub fn letter(&mut self, letter: char) {
         let usage = match letter {
+            ':' => return self.key(0x33, true),
             ' ' => keys::SPACE,
             '\n' => keys::ENTER,
             '0' => keys::A + 35,

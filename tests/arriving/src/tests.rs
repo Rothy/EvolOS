@@ -1,6 +1,7 @@
 //! What a person does with a new device, from the cable to the first value.
 
 mod known;
+mod moving;
 mod other_ways;
 mod pulled;
 mod secrets;

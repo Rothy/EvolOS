@@ -1,7 +1,8 @@
-//! From plugging in a new device to its first value: the chat, and the main programs of
-//! the cells `devices`, `keys`, `wifi` and `automate`, on a small kernel in memory. The
-//! list of the manager of the cells says who talks to whom. Played here are only the
-//! drivers, the stick, the network and the person. The device runs the code of a real one.
+//! From plugging in a new device to its first value, and from one Wi-Fi to another: the
+//! chat, and the main programs of the cells `devices`, `keys`, `wifi` and `automate`, on a
+//! small kernel in memory. The list of the manager of the cells says who talks to whom.
+//! Played here are only the drivers, the stick, the network and the person. The device
+//! runs the code of a real one.
 #![cfg(test)]
 
 extern crate alloc;

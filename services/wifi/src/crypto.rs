@@ -73,9 +73,9 @@ pub fn is_same(a: &[u8], b: &[u8]) -> bool {
     a.len() == b.len() && a.iter().zip(b).fold(0, |all, (a, b)| all | (a ^ b)) == 0
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "fake"))]
 pub fn wrap(key: &[u8; 16], data: &[u8]) -> Vec<u8> {
-    let mut wrapped = vec![0; data.len() + 8];
+    let mut wrapped = alloc::vec![0; data.len() + 8];
     KwAes128::new(key.into())
         .wrap_key(data, &mut wrapped)
         .unwrap();

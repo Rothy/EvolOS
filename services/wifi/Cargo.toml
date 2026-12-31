@@ -10,6 +10,10 @@ name = "wifi"
 path = "src/main.rs"
 test = false
 
+[features]
+# An access point for the tests of other parts.
+fake = []
+
 [dependencies]
 aes = { version = "0.9.4", default-features = false, features = ["zeroize"] }
 aes-kw = { version = "0.3.1", default-features = false, features = ["zeroize"] }

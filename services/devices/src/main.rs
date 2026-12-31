@@ -11,20 +11,24 @@ use core::time::Duration;
 use evolos_cell::{Handle, api::Error, log, now, wait};
 use evolos_device::{PublicKey, package::file_name};
 use evolos_devices::{
-    Center, Done, Effect, ForRemote, Found, Installing, Pairing, Ports, Probing, Progress, Queue,
-    Told, Wanted, retry_after,
+    Arrivals, Center, Done, Effect, ForRemote, Found, Installing, Pairing, Ports, Probing,
+    Progress, Queue, Told, Wanted, retry_after,
 };
 use evolos_protocol::{
     BoardProblem, BoardStep, ConnectionEvent, Contact, ControlEvent, ControlRequest,
-    DeviceConnectionRequest, DeviceListEvent, DeviceListRequest, DevicesEvent, DevicesRequest,
-    FromManager, Joining, Link, MANAGER, PairingProblem, PluggedState, Probe, ProbeProblem, Probed,
-    ROUND, RemoteSide, SerialEvent, SerialRequest, Service, SessionEvent, SessionRequest,
-    TimeEvent, TimeRequest, ToManager, UnitConnectionEvent, UnitConnectionRequest, VERSION,
+    DeviceConnectionRequest, DeviceListEvent, DeviceListRequest, DeviceWifiEvent,
+    DeviceWifiRequest, DevicesEvent, DevicesRequest, FromManager, Joining, Link, MANAGER,
+    PairingProblem, PluggedState, Probe, ProbeProblem, Probed, ROUND, RemoteSide, SerialEvent,
+    SerialRequest, Service, SessionEvent, SessionRequest, TimeEvent, TimeRequest, ToManager,
+    UnitConnectionEvent, UnitConnectionRequest, VERSION,
 };
 
 evolos_cell::main!(main, heap: 24 << 20);
 
 const RETRY: Duration = Duration::from_millis(1);
+/// So long the USB driver has to be quiet before a password goes to a device. If much
+/// waits in the driver, the news of a keyboard comes only after the rest.
+const QUIET: Duration = Duration::from_millis(100);
 
 struct Cell {
     center: Center,
@@ -34,8 +38,14 @@ struct Cell {
     events: Queue,
     storage: Option<Link<DeviceListRequest, DeviceListEvent>>,
     ports: Ports,
+    /// When the driver said something last.
+    port_news: Duration,
+    /// What the devices at the ports say about themselves.
+    arrivals: Arrivals,
     /// One at a time, because a person is there for it.
     pairing: Option<Pairing>,
+    /// How many there were. Each asks the cell `keys` with its own number.
+    pairings: u32,
     /// A device that measures or listens, while a person looks at it.
     probing: Option<Probing>,
     /// A board that gets EvolOS Embedded. It goes on without the chat.
@@ -52,6 +62,8 @@ struct Cell {
     control_behind: Option<Duration>,
     /// The clock on the wall, for who was here when.
     clock: Option<Link<TimeRequest, TimeEvent>>,
+    /// Where the passwords of Wi-Fi networks are.
+    keys: Option<Link<DeviceWifiRequest, DeviceWifiEvent>>,
     /// To the cell `remote`, while a manager sees this screen.
     shown: ToSmall,
     /// To a view that shows another computer.
@@ -81,7 +93,10 @@ fn main() {
         events: Queue::default(),
         storage: None,
         ports: Ports::default(),
+        port_news: Duration::ZERO,
+        arrivals: Arrivals::default(),
         pairing: None,
+        pairings: 0,
         probing: None,
         installing: None,
         files: BTreeMap::new(),
@@ -91,15 +106,18 @@ fn main() {
         control: None,
         control_behind: None,
         clock: None,
+        keys: None,
         shown: ToSmall::default(),
         looker: ToSmall::default(),
     };
     loop {
         cell.serve_manager();
         cell.serve_clock();
+        cell.serve_keys();
         cell.serve_storage();
         cell.serve_ports();
         cell.serve_chat();
+        cell.meet();
         cell.serve_network();
         cell.serve_units();
         cell.serve_control();
@@ -189,6 +207,11 @@ impl Cell {
                     self.tell(told);
                 }
                 Service::Time => self.clock = Some(Link::new(channel)),
+                Service::DeviceWifi => {
+                    // The new one does not know what was asked before.
+                    self.lose_keys();
+                    self.keys = Some(Link::new(channel));
+                }
                 Service::Session(side) => {
                     self.small(side).waits = Some(Link::new(channel));
                     let effects = self.center.session_connected(side, now());
@@ -210,6 +233,30 @@ impl Cell {
                 _ => break,
             }
         }
+    }
+
+    /// An answer without a question means nothing.
+    fn serve_keys(&mut self) {
+        for _ in 0..ROUND {
+            match self.keys.as_mut().map(Link::receive) {
+                Some(Ok(Some((event, _)))) => {
+                    let pairing = self.pairing.as_mut();
+                    let progress = pairing.map(|pairing| pairing.keys(event, now()));
+                    self.pair_on(progress);
+                }
+                Some(Err(_)) => self.lose_keys(),
+                _ => break,
+            }
+        }
+        if self.keys.as_mut().is_some_and(|keys| keys.flush().is_err()) {
+            self.lose_keys();
+        }
+    }
+
+    fn lose_keys(&mut self) {
+        self.keys = None;
+        let progress = self.pairing.as_mut().map(Pairing::keys_lost);
+        self.pair_on(progress);
     }
 
     fn small(&mut self, side: RemoteSide) -> &mut ToSmall {
@@ -335,10 +382,22 @@ impl Cell {
         for _ in 0..ROUND {
             match self.driver.as_mut().map(Link::receive) {
                 Some(Ok(Some((event, _)))) => {
+                    self.port_news = now();
                     let port = port_of(&event);
                     let is_gone = matches!(event, SerialEvent::Gone { .. });
+                    if let SerialEvent::BesideInput { .. } = event {
+                        log!("port {port}: beside a keyboard or a mouse");
+                        let met = self.arrivals.beside_input(port, &self.center.devices);
+                        self.events.extend(met);
+                    }
+                    let heard = self.arrivals.event(&event, port, now());
+                    let is_met = heard.is_some();
+                    if let Some(heard) = heard {
+                        let told = self.arrivals.heard(port, heard, &self.center.devices);
+                        self.tell(told);
+                    }
                     let pairing = self.pairing.as_mut();
-                    let pairing = pairing.filter(|pairing| pairing.wanted.port == port);
+                    let pairing = pairing.filter(|pairing| pairing.port == port);
                     let is_pairing = pairing.is_some();
                     let progress = pairing.map(|pairing| pairing.event(event.clone(), now()));
                     self.pair_on(progress);
@@ -351,7 +410,7 @@ impl Cell {
                     let is_installing = installing.is_some();
                     let done = installing.map(|one| one.event(event.clone(), now()));
                     self.install_on(done);
-                    if !(is_pairing || is_probing || is_installing) || is_gone {
+                    if !(is_met || is_pairing || is_probing || is_installing) || is_gone {
                         let told = self.ports.event(event, now());
                         self.tell(told);
                     }
@@ -360,7 +419,9 @@ impl Cell {
                 _ => break,
             }
         }
-        let progress = self.pairing.as_mut().map(|pairing| pairing.time(now()));
+        let is_quiet = now() >= self.port_news + QUIET;
+        let pairing = self.pairing.as_mut();
+        let progress = pairing.map(|pairing| pairing.time(now(), is_quiet));
         self.pair_on(progress);
         let found = self.probing.as_mut().map(|probing| probing.time(now()));
         self.probe_on(found);
@@ -370,54 +431,82 @@ impl Cell {
         self.tell(told);
     }
 
+    /// Talks to the devices that are new, as soon as it is known which ones are not.
+    fn meet(&mut self) {
+        if !self.center.has_key() {
+            return;
+        }
+        let mut arrivals = core::mem::take(&mut self.arrivals);
+        let is_free = |port| !self.is_taken(port) && self.ports.can_pair(port);
+        let told = arrivals.go_on(is_free, &self.center.devices, now());
+        self.arrivals = arrivals;
+        self.tell(told);
+    }
+
+    /// A talk begins again when the port is free.
+    fn end_talk(&mut self, port: u32) {
+        let close = self.arrivals.give_way(port);
+        self.tell(Told {
+            driver: close.into_iter().collect(),
+            ..Told::default()
+        });
+    }
+
     fn pair(&mut self, wanted: Wanted) {
-        let id = wanted.id;
+        let (id, port) = (wanted.id, wanted.port);
         self.stop_probing();
-        let is_free = self.pairing.is_none()
-            && !self.is_taken(wanted.port)
-            && self.ports.can_pair(wanted.port);
+        let is_free = self.pairing.is_none() && !self.is_taken(port) && self.ports.can_pair(port);
         let devices = &self.center.devices;
         let publisher = devices.publisher();
         let publisher = publisher.map(|publisher| PublicKey(publisher.public()));
-        let problem = match devices.lead_for_new().zip(publisher) {
-            _ if self.center.devices.is_fixed() => PairingProblem::Passive,
-            Some((lead, publisher)) if is_free => {
-                let (pairing, open) = Pairing::new(wanted, lead, publisher, now());
+        let lead = devices.lead_for_new().zip(publisher);
+        let agreed = match self.arrivals.agree(&wanted, devices) {
+            _ if devices.is_fixed() => Err(PairingProblem::Passive),
+            Err((problem, met)) => {
+                self.events.extend(met.map(DevicesEvent::Met));
+                Err(problem)
+            }
+            Ok(_) if lead.is_some() && !is_free => Err(PairingProblem::Busy),
+            Ok(agreed) => lead.map(|lead| (agreed, lead)).ok_or(PairingProblem::NoKey),
+        };
+        match agreed {
+            Ok((agreed, (lead, publisher))) => {
+                self.end_talk(port);
+                self.pairings = self.pairings.wrapping_add(1);
+                let number = self.pairings;
+                let (pairing, open) = Pairing::new(wanted, agreed, lead, publisher, number, now());
                 self.pairing = Some(pairing);
                 self.tell(Told {
                     driver: Vec::from([open]),
                     ..Told::default()
                 });
-                return;
             }
-            Some(_) => PairingProblem::Busy,
-            None => PairingProblem::NoKey,
-        };
-        self.events.push(DevicesEvent::NotPaired { id, problem });
+            Err(problem) => self.events.push(DevicesEvent::NotPaired { id, problem }),
+        }
     }
 
     fn pair_on(&mut self, progress: Option<Progress>) {
         let (Some(progress), Some(pairing)) = (progress, &self.pairing) else {
             return;
         };
-        let id = pairing.wanted.id;
+        let (id, port) = (pairing.id, pairing.port);
         let step = progress.step.map(|step| DevicesEvent::Pairing { id, step });
         self.events.extend(step);
         if let Some(result) = progress.result {
-            let name = pairing.wanted.name.clone();
-            let result = result.and_then(|paired| {
-                let effects = self.center.paired(&name, &paired)?;
-                Ok((effects, paired.key))
-            });
+            let agreed = pairing.agreed.clone();
             self.pairing = None;
-            match result {
+            match result.and_then(|paired| self.center.agreed(&agreed, &paired)) {
                 Ok((effects, device)) => {
                     log!("paired a device");
+                    self.arrivals.forget(port);
                     self.follow(effects);
                     self.events.push(DevicesEvent::Paired { id, device });
                 }
                 Err(problem) => {
                     log!("not paired: {problem:?}");
+                    if problem == PairingProblem::Changed {
+                        self.arrivals.forget(port);
+                    }
                     self.events.push(DevicesEvent::NotPaired { id, problem });
                 }
             }
@@ -426,6 +515,12 @@ impl Cell {
             driver: progress.driver,
             ..Told::default()
         });
+        if let Some(request) = progress.keys {
+            let sent = self.keys.as_mut().map(|keys| keys.send(&request));
+            if !matches!(sent, Some(Ok(()))) {
+                self.lose_keys();
+            }
+        }
     }
 
     fn stop_pairing(&mut self) {
@@ -445,6 +540,7 @@ impl Cell {
             self.events.push(DevicesEvent::Probed { id, probed });
             return;
         }
+        self.end_talk(port);
         let (probing, open) = Probing::new(id, port, probe, now());
         log!("helper: {probe:?}");
         self.probing = Some(probing);
@@ -482,7 +578,7 @@ impl Cell {
 
     /// Whether something is going on at this port that nobody may disturb.
     fn is_taken(&self, port: u32) -> bool {
-        let pairing = self.pairing.as_ref().map(|one| one.wanted.port);
+        let pairing = self.pairing.as_ref().map(|one| one.port);
         let probing = self.probing.as_ref().map(|one| one.port);
         let installing = self.installing.as_ref().map(|one| one.place.port);
         [pairing, probing, installing].contains(&Some(port))
@@ -501,6 +597,7 @@ impl Cell {
         };
         match begun {
             Ok((installing, open)) => {
+                self.end_talk(port);
                 self.installing = Some(installing);
                 self.tell_install(id, BoardStep::Writing { percent: 0 });
                 self.tell(Told {
@@ -549,18 +646,25 @@ impl Cell {
         }
         if let Some(pairing) = self.pairing.take() {
             self.events.push(DevicesEvent::NotPaired {
-                id: pairing.wanted.id,
+                id: pairing.id,
                 problem: PairingProblem::Unplugged,
             });
         }
+        self.arrivals.all_unplugged();
         let told = self.ports.disconnected();
         self.events.extend(told.chat);
     }
 
     fn tell(&mut self, told: Told) {
         for event in told.chat {
-            if let DevicesEvent::Plugged(plugged) = &event {
-                log_state(plugged.port, &plugged.state);
+            match &event {
+                DevicesEvent::Plugged(plugged) => {
+                    log_state(plugged.port, &plugged.state);
+                    self.arrivals.plugged(plugged);
+                }
+                DevicesEvent::Unplugged(port) => self.arrivals.unplugged(*port),
+                DevicesEvent::Met(met) => log!("port {}: said what it can do", met.port),
+                _ => {}
             }
             self.events.push(event);
         }
@@ -595,6 +699,7 @@ impl Cell {
             // While something has the port, nobody else may use it.
             DevicesRequest::Look { port } if self.is_taken(port) => {}
             DevicesRequest::Look { port } => {
+                self.end_talk(port);
                 let told = self.ports.look(port);
                 self.tell(told);
             }
@@ -602,12 +707,28 @@ impl Cell {
                 id,
                 port,
                 name,
-                access,
+                wifi,
+                met,
             } => self.pair(Wanted {
                 id,
                 port,
                 name,
-                access,
+                wifi,
+                met,
+                is_rejoin: false,
+            }),
+            DevicesRequest::Rejoin {
+                id,
+                port,
+                wifi,
+                met,
+            } => self.pair(Wanted {
+                id,
+                port,
+                name: None,
+                wifi,
+                met: Some(met),
+                is_rejoin: true,
             }),
             DevicesRequest::StopPairing => self.stop_pairing(),
             DevicesRequest::Probe { id, port, probe } => self.probe(id, port, probe),
@@ -629,6 +750,8 @@ impl Cell {
         self.events.clear();
         self.follow(effects);
         self.events.extend(self.ports.show_all());
+        let met = self.arrivals.show_all(&self.center.devices);
+        self.events.extend(met);
     }
 
     /// The next message waits until the chat has heard of the last one.
@@ -814,6 +937,7 @@ impl Cell {
         handles.extend(self.storage.as_ref().map(Link::handle));
         handles.extend(self.driver.as_ref().map(Link::handle));
         handles.extend(self.clock.as_ref().map(Link::handle));
+        handles.extend(self.keys.as_ref().map(Link::handle));
         handles.extend(self.shown.all().chain(self.looker.all()).map(Link::handle));
         handles.extend(self.chat.as_ref().filter(|_| !is_telling).map(Link::handle));
         let hears = self.center.hears_control();
@@ -822,12 +946,15 @@ impl Cell {
             Some(RETRY)
         } else {
             let ports = self.ports.deadline(now());
-            let pairing = self.pairing.as_ref().map(Pairing::deadline);
+            let arrivals = self.arrivals.deadline();
+            let pairing = self.pairing.as_ref();
+            let quiet = self.port_news + QUIET;
+            let pairing = pairing.map(|pairing| pairing.deadline().max(quiet));
             let probing = self.probing.as_ref().map(Probing::deadline);
             let installing = self.installing.as_ref();
             let installing = installing.map(|one| one.deadline(now()));
             let devices = self.center.deadline(now());
-            let all = [devices, ports, pairing, probing, installing];
+            let all = [devices, ports, arrivals, pairing, probing, installing];
             let deadline = all.into_iter().flatten().min();
             let limit = deadline.map(|deadline| deadline.saturating_sub(now()));
             let behind = self.control_behind;
@@ -848,7 +975,8 @@ fn port_of(event: &SerialEvent) -> u32 {
         | SerialEvent::Opened { port }
         | SerialEvent::Refused { port }
         | SerialEvent::Data { port, .. }
-        | SerialEvent::Written { port } => port,
+        | SerialEvent::Written { port }
+        | SerialEvent::BesideInput { port } => port,
     }
 }
 

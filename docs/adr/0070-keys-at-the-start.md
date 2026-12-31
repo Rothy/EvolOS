@@ -2,6 +2,7 @@
 
 - **Status:** Accepted, decided by the maintainer
 - **Date:** 2026-12-29
+- **Changed on 2026-12-30:** the file also has passwords [for devices](#wi-fi-for-devices)
 
 ## Context
 
@@ -35,6 +36,20 @@ In the same message: "WLAN Passwort auch die die Keys speichern." In English: sa
 
 **`keys` gets two rights for this:** random numbers and the date, which each entry has. It still reaches no disk and no network.
 
+### Wi-Fi for devices
+
+A sensor needs the password of the Wi-Fi as well. Until now, a person typed it for each device, and EvolOS did not keep it. The maintainer decided on 2026-12-29 that these passwords are in the file of keys as well, and that device management hands them on. They also decided how: `keys.kdbx` is the only place for Wi-Fi passwords on a PC, a device gets one after one yes and without typing, and no log, no view, no model and no Automation gets one.
+
+**A person lets devices have one network.** The chat says so to `keys`, with a password only if the person typed one. From then on, `keys` gives this password to the cell `devices` when a device needs it. It answers no to everything else: a network that nobody let devices have, one that is only in a closed file, and a password that no device can use, because it needs 8 to 63 bytes. The login for [one restart from far away](0073-operate-another-evolos.md#back-into-the-wi-fi) is never given.
+
+**This yes is only in memory.** After a new start of EvolOS or of `keys`, nothing is let any more.
+
+**Devices have entries of their own,** with the address `wifi://devices`. The PC never joins with them. Otherwise, every PC with this file would join the Wi-Fi of the garage. An EvolOS from before does not know the address, and leaves the entry as it is.
+
+**What a device says never changes the Wi-Fi of the PC.** That a device joined is only its word. If a wrong word could replace the password of the PC, somebody could lock themselves out of a computer that they operate from afar. So what was typed for a device goes only into an entry for devices, even if the PC has one with the same name, and only after a device joined with it. If the PC has the same password already, devices use that entry and get none of their own.
+
+**Which password a device gets:** what was typed for devices since the start, then the entry for devices, then the one of the PC. A typed one that [the Wi-Fi did not take](0076-wi-fi-for-devices.md#the-password-takes-the-shortest-way) counts no more. What still waits for the file counts like the file. The names of all these networks go to the chat, so that a person can choose.
+
 ## Alternatives
 
 - **Users with passwords.** What the word "start" makes one expect. They protect nothing as long as the disk is readable for everybody, and they are one more password.
@@ -42,6 +57,8 @@ In the same message: "WLAN Passwort auch die die Keys speichern." In English: sa
 - **Ask only when something needs a key.** Fewer questions, but Wi-Fi needs it nearly at once, and then the question interrupts something.
 - **Save the Wi-Fi password with the settings.** Everybody who finds the stick could read it. Only a restart from far away accepts this, [for one start](0073-operate-another-evolos.md#back-into-the-wi-fi).
 - **Only remind the person to use KeePassXC.** That was the way until now. It needs a second PC, and nearly nobody does it for a Wi-Fi password.
+- **One kind of entry for the PC and for devices.** Less to explain, but a device could then change with what the PC joins, and each PC would join every Wi-Fi that some device uses.
+- **Remember which networks devices may have.** It would save no press, because each device needs a yes anyway. But a cell `devices` that somebody took over could ask for more.
 - **Make a file only for Wi-Fi passwords.** It could not damage the keys for the cloud, but it is a second passphrase, or a second file that opens with the first one.
 
 ## Consequences
@@ -50,5 +67,7 @@ In the same message: "WLAN Passwort auch die die Keys speichern." In English: sa
 - A person who saves a Wi-Fi password in a new file has this question at each start from then on. Setup says so before.
 - A password that somebody replaced is still in `keys-old.kdbx` and in the history of its entry, both encrypted.
 - The file is not bigger than 128 KB. If there is no room for a password, Setup says so.
-- EvolOS writes nothing else into the file. Keys for models still come from KeePassXC, which also opens a file that EvolOS made.
+- If a password was typed for devices and later changes for the PC, devices still get the old one and fail. The person types it once more.
+- Whoever takes over the cell `devices` gets the passwords of the networks that a person let devices have since the start, and no others.
+- EvolOS writes nothing else into the file than these passwords. Keys for models still come from KeePassXC, which also opens a file that EvolOS made.
 - The passphrase goes from the window through the chat to `keys`, as it does in Setup. The chat does not keep it.

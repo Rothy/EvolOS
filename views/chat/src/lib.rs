@@ -6,6 +6,7 @@ extern crate alloc;
 
 mod afar;
 pub mod app;
+mod arriving;
 mod automation;
 mod camera;
 mod card;

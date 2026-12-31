@@ -8,9 +8,9 @@ use alloc::{
 };
 use core::time::Duration;
 use evolos_protocol::{
-    FrameJoin, MAX_NETWORK_NAME, MAX_NETWORKS, MAX_WIFI_PASSWORD, NETWORKS_PER_MESSAGE, RadioEvent,
-    RadioRequest, Safety, WifiEvent, WifiKey, WifiKeysEvent, WifiKeysRequest, WifiLogin,
-    WifiNetwork, WifiProblem, WifiRequest, WifiState,
+    ForDevices, FrameJoin, MAX_NETWORK_NAME, MAX_NETWORKS, MAX_WIFI_PASSWORD, NETWORKS_PER_MESSAGE,
+    RadioEvent, RadioRequest, Safety, WifiEvent, WifiKey, WifiKeysEvent, WifiKeysRequest,
+    WifiLogin, WifiNetwork, WifiProblem, WifiRequest, WifiState,
 };
 use zeroize::Zeroizing;
 
@@ -74,6 +74,8 @@ struct Joined {
     name: String,
     signal: i8,
     safety: Safety,
+    /// Kept as long as this PC is in it, although access points are forgotten.
+    for_devices: ForDevices,
     since: Duration,
 }
 
@@ -287,6 +289,7 @@ impl Wifi {
         self.is_list_old = true;
         self.next_look = now + PAUSE;
         self.nearby.forget_old(now);
+        self.look_for_devices();
         if self.attempt.is_some() {
             self.go_to_next(now);
         } else if self.is_waiting() {
@@ -299,6 +302,16 @@ impl Wifi {
             if let Some((name, secret)) = known {
                 self.try_to_join(name, secret, false, now);
             }
+        }
+    }
+
+    /// Whether devices can join, too. What was once heard stays true: a device can hear
+    /// what this PC does not hear every time.
+    fn look_for_devices(&mut self) {
+        if let (Some(joined), Some(join)) = (&mut self.joined, &self.join)
+            && joined.for_devices == ForDevices::Unheard
+        {
+            joined.for_devices = self.nearby.for_devices(&join.access_point, joined.safety);
         }
     }
 
@@ -409,6 +422,7 @@ impl Wifi {
             name: attempt.name,
             signal: join.access_point.signal,
             safety,
+            for_devices: self.nearby.for_devices(&join.access_point, safety),
             since: now,
         });
     }
@@ -580,6 +594,7 @@ impl Wifi {
                 name: joined.name.clone(),
                 signal: joined.signal,
                 safety: joined.safety,
+                for_devices: joined.for_devices,
             };
         }
         if let Some(attempt) = &self.attempt {

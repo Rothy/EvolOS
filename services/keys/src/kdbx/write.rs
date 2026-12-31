@@ -22,6 +22,7 @@ use super::{
     edit::{self, Network, joined},
     tag,
 };
+use crate::entries;
 
 /// Fills with random numbers. False if there are none.
 pub type Random = fn(&mut [u8]) -> bool;
@@ -40,19 +41,20 @@ const ROUNDS: u64 = 10;
 pub fn with_network(
     file: &[u8],
     derived: &Derived,
-    (name, password): (&str, &str),
+    network: &entries::Network,
     random: Random,
     date: Option<u64>,
 ) -> Result<Vec<u8>, KeepProblem> {
-    if name.contains(char::is_control) {
+    if network.name.contains(char::is_control) {
         return Err(KeepProblem::NotUnderstood);
     }
     let locked = Locked::read(file).map_err(|_| KeepProblem::NotUnderstood)?;
     let data = locked.content(derived);
     let data = data.map_err(|_| KeepProblem::NotUnderstood)?;
     let network = Network {
-        name,
-        password,
+        joins: network.joins,
+        name: &network.name,
+        password: &network.password,
         id: fresh(random)?,
         date,
     };

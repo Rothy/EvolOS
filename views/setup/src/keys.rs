@@ -34,7 +34,8 @@ impl Keys {
                 self.is_wrong &= state == KeysState::Locked;
                 return core::mem::take(&mut self.is_opening);
             }
-            KeysEvent::Models(_) => {}
+            // The last two are about devices.
+            KeysEvent::Models(_) | KeysEvent::Networks { .. } | KeysEvent::Let { .. } => {}
             KeysEvent::List(list) => self.list = list,
             KeysEvent::Keeping(keeping) => self.keeping = keeping,
             KeysEvent::WrongPassphrase => self.is_wrong = true,

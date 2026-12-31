@@ -18,7 +18,7 @@ def field(kind, name, data):
     return Container(type=kind, key=name, value=data, next_byte=0xFF)
 
 
-def make(path, cipher, kdf, has_project=False):
+def make(path, cipher, kdf, has_project=False, has_wifi=False):
     path.unlink(missing_ok=True)
     book = create_database(str(path), password=PASSPHRASE)
     top = book.root_group
@@ -33,6 +33,11 @@ def make(path, cipher, kdf, has_project=False):
     if has_project:
         address = "https://evolos.services.ai.azure.com/api/projects/two"
         book.add_entry(group, "Project", "two", "project-key", url=address)
+    if has_wifi:
+        address = "wifi://devices"
+        book.add_entry(group, "For devices", "Home", "password for devices", url=address)
+        book.add_entry(group, "Home", "Home", "password of the PC", url="wifi:")
+        book.add_entry(group, "Garage", "Garage", "password of the garage", url=address)
     old = book.add_entry(top, "Old", "gone", "gone-key", url="https://api.mistral.ai/")
     book.trash_entry(old)
 
@@ -58,8 +63,22 @@ def make(path, cipher, kdf, has_project=False):
     book.save()
 
 
+def make_one_wifi(path):
+    """For the scenes in tests/qemu/arriving.py. Any keyboard can type its passphrase."""
+    path.unlink(missing_ok=True)
+    book = create_database(str(path), password="correct horse")
+    book.add_entry(book.root_group, "Wi-Fi", "Harbour", "sevengreenboats", url="wifi:")
+    parameters = book.kdbx.header.value.dynamic_header.kdf_parameters.data.dict
+    parameters["M"].value = 64 * 1024
+    parameters["I"].value = 2
+    parameters["P"].value = 2
+    book.save()
+
+
 here = Path(__file__).parent
+make_one_wifi(here / "one-wifi.kdbx")
 make(here / "aes-argon2d.kdbx", "aes", "argon2d")
 make(here / "chacha-argon2id.kdbx", "chacha", "argon2id")
 make(here / "aes-aes.kdbx", "aes", "aes")
 make(here / "with-project.kdbx", "chacha", "argon2id", has_project=True)
+make(here / "with-wifi.kdbx", "aes", "argon2d", has_wifi=True)

@@ -10,6 +10,7 @@ extern crate alloc;
 mod alerts;
 mod apart;
 mod cards;
+mod fresh;
 mod groups;
 mod marks;
 pub mod net;
@@ -25,5 +26,6 @@ mod words;
 
 pub use alerts::Alert;
 pub use apart::{Return, Runs};
+pub use fresh::First;
 pub use groups::{GroupStep, Pick};
 pub use state::{Action, Automation, Paired};

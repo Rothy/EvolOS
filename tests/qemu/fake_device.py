@@ -23,8 +23,16 @@ LIGHT = "garden light"
 
 
 class FakeDevice(FakeServer):
+    """`login` is the name and the password of the only Wi-Fi around it, or else it joins
+    any. `parts` are those that the program knows by one word, see its first lines."""
+
     def __init__(
-        self, has_cable: bool = False, address: str = ADDRESS, has_window: bool = False
+        self,
+        has_cable: bool = False,
+        address: str = ADDRESS,
+        login: tuple[str, str] | None = None,
+        parts: str = "",
+        beside_keyboard: bool = False,
     ) -> None:
         super().__init__(address, PORT)
         self.mac = b"\x52\x55\x00\x00\x00" + bytes.fromhex(address[-2:])
@@ -36,14 +44,15 @@ class FakeDevice(FakeServer):
         self.cable: socket.socket | None = None
         cargo = [find_cargo(), "run", "--quiet", "--locked", "--target", host_target()]
         self.program = subprocess.Popen(
-            [*cargo, "--package", "evolos-fake-device", "--", *["window"] * has_window],
+            [*cargo, "--package", "evolos-fake-device", "--", *parts.split()],
             cwd=ROOT,
             stdin=subprocess.PIPE,
             stdout=subprocess.PIPE,
             encoding="ascii",
         )
         self.key = self._do("key")
-        self.usb = self._plug() if has_cable else ()
+        self.wifi = f"network {' '.join(login)}" if login else "wifi"
+        self.usb = self._plug(beside_keyboard) if has_cable else ()
 
     def _do(self, line: str) -> str:
         with self.lock:
@@ -57,15 +66,26 @@ class FakeDevice(FakeServer):
     def own(self, key: str, rights: str) -> None:
         assert self._do(f"own {key} {rights}") == "done"
 
-    def _plug(self) -> tuple[str, ...]:
+    def login(self) -> str:
+        """The name and the password of the Wi-Fi that it has, or `none`."""
+        return self._do("login")
+
+    def _plug(self, beside_keyboard: bool) -> tuple[str, ...]:
         """Puts the device on a cable too. Returns what QEMU needs for it."""
-        assert self._do(f"wifi {ADDRESS} {ADDRESS_6}") == "done"
+        assert self._do(f"{self.wifi} {ADDRESS} {ADDRESS_6}") == "done"
         self.cable = socket.create_server(("127.0.0.1", 0))
         port = self.cable.getsockname()[1]
         threading.Thread(target=self._serve_cable, daemon=True).start()
+        chardev = ("-chardev", f"socket,id=cable,host=127.0.0.1,port={port}")
+        serial = "usb-serial,chardev=cable,always-plugged=on"
+        if not beside_keyboard:
+            return *chardev, "-device", serial
+        # The bus is the one of `qemu-xhci` in tools/qemu.py.
         return (
-            "-chardev", f"socket,id=cable,host=127.0.0.1,port={port}",
-            "-device", "usb-serial,chardev=cable,always-plugged=on",
+            *chardev,
+            "-device", "usb-hub,bus=usb.0,port=3",
+            "-device", "usb-kbd,bus=usb.0,port=3.1",
+            "-device", f"{serial},bus=usb.0,port=3.2",
         )
 
     def _serve_cable(self) -> None:

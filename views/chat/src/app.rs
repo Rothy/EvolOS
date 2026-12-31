@@ -34,6 +34,7 @@ use evolos_workshop_view::Workshop;
 
 use crate::{
     afar::Afar,
+    arriving::{Act, Arriving},
     automation::Asked,
     card::Seen,
     devices::Ordered,
@@ -169,6 +170,8 @@ pub enum Action {
     AskHere,
     /// No other computer sees this screen any more.
     AllowNothing,
+    /// On the card for a device that was plugged in.
+    Device(Act),
 }
 
 /// What fills the screen.
@@ -209,6 +212,8 @@ pub enum Question {
     Remote,
     /// Whether one that was stopped may still come back by itself.
     Stopped,
+    /// Whether to use a device that was plugged in.
+    Device,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -301,6 +306,8 @@ pub struct App {
     pub(crate) before_automation: View,
     pub(crate) automation: Automation,
     pub(crate) asked_by_automation: Asked,
+    /// What was plugged in and waits for a person.
+    pub(crate) arriving: Arriving,
     /// What other managers of the unit want here.
     pub(crate) remote: Remote,
     /// Who sees this screen from another computer.
@@ -446,6 +453,7 @@ impl App {
             before_automation: View::default(),
             automation: Automation::default(),
             asked_by_automation: Asked::default(),
+            arriving: Arriving::default(),
             remote: Remote::default(),
             shown_to: Shown::default(),
             hands: Hands::default(),
@@ -580,6 +588,7 @@ impl App {
             || self.setup.loads_models()
             || self.is_sending()
             || self.is_restarting()
+            || self.arriving.is_busy()
             || self.is_afar()
             || self.is_shown_to_others();
         // A new chat would not ask for the passphrase again.
@@ -596,6 +605,7 @@ impl App {
         self.automation.tick(now);
         self.end_old_groups();
         self.restart_in_time();
+        self.follow_arrival();
         self.open_waiting_card();
         self.watch_click();
         self.check_newer();
@@ -620,6 +630,7 @@ impl App {
             self.rest_of_restart(),
             self.rest_of_groups(),
             self.rest_of_screens(),
+            self.rest_of_arrival(),
             of_devices,
         ];
         rests.into_iter().flatten().min()
@@ -957,6 +968,8 @@ impl App {
             DeviceChange::SeeScreen => self.see_screen(),
             DeviceChange::Operate => self.operate_screen(),
             _ if self.waits_for_a_hand(Deed::Devices(change)) => {}
+            // The card asks for less than the dialog of the list.
+            DeviceChange::AskPair(port) if self.asks_about_port(port) => {}
             _ => self.devices.act(change),
         }
     }

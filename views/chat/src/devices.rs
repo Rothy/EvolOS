@@ -8,7 +8,7 @@ use alloc::{
     vec::Vec,
 };
 use evolos_actions::{Call, DeviceFunction, FunctionName, about_devices, is_written_in};
-use evolos_devices_view::{Action as Change, Known, explain};
+use evolos_devices_view::{Action as Change, Known, explain, keeps_wifi};
 use evolos_protocol::{DeviceProblem, DevicesEvent, DevicesRequest, Harm, PluggedState};
 
 use crate::{
@@ -39,6 +39,7 @@ impl App {
         self.devices.lost();
         self.helpers_lost();
         self.forget_devices_of_questions();
+        self.forget_arrivals();
         self.forget_remote();
         self.forget_shown();
         self.screens_lost();
@@ -48,7 +49,7 @@ impl App {
     }
 
     pub fn device(&mut self, event: DevicesEvent) {
-        if self.note_helper(&event) {
+        if self.note_helper(&event) || self.note_arrival(&event) {
             return;
         }
         self.note_device(&event);
@@ -58,6 +59,10 @@ impl App {
                 return self.ask_for_manager(question.clone());
             }
             DevicesEvent::AskState => return self.tell_state_again(),
+            DevicesEvent::KeepsWifi(name) => {
+                self.hint = Some((keeps_wifi(name), true));
+                return;
+            }
             DevicesEvent::Update(request) => return self.update_for_manager(*request),
             DevicesEvent::Restart {
                 number,
@@ -96,13 +101,14 @@ impl App {
         let DevicesEvent::Plugged(plugged) = event else {
             return;
         };
-        if self.asks_for_helper() {
+        if self.asks_for_helper() || self.arriving.knows(plugged.port) {
             // The page itself says what the board is good for.
             return;
         }
         let text = match &plugged.state {
             PluggedState::Embedded { .. } => {
-                "A device is connected by USB. Write \"show devices\" to pair it."
+                "EvolOS is looking at the device at USB. If no question comes, write \"show \
+                 devices\"."
             }
             PluggedState::Waiting => {
                 "Something is connected by USB. Write \"show devices\" to find out what it is."
@@ -275,15 +281,19 @@ impl App {
         known.is_some_and(|one| one.said.harm == Harm::Harmless)
     }
 
+    /// The view has the upper half of the numbers.
+    pub(crate) fn next_order(&mut self) -> u32 {
+        self.orders = (self.orders + 1) & (u32::MAX >> 1);
+        self.orders
+    }
+
     /// With `agreed`, a person has seen exactly this on a card.
     pub(crate) fn order(&mut self, function: DeviceFunction, on: Option<bool>, agreed: bool) {
         let message = self.answers_order.take();
         let Some(device) = function.device else {
             return;
         };
-        // The view has the upper half of the numbers.
-        self.orders = (self.orders + 1) & (u32::MAX >> 1);
-        let id = self.orders;
+        let id = self.next_order();
         let name = function.name.as_str().to_string();
         let request = match on {
             Some(on) => DevicesRequest::Switch {

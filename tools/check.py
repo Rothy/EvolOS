@@ -14,7 +14,7 @@ import turn  # noqa: E402
 from build import CAMERA, CELL_TARGET, CELLS, INTERPRETER, KERNEL_TARGET, MADE, MODEL, PLAYER, REMOTE, ROOT, find_cargo, host_target  # noqa: E402
 from embedded import CHIPS, cargo as firmware, has_compiler  # noqa: E402
 
-HOST = ("actions", "cell", "handbook", "protocol", "random", "release", "saved", "search", "zones", "setup", "kernel", "api", "elements", "views", "script", "view-parts", "driver-files", "made", "catalog", "device", "devices-view", "automation-view", "tasks-view", "player-view", "workshop-view", "analysis-view", "secure", "unit", "embedded", "parts", "recognize", "cable", "fake-device", "ti", "devices-cell", "session-cells", INTERPRETER, "remote-sdk", *CAMERA, *REMOTE, *CELLS)
+HOST = ("actions", "cell", "handbook", "protocol", "random", "release", "saved", "search", "zones", "setup", "kernel", "api", "elements", "views", "script", "view-parts", "driver-files", "made", "catalog", "device", "devices-view", "automation-view", "tasks-view", "player-view", "workshop-view", "analysis-view", "secure", "unit", "embedded", "parts", "recognize", "cable", "fake-device", "ti", "devices-cell", "arriving-cells", "session-cells", INTERPRETER, "remote-sdk", *CAMERA, *REMOTE, *CELLS)
 VENDORED = ("nr-tensor", "nr-token", "nr-model")
 BOOT = "qemu/boot_test.py"
 # What GitHub runs at the same time, with the scenes of the boot test.

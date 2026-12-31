@@ -5,14 +5,11 @@
 use alloc::{string::String, vec::Vec};
 use core::time::Duration;
 
-use evolos_device::{
-    Ear, LISTENING_PIN, MEASURING_PIN, Refusal, Reply, Request,
-    frame::{self, MAX_FRAME, Receiver},
-    readable,
-};
-use evolos_protocol::{MAX_SERIAL, Probe, ProbeProblem, Probed, SerialEvent, SerialRequest};
+use evolos_device::{Ear, LISTENING_PIN, MEASURING_PIN, Refusal, Reply, Request, readable};
+use evolos_protocol::{Probe, ProbeProblem, Probed, SerialEvent, SerialRequest};
 
-const SPEED: u32 = 115_200;
+use crate::wire::Wire;
+
 /// For one answer. Some boards start again when somebody opens their port.
 const PATIENCE: Duration = Duration::from_millis(1500);
 const TRIES: u32 = 4;
@@ -29,8 +26,7 @@ pub struct Probing {
     /// The next character of what the board says.
     from: u32,
     speed: Option<u32>,
-    receiver: Receiver,
-    number: u16,
+    wire: Wire,
     tries: u32,
     due: Duration,
     is_over: bool,
@@ -54,13 +50,13 @@ impl Probing {
             listens: false,
             from: 0,
             speed: None,
-            receiver: Receiver::new(),
-            number: 0,
+            wire: Wire::new(port),
             tries: 0,
             due: now + PATIENCE,
             is_over: false,
         };
-        (probing, SerialRequest::Open { port, speed: SPEED })
+        let open = probing.wire.open();
+        (probing, open)
     }
 
     pub fn deadline(&self) -> Duration {
@@ -79,15 +75,11 @@ impl Probing {
                 self.fail(ProbeProblem::Unplugged, &mut found);
             }
             SerialEvent::Data { bytes, .. } => {
-                for byte in bytes {
-                    if let Some(frame) = self.receiver.push::<Reply>(byte)
-                        && frame.number == self.number
-                        && !self.is_over
-                    {
-                        match frame.content {
-                            Some(reply) => self.answered(reply, now, &mut found),
-                            None => self.fail(ProbeProblem::TooOld, &mut found),
-                        }
+                for reply in self.wire.answers(bytes) {
+                    match reply {
+                        _ if self.is_over => {}
+                        Some(reply) => self.answered(reply, now, &mut found),
+                        None => self.fail(ProbeProblem::TooOld, &mut found),
                     }
                 }
             }
@@ -110,7 +102,7 @@ impl Probing {
             false => Vec::new(),
         };
         self.is_over = true;
-        last.push(SerialRequest::Close { port: self.port });
+        last.push(self.wire.close());
         last
     }
 
@@ -135,14 +127,7 @@ impl Probing {
     }
 
     fn send(&mut self, request: &Request) -> Vec<SerialRequest> {
-        // An answer that was late does not fit the next question.
-        self.number = self.number.wrapping_add(1);
-        let mut buffer = [0; MAX_FRAME];
-        let bytes = frame::write(self.number, request, &mut buffer).unwrap_or_default();
-        let port = self.port;
-        let parts = bytes.chunks(MAX_SERIAL).map(Vec::from);
-        let parts = parts.map(|bytes| SerialRequest::Write { port, bytes });
-        parts.collect()
+        self.wire.ask(request).unwrap_or_default()
     }
 
     fn answered(&mut self, reply: Reply, now: Duration, found: &mut Found) {

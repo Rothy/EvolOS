@@ -2,7 +2,7 @@
 
 use alloc::{collections::BTreeMap, vec::Vec};
 use core::time::Duration;
-use evolos_protocol::{MAX_NETWORK_NAME, MAX_NETWORKS, Safety, Station, WifiNetwork};
+use evolos_protocol::{ForDevices, MAX_NETWORK_NAME, MAX_NETWORKS, Safety, Station, WifiNetwork};
 
 use crate::frames::{
     self, BEACON, CHANNEL, Frame, HT_OPERATION, MORE_RATES, NAME, OLD_STATIONS, PROBE_RESPONSE,
@@ -14,6 +14,8 @@ use crate::safety::{Login, OPEN, Offer, Way, proven_elements};
 pub const OWN_RATES: [u8; 12] = [2, 4, 11, 22, 12, 18, 24, 36, 48, 72, 96, 108];
 const BASIC: u8 = 0x80;
 const MOST: usize = 128;
+/// The channels of 2.4 GHz end here, and devices know no others.
+const LAST_FOR_DEVICES: u8 = 14;
 /// An access point sends about ten beacons in a second.
 const KEPT: Duration = Duration::from_secs(90);
 
@@ -82,6 +84,16 @@ impl AccessPoint {
             seen: now,
             offered: proven_elements(body),
         })
+    }
+
+    /// Whether a device can sign in here: with WPA2, or if this PC uses no password,
+    /// without one.
+    fn takes_devices(&self, is_open: bool) -> bool {
+        let takes = |way: &Way| match is_open {
+            true => *way == OPEN,
+            false => way.login.is_some_and(|login| login != Login::Sae),
+        };
+        self.ways.as_ref().is_ok_and(|ways| ways.iter().any(takes))
     }
 
     fn safety(&self) -> Safety {
@@ -180,6 +192,25 @@ impl Nearby {
         self.0.iter().any(|it| it.name == name.as_bytes())
     }
 
+    /// Whether devices can join the network behind this access point, which this PC
+    /// joined. Only that one has proven that it belongs to the network. Anybody can send
+    /// its name with WPA2, to collect from a device what helps to guess the password.
+    pub fn for_devices(&self, joined: &AccessPoint, safety: Safety) -> ForDevices {
+        let is_open = safety == Safety::Open;
+        if !joined.takes_devices(is_open) {
+            return ForDevices::OnlyWpa3;
+        }
+        let is_in_reach = |it: &AccessPoint| {
+            it.name == joined.name
+                && (1..=LAST_FOR_DEVICES).contains(&it.station.channel)
+                && it.takes_devices(is_open)
+        };
+        match self.0.iter().chain([joined]).any(is_in_reach) {
+            true => ForDevices::Fits,
+            false => ForDevices::Unheard,
+        }
+    }
+
     /// WPA3 first, then the strongest.
     pub fn best(&self, name: &str, wish: Wish, without: &[[u8; 6]]) -> Option<(AccessPoint, Way)> {
         self.0
@@ -217,12 +248,16 @@ mod tests {
     const NOW: Duration = Duration::from_secs(1000);
 
     fn beacon(address: u8, name: &[u8], abilities: u16, more: &[u8]) -> Vec<u8> {
+        beacon_at(6, address, name, abilities, more)
+    }
+
+    fn beacon_at(channel: u8, address: u8, name: &[u8], abilities: u16, more: &[u8]) -> Vec<u8> {
         let mut body = vec![0; 8];
         body.extend(100_u16.to_le_bytes());
         body.extend(abilities.to_le_bytes());
         body.extend(element(NAME, name));
         body.extend(element(RATES, &[0x82, 0x84, 0x8b, 0x96, 0xff]));
-        body.extend(element(CHANNEL, &[6]));
+        body.extend(element(CHANNEL, &[channel]));
         body.extend(element(OLD_STATIONS, &[3]));
         body.extend(element(MORE_RATES, &[12, 0x98, 36, 108]));
         body.extend(more);
@@ -315,6 +350,62 @@ mod tests {
         assert_eq!(best(Wish::Password, &[[1; 6]]), Some(2));
         assert_eq!(best(Wish::OnlyWpa3, &[[1; 6]]), None);
         assert_eq!(best(Wish::Open, &[]), Some(3));
+    }
+
+    /// WPA2 beside WPA3.
+    fn both() -> Vec<u8> {
+        let [a, b, c] = [0x00, 0x0f, 0xac];
+        let suites = [
+            1, 0, a, b, c, 4, 1, 0, a, b, c, 4, 2, 0, a, b, c, 2, a, b, c, 8,
+        ];
+        element(RSN, &[&suites[..], &[0x80, 0]].concat())
+    }
+
+    /// What it says after this PC joined the first of these access points.
+    fn for_devices(safety: Safety, all: &[(u8, &[u8], u16, &[u8])]) -> ForDevices {
+        let mut nearby = Nearby::default();
+        for (address, (channel, name, abilities, more)) in (1..).zip(all) {
+            let beacon = beacon_at(*channel, address, name, *abilities, more);
+            nearby.hear(&Frame::read(&beacon).unwrap(), *channel, -50, NOW);
+        }
+        let joined = nearby.0.iter().find(|it| it.station.address == [1; 6]);
+        nearby.for_devices(joined.unwrap(), safety)
+    }
+
+    #[test]
+    fn devices_need_wpa2_at_a_low_channel() {
+        use ForDevices::{Fits, OnlyWpa3, Unheard};
+        let (wpa2, wpa3) = (&*protected(Login::Password), &*protected(Login::Sae));
+        let newer = &*protected(Login::PasswordSha256);
+        let both = &*both();
+        let home = |channel, more| (channel, &b"Home"[..], ENCRYPTED, more);
+        let open = |channel| (channel, &b"Home"[..], 0, &[][..]);
+        let other = (1, &b"Other"[..], ENCRYPTED, wpa2);
+        for (safety, all, expected) in [
+            (Safety::Wpa2, &[home(6, wpa2)][..], Fits),
+            (Safety::Wpa2, &[home(14, newer)], Fits),
+            (Safety::Wpa3, &[home(6, both)], Fits),
+            (Safety::Wpa3, &[home(6, wpa3)], OnlyWpa3),
+            // Only at 5 GHz, then at both.
+            (Safety::Wpa2, &[home(36, wpa2)], Unheard),
+            (Safety::Wpa2, &[home(36, wpa2), other], Unheard),
+            (Safety::Wpa2, &[home(36, wpa2), home(1, wpa2)], Fits),
+            (Safety::Wpa3, &[home(36, both), home(1, wpa2)], Fits),
+            (Safety::Wpa3, &[home(36, both), home(1, wpa3)], Unheard),
+            // A false one beside the real one.
+            (Safety::Wpa3, &[home(36, wpa3), home(1, wpa2)], OnlyWpa3),
+            (Safety::Wpa3, &[home(6, wpa3), home(1, wpa2)], OnlyWpa3),
+            (Safety::Wpa2, &[home(36, wpa2), open(1)], Unheard),
+            // Without a password.
+            (Safety::Open, &[open(6)], Fits),
+            (Safety::Open, &[open(36)], Unheard),
+            (Safety::Open, &[open(36), home(1, wpa2)], Unheard),
+            (Safety::Open, &[open(36), open(1)], Fits),
+        ] {
+            let channels: Vec<u8> = all.iter().map(|(channel, ..)| *channel).collect();
+            let found = for_devices(safety, all);
+            assert_eq!(found, expected, "{safety:?} at {channels:?}");
+        }
     }
 
     #[test]

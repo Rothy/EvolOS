@@ -215,7 +215,8 @@ impl Setup {
             self.question = None;
         }
         self.renumber_wifi(Vec::new());
-        if self.focus == Some(Action::Write(Field::WifiPassword)) {
+        let secret = [Field::WifiPassword, Field::NewPassphrase].map(Action::Write);
+        if self.focus.is_some_and(|focus| secret.contains(&focus)) {
             self.focus = None;
         }
     }
@@ -297,19 +298,22 @@ impl Setup {
         self.effects.push(Effect::Wifi(request));
     }
 
-    /// Only a PC with a Wi-Fi card shows this.
+    /// Only a PC with a Wi-Fi card shows all of this.
     pub(crate) fn draw_wifi(&mut self, scene: &mut Scene, flow: &mut Flow, is_operated: bool) {
         let told = self.network.first().and_then(|it| it.problem.as_ref());
         match &self.wifi.state {
-            WifiState::NoCard => return,
-            WifiState::Broken(problem) if told == Some(problem) => return,
+            // Without a card, a password for devices can still wait to be saved.
+            WifiState::NoCard => return self.draw_keeping_alone(scene, flow),
+            WifiState::Broken(problem) if told == Some(problem) => {
+                return self.draw_keeping_alone(scene, flow);
+            }
             _ => flow.apart(|at| scene.heading(at, 3, "Wi-Fi")),
         }
         if let WifiState::Broken(problem) = &self.wifi.state {
             let title = "The Wi-Fi card does not work";
             let text = format!("The card {problem}.");
             flow.near(|at| scene.alert(at, Tone::Warning, title, &text));
-            return;
+            return self.draw_keeping(scene, flow);
         }
         let mut can_leave = None;
         match &self.wifi.state {

@@ -10,6 +10,7 @@ use roxmltree::Node;
 use zeroize::Zeroizing;
 
 use super::content::Book;
+use crate::entries::Joins;
 
 /// From the start of the year 1 to that of 1970, in seconds.
 const BEFORE_1970: u64 = 62_135_596_800;
@@ -40,6 +41,7 @@ impl<'a> Change<'a> {
 }
 
 pub struct Network<'a> {
+    pub joins: Joins,
     pub name: &'a str,
     pub password: &'a str,
     /// For a new entry.
@@ -81,11 +83,14 @@ impl Network<'_> {
              <String><Key>Password</Key>",
             times.unwrap_or_default()
         );
-        let end = "</String><String><Key>URL</Key><Value>wifi:</Value></String>\
-                   <String><Key>Notes</Key><Value></Value></String><History></History></Entry>";
+        let end = format!(
+            "</String><String><Key>URL</Key><Value>{}</Value></String>\
+             <String><Key>Notes</Key><Value></Value></String><History></History></Entry>",
+            self.joins.address()
+        );
         let mut pieces = Vec::from([Piece::New(start)]);
         pieces.extend(value(self.secret()));
-        pieces.push(Piece::Old(end));
+        pieces.push(Piece::New(end));
         pieces
     }
 }
@@ -103,7 +108,7 @@ pub fn with_network<'a>(book: &Book<'a>, network: &Network) -> Option<Vec<Piece<
     let secrets = secrets(book)?;
     let is_it = |entry: &Node| {
         let url = book.value(*entry, "URL").unwrap_or_default();
-        url.trim().eq_ignore_ascii_case("wifi:")
+        Joins::of(url) == Some(network.joins)
             && book.value(*entry, "UserName") == Some(network.name)
     };
     let changes = match book.used().find(is_it) {

@@ -461,6 +461,7 @@ impl Automation {
                 self.put_choice_aside();
                 self.groups.was_removed = false;
                 self.net.close();
+                self.sensors.show_none_first();
             }
             Action::Net(step) => self.step(step),
             Action::AskToForget(is_asked) => self.is_asked_to_forget = is_asked,

@@ -6,6 +6,7 @@ extern crate alloc;
 pub mod descriptor;
 pub mod hid;
 pub mod loan;
+pub mod ports;
 pub mod recovery;
 pub mod serial;
 pub mod storage;

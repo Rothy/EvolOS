@@ -17,6 +17,7 @@ members = [
     "sdk/*",
     "services/*",
     "start",
+    "tests/arriving",
     "tests/device",
     "tests/devices",
     "tests/flood",

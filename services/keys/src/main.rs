@@ -1,7 +1,8 @@
 //! Holds the keys for models on the internet and the passwords of Wi-Fi
 //! networks. It only gets random numbers and the date, to write a new file: the
 //! fetcher reaches the providers for it, `wifi` joins the networks and the
-//! storage writes. Nobody else ever gets a key.
+//! storage writes. `devices` gets the password of a Wi-Fi that a person let devices
+//! have. Nobody else ever gets a key.
 #![no_std]
 #![no_main]
 
@@ -16,9 +17,9 @@ use evolos_keys::{
     kdbx::{Memory, room},
 };
 use evolos_protocol::{
-    CloudEvent, CloudPlace, CloudRequest, FromManager, Keeping, KeyFileEvent, KeyFileRequest,
-    KeysEvent, KeysRequest, Link, MANAGER, ModelList, PostEvent, PostRequest, ROUND, Service,
-    ToManager, VERSION, WifiKeysEvent, WifiKeysRequest,
+    CloudEvent, CloudPlace, CloudRequest, DeviceWifiEvent, DeviceWifiRequest, FromManager, Keeping,
+    KeyFileEvent, KeyFileRequest, KeysEvent, KeysRequest, Link, MANAGER, ModelList, PostEvent,
+    PostRequest, ROUND, Service, ToManager, VERSION, WifiKeysEvent, WifiKeysRequest,
 };
 
 evolos_cell::main!(main, heap: 16 << 20);
@@ -55,6 +56,7 @@ struct Cell {
     picker: Option<Link<CloudEvent, CloudRequest>>,
     fetcher: Option<Link<PostRequest<CloudPlace>, PostEvent>>,
     wifi: Option<Link<WifiKeysEvent, WifiKeysRequest>>,
+    devices: Option<Link<DeviceWifiEvent, DeviceWifiRequest>>,
 }
 
 fn main() {
@@ -67,6 +69,7 @@ fn main() {
         picker: None,
         fetcher: None,
         wifi: None,
+        devices: None,
     };
     loop {
         cell.serve_manager();
@@ -75,6 +78,7 @@ fn main() {
         cell.serve_picker();
         cell.serve_fetcher();
         cell.serve_wifi();
+        cell.serve_devices();
         cell.sleep();
     }
 }
@@ -129,6 +133,10 @@ impl Cell {
                     self.wifi = Some(Link::new(channel));
                     self.handle(Input::WifiConnected);
                 }
+                Service::DeviceWifi => {
+                    self.devices = Some(Link::new(channel));
+                    self.handle(Input::DevicesConnected);
+                }
                 _ => {}
             }
         }
@@ -164,6 +172,17 @@ impl Cell {
             match self.wifi.as_mut().map(Link::receive) {
                 Some(Ok(Some((request, _)))) => self.handle(Input::Wifi(request)),
                 Some(Err(_)) => self.wifi = None,
+                _ => break,
+            }
+        }
+    }
+
+    fn serve_devices(&mut self) {
+        self.devices.take_if(|devices| devices.flush().is_err());
+        for _ in 0..ROUND {
+            match self.devices.as_mut().map(Link::receive) {
+                Some(Ok(Some((request, _)))) => self.handle(Input::Devices(request)),
+                Some(Err(_)) => self.devices = None,
                 _ => break,
             }
         }
@@ -226,6 +245,15 @@ impl Cell {
                 Output::Fetcher(request) => self.fetcher.as_mut().map(|it| it.send(&request)),
                 Output::Wifi(event) => self.wifi.as_mut().map(|it| it.send(&event)),
                 Output::Storage(request) => self.storage.as_mut().map(|it| it.send(&request)),
+                Output::Devices(event) => {
+                    match event {
+                        DeviceWifiEvent::Given { .. } => log!("device management gets a Wi-Fi"),
+                        DeviceWifiEvent::NotGiven { .. } => {
+                            log!("device management gets no Wi-Fi");
+                        }
+                    }
+                    self.devices.as_mut().map(|it| it.send(&event))
+                }
             };
             if is_heard.is_some_and(|result| result.is_err()) {
                 log!("a message was lost");
@@ -242,12 +270,14 @@ impl Cell {
         let mut handles = Vec::from([self.manager.handle()]);
         handles.extend(self.storage.as_ref().map(Link::handle));
         handles.extend(self.wifi.as_ref().map(Link::handle));
+        handles.extend(self.devices.as_ref().map(Link::handle));
         let [chat, picker, fetcher] = is_behind;
         handles.extend(self.chat.as_ref().filter(|_| !chat).map(Link::handle));
         handles.extend(self.picker.as_ref().filter(|_| !fetcher).map(Link::handle));
         handles.extend(self.fetcher.as_ref().filter(|_| !picker).map(Link::handle));
         let is_late = is_behind.contains(&true)
             || self::is_behind(&self.wifi)
+            || self::is_behind(&self.devices)
             || self::is_behind(&self.storage);
         let limit = is_late.then_some(RETRY);
         match wait(&handles, limit) {
@@ -265,7 +295,9 @@ fn note(event: &KeysEvent) {
         KeysEvent::Answered { cloud, status } => log!("{cloud:?} answers with {status}"),
         KeysEvent::List(ModelList::None)
         | KeysEvent::Keeping(Keeping::Nothing)
-        | KeysEvent::Models(_) => {}
+        | KeysEvent::Models(_)
+        | KeysEvent::Networks { .. }
+        | KeysEvent::Let { .. } => {}
         KeysEvent::Keeping(keeping) => log!("passwords of Wi-Fi networks: {keeping:?}"),
         KeysEvent::List(list) => log!("the models of the projects are {list:?}"),
     }

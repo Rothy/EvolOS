@@ -40,6 +40,9 @@ impl App {
         if question == Question::Stopped {
             return self.draw_stopped(scene);
         }
+        if question == Question::Device {
+            return self.draw_arrival(scene);
+        }
         let warnings = self.warnings(question);
         let width = 440.min(whole.width - 2 * MARGIN).max(1);
         let facts = match question {
@@ -180,7 +183,8 @@ impl App {
             | Question::Automation
             | Question::Group
             | Question::Remote
-            | Question::Stopped => return,
+            | Question::Stopped
+            | Question::Device => return,
         };
         if !warnings.is_empty() {
             let facts: Vec<_> = facts.iter().map(|(name, it)| (*name, &it[..])).collect();

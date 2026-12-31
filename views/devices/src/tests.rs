@@ -7,13 +7,13 @@ use evolos_device::{
 use evolos_elements::font::Fonts;
 use evolos_protocol::{
     DeviceDetails, DeviceInfo, DeviceKind, DeviceProblem, DeviceSetup, DevicesEvent,
-    DevicesRequest, FIRST_RIGHTS, FunctionInfo, Harm, Key, Offers, PairingProblem, PairingStep,
-    PartInfo, Plugged, PluggedState, Said, keys, read_tags, tags_text,
+    DevicesRequest, FIRST_RIGHTS, FunctionInfo, Harm, Key, Offers, PairWifi, PairingProblem,
+    PairingStep, PartInfo, Plugged, PluggedState, Said, keys, read_tags, tags_text,
 };
 
 use crate::{Action, Choose, Devices, Field, Show, Sort, explain, state::Question};
 
-const KEY: PublicKey = PublicKey([1; 32]);
+pub(crate) const KEY: PublicKey = PublicKey([1; 32]);
 const OTHER: PublicKey = PublicKey([2; 32]);
 pub(crate) const SIZE: (i32, i32) = (1366, 768);
 
@@ -71,7 +71,7 @@ fn three() -> [FunctionInfo; 3] {
     ]
 }
 
-fn view(rights: Rights) -> Devices {
+pub(crate) fn view(rights: Rights) -> Devices {
     let mut view = Devices::default();
     add(&mut view, KEY, rights, &three());
     view.act(Action::Open(KEY));
@@ -166,7 +166,7 @@ fn other_functions_have_to_be_accepted_as_they_are_shown() {
     assert!(!actions(&mut view, SIZE).contains(&Action::Accept));
 }
 
-fn write(view: &mut Devices, field: Field, text: &str) {
+pub(crate) fn write(view: &mut Devices, field: Field, text: &str) {
     view.act(Action::Write(field));
     for letter in text.chars() {
         view.write(&mut Fonts::new(), letter);
@@ -380,7 +380,7 @@ fn only_an_open_page_is_watched() {
     assert_eq!(view.take_effects(), watch(None));
 }
 
-fn details(parts: u8) -> DevicesEvent {
+pub(crate) fn details(parts: u8) -> DevicesEvent {
     DevicesEvent::Details {
         device: KEY,
         details: Box::new(DeviceDetails {
@@ -485,7 +485,7 @@ fn a_failed_wish_is_explained_at_its_device() {
     assert_eq!(view.all[1].problem, None);
 }
 
-fn plugged(state: PluggedState) -> DevicesEvent {
+pub(crate) fn plugged(state: PluggedState) -> DevicesEvent {
     DevicesEvent::Plugged(Plugged {
         port: 3,
         name: "USB\u{202e} port\n".into(),
@@ -493,7 +493,7 @@ fn plugged(state: PluggedState) -> DevicesEvent {
     })
 }
 
-fn embedded(name: &str) -> PluggedState {
+pub(crate) fn embedded(name: &str) -> PluggedState {
     PluggedState::Embedded {
         name: name.into(),
         chip: "ESP32-C3".into(),
@@ -532,8 +532,9 @@ fn a_device_at_usb_is_paired_and_opened() {
         DevicesRequest::Pair {
             id,
             port: 3,
-            name,
-            access: Some(_),
+            name: Some(name),
+            wifi: PairWifi::Typed(_),
+            met: None,
         },
     ] = &effects[..]
     else {
@@ -579,7 +580,10 @@ fn whoever_cancels_ends_the_pairing() {
     let effects = view.take_effects();
     assert!(matches!(
         effects[..],
-        [DevicesRequest::Pair { access: None, .. }]
+        [DevicesRequest::Pair {
+            wifi: PairWifi::Keep,
+            ..
+        }]
     ));
     view.act(Action::Cancel);
     assert_eq!(view.take_effects(), [DevicesRequest::StopPairing]);

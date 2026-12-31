@@ -13,11 +13,13 @@ sys.path.insert(0, str(TOOLS))
 from turn import PLACES  # noqa: E402
 
 TURN = TOOLS / "turn.py"
-# Notes when it begins and ends.
-WORK = """import sys, time
+# Notes when it begins and ends. Each note is a file: on Windows, two programs that write at the end of the
+# same file at the same moment lose a line.
+WORK = """import pathlib, sys, time
 for word in ("begin", "end"):
-    with open(sys.argv[1], "a") as notes:
-        notes.write(f"{word} {sys.argv[2]}\\n")
+    folder = pathlib.Path(sys.argv[1])
+    folder.mkdir(exist_ok=True)
+    (folder / f"{time.time_ns():020} {word} {sys.argv[2]}").touch(exist_ok=False)
     time.sleep(float(sys.argv[3]) if word == "begin" else 0)
 """
 
@@ -46,8 +48,9 @@ def wait_for(what: str, is_there) -> None:
 
 
 def notes(home: Path) -> list[str]:
-    file = home / "notes"
-    return file.read_text().splitlines() if file.exists() else []
+    """In the order in which they were written."""
+    folder = home / "notes"
+    return [file.name.split(" ", 1)[1] for file in sorted(folder.iterdir())] if folder.exists() else []
 
 
 def tickets(home: Path) -> int:

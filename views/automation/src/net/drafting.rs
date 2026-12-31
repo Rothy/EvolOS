@@ -602,6 +602,8 @@ impl Automation {
 
     /// Somebody removed the plan. What the person wants can still be saved.
     pub(crate) fn follow_gone_plan(&mut self, number: u32) {
+        let gone = Source::Plan(number);
+        self.net.source.take_if(|source| *source == gone);
         let draft = self.net.draft.as_mut();
         if let Some(draft) = draft.filter(|draft| draft.number() == Some(number)) {
             draft.before = None;

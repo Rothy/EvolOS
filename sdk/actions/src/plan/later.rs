@@ -64,7 +64,10 @@ pub fn is_only_once(text: &str) -> bool {
         || from_now.any(|(at, _)| {
             let behind = all[at + 2..].iter().take(IN_BETWEEN);
             behind.into_iter().any(|word| has(SPANS, word))
-                || has(SPANS, all[at + 1].trim_start_matches(|one: char| one.is_ascii_digit()))
+                || has(
+                    SPANS,
+                    all[at + 1].trim_start_matches(|one: char| one.is_ascii_digit()),
+                )
         })
 }
 

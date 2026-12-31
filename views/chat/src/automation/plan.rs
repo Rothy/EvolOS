@@ -6,8 +6,8 @@ use alloc::{
     string::{String, ToString},
 };
 use evolos_actions::{
-    Call, NoWish, PlanWish, about_automation, asks_for_answer, is_about_plans, is_only_once, may_be_later,
-    may_be_plan, names_state, plan_wish, wanted_plan,
+    Call, NoWish, PlanWish, about_automation, asks_for_answer, is_about_plans, is_only_once,
+    may_be_later, may_be_plan, names_state, plan_wish, wanted_plan,
 };
 use evolos_automation_view::{Meant, NoPlan};
 
@@ -19,7 +19,8 @@ use crate::{
 };
 
 const HERE: &str = "Here it is. Look at it and select Save.";
-const AGAIN: &str = "This happens again and again, and not only once. Select Save only if you want that.";
+const AGAIN: &str =
+    "This happens again and again, and not only once. Select Save only if you want that.";
 const GOES: &str = "Should this automation go? Answer in the view.";
 const IS_GONE: &str = "This automation does not exist any more.";
 const NOT_SAVED: &str = "What is open here is not saved yet, so Cancel is enough to leave it.";

@@ -1,0 +1,81 @@
+name: Website
+
+# Publishes evolos.org after each change to main or to the wiki. The build stops
+# if a link leads nowhere, and then the website stays as it was.
+on:
+  push:
+    branches: [main]
+  gollum:
+
+permissions: {}
+
+# Two at once could delete each other's files. The newest one that waits goes next.
+concurrency: website
+
+jobs:
+  publish:
+    if: github.repository == 'Rothy/EvolOS'
+    runs-on: ubuntu-26.04
+    timeout-minutes: 15
+    # Only main may use it. It holds the imprint, because that names a person.
+    environment:
+      name: website
+      url: https://evolos.org
+    permissions:
+      contents: read
+      id-token: write
+    env:
+      AZURE_STORAGE_ACCOUNT: evolos
+      AZURE_STORAGE_AUTH_MODE: login
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: main
+          # The pages say when they changed.
+          fetch-depth: 0
+          persist-credentials: false
+      # Ubuntu protects its own Python packages, but this computer is thrown away.
+      - run: python3 -m pip install --break-system-packages --requirement website/requirements.txt
+      - name: Write the imprint
+        env:
+          IMPRINT: ${{ secrets.IMPRINT }}
+        run: |
+          test -n "$IMPRINT"
+          printf '%s\n' "$IMPRINT" > website/imprint.md
+      # These are names, not secrets. The identity trusts only this environment
+      # and may only write the website and read its small pictures.
+      - uses: azure/login@dd104cccd42cbd608de2c6d3d0c5822097a29b4e # v3.1.1
+        with:
+          client-id: c4758b74-71ba-4bf8-98f3-99c7e1870185
+          tenant-id: f813e220-6e7e-4a5d-9e75-389a56b3943c
+          subscription-id: 2538c4ef-348c-4d22-9411-bb6094f5ffc1
+          allow-no-subscriptions: true
+      - name: Get the small pictures
+        run: |
+          mkdir -p target/website/pictures
+          az storage blob download-batch --source pictures --destination target/website/pictures --only-show-errors --output none
+      - run: python3 website/build.py --live
+      - name: Upload
+        working-directory: target/website/site
+        run: |
+          upload() { az storage blob upload-batch --destination '$web' --source . --overwrite --only-show-errors --output none "$@"; }
+          # What the pages need comes first, so that no page is without its style.
+          upload --pattern 'images/*.png' --content-cache-control 'public, max-age=86400'
+          upload --pattern 'images/*.webp' --content-type image/webp --content-cache-control 'public, max-age=86400'
+          upload --pattern 'fonts/*' --content-type font/ttf --content-cache-control 'public, max-age=86400'
+          short='public, max-age=300'
+          upload --pattern '*.css' --content-cache-control "$short"
+          upload --pattern '*.svg' --content-cache-control "$short"
+          upload --pattern '*.txt' --content-type 'text/plain; charset=utf-8' --content-cache-control "$short"
+          upload --pattern '*.html' --content-type 'text/html; charset=utf-8' --content-cache-control "$short"
+          upload --pattern '*.xml' --content-type 'application/xml' --content-cache-control "$short"
+      - name: Delete what is gone
+        working-directory: target/website/site
+        run: |
+          find . -type f -printf '%P\n' | sort > ../now
+          test -s ../now
+          az storage blob list --container-name '$web' --num-results '*' --query '[].name' --output tsv | sort > ../before
+          comm -13 ../now ../before | while IFS= read -r name; do
+            echo "Deleting $name"
+            az storage blob delete --container-name '$web' --name "$name" --only-show-errors --output none
+          done

@@ -3,8 +3,8 @@
 use std::{net::IpAddr, time::Duration};
 
 use evolos_device::{
-    Access, Addresses, Name, NetworkProblem, Password, PublicKey, Publisher, Reply, Request,
-    Rights, frame::Receiver,
+    Access, Addresses, Managers, Name, NetworkProblem, Password, PublicKey, Publisher, Reply,
+    Request, Rights, frame::Receiver,
 };
 use evolos_fake_device::{FakeDevice, publisher, random};
 use evolos_protocol::{
@@ -14,6 +14,7 @@ use evolos_protocol::{
 use crate::{
     Agreed, Center, Effect,
     device::leading::Lead,
+    managers_tests::Home,
     pairing::{Paired, Pairing, Progress, Wanted},
     tests::output,
 };
@@ -145,9 +146,18 @@ fn pair(
     wanted: Wanted,
     me: PublicKey,
 ) -> (Result<Paired, PairingProblem>, Vec<PairingStep>) {
+    pair_with(cable, wanted, |_| Some(Lead::alone(me)))
+}
+
+/// `lead` hears what the device was asked until then.
+fn pair_with(
+    cable: &mut Cable,
+    wanted: Wanted,
+    lead: impl Fn(&[Request]) -> Option<Lead>,
+) -> (Result<Paired, PairingProblem>, Vec<PairingStep>) {
     let mut now = Duration::from_secs(50);
-    let (lead, publisher) = (Lead::alone(me), publisher(PUBLISHER));
-    let (mut pairing, open) = Pairing::new(wanted, agreed(), lead, publisher, 1, now);
+    let (first, publisher) = (lead(&[]).unwrap(), publisher(PUBLISHER));
+    let (mut pairing, open) = Pairing::new(wanted, agreed(), first, publisher, 1, now);
     let mut requests = vec![open];
     let mut steps = Vec::new();
     let mut take = |progress: Progress, requests: &mut Vec<_>| {
@@ -158,6 +168,10 @@ fn pair(
     for round in 0..400 {
         for request in std::mem::take(&mut requests) {
             for event in cable.take(&request) {
+                let progress = pairing.follow(lead(&cable.asked), now);
+                if let Some(result) = take(progress, &mut requests) {
+                    return (result, steps);
+                }
                 let progress = pairing.event(event, now);
                 if let Some(result) = take(progress, &mut requests) {
                     let close = SerialRequest::Close { port: PORT };
@@ -209,6 +223,84 @@ fn a_device_gets_its_wifi_its_owner_and_its_name() {
     // Once more, and it keeps its Wi-Fi.
     let again = pair(&mut cable, wanted(None), ME).0;
     assert_eq!(again, Ok(paired));
+}
+
+fn managers(cable: &mut Cable) -> Managers {
+    match cable.device.over_cable(Request::Managers) {
+        Reply::Managers(managers) => managers,
+        other => panic!("{other:?}"),
+    }
+}
+
+/// The person sits at the second one. The first one leads.
+#[test]
+fn a_device_at_the_cable_of_another_manager_gets_the_whole_unit() {
+    let mut home = Home::with_unit(3, 0);
+    home.join(1, "Kitchen");
+    home.join(2, "Cellar");
+    home.pass(5);
+    let lead = home.pcs[1].center.devices.lead_at_cable().unwrap();
+    let mut cable = Cable::new();
+    let given = |_: &[Request]| Some(lead.clone());
+    let (result, _) = pair_with(&mut cable, wanted(access("a long password")), given);
+    assert_eq!(result.unwrap().key, cable.device.key());
+    let list = managers(&mut cable);
+    let keys: Vec<PublicKey> = list.all.iter().map(|one| one.key).collect();
+    assert_eq!(keys.len(), 3);
+    for at in 0..3 {
+        assert!(keys.contains(&home.own_key(at)), "{at}");
+        assert_eq!(
+            cable.device.node.rights(&home.own_key(at)),
+            Some(Rights::ALL)
+        );
+    }
+    let role = home.pcs[0].center.devices.unit().unwrap().role;
+    assert_eq!(role.active, home.own_key(0));
+    assert_eq!(
+        (list.leader, list.number),
+        (Some(role.active), role.version.number)
+    );
+}
+
+/// The Wi-Fi can take minutes, and the role goes to another one before each question.
+#[test]
+fn whoever_leads_at_the_end_gets_the_device() {
+    let [old, new, other] = [4, 5, 6].map(|number| PublicKey([number; 32]));
+    let led_by = |leader, number, rest: PublicKey| Lead {
+        leader,
+        number,
+        managers: vec![
+            (leader, "One".try_into().unwrap()),
+            (rest, "Two".try_into().unwrap()),
+        ],
+    };
+    let (before, after) = (led_by(old, 3, other), led_by(new, 4, other));
+    let mut cable = Cable::new();
+    let is_ok = |result: Result<_, _>| assert!(result.is_ok(), "{result:?}");
+    let known = |cable: &mut Cable, lead: &dyn Fn(&[Request]) -> Option<Lead>| {
+        pair_with(cable, wanted(access("a long password")), lead).0
+    };
+    is_ok(known(&mut cable, &|_| Some(before.clone())));
+    let all = cable.asked.len();
+    assert!(all > 6, "{:?}", cable.asked);
+    for at in 0..all {
+        let mut cable = Cable::new();
+        is_ok(known(&mut cable, &|asked| {
+            let lead = if asked.len() > at { &after } else { &before };
+            Some(lead.clone())
+        }));
+        let list = managers(&mut cable);
+        assert_eq!((list.leader, list.number), (Some(new), 4), "{at}");
+        let keys = list.all.iter().map(|one| one.key);
+        assert_eq!(keys.collect::<Vec<_>>(), [new, other], "{at}");
+
+        // This computer has no key any more.
+        let mut cable = Cable::new();
+        let result = known(&mut cable, &|asked| {
+            (asked.len() <= at).then(|| before.clone())
+        });
+        assert_eq!(result, Err(PairingProblem::NoKey), "{at}");
+    }
 }
 
 fn publishers(cable: &mut Cable) -> Vec<PublicKey> {

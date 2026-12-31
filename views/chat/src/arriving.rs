@@ -8,6 +8,8 @@ mod agree;
 mod card_tests;
 #[cfg(test)]
 mod change_tests;
+#[cfg(test)]
+mod elsewhere_tests;
 mod groups;
 #[cfg(test)]
 mod groups_tests;
@@ -21,14 +23,14 @@ pub(crate) mod tests;
 mod view;
 mod words;
 
-use alloc::{string::String, vec::Vec};
+use alloc::{format, string::String, vec::Vec};
 use core::time::Duration;
 use evolos_device::{Link, NetworkProblem, PublicKey};
-use evolos_devices_view::{Networks, not_paired};
+use evolos_devices_view::{Networks, READY_WITHOUT_LIST, not_paired};
 use evolos_elements::editor::Editor;
 use evolos_protocol::{
-    DevicesEvent, ForDevices, KeysEvent, KeysState, KnownWifi, MAX_NETWORKS, Met, PairWifi,
-    PairingProblem, Tag, UnitInfo, WifiState,
+    DeskState, DevicesEvent, ForDevices, KeysEvent, KeysState, KnownWifi, MAX_NETWORKS, Met,
+    PairWifi, PairingProblem, Tag, WifiState,
 };
 use evolos_setup::{LONGEST_PASSPHRASE, key_of};
 
@@ -60,6 +62,8 @@ pub enum Act {
     Save,
     /// Opens the page with the Wi-Fi of all devices.
     Rules,
+    /// Opens the page of the computer that keeps the list.
+    Keeper,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -98,8 +102,8 @@ enum Stage {
     Type,
     /// A keyboard at the same port could press "yes" by itself.
     Beside,
-    /// Another manager has the devices.
-    Elsewhere,
+    /// Another computer keeps the list, and nothing can be added to it now.
+    Elsewhere(DeskState),
     /// The keys were asked to let devices have the network.
     Letting {
         id: u32,
@@ -143,6 +147,8 @@ struct Card {
     tag: Option<Tag>,
     /// The Wi-Fi of this PC, if the rule for all devices proposes another one.
     differs: Option<String>,
+    /// The device was told something, so the pairing did not end before it began.
+    has_begun: bool,
 }
 
 /// The newest talk with the device at one port.
@@ -235,7 +241,7 @@ impl Arriving {
             Stage::Unlock => (2, String::new()),
             Stage::Type => (3, String::new()),
             Stage::Beside => (4, String::new()),
-            Stage::Elsewhere => (5, String::new()),
+            Stage::Elsewhere(desk) => (5, format!("{desk:?}")),
             // The card says the same in both.
             Stage::Letting { .. } | Stage::Pairing { .. } => (6, String::new()),
             Stage::Failed => (7, String::new()),
@@ -279,7 +285,12 @@ impl App {
             DevicesEvent::Unplugged(port) => self.unplugged(*port),
             DevicesEvent::Removed(device) => self.forget_removed(*device),
             // The card says the same during all steps.
-            DevicesEvent::Pairing { id, .. } if self.is_pairing(*id) => return true,
+            DevicesEvent::Pairing { id, .. } if self.is_pairing(*id) => {
+                if let Some(card) = &mut self.arriving.card {
+                    card.has_begun = true;
+                }
+                return true;
+            }
             DevicesEvent::Paired { id, device } if self.is_pairing(*id) => {
                 self.is_paired(*device);
                 return true;
@@ -322,6 +333,8 @@ impl App {
         match stage.map(|card| &card.stage) {
             // The answer to what the person agreed to comes later.
             Some(Stage::Pairing { .. } | Stage::Waiting(_) | Stage::Works { .. }) => {}
+            // What it says about itself changes nothing about the other computer.
+            Some(Stage::Elsewhere(_)) => self.propose_again(),
             Some(_) if is_other => {
                 self.replaces_card();
                 self.begin(port, String::new());
@@ -497,18 +510,25 @@ impl App {
     }
 
     pub(crate) fn propose_again(&mut self) {
+        if self.devices.desk() == DeskState::Asking {
+            // The other computer answers in a moment, or it turns out to be away.
+            return;
+        }
+        let is_open = |card: &&Card| !card.is_chosen || matches!(card.stage, Stage::Elsewhere(_));
         // Nobody chose what the card says, so it can say something better now.
-        let Some(card) = self.arriving.card.as_ref().filter(|card| !card.is_chosen) else {
+        let Some(card) = self.arriving.card.as_ref().filter(is_open) else {
             return;
         };
         let is_guess = match card.stage {
-            Stage::Offer => true,
+            Stage::Offer | Stage::Elsewhere(_) => true,
             // Without a Wi-Fi, nobody has asked for the others yet.
             Stage::Choose => card.way.is_none(),
             _ => false,
         };
         if is_guess
             && let Some((stage, way, _)) = self.propose(card.port)
+            // What it says about the last try stays until the other computer changes.
+            && !(stage == card.stage && matches!(stage, Stage::Elsewhere(_)))
             && ((&stage, &way) != (&card.stage, &card.way)
                 || self.wifi_that_differs(card.port, way.as_ref()) != card.differs)
         {
@@ -539,7 +559,13 @@ impl App {
             }
             PairingProblem::NoPassword => self.lacks_password(),
             PairingProblem::BesideInput => self.go(Stage::Beside, String::new()),
-            PairingProblem::Passive => self.go(Stage::Elsewhere, String::new()),
+            // Nothing is missing at the device.
+            PairingProblem::Away | PairingProblem::Passive => {
+                let card = self.arriving.card.as_ref();
+                let has_begun = card.is_some_and(|card| card.has_begun);
+                let problem = if has_begun { READY_WITHOUT_LIST } else { "" };
+                self.go(Stage::Elsewhere(self.devices.desk()), problem.into());
+            }
             PairingProblem::Changed => self.begin(port, not_paired(problem)),
             PairingProblem::NoNetwork => {
                 self.go(Stage::Failed, words::NOT_IN_ITS_WIFI.into());
@@ -614,14 +640,12 @@ impl App {
         }
         let met = self.arriving.met(port);
         met.is_some_and(|met| {
-            let guess = self.guess(met);
-            let waits = guess == Guess::Wait;
-            !waits || met.beside_input || self.is_passive()
+            if met.known.is_none() && !self.has_list() {
+                return self.devices.desk() != DeskState::Asking;
+            }
+            let waits = self.guess(met) == Guess::Wait;
+            !waits || met.beside_input
         })
-    }
-
-    fn is_passive(&self) -> bool {
-        self.devices.unit().is_some_and(UnitInfo::is_passive)
     }
 
     /// The person wants this port on the card, also if it was there before. Returns false
@@ -666,7 +690,10 @@ impl App {
         };
         let is_beside = met.beside_input;
         let (stage, way) = match guess {
-            _ if self.is_passive() => (Stage::Elsewhere, None),
+            // One that is in the list only needs a Wi-Fi, and nobody else for that.
+            _ if met.known.is_none() && !self.has_list() => {
+                (Stage::Elsewhere(self.devices.desk()), None)
+            }
             Guess::Stay(name) => (Stage::Offer, Some(Way::Stay(name))),
             Guess::Use(one) if one.is_open => (Stage::Offer, Some(Way::Open(one.name))),
             _ if is_beside => (Stage::Beside, None),
@@ -716,6 +743,7 @@ impl App {
             is_chosen,
             tag,
             differs,
+            has_begun: false,
         });
         self.card_says_something_else(self.focus_of_arrival());
     }

@@ -58,11 +58,12 @@ impl Lead {
     }
 
     /// The first list, over the cable. `None` if the device belongs to a unit of
-    /// somebody else, which stays as it is.
+    /// somebody else, which stays as it is. One manager of this unit is enough: the
+    /// others can have come and gone while the device was off.
     pub fn first_list(&self, old: &Managers) -> Option<Managers> {
-        let is_foreign = old.all.iter().any(|owner| !self.is_in(owner.key));
+        let is_ours = old.all.is_empty() || old.all.iter().any(|owner| self.is_in(owner.key));
         let is_right = old.leader == Some(self.leader) && self.list_after(old).is_none();
-        if is_foreign && !old.all.iter().any(|owner| owner.key == self.leader) || is_right {
+        if !is_ours || is_right {
             return None;
         }
         let number = old.number.max(self.number);

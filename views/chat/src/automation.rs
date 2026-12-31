@@ -13,6 +13,9 @@ mod group;
 pub(crate) mod group_tests;
 #[cfg(test)]
 mod heap_tests;
+mod meanwhile;
+#[cfg(test)]
+mod meanwhile_tests;
 mod plan;
 #[cfg(test)]
 mod plan_tests;
@@ -53,6 +56,10 @@ pub(crate) struct Asked {
     group: Option<group::Card>,
     /// What was agreed to on such cards.
     agreed: Vec<group::Agreed>,
+    /// What the open card for an order in the chat is about.
+    order: Option<group::Known>,
+    /// How many functions of the device that arrived last follow it.
+    coming: u8,
     talk: plan::Talk,
 }
 
@@ -111,7 +118,7 @@ impl App {
         let (Some(me), Some(active), Some(runs)) = (me, active, runs) else {
             return Runs::Here;
         };
-        if runs.is_active {
+        if runs.is_active && runs.is_me {
             Runs::Here
         } else if runs.is_me {
             let manager = manager_name(active);

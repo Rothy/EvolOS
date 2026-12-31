@@ -94,6 +94,20 @@ fn a_passive_manager_cannot_take_automation() {
     assert_eq!(app.take_effects(), []);
 }
 
+/// The kitchen sees the devices of the cellar, but none of its automations.
+#[test]
+fn the_other_computer_of_a_unit_says_where_automation_runs() {
+    let mut app = at_home();
+    app.device(unit(KITCHEN, CELLAR, CELLAR));
+    app.automation(AutomationEvent::Devices(DevicesState::Passive));
+    let all = all_texts(&mut app);
+    assert!(all.contains(APART), "{all}");
+    assert!(all.contains("The EvolOS that started the unit"), "{all}");
+    assert!(!all.contains("Run it here"), "{all}");
+    app.change_thing(ThingChange::RunHere);
+    assert_eq!(app.take_effects(), []);
+}
+
 #[test]
 fn whoever_runs_it_names_the_evolos_with_the_devices() {
     let mut app = at_home();

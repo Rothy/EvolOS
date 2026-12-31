@@ -17,11 +17,27 @@ use crate::{
     plugged::Told,
 };
 
+/// The computer that keeps the list has this long to add a device, and a bit more.
+const ADDED_WITHIN: Duration = Duration::from_secs(125);
+
 #[derive(Default)]
 pub struct Arrivals {
     all: BTreeMap<u32, Arrival>,
+    /// Those that were paired here for the list of another computer.
+    handed: Vec<Handed>,
     /// The last [`Met::number`], over all ports.
     number: u32,
+}
+
+struct Handed {
+    /// Of the request.
+    id: u32,
+    port: u32,
+    key: PublicKey,
+    /// It is in the list, but perhaps not in the copy of this computer yet.
+    is_added: bool,
+    /// An answer for a chat that is gone never comes.
+    until: Duration,
 }
 
 #[derive(Default)]
@@ -74,12 +90,14 @@ impl Arrivals {
 
     pub fn unplugged(&mut self, port: u32) {
         self.all.remove(&port);
+        self.handed.retain(|one| !one.is_added || one.port != port);
     }
 
     /// The driver is gone. The numbers go on, because a yes to an older one can still
     /// be on its way.
     pub fn all_unplugged(&mut self) {
         self.all.clear();
+        self.handed.retain(|one| !one.is_added);
     }
 
     pub fn beside_input(&mut self, port: u32, devices: &Devices) -> Option<DevicesEvent> {
@@ -105,6 +123,50 @@ impl Arrivals {
     pub fn forget(&mut self, port: u32) {
         if let Some(arrival) = self.all.get_mut(&port) {
             arrival.talk = Talk::Due;
+        }
+    }
+
+    /// The device at this port was paired, and another computer has to add it to the list.
+    pub fn hand_on(&mut self, id: u32, port: u32, key: PublicKey, now: Duration) {
+        self.handed.retain(|one| one.key != key);
+        self.handed.push(Handed {
+            id,
+            port,
+            key,
+            is_added: false,
+            until: now + ADDED_WITHIN,
+        });
+    }
+
+    /// The chat hears this. Once a device is added, it counts as known, or it would be
+    /// offered again until the copy of the list arrives.
+    pub fn told(&mut self, event: &DevicesEvent, now: Duration) {
+        match event {
+            DevicesEvent::Paired { id, .. } => {
+                let Some(one) = self.handed.iter_mut().find(|one| one.id == *id) else {
+                    return;
+                };
+                (one.is_added, one.until) = (true, now + ADDED_WITHIN);
+                for (port, arrival) in &mut self.all {
+                    let is_it = |said: &Said| said.key == one.key;
+                    // Somebody can have plugged it in again meanwhile.
+                    if *port == one.port
+                        || matches!(&arrival.talk, Talk::Over { said, .. } if is_it(said))
+                    {
+                        arrival.talk = Talk::Due;
+                    }
+                }
+            }
+            DevicesEvent::NotPaired { id, problem } => {
+                let mut handed = self.handed.extract_if(.., |one| one.id == *id);
+                let port = handed.next().map(|one| one.port);
+                drop(handed);
+                // It is in the Wi-Fi, so the next try needs no password.
+                if let Some(port) = port.filter(|_| *problem == PairingProblem::Away) {
+                    self.forget(port);
+                }
+            }
+            _ => {}
         }
     }
 
@@ -141,6 +203,8 @@ impl Arrivals {
         devices: &Devices,
         now: Duration,
     ) -> Told {
+        self.handed
+            .retain(|one| now < one.until && !(one.is_added && devices.knows(one.key)));
         let mut told = Told::default();
         let ports: Vec<u32> = self.all.keys().copied().collect();
         for port in ports {
@@ -170,7 +234,7 @@ impl Arrivals {
             Talk::Runs(meeting) => Some(meeting.deadline()),
             _ => None,
         });
-        talks.min()
+        talks.chain(self.handed.iter().map(|one| one.until)).min()
     }
 
     /// For a new chat.
@@ -187,10 +251,12 @@ impl Arrivals {
         let Talk::Over { said, shown } = &mut arrival.talk else {
             return None;
         };
+        let mut handed = self.handed.iter().filter(|one| one.is_added);
+        let is_known = devices.knows(said.key) || handed.any(|one| one.key == said.key);
         let mut met = Met {
             port,
             number: shown.as_ref().map_or(0, |met| met.number),
-            known: Some(said.key).filter(|key| devices.knows(*key)),
+            known: is_known.then_some(said.key),
             measures: said.measures.clone(),
             steers: said.steers(),
             network: said.network.clone(),

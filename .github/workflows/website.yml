@@ -74,7 +74,7 @@ jobs:
           timeout 200 python3 website/pictures.py --go || result=$?
           # What is ready is kept, also if a later picture failed.
           rm -rf target/website/pictures/*.half
-          az storage blob upload-batch --destination pictures --source target/website/pictures --overwrite --only-show-errors --output none
+          az storage blob upload-batch --destination pictures --source target/website/pictures --overwrite --only-show-errors --no-progress --output none
           exit "$result"
       - name: Build again with them
         run: python3 website/build.py --live
@@ -87,8 +87,8 @@ jobs:
         run: |
           upload() { az storage blob upload-batch --destination '$web' --source . --overwrite --only-show-errors --output none "$@"; }
           # What the pages need comes first, so that no page is without its style.
-          upload --pattern 'images/*.png' --content-cache-control 'public, max-age=86400'
-          upload --pattern 'images/*.webp' --content-type image/webp --content-cache-control 'public, max-age=86400'
+          upload --pattern 'images/*.png' --content-cache-control 'public, max-age=3600'
+          upload --pattern 'images/*.webp' --content-type image/webp --content-cache-control 'public, max-age=3600'
           upload --pattern 'fonts/*' --content-type font/ttf --content-cache-control 'public, max-age=86400'
           short='public, max-age=300'
           upload --pattern '*.css' --content-cache-control "$short"

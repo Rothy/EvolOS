@@ -1,5 +1,5 @@
-//! The menu with the views. Those of the user go down from the top, and what
-//! belongs to EvolOS stays at the bottom.
+//! The menu with the views. What a person uses goes down from the top, and what
+//! sets up EvolOS stays at the bottom.
 
 use super::{Kept, SETUP};
 use crate::{
@@ -45,14 +45,29 @@ enum Picture<'a> {
     Letters(String),
 }
 
-const CHAT: Entry = Entry {
-    action: Action::OpenChat,
-    name: "Chat",
-    color: LIVING,
-    picture: Picture::Icon(Icon::Chat),
-};
+/// Before the views of the user, so their places never move.
+const FIRST: [Entry; 3] = [
+    Entry {
+        action: Action::OpenChat,
+        name: "Chat",
+        color: LIVING,
+        picture: Picture::Icon(Icon::Chat),
+    },
+    Entry {
+        action: Action::OpenTasks,
+        name: "Tasks",
+        color: EDGE,
+        picture: Picture::Icon(Icon::Check),
+    },
+    Entry {
+        action: Action::OpenMusic,
+        name: "Music",
+        color: EDGE,
+        picture: Picture::Icon(Icon::Play),
+    },
+];
 /// From the left. New ones come behind the others.
-const OF_EVOLOS: [Entry; 5] = [
+const TO_SET_UP: [Entry; 3] = [
     Entry {
         action: Action::OpenKept(SETUP),
         name: "Setup",
@@ -71,18 +86,6 @@ const OF_EVOLOS: [Entry; 5] = [
         color: EDGE,
         picture: Picture::Icon(Icon::Switch),
     },
-    Entry {
-        action: Action::OpenTasks,
-        name: "Tasks",
-        color: EDGE,
-        picture: Picture::Icon(Icon::Check),
-    },
-    Entry {
-        action: Action::OpenMusic,
-        name: "Music",
-        color: EDGE,
-        picture: Picture::Icon(Icon::Play),
-    },
 ];
 
 impl App {
@@ -91,7 +94,7 @@ impl App {
         scene.fill(Rect::new(area.right() - 1, area.y, 1, area.height), 0, LINE);
         scene.hit(area, Action::Nothing);
         let width = area.width - 2 * SIDE;
-        let foot = height_of(OF_EVOLOS.len(), width) + 2 * GAP;
+        let foot = height_of(TO_SET_UP.len(), width) + 2 * GAP;
         // On a tiny screen, all of it scrolls.
         let has_foot = foot <= area.height / 2;
         let foot = if has_foot { foot } else { 0 };
@@ -101,7 +104,7 @@ impl App {
             let mut flow = Flow::new(at);
             flow.add(|at| self.draw_views(scene, at));
             if !has_foot {
-                flow.apart(|at| draw_entries(scene, at, &OF_EVOLOS));
+                flow.apart(|at| draw_entries(scene, at, &TO_SET_UP));
             }
             flow.height()
         });
@@ -109,7 +112,7 @@ impl App {
         if has_foot {
             scene.fill(Rect::new(area.x, above.bottom(), above.width, 1), 0, LINE);
             let at = At::new(area.x + SIDE, above.bottom() + GAP, width);
-            draw_entries(scene, at, &OF_EVOLOS);
+            draw_entries(scene, at, &TO_SET_UP);
         }
     }
 
@@ -117,7 +120,7 @@ impl App {
         let views = self.kept.sorted(self.setup.clock.on_the_wall());
         let has_none = views.is_empty();
         let own = views.into_iter().map(entry);
-        let entries: Vec<Entry> = core::iter::once(CHAT).chain(own).collect();
+        let entries: Vec<Entry> = FIRST.into_iter().chain(own).collect();
         let mut flow = Flow::new(at);
         flow.add(|at| {
             scene.text((at.x, at.y + 2), HEADING, Face::Bold, TEXT, "Views");

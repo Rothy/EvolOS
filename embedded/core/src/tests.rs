@@ -533,7 +533,7 @@ fn target(node: &Node<Fake>) -> Option<String> {
 fn at_home(board: &Fake) -> Node<Fake> {
     let mut node = board.restart();
     ask(&mut node, Request::Join(access("old")));
-    node.network_connected(&home(), -50);
+    node.network_connected(node.network().0, &home(), -50);
     node
 }
 
@@ -548,7 +548,7 @@ fn a_network_is_kept_only_after_it_worked() {
         Change::Trying("old".try_into().unwrap())
     );
     assert_eq!(target(&board.restart()), None);
-    node.network_connected(&home(), -50);
+    node.network_connected(node.network().0, &home(), -50);
     let status = status(&mut node);
     assert_eq!(status.change, Change::Accepted("old".try_into().unwrap()));
     let connected = Link::Connected {
@@ -567,20 +567,39 @@ fn a_network_that_fails_leads_back_to_the_old_one() {
     ask(&mut node, Request::Join(access("new")));
     let (turn, _) = node.network();
     for _ in 0..2 {
-        node.network_failed(NetworkProblem::Password);
+        node.network_failed(node.network().0, NetworkProblem::Password);
         assert_eq!(
             (node.network().0, target(&node).as_deref()),
             (turn, Some("new"))
         );
     }
-    node.network_failed(NetworkProblem::Password);
+    node.network_failed(node.network().0, NetworkProblem::Password);
     assert_ne!(node.network().0, turn);
     assert_eq!(target(&node).as_deref(), Some("old"));
     let failed = Change::Failed("new".try_into().unwrap(), NetworkProblem::Password);
     assert_eq!(status(&mut node).change, failed);
-    node.network_connected(&home(), -50);
+    node.network_connected(node.network().0, &home(), -50);
     assert_eq!(status(&mut node).change, failed);
     assert_eq!(target(&board.restart()).as_deref(), Some("old"));
+}
+
+/// The radio notices a new wish a moment later. Until then it still reports the
+/// connection it had.
+#[test]
+fn the_old_connection_says_nothing_about_a_new_network() {
+    let board = Fake::new();
+    let mut node = at_home(&board);
+    let (old, _) = node.network();
+    ask(&mut node, Request::Join(access("new")));
+    let trying = Change::Trying("new".try_into().unwrap());
+    node.network_connected(old, &home(), -50);
+    assert_eq!(status(&mut node).change, trying);
+    assert_eq!(target(&board.restart()).as_deref(), Some("old"));
+    for _ in 0..10 {
+        node.network_failed(old, NetworkProblem::Password);
+    }
+    assert_eq!(status(&mut node).change, trying);
+    assert_eq!(target(&node).as_deref(), Some("new"));
 }
 
 #[test]
@@ -589,7 +608,7 @@ fn a_new_network_that_cannot_be_saved_is_not_used() {
     let mut node = at_home(&board);
     ask(&mut node, Request::Join(access("new")));
     board.0.borrow_mut().power = Some(100);
-    node.network_connected(&home(), -50);
+    node.network_connected(node.network().0, &home(), -50);
     assert_eq!(target(&node).as_deref(), Some("old"));
     assert_eq!(target(&board.restart()).as_deref(), Some("old"));
 }
@@ -598,7 +617,7 @@ fn a_new_network_that_cannot_be_saved_is_not_used() {
 fn a_known_network_is_never_given_up() {
     let mut node = at_home(&Fake::new());
     for _ in 0..1000 {
-        node.network_failed(NetworkProblem::NotFound);
+        node.network_failed(node.network().0, NetworkProblem::NotFound);
     }
     assert_eq!(target(&node).as_deref(), Some("old"));
     assert_eq!(
@@ -632,7 +651,7 @@ fn leaving_removes_the_password() {
     let board = Fake::new();
     let mut node = at_home(&board);
     ask(&mut node, Request::Join(access("new")));
-    node.network_connected(&home(), -50);
+    node.network_connected(node.network().0, &home(), -50);
     describe(&mut node, &[output("light", 3, false, false)]);
     ask(&mut node, Request::Leave);
     assert_eq!((target(&node), status(&mut node).link), (None, Link::Off));

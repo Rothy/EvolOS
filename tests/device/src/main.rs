@@ -89,7 +89,9 @@ fn main() {
         let (turn, access) = device.node.network();
         if turn != joined && access.is_some() && !addresses.is_empty() {
             let addresses = addresses.iter().copied().collect();
-            device.node.network_connected(&addresses, -50);
+            device
+                .node
+                .network_connected(device.node.network().0, &addresses, -50);
             joined = turn;
         }
         let words: Vec<&str> = line.split(' ').collect();

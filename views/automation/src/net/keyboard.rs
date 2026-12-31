@@ -122,24 +122,34 @@ impl Automation {
         }
     }
 
+    /// Whether nothing in the net takes the letters that somebody writes now, so
+    /// that they mean the line of the chat.
+    pub fn leaves_letters(&self) -> bool {
+        self.is_net_shown() && !self.is_writing() && self.dial().is_none() && !self.can_search()
+    }
+
     /// Whoever writes while they look at a long list means its search.
     fn search_instead(&mut self, focus: Step, edit: Edit) -> Step {
-        use DraftStep::{Contact, Group, Output, Search, Value};
-        let is_row = matches!(
-            focus,
-            Step::Draft(Contact(_) | Value(_) | Output(_) | Group(_))
-        );
         let writes = matches!(edit, Edit::Insert(letter) if letter != ' ');
-        let search = Step::Draft(Search);
-        let has_search = self
-            .stops
-            .iter()
-            .any(|stop| stop.action == Action::Net(search));
-        if !(is_row && writes && has_search) {
+        if !(writes && self.can_search()) {
             return focus;
         }
+        let search = Step::Draft(DraftStep::Search);
         self.go(Some(Action::Net(search)));
         search
+    }
+
+    /// The focus is in a list that has a search.
+    fn can_search(&self) -> bool {
+        use DraftStep::{Contact, Group, Output, Search, Value};
+        let is_row = matches!(
+            self.focus,
+            Some(Action::Net(Step::Draft(
+                Contact(_) | Value(_) | Output(_) | Group(_)
+            )))
+        );
+        let search = Action::Net(Step::Draft(Search));
+        is_row && self.stops.iter().any(|stop| stop.action == search)
     }
 
     /// Enter in a field goes on to what the person wants to do next.

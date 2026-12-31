@@ -300,7 +300,12 @@ impl App {
             return;
         }
         if self.is_at_automation() {
-            if let Some(change) = self.automation.key(&mut self.fonts, key, layout) {
+            if self.automation.leaves_letters() && self.is_letter(key) {
+                // What shall happen is written in the line.
+                self.leave_focus();
+                self.focus = self.field();
+                self.edit(key);
+            } else if let Some(change) = self.automation.key(&mut self.fonts, key, layout) {
                 self.change_thing(change);
             }
             return;

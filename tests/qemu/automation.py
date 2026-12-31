@@ -82,17 +82,18 @@ def switch_thing(guest: Guest, person: Person, device: FakeDevice, own: str) -> 
     assert device.light_is_on()
     on = person.look()
     assert on != off, "the list shows what was measured"
-    person.press("esc")
+    leave_things(person)
 
     say_harmless(person)
     show_things(person)
+    choose_switch(person)
     log = len(guest.output)
-    person.press("ret")  # The focus is still on the switch.
+    person.press("ret")
     guest.expect("[automate] measured off", REPLY_TIMEOUT, log)
     assert not device.light_is_on()
     assert "the chat gets a question" not in guest.output[log:], "it is harmless"
     before = person.look()
-    person.press("esc")
+    leave_things(person)
 
     person.look()
     visits, log = device.visits, len(guest.output)
@@ -111,7 +112,7 @@ def switch_thing(guest: Guest, person: Person, device: FakeDevice, own: str) -> 
     assert device.light_is_on()
     assert guest.output.count("start devices\n") == 1 and device.visits == visits
     person.look()
-    person.press("esc")
+    leave_things(person)
     person.shut_down()
 
 
@@ -121,6 +122,13 @@ def show_things(person: Person) -> None:
     person.ask("show my things")
     person.wait("the things", lambda now: now != chat)
     person.look()
+
+
+def leave_things(person: Person) -> None:
+    """Escape leads to the net first, and from there to the chat."""
+    person.press("esc")
+    person.look()
+    person.press("esc")
 
 
 def choose_switch(person: Person) -> None:

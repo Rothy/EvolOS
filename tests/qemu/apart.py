@@ -8,7 +8,7 @@ import time
 from functools import partial
 from typing import TYPE_CHECKING
 
-from automation import allow_control, choose_switch, press_switch, show_things
+from automation import allow_control, choose_switch, leave_things, press_switch, show_things
 from devices import start_paired
 from fake_device import ADDRESS, LIGHT, FakeDevice
 from fake_network import ARP, IPV4, FakeNetwork
@@ -178,7 +178,7 @@ def take_back(person: Person, device: FakeDevice) -> None:
     guest.expect("[automate] measured on", REPLY_TIMEOUT, log)
     assert device.light_is_on()
     person.look()
-    person.press("esc")
+    leave_things(person)
     person.look()
 
 

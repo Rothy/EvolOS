@@ -414,6 +414,31 @@ fn a_cell_that_cannot_save_says_so() {
 }
 
 #[test]
+fn who_just_writes_in_the_net_writes_in_the_line() {
+    let mut app = at_net();
+    press(&mut app, keys::TAB);
+    press(&mut app, keys::TAB);
+    assert!(!app.is_around_view(), "something in the net has the focus");
+    write(&mut app, "lamp off");
+    assert_eq!(app.editor.letters().iter().collect::<String>(), "lamp off");
+
+    // The search of a new automation keeps its letters.
+    let mut app = at_net();
+    app.change_thing(ThingChange::Net(Step::New));
+    app.view();
+    press(&mut app, keys::TAB);
+    for _ in 0..40 {
+        if !app.automation.leaves_letters() {
+            break;
+        }
+        press(&mut app, keys::TAB);
+    }
+    assert!(!app.automation.leaves_letters(), "it has a list or a number");
+    write(&mut app, "1");
+    assert!(app.editor.letters().is_empty());
+}
+
+#[test]
 fn the_empty_line_says_what_can_be_done() {
     let mut app = at_net();
     let is_there = |app: &mut App, text: &str| texts(app).iter().any(|one| one == text);

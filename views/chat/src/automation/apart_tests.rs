@@ -158,9 +158,9 @@ fn a_connected_manager_that_does_not_help_is_no_question_of_its_power() {
     assert!(all.contains("switched on"), "{all}");
 }
 
-/// The page of the device here is only a copy, which shows no rights.
+/// This computer shows the page as the one with the list does, also with the rights.
 #[test]
-fn why_something_cannot_be_switched_is_on_the_other_evolos() {
+fn why_something_cannot_be_switched_is_on_the_page_of_the_device() {
     let mut app = at_home();
     app.device(unit(KITCHEN, CELLAR, KITCHEN));
     app.change_thing(ThingChange::Switch(1, true));
@@ -174,7 +174,7 @@ fn why_something_cannot_be_switched_is_on_the_other_evolos() {
     let thing = thing.clone();
     app.automation(AutomationEvent::Failed { id, problem });
     let all = all_texts(&mut app);
-    let text = "The page of the device on the active manager says why.";
+    let text = "The page of the device says why.";
     assert!(all.contains(text), "{all}");
 
     app.automation(AutomationEvent::Gone(thing.clone()));
@@ -193,7 +193,7 @@ fn why_something_cannot_be_switched_is_on_the_other_evolos() {
         may_switch: false,
     }));
     let all = all_texts(&mut app);
-    let text = "Only to look at. The active manager says why";
+    let text = "Only to look at. The page of the device says why";
     assert!(all.contains(text), "{all}");
 }
 

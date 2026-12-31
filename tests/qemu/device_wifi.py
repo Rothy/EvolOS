@@ -150,13 +150,14 @@ def see_no_move(
     guest.expect("[storage] saved the list of devices", REPLY_TIMEOUT, log)
     tells_nothing(guest)
     guest.cut_power(has_stick=True)
+    # EvolOS visits both before anybody opens the keys, and the lines stay open.
+    visits = [device.visits for device in garage]
     assert sorted(told()) == [False, True]
     first, other = garage if told()[0] else reversed(garage)
     for device in garage:
         device.hold_radio(False)
 
     log = open_keys(guest, person)
-    visits = [device.visits for device in garage]
     person.wait(
         "a visit to both",
         lambda _: all(device.visits > before for device, before in zip(garage, visits)),

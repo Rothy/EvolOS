@@ -5,6 +5,7 @@ mod alone;
 mod hostile;
 mod kept;
 mod moving;
+mod names;
 mod old;
 mod sensors;
 mod shown;
@@ -21,8 +22,8 @@ use evolos_device::{MAX_FUNCTIONS, PublicKey, Request};
 use evolos_fake_device::random;
 use evolos_protocol::{
     ControlEvent, ControlProblem, ControlRequest, DeviceSensor, DeviceThing, DevicesEvent,
-    DevicesRequest, Harm, MAX_DEVICES, MAX_TEXT, MAX_WISHES, NotKept, OLDEST_STATE_FORM, Question,
-    STATE_FORM, Said, Saving, ThingId,
+    DevicesRequest, Harm, MAX_DEVICES, MAX_TEXT, MAX_WISHES, NetDevice, NotKept, OLDEST_STATE_FORM,
+    Question, STATE_FORM, Said, Saving, ThingId,
 };
 use evolos_unit::{Follower, Part, Unit};
 
@@ -72,6 +73,7 @@ struct Mind {
     sensors: BTreeMap<ThingId, DeviceSensor>,
     /// The owners with a bus.
     buses: BTreeSet<[u8; 16]>,
+    devices: BTreeMap<[u8; 16], NetDevice>,
     parts: Vec<u8>,
     state: Option<Vec<u8>>,
     /// Wishes without an end.
@@ -130,8 +132,12 @@ impl Mind {
                 self.answers.push(result);
                 assert!(self.answers.len() <= self.wanted.len(), "nobody asked");
             }
-            ControlEvent::Device(_) | ControlEvent::DeviceGone(_) => {
-                unreachable!("`devices` does not tell this yet")
+            ControlEvent::Device(device) => {
+                let old = self.devices.insert(device.owner, device.clone());
+                assert_ne!(old, Some(device), "only a change is told");
+            }
+            ControlEvent::DeviceGone(owner) => {
+                assert!(self.devices.remove(&owner).is_some(), "nobody named it");
             }
             ControlEvent::Away => {
                 assert!(self.parts.is_empty(), "half a state");
@@ -140,6 +146,7 @@ impl Mind {
                 self.things.clear();
                 self.sensors.clear();
                 self.buses.clear();
+                self.devices.clear();
                 for id in core::mem::take(&mut self.open) {
                     self.ends.push((id, Err(ControlProblem::Unconfirmed)));
                 }
@@ -428,12 +435,13 @@ fn what_was_wanted_comes_back_and_switches_nothing() {
     assert!(!apart.is_on(0));
     apart.restart(0);
     apart.pass(20);
-    let first: Vec<_> = apart.minds[0].heard.iter().take(5).cloned().collect();
+    let first: Vec<_> = apart.minds[0].heard.iter().take(6).cloned().collect();
     assert_eq!(first[0], ControlEvent::Active(true));
     for part in &first[1..4] {
         assert!(matches!(part, ControlEvent::State { .. }), "{part:?}");
     }
-    assert!(matches!(first[4], ControlEvent::Thing(_)));
+    assert!(matches!(first[4], ControlEvent::Device(_)));
+    assert!(matches!(first[5], ControlEvent::Thing(_)));
     assert_eq!(apart.minds[0].state, Some(state));
     assert!(!apart.is_on(0));
     assert_eq!(apart.notes(0), ["automation: runs here"]);
@@ -1218,6 +1226,16 @@ fn a_record_that_cannot_be_read_stays_on_the_stick() {
         assert_eq!(result.is_ok(), is_readable);
         center.control_connected();
         assert_eq!(center.next_control(), Some(ControlEvent::Active(true)));
+        let nothing = ControlEvent::State {
+            data: Vec::new(),
+            last: true,
+        };
+        let next = if is_readable {
+            nothing
+        } else {
+            ControlEvent::Complete
+        };
+        assert_eq!(center.next_control(), Some(next), "only what is known");
         let data = written(b"notes");
         let keep = ControlRequest::Keep {
             data,

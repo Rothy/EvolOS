@@ -164,9 +164,11 @@ pub enum ControlEvent {
         problem: ControlProblem,
     },
     /// The last [`ControlRequest::Keep`], from this EvolOS or from another one.
-    /// Comes right after `Active(true)`, and not at all if there is none. Comes once
-    /// more, also an empty one, if device management learns later what there is. Then
-    /// what Automation noted since `Complete` is newer.
+    /// Comes right after `Active(true)`, and is empty if there is none. It does not come
+    /// if nobody knows whether there is one, because the stick could not be read. An older
+    /// EvolOS sends no empty one there either. Comes once more, also an empty one, if
+    /// device management learns later what there is. Then what Automation noted since
+    /// `Complete` is newer.
     State {
         data: Vec<u8>,
         last: bool,

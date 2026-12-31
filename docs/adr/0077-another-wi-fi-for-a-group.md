@@ -136,7 +136,7 @@ The service `devices`, on a PC, with the code of the real firmware on boards in 
 - A second computer of the unit with the same file of keys sees the rules and moves nothing, also after it took over, until somebody presses there. If the devices go there in the middle of a move and come back, a press goes on. Somebody who operates this computer from another one can do everything on the page, but a click for what they have not seen yet does nothing. That session itself is played.
 - The tests look for each password and each name of a network in all messages between the cells, in the log, on both sticks, in the copy for the other manager and in what a model learns when a person asks about the open page. Only the names in the rules are on the stick.
 
-Not tested: a real device, a real Wi-Fi and a real PC. The [scenes for QEMU](../../tests/qemu/device_wifi.py) are written, but nobody has run them yet.
+Not tested: a real device, a real Wi-Fi and a real PC. The [scenes in QEMU](../../tests/qemu/device_wifi.py) passed on 2026-12-31. The devices and the network are played there.
 
 ## Not built
 

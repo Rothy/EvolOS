@@ -114,7 +114,7 @@ Since 2026-12-31, [`net`](../../views/automation/src/net.rs) is what `show autom
 - **The model gets the open net in words:** what is selected, the things with their room and state, and each automation with its last run. It writes a proposal with three [actions](../../sdk/actions/src/plan.rs). The plainest sentences in English and German work without a model.
 - **At most 16 nets and 200 automations.**
 - **Below about 760 pixels,** the net is a list.
-- **Not built:** starts at sunrise and sunset, "tell me" as something that a person can choose in an automation, floors as a filter, rules of other systems, and nets for other places. Until device management names the tags of each device, only its room can bring it into a net by itself.
+- **Not built:** starts at sunrise and sunset, "tell me" as something that a person can choose in an automation, floors as a filter, rules of other systems, and nets for other places. If the devices are at an older EvolOS, only the room of a device can bring it into a net by itself.
 
 With 500 devices and 200 automations, a new picture took at most 11 ms on a development PC. It was not tried on a slow PC, and nobody without technical knowledge has tried it yet.
 

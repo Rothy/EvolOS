@@ -249,12 +249,13 @@ fn whoever_runs_automation_says_first_that_it_knows_sensors() {
     let [
         ToLeader::Sensors { stream: first },
         ToLeader::Confirms { stream: second },
+        ToLeader::Names { stream: third },
         ToLeader::Begin { stream, .. },
     ] = said[..]
     else {
         panic!("{said:?}");
     };
-    assert_eq!([first, second], [stream; 2]);
+    assert_eq!([first, second, third], [stream; 3]);
 
     let sensor = |measured| {
         ControlEvent::Sensor(DeviceSensor {

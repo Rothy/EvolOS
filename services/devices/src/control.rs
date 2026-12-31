@@ -8,6 +8,7 @@
 //! There are two of them if Automation on another EvolOS uses the devices here. The
 //! numbers of their wishes say whose they are.
 
+mod names;
 mod sensors;
 
 use alloc::{
@@ -28,6 +29,7 @@ use crate::{
     },
     devices::{Devices, Output},
 };
+use names::Names;
 use sensors::Sensors;
 
 /// How long a question waits for a person.
@@ -73,6 +75,9 @@ pub struct Control {
     sensors: Sensors,
     /// The other EvolOS is an older one and does not know them.
     pub without_sensors: bool,
+    names: Names,
+    /// The same for the names of devices.
+    pub without_names: bool,
     wishes: Vec<Open>,
     /// What devices answered to wishes.
     results: Vec<(u32, Result<bool, DeviceProblem>)>,
@@ -176,6 +181,7 @@ impl Control {
                 let gone = gone.into_iter().map(|thing| ControlEvent::Gone(thing.id));
                 self.ready.extend(gone);
                 self.ready.extend(self.sensors.removed(*key));
+                self.ready.extend(self.names.removed(owner(key)));
             }
             _ => {}
         }
@@ -231,6 +237,9 @@ impl Control {
         let Some(device) = devices.all.iter().find(|device| device.key == key) else {
             return;
         };
+        if !self.without_names {
+            self.ready.extend(self.names.told(device));
+        }
         let new = device.things(is_active);
         let old = self.told.insert(device.owner, new.clone());
         let old = old.unwrap_or_default();

@@ -114,7 +114,7 @@ On a PC, with the code of the real firmware on a board in memory: the talk, each
 
 [All parts together](../../tests/arriving) run on a PC as well: the chat and the cells `devices`, `keys`, `wifi` and `automate`, with the channels from the list of the manager. Played there are the drivers, the stick, the access point and the person. These tests plug in a device and follow it until EvolOS asks what it is for. The PC is in the Wi-Fi of the played access point at that time. The tests pull the device out at every moment on the way, and plug it in again. They also follow each password and each name of a network through every message between the cells.
 
-Not tested: a real device, a real USB port and a real Wi-Fi card. The [scenes for QEMU](../../tests/qemu/arriving.py) are written, but nobody has run them yet.
+Not tested: a real device, a real USB port and a real Wi-Fi card. The [scenes in QEMU](../../tests/qemu/arriving.py) passed on 2026-12-31. The device there is a program that runs the code of the firmware, at a USB port that QEMU plays.
 
 ## Another Wi-Fi for a group
 

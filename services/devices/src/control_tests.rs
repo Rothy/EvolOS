@@ -8,7 +8,7 @@ use std::{collections::BTreeMap, time::Duration};
 use evolos_device::{Function, Functions, Kind, MAX_FUNCTIONS, PublicKey, Pull, Request, Rights};
 use evolos_protocol::{
     ControlEvent, ControlProblem, ControlRequest, DeviceThing, DevicesEvent, DevicesRequest, Harm,
-    MAX_DEVICES, MAX_WISHES, Question, Said, Saving, ThingId, ThingKind, read_tags,
+    MAX_DEVICES, MAX_WISHES, NetDevice, Question, Said, Saving, ThingId, ThingKind, read_tags,
 };
 use evolos_unit::Part;
 
@@ -53,6 +53,23 @@ fn things(events: &[ControlEvent]) -> Vec<&DeviceThing> {
         _ => None,
     });
     things.collect()
+}
+
+/// What a new Automation hears if there is nothing that it has to remember.
+fn begin() -> [ControlEvent; 2] {
+    let nothing = ControlEvent::State {
+        data: Vec::new(),
+        last: true,
+    };
+    [ControlEvent::Active(true), nothing]
+}
+
+fn named(events: &[ControlEvent]) -> Vec<&NetDevice> {
+    let named = events.iter().filter_map(|event| match event {
+        ControlEvent::Device(device) => Some(device),
+        _ => None,
+    });
+    named.collect()
 }
 
 /// What only answers a wish.
@@ -114,6 +131,18 @@ impl Home {
             owner: owner(&self.key(number)),
             name: LIGHT.into(),
         }
+    }
+
+    /// As its page shows it.
+    fn named(&self, number: usize) -> ControlEvent {
+        let key = self.key(number);
+        let mut all = self.center.devices.all.iter();
+        let device = all.find(|device| device.key == key).unwrap();
+        ControlEvent::Device(NetDevice {
+            owner: owner(&key),
+            name: device.name.clone(),
+            tags: device.tags().into(),
+        })
     }
 
     fn has_bus(&self, number: usize, is_accepted: bool) -> ControlEvent {
@@ -208,7 +237,8 @@ fn nothing_is_told_before_the_list_was_read() {
     // The stick has no such file, or it is broken.
     center.automation_saved(Saving::Fails);
     let events = hear(&mut center);
-    assert_eq!(events, [ControlEvent::Active(true), ControlEvent::Complete]);
+    let all = [ControlEvent::Active(true), ControlEvent::Complete];
+    assert_eq!(events, all, "nobody knows that nothing was saved");
     assert!(center.hears_control());
     assert_eq!(hear(&mut center), []);
 }
@@ -234,7 +264,9 @@ fn automation_gets_what_a_person_accepted() {
     home.seconds(1);
     home.connect_control();
     let events = hear(&mut home.center);
-    assert_eq!(events, [ControlEvent::Active(true), ControlEvent::Complete]);
+    let [first, second] = begin();
+    let all = [first, second, home.named(0), ControlEvent::Complete];
+    assert_eq!(events, all, "the device is known without its functions");
 
     let device = home.key(0);
     home.chat(DevicesRequest::Accept { device, functions });
@@ -268,6 +300,7 @@ fn automation_gets_what_a_person_accepted() {
     assert_eq!(
         events,
         [
+            home.named(0),
             ControlEvent::Thing(light),
             ControlEvent::Thing(window),
             home.has_bus(0, true)
@@ -303,7 +336,8 @@ fn only_what_is_new_is_told() {
     let device = home.key(0);
     let light = home.light(0);
     home.chat(DevicesRequest::Remove { device });
-    assert_eq!(hear(&mut home.center), [ControlEvent::Gone(light)]);
+    let gone = ControlEvent::DeviceGone(light.owner);
+    assert_eq!(hear(&mut home.center), [ControlEvent::Gone(light), gone]);
 }
 
 #[test]
@@ -810,9 +844,10 @@ fn a_new_automation_gets_everything_once() {
         home.connect_control();
         assert_eq!(home.center.next_control(), Some(ControlEvent::Active(true)));
         let events = hear(&mut home.center);
-        assert_eq!(things(&events).len(), 3);
-        assert_eq!(events.len(), 4);
-        assert_eq!(events[3], ControlEvent::Complete);
+        assert_eq!(events[0], begin()[1]);
+        assert_eq!((things(&events).len(), named(&events).len()), (3, 3));
+        assert_eq!(events.len(), 8);
+        assert_eq!(events[7], ControlEvent::Complete);
     }
     home.lose_control();
     assert_eq!(hear(&mut home.center), []);
@@ -841,9 +876,14 @@ fn hundreds_of_devices_arrive_one_after_the_other() {
     center.control_connected();
     let events = hear(&mut center);
     let most = MAX_DEVICES * MAX_FUNCTIONS;
-    assert_eq!(events.len(), most + 2);
-    assert_eq!(events[0], ControlEvent::Active(true));
-    assert_eq!(events[most + 1], ControlEvent::Complete);
+    assert_eq!(events.len(), 2 + most + MAX_DEVICES + 1);
+    assert_eq!(events[..2], begin());
+    assert_eq!(events.last(), Some(&ControlEvent::Complete));
+    let owners: std::collections::BTreeSet<_> = named(&events)
+        .into_iter()
+        .map(|device| device.owner)
+        .collect();
+    assert_eq!(owners.len(), MAX_DEVICES);
     let ids: std::collections::BTreeSet<_> =
         things(&events).into_iter().map(|thing| &thing.id).collect();
     assert_eq!(ids.len(), most);
@@ -867,7 +907,11 @@ fn an_automation_that_does_not_read_gets_only_the_newest() {
     let device = key;
     center.chat(DevicesRequest::Remove { device }, now);
     let events = hear(&mut center);
-    assert_eq!(events.len(), (MAX_DEVICES - 1) * MAX_FUNCTIONS + 1);
+    let left = MAX_DEVICES - 1;
+    assert_eq!(events.len(), 1 + left * (1 + MAX_FUNCTIONS) + 1);
+    let newest = read_tags("Room: 49").unwrap();
+    assert_eq!(named(&events).len(), left);
+    assert!(named(&events).iter().all(|device| device.tags == newest));
     let mut rooms = things(&events).into_iter().map(|thing| &thing.room);
     assert!(rooms.all(|room| room.as_deref() == Some("49")));
 }
@@ -885,7 +929,10 @@ fn an_answer_does_not_wait_for_all_things() {
                 assert_eq!(thing.id, home.light(3));
                 assert_eq!(thing.on, Some(true));
             }
-            ControlEvent::Active(true) => {}
+            ControlEvent::Device(device) => {
+                assert_eq!(device.owner, home.light(3).owner);
+            }
+            ControlEvent::Active(true) | ControlEvent::State { .. } => {}
             other => break other,
         }
     };
@@ -907,13 +954,15 @@ fn a_passive_manager_shows_its_things_without_states() {
         device.unwrap().rights = Rights::ALL;
     }
     home.pcs[1].center.control_connected();
-    let alone = [ControlEvent::Active(true), ControlEvent::Complete];
+    let [first, second] = begin();
+    let alone = [first, second, ControlEvent::Complete];
     assert_eq!(hear(&mut home.pcs[1].center), alone);
     home.join(1, "Kitchen");
     let events = hear(&mut home.pcs[1].center);
     assert_eq!(events[0], ControlEvent::Active(false));
     let all = things(&events);
-    assert_eq!((all.len(), events.len()), (3, 4));
+    assert_eq!(named(&events).len(), 3);
+    assert_eq!((all.len(), events.len()), (3, 7));
     for thing in &all {
         assert_eq!(
             (thing.on, thing.is_reached, thing.may_switch),
@@ -941,16 +990,19 @@ fn a_passive_manager_shows_its_things_without_states() {
         owner: owner(&device),
         name: LIGHT.into(),
     });
-    assert_eq!(hear(&mut home.pcs[1].center), [gone]);
+    assert_eq!(
+        hear(&mut home.pcs[1].center),
+        [gone, ControlEvent::DeviceGone(owner(&device))]
+    );
 
     // Now this one is the active one.
     let kitchen = home.pcs[1].center.own_key().unwrap();
     home.ask(1, DevicesRequest::ChangeActive(kitchen));
     home.pass(5);
     let events = hear(&mut home.pcs[1].center);
-    assert_eq!(events[0], ControlEvent::Active(true));
+    assert_eq!(events[..2], begin());
     assert!(things(&events).iter().all(|thing| thing.may_switch));
-    assert_eq!(events.len(), 3);
+    assert_eq!((things(&events).len(), events.len()), (2, 4));
 
     // Leaving the unit takes all of them away.
     home.pcs[0].center.control_connected();

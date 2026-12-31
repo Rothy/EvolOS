@@ -70,6 +70,8 @@ On a real ESP32-C3 on 2026-12-31. The other network was played by a second board
 
 On an ESP32 board: preparing a network and taking it back, and a move to a network that does not exist. It was back after 16 seconds.
 
+On both boards on the same day, with updates over Wi-Fi from the PC: from 0.10.0 to 0.9.1, to a 0.10.0 that lost its trial because of a reset, and to 0.10.0 again. After each step, the connected parts, rules, owners, publishers and permits were the same, the paired PC reached the device over the network, and its rule went on. The second network was still there after the time with 0.9.1.
+
 Not tested: a real router that changes its password, an access point that stays silent, and a look after a whole hour.
 
 ## Alternatives

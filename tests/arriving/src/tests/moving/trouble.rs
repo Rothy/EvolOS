@@ -223,7 +223,7 @@ fn a_person_stops_it() {
     assert_eq!(home.end(), Some(MoveEnd::Stopped));
     // Nobody calls back the one that was told, and the page says where it is.
     home.wait_for("1 of 3 is in it", TURN);
-    home.wait_for("You stopped the move. The others stay where they are.", 0);
+    home.wait_for("The move was stopped. The others stay where they are.", 0);
     home.assert_rest();
     assert_eq!(assert_only_one_was_told(&mut home, NAME), first);
     assert_joined(&home, first, NAME, PASSWORD);

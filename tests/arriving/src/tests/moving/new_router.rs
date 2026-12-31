@@ -188,7 +188,10 @@ fn after_a_stop_a_new_move_says_for_whom_it_waits() {
     move_three(&mut home, OTHER);
     let first = home.until_joined(OTHER);
     home.click("Stop");
-    home.wait_for("was told before you stopped, so it can still change", 5);
+    home.wait_for(
+        "was told before the move was stopped, so it can still change",
+        5,
+    );
     home.click("Move the other 2");
     home.click("Move them");
     home.wait_for("First, EvolOS waits for", 5);

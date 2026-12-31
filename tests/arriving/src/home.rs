@@ -129,6 +129,8 @@ pub struct Home {
     ports: u32,
     /// Somebody pulls out this one after so many more rounds.
     pub pull_after: Option<(usize, usize)>,
+    /// The line between the computers ends after so many more rounds.
+    pub cut_after: Option<usize>,
 }
 
 impl Home {
@@ -144,6 +146,7 @@ impl Home {
             net: Net::default(),
             ports: 0,
             pull_after: None,
+            cut_after: None,
         };
         home.settle();
         home
@@ -163,6 +166,15 @@ impl Home {
                 is_new = true;
             }
             Some((rounds, sensor)) => self.pull_after = Some((rounds - 1, sensor)),
+            None => {}
+        }
+        match self.cut_after {
+            Some(0) => {
+                self.cut_after = None;
+                self.end_lines();
+                is_new = true;
+            }
+            Some(rounds) => self.cut_after = Some(rounds - 1),
             None => {}
         }
         for at in 0..self.pcs.len() {
@@ -336,10 +348,19 @@ impl Home {
 
     /// The computers do not reach each other any more. The devices do not notice it.
     pub fn cut_lines(&mut self) {
+        self.end_lines();
+        self.settle();
+    }
+
+    fn end_lines(&mut self) {
         for (to, event) in self.net.cut() {
             self.pcs[to].units.send(&event).unwrap();
         }
-        self.settle();
+    }
+
+    /// They reach each other again, and find that out by themselves.
+    pub fn mend_lines(&mut self) {
+        self.net.is_cut = false;
     }
 
     /// Another computer in the same home, without Wi-Fi.

@@ -6,6 +6,7 @@ mod moving;
 mod other_ways;
 mod pulled;
 mod secrets;
+mod together;
 
 use std::time::Duration;
 

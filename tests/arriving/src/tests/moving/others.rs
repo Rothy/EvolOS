@@ -2,9 +2,7 @@
 //! operates this one.
 
 use super::*;
-use crate::{
-    DeskState, Hand, Missed, RemoteSession, What, WindowEvent, WindowRequest, tests::secrets::join,
-};
+use crate::{Hand, Missed, RemoteSession, What, WindowEvent, WindowRequest, tests::secrets::join};
 
 /// The second computer has the same file of keys, and a person opened it there.
 fn with_kitchen(mut home: Home) -> Home {
@@ -13,31 +11,6 @@ fn with_kitchen(mut home: Home) -> Home {
     open_keys(&mut home);
     home.seat = 0;
     home
-}
-
-/// What the computer with the list says about the devices, on the screen of the other one.
-/// The service there does not ask for it yet.
-fn show_in_kitchen(home: &mut Home) {
-    let is_about_devices = |event: &DevicesEvent| {
-        matches!(
-            event,
-            DevicesEvent::Device(_)
-                | DevicesEvent::Function { .. }
-                | DevicesEvent::Changed { .. }
-                | DevicesEvent::Removed(_)
-                | DevicesEvent::DeviceWifi(_)
-                | DevicesEvent::WifiRules { .. }
-                | DevicesEvent::Moving(_)
-        )
-    };
-    let heard = home.pcs[0].heard.iter();
-    let mut heard: Vec<_> = heard.filter(|one| is_about_devices(one)).cloned().collect();
-    heard.push(DevicesEvent::Desk(DeskState::Open));
-    for event in heard {
-        home.pcs[1].app.device(event);
-    }
-    home.pcs[1].wake_chat();
-    home.settle();
 }
 
 /// It has no line to a device, and the password stays where it is.
@@ -53,7 +26,6 @@ fn another_computer_sees_and_changes_the_rules_and_moves_nothing() {
 
     home.seat = 1;
     open_page(&mut home);
-    show_in_kitchen(&mut home);
     home.wait_for("Room: Shed: Harbour", 0);
     home.wait_for("3 of 4 are in it", 0);
     home.wait_for(
@@ -78,7 +50,9 @@ fn another_computer_sees_and_changes_the_rules_and_moves_nothing() {
     home.never_says("Type the password");
     assert_eq!(home.pc().place_of("A Wi-Fi that is not here"), None);
     home.assert_rest();
-    assert_eq!(home.moving(), None);
+    let last = home.pcs[0].moving().cloned();
+    assert_eq!(home.moving(), last.as_ref(), "both people see it");
+    assert_eq!(home.end(), Some(MoveEnd::Done));
 
     // Now it keeps the list. It still waits for a person.
     let kitchen = home.pcs[1].own_key();
@@ -95,6 +69,29 @@ fn another_computer_sees_and_changes_the_rules_and_moves_nothing() {
     home.click("Move it");
     assert_eq!(home.until_the_end(2 * TURN), MoveEnd::Done);
     assert_joined(&home, 3, NAME, PASSWORD);
+}
+
+/// In the middle of a move, a person in the kitchen gives one of the devices its Wi-Fi over
+/// the cable. The move counts it, and does not give it another one.
+#[test]
+fn a_move_leaves_out_what_is_at_the_cable_of_another_computer() {
+    let mut home = with_kitchen(shed());
+    choose_for_shed(&mut home, NAME, None);
+    move_three(&mut home, NAME);
+    let first = home.until_told(NAME);
+    let last = (0..3).rev().find(|&at| at != first).unwrap();
+    home.sensors[last].forget_network();
+    home.seat = 1;
+    home.plug(1, last);
+    home.wait_for("It is not in your Wi-Fi", 120);
+    home.click("Give it");
+    home.wait_for("is in your Wi-Fi again.", 90);
+    home.seat = 0;
+    assert_eq!(home.until_the_end(AWAY), MoveEnd::Done);
+    home.assert_all_in(&[0, 1, 2], NAME, PASSWORD);
+    assert_eq!(home.sensors[last].been, [OLD.0, NAME]);
+    assert_eq!(home.questions(), 3, "one password for each");
+    home.assert_rest();
 }
 
 /// The devices go to the other computer in the middle of a move, and come back.

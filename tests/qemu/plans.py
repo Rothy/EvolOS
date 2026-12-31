@@ -59,8 +59,7 @@ def make_automations(guest: Guest, person: Person, device: FakeDevice, own: str)
     guest.expect("[automate] nets: 1, plans: 1", REPLY_TIMEOUT, log)
     guest.key("esc")
     person.wait("the chat", lambda now: not now.shows_panel())
-    propose(person, f"when the window goes off turn the {LIGHT} on")
-    save(guest, person, 2)
+    follow_window(guest, person)
     log = len(guest.output)
     device.move_window(is_open=True)
     guest.expect("[automate] plan 2 turns on: 1", CONTACT_TIMEOUT, log)
@@ -78,6 +77,31 @@ def propose(person: Person, sentence: str) -> None:
     person.look()
 
 
+def follow_window(guest: Guest, person: Person) -> None:
+    """Without a word: the person selects each part in the net. No mouse is needed."""
+    chat = person.look()
+    person.ask("show automation")
+    person.wait("the net", lambda now: now != chat)
+    person.look()
+    for _ in ["Close", "Devices in this net", "Things", "New automation"]:
+        person.press("shift-tab")
+    person.press("ret")
+    for _ in ["What it switches", "What it does", "A time", "A contact"]:
+        person.press("tab")
+    person.press("ret")
+    for _ in ["A value", "window"]:
+        person.press("tab")
+    person.press("ret")
+    person.look()
+    for _ in ["What it does", "At any time", LIGHT]:
+        person.press("tab")
+    person.press("ret")
+    person.look()
+    log = len(guest.output)
+    person.press("ret")  # Save
+    expect_saved(guest, person, 2, log)
+
+
 def save(guest: Guest, person: Person, count: int) -> None:
     log = len(guest.output)
     # A key that was meant for something else saves nothing.
@@ -86,6 +110,10 @@ def save(guest: Guest, person: Person, count: int) -> None:
     assert SAVED not in guest.output[log:], "nobody agreed yet"
     person.press("tab")
     person.press("ret")
+    expect_saved(guest, person, count, log)
+
+
+def expect_saved(guest: Guest, person: Person, count: int, log: int) -> None:
     guest.expect(SAVED, REPLY_TIMEOUT, log)
     guest.expect(f"[automate] nets: 1, plans: {count}", REPLY_TIMEOUT, log)
     person.look()

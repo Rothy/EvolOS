@@ -191,10 +191,6 @@ impl Front {
     }
 
     /// A person paired a device at the cable here. The answer comes with [`Front::next`].
-    #[allow(
-        dead_code,
-        reason = "`Center::agreed` calls it once a device can be paired here"
-    )]
     pub fn paired(&mut self, mut paired: PairedHere, now: Duration) {
         paired.at.truncate(2);
         let id = paired.id.unwrap_or_else(|| self.own_number());

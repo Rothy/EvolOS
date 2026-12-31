@@ -244,6 +244,8 @@ impl Home {
         let now = self.now_of(at);
         let effects = self.pcs[at].center.units_connected(now);
         self.follow(at, effects);
+        let effects = self.pcs[at].center.chat_connected(now);
+        self.follow(at, effects);
     }
 
     /// On the clock of this PC.
@@ -835,11 +837,15 @@ fn a_long_list_arrives_as_a_whole() {
 }
 
 #[test]
-fn a_passive_manager_changes_nothing() {
+fn a_manager_without_a_line_to_the_active_one_changes_nothing() {
     let mut home = Home::with_unit(2, 1);
     home.join(1, "Kitchen");
+    home.split();
+    home.pass(1);
     let before = home.pcs[1].center.devices.save();
+    let first = home.pcs[0].center.devices.save();
     let device = device(0);
+    home.pcs[1].events.clear();
     for request in [
         DevicesRequest::Remove { device },
         DevicesRequest::Rename {
@@ -855,6 +861,17 @@ fn a_passive_manager_changes_nothing() {
     ] {
         home.ask(1, request);
     }
+    let not_taken = |event: &DevicesEvent| match event {
+        DevicesEvent::NotTaken { device, problem } => {
+            assert_eq!(*problem, DeviceProblem::NotReached);
+            Some(*device)
+        }
+        _ => None,
+    };
+    let events = home.pcs[1].events.iter();
+    let not_taken: Vec<_> = events.filter_map(not_taken).collect();
+    let of_device = Some(device);
+    assert_eq!(not_taken, [of_device, of_device, None, None, None]);
     let function = "light".into();
     home.ask(
         1,
@@ -864,12 +881,7 @@ fn a_passive_manager_changes_nothing() {
             function,
         },
     );
-    let problem = DeviceProblem::Passive;
-    let failed = |id| DevicesEvent::Failed {
-        id,
-        problem: problem.clone(),
-    };
-    assert!(home.pcs[1].events.contains(&failed(5)));
+    let failed = |id, problem| DevicesEvent::Failed { id, problem };
     let network = WifiName("Garage".into());
     home.ask(
         1,
@@ -882,12 +894,23 @@ fn a_passive_manager_changes_nothing() {
     for request in move_devices(7, &network, &[device; 30]) {
         home.ask(1, request);
     }
-    for id in [6, 7] {
+    for (id, problem) in [
+        (5, DeviceProblem::NotReached),
+        (6, DeviceProblem::NotReached),
+        // This needs a password, also with a line.
+        (7, DeviceProblem::Passive),
+    ] {
         let events = home.pcs[1].events.iter();
-        assert_eq!(events.filter(|event| **event == failed(id)).count(), 1);
+        let expected = failed(id, problem);
+        assert_eq!(events.filter(|event| **event == expected).count(), 1);
     }
     home.pass(20);
     assert_eq!(home.pcs[1].center.devices.save(), before);
+    // Nothing of it waited for the line.
+    home.is_split = false;
+    home.pass(60);
+    assert_eq!(home.manager(1, 0).unwrap().contact, Contact::Connected);
+    assert_eq!(home.pcs[0].center.devices.save(), first);
     assert_eq!(home.pcs[1].announced, None, "nobody can call it");
 }
 
@@ -1191,6 +1214,7 @@ fn a_stranger_who_sends_anything_does_no_harm() {
 #[test]
 fn without_a_network_a_search_ends_at_once() {
     let mut home = Home::new(1);
+    home.pcs[0].events.clear();
     let effects = home.pcs[0].center.units_lost(home.now);
     home.follow(0, effects);
     home.ask(0, DevicesRequest::FindUnits);

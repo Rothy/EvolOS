@@ -38,7 +38,6 @@ const HASH: u64 = 0xe7c5_4370_fc1c_dd7c;
 /// More events are not on their way at once, so a slow network piles up nothing.
 pub const ON_WAY: u8 = 16;
 /// Requests without a [`FromDesk::Took`].
-#[allow(dead_code, reason = "the other side counts them")]
 pub const MOST_ASKED: usize = 8;
 /// Requests of one manager that the other one took and that still wait for their answer.
 pub const MOST_OPEN: usize = 16;

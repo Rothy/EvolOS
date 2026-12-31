@@ -89,12 +89,14 @@ fn a_person_changes_the_active_manager_on_either_side() {
     assert_eq!(home.manager(0, 1).unwrap().contact, Contact::Connected);
     assert!(home.manager(1, 0).unwrap().has_all);
 
-    // The new one changes the list, the old one gets it.
-    home.rename(0, 0, "Ignored");
+    // People change the list at both, and both get it.
+    home.rename(0, 0, "Hall");
     home.rename(1, 1, "Table");
     home.pass(1);
-    assert_eq!(home.names(0)[0].1, "Lamp 0");
-    assert_eq!(home.names(0)[1].1, "Table");
+    for at in [0, 1] {
+        let names = home.names(at).into_iter().map(|(_, name)| name);
+        assert_eq!(names.collect::<Vec<_>>(), ["Hall", "Table", "Lamp 2"]);
+    }
 
     // And back, started by the passive one.
     home.changing(1);
@@ -243,12 +245,18 @@ fn orders_are_finished_first_and_new_ones_wait() {
     let kitchen = home.key(1);
     home.ask(0, DevicesRequest::ChangeActive(kitchen));
     home.ask(0, read(2));
-    let passive = evolos_protocol::DeviceProblem::Passive;
+    home.rename(0, 0, "Too late");
+    let not_reached = evolos_protocol::DeviceProblem::NotReached;
     let refused = |id| DevicesEvent::Failed {
         id,
-        problem: passive.clone(),
+        problem: not_reached.clone(),
     };
     assert!(home.pcs[0].events.contains(&refused(2)));
+    let not_taken = DevicesEvent::NotTaken {
+        device: Some(lamp),
+        problem: not_reached.clone(),
+    };
+    assert!(home.pcs[0].events.contains(&not_taken));
     home.pass(1);
     assert_eq!(home.active(), [0], "somebody still waits");
     home.pass(9);
@@ -258,6 +266,7 @@ fn orders_are_finished_first_and_new_ones_wait() {
     home.pass(5);
     assert_eq!(home.active(), [1]);
     home.assert_all_same();
+    assert_eq!(home.names(1)[0].1, "Lamp 0");
 }
 
 /// Each message of the change gets lost once, on either side.

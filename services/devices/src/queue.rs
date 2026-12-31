@@ -54,11 +54,6 @@ impl Queue {
         self.events.is_empty()
     }
 
-    /// Whoever can wait should not add more now.
-    pub fn is_long(&self) -> bool {
-        self.events.len() >= LONG
-    }
-
     /// Nobody may add more.
     pub fn is_full(&self) -> bool {
         self.events.len() >= FULL
@@ -277,7 +272,7 @@ mod tests {
             expected.extend(block(device(at), "Lamp", MAX_FUNCTIONS as u8));
         }
         queue.extend(expected.clone());
-        assert!(queue.is_long() && !queue.is_full());
+        assert!(queue.events.len() >= LONG && !queue.is_full());
         assert_eq!(all(queue), expected);
     }
 
@@ -508,7 +503,7 @@ mod tests {
         }
         assert_eq!(count, FULL);
         queue.clear();
-        assert!(queue.is_empty() && !queue.is_long());
+        assert!(queue.is_empty() && !queue.is_full());
         assert_eq!(queue.limit, LONG);
     }
 }

@@ -173,7 +173,12 @@ fn devices_learn_the_new_manager_and_follow_it_without_the_cable() {
     assert!(home.is_on(0), "a change of the manager changes no output");
     assert_eq!(home.switch(1, 0, false), None);
     assert!(!home.is_on(0));
-    assert_eq!(home.switch(0, 0, true), Some(DeviceProblem::Passive));
+    // The devices do not obey the first one any more, but it asks the kitchen for this.
+    assert_eq!(home.switch(0, 0, true), None);
+    assert!(home.is_on(0));
+    home.split();
+    assert_eq!(home.switch(0, 0, false), Some(DeviceProblem::NotReached));
+    assert!(home.is_on(0));
 }
 
 /// Both reach the devices, but not each other.

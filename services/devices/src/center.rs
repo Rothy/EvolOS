@@ -6,8 +6,8 @@ use core::time::Duration;
 use evolos_device::{PublicKey, Request};
 use evolos_protocol::{
     ConnectionEvent, ControlEvent, ControlRequest, DeskState, DeviceConnectionRequest,
-    DeviceListRequest, DeviceWifiEvent, DeviceWifiRequest, DevicesEvent, DevicesRequest,
-    FIRST_ACCEPTED, PairingProblem, RemoteAnswer, RemoteSide, Saving, SessionEvent,
+    DeviceListRequest, DeviceProblem, DeviceWifiEvent, DeviceWifiRequest, DevicesEvent,
+    DevicesRequest, FIRST_ACCEPTED, PairingProblem, RemoteAnswer, RemoteSide, Saving, SessionEvent,
     UnitConnectionEvent, UnitConnectionRequest, VISITS_PER_MESSAGE,
 };
 use evolos_secure::{Identity, Random};
@@ -299,7 +299,8 @@ impl Center {
     /// Takes a device into the list after pairing. The visits begin at once.
     pub fn paired(&mut self, name: &str, paired: &Paired) -> Result<Vec<Effect>, PairingProblem> {
         if self.devices.is_fixed() {
-            return Err(PairingProblem::Passive);
+            // It obeys the unit already, but nobody takes it into the list now.
+            return Err(PairingProblem::Away);
         }
         let result = self.devices.paired(paired.key, name, &paired.addresses);
         let outputs = result.map_err(|problem| match problem {
@@ -328,19 +329,14 @@ impl Center {
             at: paired.addresses.clone(),
             functions: agreed.functions.clone(),
         });
-        let is_passive = self.devices.is_passive();
         match new {
-            Some(new) if is_passive => {
+            Some(new) if self.devices.is_passive() => {
                 self.front.paired(new, now);
                 Ok(Added::Later)
             }
             Some(new) => Ok(Added::Here(self.take_in(new)?, device)),
-            None if is_passive => {
-                self.front.at_cable(device);
-                Ok(Added::Here(Vec::new(), device))
-            }
             None => {
-                self.devices.decide_wifi(device);
+                self.at_cable(device);
                 Ok(Added::Here(Vec::new(), device))
             }
         }
@@ -391,9 +387,10 @@ impl Center {
     /// The device with this key says something over the cable, or somebody says so in its
     /// name. What a person does there goes before a move.
     pub fn at_cable(&mut self, key: PublicKey) {
-        match self.front.state() {
-            DeskState::Here => self.devices.decide_wifi(key),
-            _ => self.front.at_cable(key),
+        if self.devices.is_passive() {
+            self.front.at_cable(key);
+        } else {
+            self.devices.decide_wifi(key);
         }
     }
 
@@ -883,26 +880,31 @@ impl Center {
                 let steps = self.here.shown.close_from_afar(now);
                 self.carry_out(steps, now)
             }
-            request if self.front.state() != DeskState::Here && way(&request) == Way::Desk => {
-                let events = self.front.ask(request);
-                events.into_iter().map(Effect::Chat).collect()
-            }
-            request if way(&request) == Way::Desk && !self.devices.is_fixed() => {
-                match self.devices.objection(&request) {
-                    Some(problem) => {
-                        let answer = refused(&request, problem);
-                        answer.map(Effect::Chat).into_iter().collect()
-                    }
-                    None => {
-                        self.desk.asked(None, &request, &self.devices);
-                        self.asked(request, now)
-                    }
-                }
-            }
+            request if way(&request) == Way::Desk => self.wanted(request, now),
             request => self.asked(request, now),
         };
         effects.extend(self.settle(now));
         effects
+    }
+
+    /// What the person here wants from the computer that keeps the list. The front hears of
+    /// another one only with the next [`Center::go_on`], so it does not decide this.
+    fn wanted(&mut self, request: DevicesRequest, now: Duration) -> Vec<Effect> {
+        if self.devices.is_passive() {
+            let answers = self.front.ask(request);
+            return answers.into_iter().map(Effect::Chat).collect();
+        }
+        let problem = match self.devices.is_fixed() {
+            // The list is changing hands.
+            true => Some(DeviceProblem::NotReached),
+            false => self.devices.objection(&request),
+        };
+        if let Some(problem) = problem {
+            let answer = refused(&request, problem);
+            return answer.map(Effect::Chat).into_iter().collect();
+        }
+        self.desk.asked(None, &request, &self.devices);
+        self.asked(request, now)
     }
 
     fn answer_remote(&mut self, number: u32, answer: RemoteAnswer, now: Duration) -> Vec<Effect> {

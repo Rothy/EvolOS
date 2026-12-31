@@ -223,7 +223,7 @@ fn paired(reports: &[Function]) -> Home {
         key: Some(paired.key),
         functions: vec![sensors()],
         name: Some("Thermometer".into()),
-        is_typed: false,
+        is_typed: true,
     };
     // What came before belongs to the stick already.
     while home.center.next_save().is_some() {}

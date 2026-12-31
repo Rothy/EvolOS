@@ -24,9 +24,9 @@ buttons!(Action {
 });
 
 buttons!(Act {
-    Reach::Picture => Type, Write(_);
+    Reach::Picture => Type, Write(_), Keeper;
     Reach::Person => Unlock;
-    Reach::Missing => OtherWifi, Choose(_), Group(_), Stop, Show, Save, Rules, Keeper;
+    Reach::Missing => OtherWifi, Choose(_), Group(_), Stop, Show, Save, Rules;
 });
 
 // The AI starts after this page.

@@ -21,11 +21,43 @@ pub const WIFI_RULES_PER_MESSAGE: usize = 8;
 pub struct WifiName(pub String);
 
 impl WifiName {
-    /// Whether a network can have this name. What comes from another cell or from the
-    /// stick can be anything.
+    /// Whether a rule can have this name. What comes from another cell, from the stick or
+    /// from another manager can be anything. A person agrees to what they read, so
+    /// everything in it has to be visible.
     pub fn is_possible(&self) -> bool {
-        (1..=MAX_NETWORK_NAME).contains(&self.0.len())
+        let name = &self.0;
+        (1..=MAX_NETWORK_NAME).contains(&name.len())
+            && name.trim() == name
+            && !name.contains("  ")
+            && name.chars().all(can_be_seen)
     }
+}
+
+/// Not so for the letters that Unicode calls default ignorable, and for each space but the
+/// usual one.
+fn can_be_seen(letter: char) -> bool {
+    let is_hidden = matches!(
+        letter,
+        '\u{ad}'
+            | '\u{34f}'
+            | '\u{61c}'
+            | '\u{115f}'..='\u{1160}'
+            | '\u{17b4}'..='\u{17b5}'
+            | '\u{180b}'..='\u{180f}'
+            | '\u{200b}'..='\u{200f}'
+            | '\u{202a}'..='\u{202e}'
+            | '\u{2060}'..='\u{206f}'
+            | '\u{2800}'
+            | '\u{3164}'
+            | '\u{fe00}'..='\u{fe0f}'
+            | '\u{feff}'
+            | '\u{ffa0}'
+            | '\u{fff0}'..='\u{fffb}'
+            | '\u{1bca0}'..='\u{1bca3}'
+            | '\u{1d173}'..='\u{1d17a}'
+            | '\u{e0000}'..='\u{e0fff}'
+    );
+    letter == ' ' || !(is_hidden || letter.is_control() || letter.is_whitespace())
 }
 
 /// Says nothing about the network, wherever this is printed.
@@ -132,6 +164,54 @@ mod tests {
     fn a_name_has_the_length_of_a_network() {
         for (length, is_possible) in [(0, false), (1, true), (32, true), (33, false)] {
             assert_eq!(WifiName("x".repeat(length)).is_possible(), is_possible);
+        }
+    }
+
+    /// Else a rule from another manager could look like one that a person knows.
+    #[test]
+    fn everything_in_a_name_can_be_seen() {
+        for name in ["Harbour", "Caf\u{e9} 2.4 GHz", "\u{5bb6}", "a-b_c.d (5)"] {
+            assert!(WifiName(name.into()).is_possible(), "{name}");
+        }
+        for hidden in [
+            '\0',
+            '\t',
+            '\n',
+            '\u{7f}',
+            '\u{85}',
+            '\u{a0}',
+            '\u{ad}',
+            '\u{34f}',
+            '\u{61c}',
+            '\u{115f}',
+            '\u{17b4}',
+            '\u{180e}',
+            '\u{2003}',
+            '\u{200b}',
+            '\u{200d}',
+            '\u{200e}',
+            '\u{200f}',
+            '\u{2028}',
+            '\u{202a}',
+            '\u{202e}',
+            '\u{2060}',
+            '\u{2066}',
+            '\u{206f}',
+            '\u{3000}',
+            '\u{3164}',
+            '\u{fe0f}',
+            '\u{feff}',
+            '\u{ffa0}',
+            '\u{fff9}',
+            '\u{e0061}',
+            '\u{e0100}',
+        ] {
+            for name in [format!("Har{hidden}bour"), format!("Harbour{hidden}")] {
+                assert!(!WifiName(name).is_possible(), "{hidden:?}");
+            }
+        }
+        for name in [" ", " Harbour", "Harbour ", "Har  bour"] {
+            assert!(!WifiName(name.into()).is_possible(), "{name:?}");
         }
     }
 

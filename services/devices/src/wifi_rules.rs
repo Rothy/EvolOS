@@ -312,6 +312,7 @@ mod tests {
             (Some(no_tag), "Lab".into()),
             (None, String::new()),
             (None, long),
+            (None, "Home\u{200b}".into()),
         ];
         assert_eq!(
             Rules::from_saved(saved.clone()).to_saved(),

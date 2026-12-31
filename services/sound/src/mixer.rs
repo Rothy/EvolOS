@@ -314,6 +314,23 @@ mod tests {
     }
 
     #[test]
+    fn a_program_that_is_gone_leaves_the_others_alone() {
+        let (mut one, mut other, target) = (source(1000, 8000), source(-300, 8000), ram());
+        let mut mixer = loud();
+        mixer.mix(&mut [&mut one, &mut other], &target);
+        assert_eq!(left(&target, AHEAD as usize - 1), 700);
+        // It crashed. Nobody said that its sound ends.
+        drop(other);
+        mixer.played(960);
+        let end = AHEAD + 960;
+        assert_eq!(mixer.mix(&mut [&mut one], &target), Some((end, true)));
+        for frame in AHEAD..end {
+            assert_eq!(left(&target, frame as usize), 1000, "{frame}");
+        }
+        assert_eq!((one.taken, one.late()), (end, 0));
+    }
+
+    #[test]
     fn many_loud_sources_stay_in_range() {
         let mut all = [source(30_000, 4000), source(30_000, 4000)];
         let [one, other] = &mut all;

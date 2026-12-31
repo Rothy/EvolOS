@@ -3,6 +3,7 @@
 
 use alloc::{boxed::Box, string::String, vec::Vec};
 use core::{mem, time::Duration};
+use evolos_actions::tree::is_question;
 use evolos_protocol::{End, ModelEvent, ModelRequest, Speed, parts};
 use evolos_views::{Choice, Form, Guide, INSTRUCTIONS, NOTHING, Offers, Rules};
 use nr_token::flush_utf8;
@@ -42,9 +43,10 @@ enum Work {
 /// What comes after reading.
 enum Then {
     Write,
-    /// If it is no order, it reads the words and answers them.
+    /// If it is no order, it asks the short questions about this text, or reads the words and
+    /// answers them.
     ActOrRead {
-        order: String,
+        climbs: Option<String>,
         words: Vec<u32>,
     },
     /// The same, one short question after the other.
@@ -263,8 +265,9 @@ impl<E: Engine> Session<E> {
                     };
                     match order {
                         Some(order) => {
+                            let is_answered = !facts.is_empty() && is_question(&question);
                             let then = Then::ActOrRead {
-                                order: question,
+                                climbs: (!is_answered).then_some(question),
                                 words: tokens,
                             };
                             self.read(order, 0, then);
@@ -413,10 +416,12 @@ impl<E: Engine> Session<E> {
                     match mem::replace(then, Then::Write) {
                         Then::Write => {}
                         Then::Climb { words } => return self.climb(words),
-                        Then::ActOrRead { order, words } => {
+                        Then::ActOrRead { climbs, words } => {
                             acts = self.engine.acts();
                             if !acts {
-                                return match self.engine.turn_to_tree(&order) {
+                                let tokens =
+                                    climbs.and_then(|text| self.engine.turn_to_tree(&text));
+                                return match tokens {
                                     Some(tokens) => self.read(tokens, 0, Then::Climb { words }),
                                     None => self.answer(words),
                                 };
@@ -758,6 +763,26 @@ mod tests {
             // Orders are no part of the conversation.
             let is_call = answer == call;
             assert_eq!(engine.used, if is_call { 0 } else { 5 + 2 });
+        }
+    }
+
+    #[test]
+    fn a_question_with_facts_gets_its_answer() {
+        for (question, facts, is_asked) in [
+            ("What is my address?", "It is 192.168.1.50. ", false),
+            ("What is left to do?", "", true),
+            ("Leave the Wi-Fi", "It is called Attic. ", true),
+        ] {
+            let mut session = session(&[b"one"]);
+            session.engine.acts = Some(false);
+            session.engine.climbs = Some([Climbed::Call("call".into())].into());
+            session.request(ModelRequest::Facts {
+                chat: 0,
+                text: facts.into(),
+            });
+            say(&mut session, question);
+            let answer = if is_asked { "call" } else { "one" };
+            assert_eq!(text(&work(&mut session)), answer, "{question}");
         }
     }
 

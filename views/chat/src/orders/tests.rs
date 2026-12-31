@@ -6,7 +6,8 @@ use crate::{
 };
 use evolos_actions::{JOBS, PAGES};
 use evolos_protocol::{
-    End, MixerRequest, UpdateMode, UpdateRequest, UpdateState, WifiRequest, WifiState,
+    End, MixerRequest, PlayerRequest, UpdateMode, UpdateRequest, UpdateState, WifiRequest,
+    WifiState,
 };
 use evolos_setup::Effect as Request;
 
@@ -147,6 +148,23 @@ fn music_goes_on_and_stops_with_a_model() {
     called(&mut app, "How are you?", "do", r#"{"what": "next_song"}"#);
     let next = Call::Do(JobId::NextSong);
     assert_eq!(app.question, Some(Question::Call(next)));
+}
+
+#[test]
+fn music_off_means_the_song_if_there_is_one() {
+    for text in ["Turn the music off", "Mach die Musik aus"] {
+        let mut app = started();
+        plug_speakers(&mut app);
+        enter(&mut app, text);
+        assert_eq!(app.setup.loudness(), Some((true, 50, true)), "{text}");
+        let mut app = started();
+        play_music(&mut app);
+        enter(&mut app, text);
+        assert_eq!(app.setup.loudness(), Some((true, 50, false)), "{text}");
+        let effects = app.take_effects();
+        let pause = Effect::Player(PlayerRequest::Pause);
+        assert!(effects.contains(&pause), "{text}: {effects:?}");
+    }
 }
 
 #[test]

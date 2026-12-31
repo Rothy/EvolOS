@@ -1,6 +1,7 @@
 //! Compares ways for the small model to find what somebody wants: the fixed list of today,
 //! and a tree of short questions. See ADR 0079.
 //!
+//! `WORKERS=3` uses as many processor cores as EvolOS, so that the seconds mean something.
 //! `WAY` chooses `both`, `tree` or `today`, and `SET=unseen` the sentences that nobody prepared for.
 
 use super::{tests::real_model, *};
@@ -9,7 +10,6 @@ use evolos_actions::{
     tree::{TREE, Then, filled},
 };
 use evolos_protocol::Addressing;
-use nr_tensor::parallel::{POOL, Sleep};
 use std::{println, string::String, time::Instant, vec::Vec};
 
 const NOTHING: &str = "nothing";
@@ -317,13 +317,6 @@ fn the_names_can_be_told_apart() {
     }
 }
 
-const WORKERS: usize = 3;
-
-static SLEEP: Sleep = Sleep {
-    wait: |_, _| std::thread::yield_now(),
-    wake: |_| {},
-};
-
 #[test]
 #[ignore = "needs the real model, and measures"]
 fn a_tree_against_lists() {
@@ -334,15 +327,6 @@ fn a_tree_against_lists() {
         Ok("unseen") => UNSEEN,
         _ => SENTENCES,
     };
-    // As many as EvolOS uses, so that the seconds mean something.
-    POOL.set_sleep(&SLEEP);
-    for _ in 0..WORKERS {
-        std::thread::spawn(|| POOL.worker_loop());
-    }
-    while POOL.ready_workers() < WORKERS {
-        std::thread::yield_now();
-    }
-    POOL.activate(WORKERS);
     let mut model = real_model();
     let is_chosen = |way: &(&str, Way)| only.is_empty() || way.0 == only;
     for (name, way) in ways.into_iter().filter(is_chosen) {

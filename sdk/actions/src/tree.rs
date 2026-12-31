@@ -8,7 +8,7 @@
 
 use alloc::{format, string::String, vec::Vec};
 
-use crate::{starts_with_one_of, words};
+use crate::{has_one_of, starts_with_one_of, words};
 
 pub struct Area {
     pub name: &'static str,
@@ -151,12 +151,12 @@ pub const TREE: &[Area] = &[
     },
     Area {
         name: "clock",
-        about: "time zone and time of this computer. \"I live in Paris\", \"the time is wrong\", \"stell die Uhr\"",
+        about: "time zone and time of this computer. \"use the time of Paris\", \"the time is wrong\", \"stell die Uhr\"",
         does: "sets the clock or the time zone of the computer",
         entries: &[
             entry(
                 "zone",
-                "sets the time zone. \"I live in Paris\", \"Zeitzone New York\"",
+                "sets the time zone. \"use the time of Paris\", \"Zeitzone New York\"",
                 call!("set_time_zone", "city": "$zone"),
             ),
             entry(
@@ -508,6 +508,18 @@ pub fn may_be_order(text: &str) -> bool {
     !words.is_empty() && !starts_with_one_of(&words, &NEVER)
 }
 
+/// Starts of questions. If the conversation already knows facts for one, such as the address of
+/// this computer, the answer is worth more than a page.
+const ASKS: [&str; 24] = [
+    "what", "whats", "which", "where", "how", "is", "are", "am", "was", "were", "do", "does",
+    "did", "has", "have", "wie", "wo", "welche", "welcher", "welches", "ist", "sind", "bin",
+    "habe ich",
+];
+
+pub fn is_question(text: &str) -> bool {
+    starts_with_one_of(&words(text), &ASKS)
+}
+
 /// The call with what the user wrote. None if something in it is missing.
 pub fn filled(call: &str, text: &str) -> Option<String> {
     let mut call = String::from(call);
@@ -517,10 +529,19 @@ pub fn filled(call: &str, text: &str) -> Option<String> {
         call = call.replace("$number", &format!("{number}"));
     }
     if call.contains("$zone") {
-        // Without one, EvolOS shows the list.
+        // Who only says where they live may want to talk about it.
+        const CLOCK: [&str; 5] = ["clock", "time", "uhr", "uhrzeit", "zeit"];
+        const ZONE: [&str; 3] = ["zone", "timezone", "zeitzone"];
+        let words = words(text);
+        let names_zone = has_one_of(&words, &ZONE);
         let mut all = evolos_zones::ZONES.iter();
-        let zone = all.find(|zone| zone.is_in(text));
-        call = call.replace("$zone", zone.map_or("", |zone| zone.name));
+        let city = match all.find(|zone| zone.is_in(text)) {
+            Some(zone) if names_zone || has_one_of(&words, &CLOCK) => zone.name,
+            // EvolOS shows the list.
+            None if names_zone => "",
+            _ => return None,
+        };
+        call = call.replace("$zone", city);
     }
     Some(call)
 }
@@ -544,7 +565,7 @@ mod tests {
     fn every_way_ends_at_a_call() {
         assert!(calls().len() > 30);
         for call in calls() {
-            let whole = filled(call, "Set it to 30 in Berlin").unwrap();
+            let whole = filled(call, "Set the clock to 30 in Berlin").unwrap();
             assert!(matches!(read(&whole), Answer::Call(_)), "{whole}");
         }
     }
@@ -597,12 +618,15 @@ mod tests {
         );
         assert_eq!(filled(volume, "Lautstärke auf die Hälfte"), None);
         let zone = call!("set_time_zone", "city": "$zone");
-        let call = filled(zone, "I moved to Tokyo").unwrap();
+        let call = filled(zone, "I moved to Tokyo, adapt the clock").unwrap();
         let Answer::Call(Call::SetTimeZone(Some(tokyo))) = read(&call) else {
             panic!("{call}");
         };
         assert_eq!(tokyo.city(), "Tokyo");
-        let call = filled(zone, "I moved").unwrap();
+        let call = filled(zone, "Change my time zone").unwrap();
         assert_eq!(read(&call), Answer::Call(Call::SetTimeZone(None)));
+        for text in ["I live in Tokyo", "I am off to work", "Is it time?"] {
+            assert_eq!(filled(zone, text), None, "{text}");
+        }
     }
 }

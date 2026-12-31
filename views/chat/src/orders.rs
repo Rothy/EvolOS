@@ -141,9 +141,14 @@ impl App {
 
     /// Whether the text wanted something from the lists.
     pub(crate) fn follow_order(&mut self, text: &str) -> bool {
-        let job = || job_wish(text).map(Call::Do);
-        let page = || page_wish(text).map(Call::OpenPage);
-        let Some(call) = setting_call(text).or_else(job).or_else(page) else {
+        let job = job_wish(text).map(Call::Do);
+        // "Music off" means the song, if there is one, and not the sound of everything.
+        let setting = setting_call(text);
+        let first = match self.player.is_open() {
+            true => job.or(setting),
+            false => setting.or(job),
+        };
+        let Some(call) = first.or_else(|| page_wish(text).map(Call::OpenPage)) else {
             return false;
         };
         self.editor.clear();

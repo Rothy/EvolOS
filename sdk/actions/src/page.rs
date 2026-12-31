@@ -190,7 +190,7 @@ pub static PAGES: [Page; 19] = [
     Page {
         id: PageId::Disks,
         name: "disks",
-        title: "Install",
+        title: "Runs from",
         description: "disks of this computer. The user installs EvolOS there",
         phrases: &[
             "disks",

@@ -454,6 +454,7 @@ mod tests {
     use core::time::Duration;
     use evolos_protocol::{ModelEvent, ModelRequest};
     use evolos_setup::Setup;
+    use nr_tensor::parallel::{POOL, Sleep};
     use std::sync::LazyLock;
 
     #[test]
@@ -954,7 +955,28 @@ mod tests {
         assert_eq!(say("I want to count my push-ups", true).0, Answer::Words);
     }
 
+    /// With `WORKERS=3`, it is as fast as in EvolOS. Only for one test in each process.
+    fn start_workers() {
+        static SLEEP: Sleep = Sleep {
+            wait: |_, _| std::thread::yield_now(),
+            wake: |_| {},
+        };
+        let count = std::env::var("WORKERS").ok().and_then(|it| it.parse().ok());
+        let Some(count) = count.filter(|_| POOL.ready_workers() == 0) else {
+            return;
+        };
+        POOL.set_sleep(&SLEEP);
+        for _ in 0..count {
+            std::thread::spawn(|| POOL.worker_loop());
+        }
+        while POOL.ready_workers() < count {
+            std::thread::yield_now();
+        }
+        POOL.activate(count);
+    }
+
     pub(super) fn real_model() -> LanguageModel<'static> {
+        start_workers();
         // All tests share the file, because it is large.
         static BLOB: LazyLock<&[u8]> = LazyLock::new(|| {
             let file = concat!(env!("CARGO_MANIFEST_DIR"), "/../../models/MODEL.GGU");

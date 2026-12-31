@@ -210,7 +210,11 @@ mod tests {
         assert!(view.usb.seen().is_empty());
         view.set_hardware(&report(&[DISK, PLAYER]));
         view.open("");
-        assert_eq!(view.usb.seen(), [PLAYER], "it stays when the person comes back");
+        assert_eq!(
+            view.usb.seen(),
+            [PLAYER],
+            "it stays when the person comes back"
+        );
     }
 
     #[test]

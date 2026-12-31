@@ -4,16 +4,15 @@
 #[cfg(test)]
 mod tests;
 
-use alloc::{string::String, vec::Vec};
+use alloc::vec::Vec;
 use evolos_protocol::{
     KeepProblem, Keeping, KeyFileRequest, KeysState, MAX_NETWORK_NAME, MAX_NETWORKS, MAX_TEXT,
     MAX_WIFI_PASSWORD, MIN_PASSPHRASE,
 };
 use evolos_saved::checksum;
-use zeroize::Zeroizing;
 
 use crate::{
-    entries::{Network, has, networks},
+    entries::{Joins, Network, has, networks},
     kdbx::{
         Locked, Memory,
         write::{new_file, with_network},
@@ -23,7 +22,7 @@ use crate::{
 
 #[derive(Default)]
 pub struct Saving {
-    waiting: Vec<Network>,
+    pub(crate) waiting: Vec<Network>,
     /// The new file, while the storage works on it.
     file: Option<Vec<u8>>,
     /// The storage is another one now, so no answer comes any more. The file
@@ -68,16 +67,16 @@ impl Saving {
 }
 
 impl<M: Memory> Keys<M> {
-    pub(crate) fn keep(&mut self, name: String, password: Zeroizing<String>) {
-        let is_network = (1..=MAX_NETWORK_NAME).contains(&name.len())
-            && (1..=MAX_WIFI_PASSWORD).contains(&password.len());
+    pub(crate) fn keep(&mut self, new: Network) {
+        let is_network = (1..=MAX_NETWORK_NAME).contains(&new.name.len())
+            && (1..=MAX_WIFI_PASSWORD).contains(&new.password.len());
         if !is_network {
             return;
         }
         let waiting = &mut self.saving.waiting;
-        waiting.retain(|network| network.name != name);
+        waiting.retain(|network| (network.joins, &network.name) != (new.joins, &new.name));
         if waiting.len() < MAX_NETWORKS {
-            waiting.push(Network { name, password });
+            waiting.push(new);
         }
         self.saving.keeping = Keeping::Waiting;
         self.save();
@@ -138,12 +137,18 @@ impl<M: Memory> Keys<M> {
     fn with_waiting(&self, mut file: Vec<u8>) -> Result<Vec<u8>, KeepProblem> {
         const NOT_UNDERSTOOD: KeepProblem = KeepProblem::NotUnderstood;
         let derived = self.derived.as_ref().ok_or(NOT_UNDERSTOOD)?;
-        let entries = Locked::read(&file).map_err(|_| NOT_UNDERSTOOD)?;
-        let entries = entries.open(derived).map_err(|_| NOT_UNDERSTOOD)?;
-        for network in &self.saving.waiting {
+        // Those of the PC first, because devices need no entry with the same password.
+        let waiting = |joins| {
+            self.saving
+                .waiting
+                .iter()
+                .filter(move |it| it.joins == joins)
+        };
+        for network in waiting(Joins::Pc).chain(waiting(Joins::Devices)) {
+            let entries = Locked::read(&file).map_err(|_| NOT_UNDERSTOOD)?;
+            let entries = entries.open(derived).map_err(|_| NOT_UNDERSTOOD)?;
             if !has(&entries, network) {
-                let new = (&*network.name, &**network.password);
-                file = with_network(&file, derived, new, self.random, self.date)?;
+                file = with_network(&file, derived, network, self.random, self.date)?;
             }
         }
         Ok(file)
@@ -162,11 +167,15 @@ impl<M: Memory> Keys<M> {
         if let Some(entries) = opened {
             self.file = file;
             self.state = KeysState::Open;
-            self.networks = networks(&entries);
+            let before = core::mem::replace(&mut self.networks, networks(&entries, Joins::Pc));
+            self.for_devices = networks(&entries, Joins::Devices);
             let is_there = |network: &Network| has(&entries, network);
             self.saving.waiting.retain(|network| !is_there(network));
             self.saving.keeping = Keeping::Saved;
-            self.tell_wifi();
+            // What was saved for devices is not its business.
+            if self.networks != before {
+                self.tell_wifi();
+            }
             self.save();
         }
         self.tell_chat();

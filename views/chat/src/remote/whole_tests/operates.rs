@@ -2,6 +2,8 @@
 //! mouse here to the button there, and back to the picture. A click counts only for what
 //! the person saw.
 
+mod arriving;
+
 use super::{screens::SIZE, *};
 use crate::{
     app::{Action, Question, View},

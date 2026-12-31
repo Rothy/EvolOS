@@ -159,7 +159,8 @@ impl Ports {
                     found.go_on(port, &bytes, now, &mut told);
                 }
             }
-            SerialEvent::Written { .. } => {}
+            // For the second one, see `Arrivals`.
+            SerialEvent::Written { .. } | SerialEvent::BesideInput { .. } => {}
         }
         told
     }

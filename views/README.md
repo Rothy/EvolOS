@@ -23,6 +23,7 @@ A view is what you see for a task. It arranges [elements](../elements/README.md)
 | Whether a click from another computer still counts here | [`chat/src/hands.rs`](chat/src/hands.rs), and what a button is about in `marks.rs` of each view |
 | The bar and the card when another computer sees this screen | [`chat/src/shown.rs`](chat/src/shown.rs) |
 | What counts as another question for somebody who sees this screen from elsewhere | [`chat/src/scene.rs`](chat/src/scene.rs), and `question.rs` in each view |
+| The card for a device that was just plugged in, and the guess of its Wi-Fi | [`chat/src/arriving.rs`](chat/src/arriving.rs), with its texts in `arriving/words.rs` |
 | What the list of things shows | [`automation/src/view.rs`](automation/src/view.rs) |
 | What the list of tasks shows and says | [`tasks/src/view.rs`](tasks/src/view.rs) and [`tasks/src/words.rs`](tasks/src/words.rs) |
 | What the list of the music and its bar show | [`player/src/view.rs`](player/src/view.rs) |

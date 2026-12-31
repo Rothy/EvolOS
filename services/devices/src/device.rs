@@ -211,6 +211,8 @@ pub struct Device {
     has_looked: bool,
     /// Other functions that the device reported.
     changed: Option<Functions>,
+    /// Those that it said at the cable, when a person agreed to use it.
+    pub expected: Option<Vec<Function>>,
     chip: String,
     firmware: String,
     /// The last visit worked.
@@ -267,6 +269,8 @@ pub struct Outcome {
     pub is_changed: bool,
     /// Something was measured for Automation.
     pub has_measured: bool,
+    /// Its functions count now, without another request of the chat.
+    pub has_accepted: bool,
     /// The device knows this EvolOS with this higher number.
     pub number: Option<u32>,
     /// The device obeys another manager.
@@ -303,6 +307,7 @@ impl Device {
             known: Vec::new(),
             has_looked: false,
             changed: None,
+            expected: None,
             chip: String::new(),
             firmware: String::new(),
             is_connected: false,
@@ -926,6 +931,8 @@ impl Device {
                     // Whoever changed them can have taken a permit along.
                     self.asking.is_new();
                 }
+                outcome.has_accepted = self.accept_expected();
+                outcome.is_changed |= outcome.has_accepted;
                 None
             }
             Reply::Refused(refusal) => Some(DeviceProblem::Refused(refusal)),
@@ -1229,6 +1236,19 @@ impl Device {
         outcome
     }
 
+    /// Works once, and only if the device reports exactly what it said at the cable.
+    fn accept_expected(&mut self) -> bool {
+        let expected = self.expected.take();
+        if expected.is_some()
+            && self.changed.as_deref() == expected.as_deref()
+            && let Some(functions) = self.changed.take()
+        {
+            self.accept(&functions);
+            return true;
+        }
+        false
+    }
+
     /// What a person said stays only with a function that is still the same.
     fn accept(&mut self, functions: &Functions) {
         let bus = self.bus().cloned();
@@ -1254,6 +1274,11 @@ impl Device {
         functions
             .iter()
             .eq(self.known.iter().map(|known| &known.function))
+    }
+
+    /// The number for a last request, if it is connected now.
+    pub fn goodbye(&self) -> Option<u16> {
+        self.has_line.then(|| self.number.wrapping_add(1))
     }
 
     /// Before it leaves the list.

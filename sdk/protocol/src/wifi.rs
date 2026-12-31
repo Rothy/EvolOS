@@ -86,6 +86,19 @@ pub enum WifiProblem {
     Unsafe,
 }
 
+/// Whether devices can join the network in which this PC is. They know only 2.4 GHz and
+/// WPA2, or no password at all.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum ForDevices {
+    Fits,
+    /// The access point of this PC wants WPA3, so a device that joins this name would
+    /// join somebody else.
+    OnlyWpa3,
+    /// EvolOS did not hear it where devices can. They may not find it.
+    #[default]
+    Unheard,
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub enum WifiState {
     /// This PC has no Wi-Fi card, or none with a driver.
@@ -99,6 +112,7 @@ pub enum WifiState {
         name: String,
         signal: i8,
         safety: Safety,
+        for_devices: ForDevices,
     },
     Failed {
         name: String,

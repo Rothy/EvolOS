@@ -13,6 +13,7 @@ use evolos_secure::{Identity, Random};
 use evolos_unit::{Act, Answer, Call, Managers, News, Order, Part, PartName, Unit, Unreadable};
 
 use crate::{
+    arrivals::Agreed,
     automation::{Automation, Results},
     devices::{Devices, Input, NotAdded, Output},
     lines::{Lines, Step},
@@ -278,6 +279,21 @@ impl Center {
         Ok(self.told(outputs))
     }
 
+    /// Takes over what a pairing led to. A device that only got its Wi-Fi keeps
+    /// everything that the list has about it.
+    pub fn agreed(
+        &mut self,
+        agreed: &Agreed,
+        paired: &Paired,
+    ) -> Result<(Vec<Effect>, PublicKey), PairingProblem> {
+        let mut effects = Vec::new();
+        if let Some(name) = &agreed.name {
+            effects = self.paired(name, paired)?;
+            self.devices.expect(paired.key, agreed.functions.clone());
+        }
+        Ok((effects, paired.key))
+    }
+
     /// Nothing is sent to a device by these.
     fn told(&mut self, outputs: Vec<Output>) -> Vec<Effect> {
         let mut effects = Vec::new();
@@ -290,7 +306,10 @@ impl Center {
                 }
                 Output::Control { number, result } => self.automation.answered(number, result),
                 Output::Measured(device) => self.automation.measured(device),
-                Output::Send { .. } | Output::Disconnect(_) => {}
+                Output::Send { .. }
+                | Output::Disconnect(_)
+                | Output::Leave { .. }
+                | Output::LeaveLater { .. } => {}
             }
         }
         effects
@@ -808,7 +827,11 @@ impl Center {
             if let Input::Connected { .. } = input {
                 self.changed();
             }
-            for output in self.devices.handle(input, now) {
+            let outputs = self.devices.handle(input, now);
+            if core::mem::take(&mut self.devices.has_news) {
+                self.changed();
+            }
+            for output in outputs {
                 steps.extend(self.carry(output, &mut effects, now));
             }
         }
@@ -843,6 +866,15 @@ impl Center {
                 request,
             } => self.lines.send(device, number, &request, now),
             Output::Disconnect(device) => self.lines.forget(device),
+            Output::Leave { device, number } => self.lines.say_goodbye(device, number, now),
+            Output::LeaveLater {
+                device,
+                name,
+                addresses,
+            } => {
+                self.lines.visit_once_more(device, name, addresses, now);
+                Vec::new()
+            }
         }
     }
 }

@@ -1,7 +1,7 @@
 use super::*;
 use crate::state::tests::{SIZES, Screen, walk};
 use alloc::vec;
-use evolos_protocol::{Key, MAX_NETWORK_NAME, keys};
+use evolos_protocol::{ForDevices, Key, MAX_NETWORK_NAME, keys};
 
 const PASSWORD: Action = Action::Write(Field::WifiPassword);
 
@@ -51,6 +51,7 @@ pub(crate) fn joined(name: &str) -> WifiEvent {
         name: name.into(),
         signal: -50,
         safety: Safety::Wpa2,
+        for_devices: ForDevices::Fits,
     })
 }
 

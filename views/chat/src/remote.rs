@@ -72,8 +72,14 @@ impl App {
     pub fn wifi(&mut self, event: WifiEvent) {
         if let WifiEvent::State { state, .. } = &event {
             self.remote.wifi = state.clone();
+            self.note_wifi();
         }
         self.setup.wifi(event);
+    }
+
+    /// Whether this PC is in a Wi-Fi, and in which one.
+    pub(crate) fn wifi_of_pc(&self) -> &WifiState {
+        &self.remote.wifi
     }
 
     pub fn wifi_lost(&mut self) {

@@ -117,7 +117,8 @@ impl App {
             return self.unlock.writes();
         }
         if self.question.is_some() || self.focus.is_some() {
-            return self.question.is_none() && self.focus == Some(Action::Write);
+            let is_in_line = self.question.is_none() && self.focus == Some(Action::Write);
+            return is_in_line || self.writes_on_card();
         }
         match self.view {
             View::Chat => !self.is_covered(),
@@ -208,7 +209,8 @@ impl App {
             | Action::Share
             | Action::Agree
             | Action::AskHere
-            | Action::AllowNothing => 0,
+            | Action::AllowNothing
+            | Action::Device(_) => 0,
         }
     }
 }

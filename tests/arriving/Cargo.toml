@@ -1,0 +1,25 @@
+[package]
+name = "evolos-arriving-cells"
+version = "0.1.0"
+edition = "2024"
+license = "GPL-3.0-or-later"
+publish = false
+description = "Plugs a new device into a whole EvolOS on a small kernel in memory, until it is in the Wi-Fi"
+
+[dev-dependencies]
+argon2 = { version = "0.6.0", default-features = false }
+evolos-automate = { path = "../../services/automate" }
+evolos-cell = { path = "../../sdk/cell" }
+evolos-chat = { path = "../../views/chat" }
+evolos-device = { path = "../../sdk/device" }
+evolos-devices = { path = "../../services/devices" }
+evolos-elements = { path = "../../elements" }
+evolos-fake-device = { path = "../device" }
+evolos-keys = { path = "../../services/keys" }
+evolos-manager = { path = "../../services/manager" }
+evolos-protocol = { path = "../../sdk/protocol" }
+evolos-setup = { path = "../../views/setup" }
+evolos-wifi = { path = "../../services/wifi", features = ["fake"] }
+getrandom = "0.4.4"
+postcard = { version = "1.1", default-features = false, features = ["alloc"] }
+serde = { version = "1.0", default-features = false, features = ["alloc", "derive"] }

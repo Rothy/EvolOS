@@ -311,6 +311,6 @@ impl Device {
 }
 
 /// Also "°/s", "µT" and "%".
-fn is_in_unit(char: &char) -> bool {
+pub fn is_in_unit(char: &char) -> bool {
     char.is_alphanumeric() || " .-_+/%°".contains(*char)
 }

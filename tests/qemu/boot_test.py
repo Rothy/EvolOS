@@ -15,6 +15,7 @@ from types import ModuleType
 ROOT = Path(__file__).resolve().parents[2]
 sys.path[:0] = [str(ROOT / "tools"), str(ROOT / "tests" / "fat32")]
 
+import arriving  # noqa: E402
 import fake_time  # noqa: E402
 from apart import run_automation_apart  # noqa: E402
 from automation import replace_automation, use_automation, with_intruder  # noqa: E402
@@ -2006,6 +2007,7 @@ SCENES = [
         None,
         lambda: FakeNetwork("e1000e", device=FakeDevice(has_cable=True)),
     ),
+    *((name, scene, None, around) for name, scene, around in arriving.SCENES),
     (
         "makes a helper from a new board over USB, and measures an old device with it",
         make_helper,
@@ -2028,7 +2030,7 @@ SCENES = [
         "watches the window of a group, and switches the rest of it after one yes",
         use_group,
         None,
-        lambda: FakeNetwork(device=FakeDevice(has_window=True)),
+        lambda: FakeNetwork(device=FakeDevice(parts="window")),
     ),
     (
         "carries out what a person wrote, at a time and when a window opens",
@@ -2263,6 +2265,8 @@ def run(*parts: str) -> None:
             is_first = isinstance(scene, tuple) and ask_for_passphrase in scene
             if is_first or scene in (model_in_the_cloud, install):
                 shutil.copyfile(KEYS, keys)
+            if scene in [one for _, one, _ in arriving.SCENES]:
+                shutil.copyfile(arriving.KEYS, keys)
             if isinstance(scene, tuple) and {open_page, allow_scripts, sign_in} & set(scene):
                 trust_test_sites(folder / "stick")
             if scene is without_screen:

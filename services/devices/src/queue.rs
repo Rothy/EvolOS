@@ -106,6 +106,8 @@ enum Subject {
     Picture(Key),
     Removed(Key),
     Port(u32),
+    /// What the device at this port says.
+    Met(u32),
     /// What the helper measures now, for the request with this number.
     Voltage(u32),
     /// How far a board is that gets EvolOS Embedded. The last one says how it ended.
@@ -135,6 +137,7 @@ fn subject(event: &DevicesEvent) -> Option<Subject> {
         DevicesEvent::Picture { device, .. } => Subject::Picture(device.0),
         DevicesEvent::Removed(device) => Subject::Removed(device.0),
         DevicesEvent::Plugged(ref plugged) => Subject::Port(plugged.port),
+        DevicesEvent::Met(ref met) => Subject::Met(met.port),
         DevicesEvent::Probed {
             id,
             probed: Probed::Voltage(_),
@@ -160,7 +163,12 @@ fn replaced(event: &DevicesEvent) -> [Option<Subject>; 4] {
             Subject::Picture(device.0),
         ]
         .map(Some),
-        DevicesEvent::Unplugged(port) => [Some(Subject::Port(port)), None, None, None],
+        DevicesEvent::Unplugged(port) => [
+            Some(Subject::Port(port)),
+            Some(Subject::Met(port)),
+            None,
+            None,
+        ],
         _ => [subject(event), None, None, None],
     }
 }

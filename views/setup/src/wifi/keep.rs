@@ -76,6 +76,14 @@ impl Setup {
         }
     }
 
+    /// For a PC that has no working Wi-Fi card.
+    pub(super) fn draw_keeping_alone(&mut self, scene: &mut Scene, flow: &mut Flow) {
+        if self.keys.keeping != Keeping::Nothing {
+            flow.apart(|at| scene.heading(at, 3, "Wi-Fi of your devices"));
+            self.draw_keeping(scene, flow);
+        }
+    }
+
     pub(super) fn draw_keeping(&mut self, scene: &mut Scene, flow: &mut Flow) {
         match (self.keys.keeping, self.keys.state) {
             (Keeping::Nothing, _) => return,
@@ -136,11 +144,11 @@ fn explain(problem: KeepProblem) -> &'static str {
         }
         KeepProblem::Disk => {
             "The disk did not take the file. Check that it is plugged in and has room, then \
-             connect to the network again."
+             enter the password once more."
         }
         KeepProblem::Random => "This PC has no secure random numbers to encrypt it with.",
         KeepProblem::Memory => {
-            "There is not enough free memory. Restart the PC, then connect to the network again."
+            "There is not enough free memory. Restart the PC, then enter the password once more."
         }
     }
 }

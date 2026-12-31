@@ -1,6 +1,6 @@
 //! What the entries in the file are for. The address says whose key it is. The
-//! user name says for which models, unless the address is a whole project. With the
-//! address `wifi:`, it is the name of a Wi-Fi network.
+//! user name says for which models, unless the address is a whole project. With an
+//! address that begins with `wifi:`, it is the name of a Wi-Fi network.
 
 use alloc::{string::String, vec::Vec};
 use evolos_protocol::{
@@ -27,35 +27,65 @@ pub struct Project {
     pub list: ModelList,
 }
 
-#[derive(Clone)]
+/// Who joins a network with the password of an entry.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Joins {
+    /// This PC does, by itself.
+    Pc,
+    /// Only devices do, after a person let them. An EvolOS from before does not know
+    /// this address and leaves the entry alone.
+    Devices,
+}
+
+impl Joins {
+    pub const fn address(self) -> &'static str {
+        match self {
+            Joins::Pc => "wifi:",
+            Joins::Devices => "wifi://devices",
+        }
+    }
+
+    /// What the address of an entry says, `None` if it is no network.
+    pub fn of(address: &str) -> Option<Self> {
+        let is_it = |joins: &Joins| address.trim().eq_ignore_ascii_case(joins.address());
+        [Joins::Pc, Joins::Devices].into_iter().find(is_it)
+    }
+}
+
+#[derive(Clone, PartialEq, Eq)]
 pub struct Network {
+    pub joins: Joins,
     pub name: String,
     pub password: Zeroizing<String>,
 }
 
-/// The Wi-Fi networks that the file names.
-pub fn networks(entries: &[Entry]) -> Vec<Network> {
+/// The Wi-Fi networks of one kind that the file names.
+pub fn networks(entries: &[Entry], joins: Joins) -> Vec<Network> {
     let is_network = |entry: &&Entry| {
-        is_network(entry)
+        Joins::of(&entry.url) == Some(joins)
             && (1..=MAX_NETWORK_NAME).contains(&entry.user.len())
             && (1..=MAX_WIFI_PASSWORD).contains(&entry.password.len())
     };
     let networks = entries.iter().filter(is_network).map(|entry| Network {
+        joins,
         name: entry.user.clone(),
         password: entry.password.clone(),
     });
     networks.take(MAX_NETWORKS).collect()
 }
 
-fn is_network(entry: &Entry) -> bool {
-    entry.url.trim().eq_ignore_ascii_case("wifi:")
-}
-
 /// Whether the file has exactly this password. The first entry of a network
-/// counts, and [`crate::kdbx::write`] changes that one.
+/// counts, and [`crate::kdbx::write`] changes that one. Devices also use the entry of
+/// the PC, if they have none of their own.
 pub fn has(entries: &[Entry], network: &Network) -> bool {
-    let mut entries = entries.iter().filter(|entry| is_network(entry));
-    let entry = entries.find(|entry| entry.user == network.name);
+    let first = |joins| {
+        let mut entries = entries.iter();
+        entries.find(|it| Joins::of(&it.url) == Some(joins) && it.user == network.name)
+    };
+    let entry = match network.joins {
+        Joins::Pc => first(Joins::Pc),
+        Joins::Devices => first(Joins::Devices).or_else(|| first(Joins::Pc)),
+    };
     entry.is_some_and(|entry| entry.password == network.password)
 }
 
@@ -287,7 +317,7 @@ mod tests {
             entry("https://wifi:", "other", "x"),
             entry("https://api.mistral.ai", "small", "key"),
         ];
-        let known = networks(&entries);
+        let known = networks(&entries, Joins::Pc);
         let known: Vec<_> = known
             .iter()
             .map(|it| (it.name.as_str(), it.password.as_str()))
@@ -296,7 +326,59 @@ mod tests {
         assert_eq!(usable(entries.into()).0.len(), 1);
 
         let many: Vec<_> = (0..100).map(|_| entry("wifi:", "a", "b")).collect();
-        assert_eq!(networks(&many).len(), MAX_NETWORKS);
+        assert_eq!(networks(&many, Joins::Pc).len(), MAX_NETWORKS);
+    }
+
+    #[test]
+    fn a_network_for_devices_is_not_one_of_the_pc() {
+        let entries = [
+            entry("wifi://devices", "Home", "for devices"),
+            entry("wifi:", "Home", "of the PC"),
+            entry(" WiFi://Devices ", "Garage", "of the garage"),
+            entry("wifi://other", "Other", "x"),
+            entry("wifi://devices/", "Other", "x"),
+        ];
+        let found = |joins| {
+            let networks = networks(&entries, joins).into_iter();
+            let networks = networks.map(|it| (it.name, it.password.to_string()));
+            networks.collect::<Vec<_>>()
+        };
+        let pair = |name: &str, password: &str| (name.to_string(), password.to_string());
+        assert_eq!(found(Joins::Pc), [pair("Home", "of the PC")]);
+        let for_devices = [pair("Home", "for devices"), pair("Garage", "of the garage")];
+        assert_eq!(found(Joins::Devices), for_devices);
+
+        // How an EvolOS from before finds its networks and its keys.
+        let known_before = |entry: &&Entry| entry.url.trim().eq_ignore_ascii_case("wifi:");
+        let before: Vec<_> = entries.iter().filter(known_before).collect();
+        assert_eq!(before.len(), 1);
+        assert_eq!(*before[0].password, "of the PC");
+        let (keys, projects) = usable(entries.into());
+        assert!(keys.is_empty() && projects.is_empty());
+    }
+
+    #[test]
+    fn devices_need_an_entry_only_for_another_password() {
+        let network = |joins, password: &str| Network {
+            joins,
+            name: "Home".into(),
+            password: Zeroizing::new(password.into()),
+        };
+        let pc = entry("wifi:", "Home", "of the PC");
+        let devices = entry("wifi://devices", "Home", "for devices");
+        let both = [pc, devices];
+        for (entries, joins, password, expected) in [
+            (&both[..], Joins::Pc, "of the PC", true),
+            (&both, Joins::Pc, "for devices", false),
+            (&both, Joins::Devices, "for devices", true),
+            (&both, Joins::Devices, "of the PC", false),
+            (&both[..1], Joins::Devices, "of the PC", true),
+            (&both[1..], Joins::Pc, "for devices", false),
+            (&[], Joins::Devices, "for devices", false),
+        ] {
+            let is_there = has(entries, &network(joins, password));
+            assert_eq!(is_there, expected, "{joins:?} {password}");
+        }
     }
 
     #[test]

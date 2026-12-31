@@ -36,17 +36,21 @@ EvolOS can do this [over USB](0032-devices-over-usb.md), and so can the [tool fo
 
 ## How EvolOS does it
 
-[`services/devices`](../../services/devices/src/pairing.rs) asks one step after the other over the cable, and shows which one it is at:
+Before that, EvolOS [asks the device](0076-wi-fi-for-devices.md#evolos-asks-the-device-before-it-asks-the-person) what it is, so that a person knows what they agree to.
 
-1. What the device is. A firmware that does not answer or speaks another version ends the pairing here.
-2. The Wi-Fi, if the person gave one. An empty field keeps the one that the device has.
+Then [`services/devices`](../../services/devices/src/pairing.rs) asks one step after the other over the cable, and shows which one it is at:
+
+1. What the device is. A firmware that does not answer or speaks another version ends the pairing here. If a person agreed to a certain device, it has to have the same key.
+2. The Wi-Fi: the one that the device has, one from the [file of keys](0076-wi-fi-for-devices.md), or one that the person types.
 3. Its address in the network. A device that cannot join is not paired, because EvolOS could not reach it later.
 4. Its key.
 5. EvolOS as an owner, with all rights on the device. In EvolOS itself, only Observe is on, and [a person gives the rest](0027-device-management.md#rights).
 6. EvolOS as somebody [whose firmware the device takes](0055-firmware-from-evolos.md).
 7. The name.
 
-EvolOS writes the device into its list only at the end. If pairing stops before, trying again is safe. The password of the Wi-Fi goes only to the device. EvolOS does not save it and does not write it into its log.
+EvolOS writes the device into its list only at the end. If pairing stops before, trying again is safe. The cell `devices` forgets the password of the Wi-Fi as soon as it was sent, and neither saves it nor writes it into its log.
+
+A device that is in the list already can also get only a Wi-Fi over the cable. Then EvolOS stops after step 3 and changes nothing else.
 
 [`tools/pair.py`](../testing.md#pair-with-a-pc) on a PC does the same for an EvolOS that is turned off.
 

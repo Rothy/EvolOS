@@ -6,12 +6,14 @@ use core::time::Duration;
 use evolos_device::{Access, Function, Password, PublicKey, Rights};
 use evolos_fake_device::FakeDevice;
 use evolos_protocol::{
-    DeviceProblem, DeviceSetup, DevicesEvent, DevicesRequest, PairingProblem, Said, Tag,
+    DeviceProblem, DeviceSetup, DevicesEvent, DevicesRequest, FROM_ANOTHER_PC, PairingProblem,
+    Said, Tag,
 };
 use evolos_unit::Part;
 
 use crate::{
     Added, Agreed, Devices, Effect, Input, Output, Paired, Watcher,
+    desk::Desk,
     front::PairedHere,
     managers_tests::{Home, device},
     tests::output,
@@ -324,4 +326,39 @@ fn only_the_manager_with_the_list_gives_a_device_another_wifi() {
     let problem = DeviceProblem::Passive;
     let failed = DevicesEvent::Failed { id: 3, problem };
     assert_eq!(home.pcs[1].events, [failed]);
+}
+
+/// The page here shows nothing of it before the device has it, so a second description
+/// would take the first one back.
+#[test]
+fn a_description_waits_until_the_device_has_the_one_of_somebody_else() {
+    let devices = devices(2);
+    let [one, other] = [device(0), device(1)];
+    let describe = |id, device| DevicesRequest::Describe {
+        id,
+        device,
+        functions: vec![output("light", 8)],
+    };
+    let mut desk = Desk::default();
+    let number = FROM_ANOTHER_PC | 1;
+    desk.asked(Some(PublicKey([9; 32])), &describe(number, one), &devices);
+    let problem = |desk: &Desk, device| desk.own_problem(&mut describe(1, device), &devices);
+    let meanwhile = Some(DeviceProblem::ChangedMeanwhile);
+    assert_eq!(problem(&desk, one), meanwhile);
+    assert_eq!(problem(&desk, other), None);
+    let mut switch = DevicesRequest::Switch {
+        id: 2,
+        device: one,
+        function: "light".into(),
+        on: true,
+        agreed: true,
+    };
+    // Nobody has said what it is, so it needs a yes, and the page may be old.
+    assert_eq!(desk.own_problem(&mut switch, &devices), meanwhile);
+
+    desk.take_answer(DevicesEvent::Described { id: number });
+    assert_eq!(problem(&desk, one), None);
+    // Whoever wrote the first one here knows of it.
+    desk.asked(None, &describe(3, one), &devices);
+    assert_eq!(problem(&desk, one), None);
 }

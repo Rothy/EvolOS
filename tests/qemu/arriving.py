@@ -192,9 +192,9 @@ def say_what_it_is_for(guest: Guest, person: Person, log: int) -> None:
     person.look()
 
 
-def has_button(picture: Picture) -> bool:
+def has_button(picture: Picture, half: tuple[int, int] = HALF) -> bool:
     """Whether the card in the middle has the button that agrees."""
-    across, down = HALF
+    across, down = half
     row = range(MIDDLE[0] - across, MIDDLE[0] + across, 4)
     for y in range(MIDDLE[1] - down, MIDDLE[1] + down, 4):
         colors = [picture.color(x, y) == PINK for x in row]
@@ -207,9 +207,9 @@ def has_name_on_top(picture: Picture) -> bool:
     return TEXT in picture.part(*TOP)
 
 
-def tells_no_secret(guest: Guest) -> None:
+def tells_no_secret(guest: Guest, *more: str) -> None:
     log = guest.output.lower()
-    for secret in SECRETS:
+    for secret in (*SECRETS, *more):
         assert secret.lower() not in log, "a secret is in the log"
 
 

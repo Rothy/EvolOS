@@ -27,7 +27,7 @@ FAILED = ROOT / "target" / "boot-test-failed.png"
 # For the chip of the fake device.
 NEW_FIRMWARE = "FAKE.EFW"
 # What a person calls the devices of the network.
-NAMES = ("Balcony", "Hall")
+NAMES = ("Balcony", "Hall", "Cellar")
 # Every card for a new device covers this point.
 MIDDLE = (960, 540)
 # Seconds after its picture in which nobody can agree to it. A slow guest needs more.
@@ -45,9 +45,13 @@ def install_firmware(guest: Guest, person: Person, network: FakeNetwork) -> None
     start_paired(guest, person, network, update_device)
 
 
-def start_paired(guest: Guest, person: Person, network: FakeNetwork, then: Callable) -> None:
+def start_paired(
+    guest: Guest, person: Person, network: FakeNetwork, then: Callable, has_keys: bool = False
+) -> None:
     """Pairs like tools/pair.py: with the files of a stick that was used once."""
     guest.expect("[devices] found 0 devices", BOOT_TIMEOUT)
+    if has_keys:
+        person.continue_without_keys()
     person.finish_setup()
     guest.expect("[storage] saved the list of devices", REPLY_TIMEOUT)
     person.shut_down()

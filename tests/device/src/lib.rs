@@ -1,6 +1,7 @@
 //! The code of a real device on a board that exists only in memory. The tests
 //! use it, so they never agree with a wrong copy of its rules.
 
+mod around;
 mod bare;
 mod calling;
 mod firmware;
@@ -22,6 +23,7 @@ use evolos_device::{
 use evolos_embedded::{Asker, Board, Entry, Facts, Log, MAX_KEPT, Node, PinUse, SLOTS, Wires};
 use evolos_secure::{Connection, EXTRA, FIRST, accept};
 
+pub use around::Around;
 pub use bare::BareBoard;
 pub use calling::Calling;
 pub use firmware::{firmware_file, publisher, signed};

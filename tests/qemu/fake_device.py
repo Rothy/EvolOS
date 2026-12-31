@@ -15,6 +15,7 @@ from fake_server import Connection, FakeServer  # noqa: E402
 
 ADDRESS = "192.168.76.40"
 SECOND_ADDRESS = "192.168.76.41"
+THIRD_ADDRESS = "192.168.76.42"
 # Made from the number of its card, as a real device does it.
 ADDRESS_6 = "fe80::5055:ff:fe00:40"
 PORT = 48630
@@ -69,6 +70,24 @@ class FakeDevice(FakeServer):
     def login(self) -> str:
         """The name and the password of the Wi-Fi that it has, or `none`."""
         return self._do("login")
+
+    def live_in(self, home: tuple[str, str], *others: tuple[str, str], version: str = "0.9.1") -> None:
+        """It is in the first of these, and the others are around it as well. Each one is a
+        name and a password."""
+        assert self._do(f"runs {version}") == "done"
+        for place, wifi in enumerate((home, *others)):
+            word = "also" if place else "network"
+            assert self._do(f"{word} {' '.join(wifi)} {self.address}") == "done"
+        assert self._do(f"join {' '.join(home)}") == "done"
+        assert self.login() == " ".join(home)
+
+    def turn(self) -> int:
+        """Another number after each change of its Wi-Fi, also after one that failed."""
+        return int(self._do("turn"))
+
+    def hold_radio(self, is_stuck: bool) -> None:
+        """While it is stuck, the device never finds out whether it can join a Wi-Fi."""
+        assert self._do(f"radio {'stuck' if is_stuck else 'works'}") == "done"
 
     def _plug(self, beside_keyboard: bool) -> tuple[str, ...]:
         """Puts the device on a cable too. Returns what QEMU needs for it."""

@@ -88,7 +88,10 @@ pub(crate) enum Mood {
 impl State {
     pub fn mood(&self) -> Mood {
         match self {
-            State::Works | State::Plan(PlanState::Ready | PlanState::Running) => Mood::Well,
+            State::Works
+            | State::Plan(PlanState::Ready | PlanState::Running | PlanState::OnDevice) => {
+                Mood::Well
+            }
             State::Quiet | State::NotBegun | State::Plan(PlanState::Stopped) => Mood::Pale,
             _ => Mood::Red,
         }

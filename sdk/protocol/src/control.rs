@@ -98,6 +98,32 @@ pub struct DeviceSensor {
     pub is_reached: bool,
 }
 
+/// What a device does by itself with one of its outputs, also while EvolOS is off. An output
+/// has at most one, see docs/adr/0046-desired-and-reported.md
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct OutputRule {
+    /// Otherwise the device keeps it, but it switches nothing.
+    pub runs: bool,
+    pub when: RuleWhen,
+    /// Milliseconds that the output may be out of its safe state at a time. It holds for
+    /// everybody, also for a person who switches it by hand.
+    pub longest: Option<u32>,
+}
+
+/// Times are in milliseconds, and values in thousandths.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum RuleWhen {
+    /// On for this time when the input goes on. Until it is over, the input changes nothing.
+    Pressed { input: ThingId, time: u32 },
+    /// On from `on` in the direction away from `off`, until it is back at `off`.
+    Measured { sensor: ThingId, on: i32, off: i32 },
+    /// Again and again.
+    Repeat { on: u32, off: u32 },
+    /// Something that this form cannot say, such as a value that is no sensor here. It is
+    /// shown and never replaced, and nobody can ask for it.
+    Other,
+}
+
 /// Wishes of Automation without an answer, for all devices together. More get
 /// [`ControlProblem::Busy`]. These are fewer than the lines to devices, so the chat
 /// always gets one.
@@ -106,7 +132,7 @@ pub const MAX_WISHES: usize = 4;
 /// The first byte of what Automation of this version keeps with
 /// [`ControlRequest::Keep`]. With another one, it is from another version, and
 /// Automation does not write over it.
-pub const STATE_FORM: u8 = 4;
+pub const STATE_FORM: u8 = 5;
 
 /// From this one up to [`STATE_FORM`], this version reads them all.
 pub const OLDEST_STATE_FORM: u8 = 1;
@@ -134,6 +160,22 @@ pub enum ControlRequest {
         last: bool,
         at_once: bool,
     },
+    /// The device shall do this by itself from now on, or nothing any more with `None`. Only
+    /// for an output that cannot do harm, with a start on the same device, and with the
+    /// right to develop. Removing one is possible for every output.
+    ///
+    /// The answer is [`ControlEvent::Ruled`] or [`ControlEvent::Failed`].
+    KeepRule {
+        id: u32,
+        output: ThingId,
+        rule: Option<OutputRule>,
+        /// The one of the last [`ControlEvent::Rule`]. If the device has another one by
+        /// now, nothing changes, and [`ControlProblem::Changed`] comes after the new one.
+        instead_of: Option<OutputRule>,
+    },
+    /// Somebody switched this output, and since then its rule waits. Now the rule counts
+    /// again, at once. The answers are the same as with [`ControlRequest::KeepRule`].
+    Resume { id: u32, output: ThingId },
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -208,6 +250,18 @@ pub enum ControlEvent {
     Device(NetDevice),
     /// The device was removed.
     DeviceGone([u8; 16]),
+    /// What the device says that it does with this output by itself. `None` means that it
+    /// said that there is nothing. As long as none of these came, nobody knows it, also
+    /// after [`ControlEvent::Complete`]. After a start, each output gets one before the
+    /// first [`ControlEvent::Thing`] that says that its device is reached.
+    Rule {
+        output: ThingId,
+        rule: Option<OutputRule>,
+    },
+    /// The device keeps the rule, or it counts again.
+    Ruled {
+        id: u32,
+    },
 }
 
 /// Why nobody can say that the stick has a state. It can still get there later. The same
@@ -252,6 +306,12 @@ pub enum ControlProblem {
     Passive,
     /// The device did not want it, or its answer made no sense.
     Refused,
+    /// The device has another rule than Automation believed.
+    Changed,
+    /// The device or the EvolOS that reaches it is too old for that.
+    TooOld,
+    /// The device has no room for one more rule.
+    Full,
 }
 
 #[cfg(test)]

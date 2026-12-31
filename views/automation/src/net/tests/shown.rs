@@ -334,6 +334,16 @@ fn what_is_broken_says_so_in_words() {
 }
 
 #[test]
+fn what_a_device_does_by_itself_says_so_and_is_no_fault() {
+    let mut view = home();
+    learn_with(&mut view, 1, &evening(), PlanState::OnDevice, None);
+    let place = view.net.model.place(&Key::Room("garden".into())).unwrap();
+    assert!(!view.net.model.places[place].is_red);
+    node(&mut view, &Key::Output(lights().id));
+    assert!(says(&mut view, "also while EvolOS is off"));
+}
+
+#[test]
 fn it_says_when_it_worked_and_when_it_starts_next() {
     let mut view = home();
     // Thursday, 1 January 1970, 12:00.

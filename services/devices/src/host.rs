@@ -126,6 +126,12 @@ impl Host {
         }
     }
 
+    /// It never leaves this EvolOS.
+    pub fn refuse(&mut self, id: u32, problem: ControlProblem) {
+        let failed = ControlEvent::Failed { id, problem };
+        self.events.push_back((false, failed));
+    }
+
     pub fn wish(&mut self, id: u32, thing: ThingId, on: bool, to: PublicKey) -> Results {
         let mut results = Results::default();
         let problem = if !self.is_served {
@@ -136,8 +142,7 @@ impl Host {
             None
         };
         if let Some(problem) = problem {
-            let failed = ControlEvent::Failed { id, problem };
-            self.events.push_back((false, failed));
+            self.refuse(id, problem);
             return results;
         }
         self.open.push(id);
@@ -251,11 +256,16 @@ impl Host {
             | ControlEvent::Bus { .. }
             | ControlEvent::Device(_)
             | ControlEvent::DeviceGone(_)
+            | ControlEvent::Rule { .. }
             | ControlEvent::Complete => event,
             ControlEvent::Waiting { id } if self.open.contains(&id) => event,
             ControlEvent::Switched { id, on } => {
                 self.close(id)?;
                 ControlEvent::Switched { id, on }
+            }
+            ControlEvent::Ruled { id } => {
+                self.close(id)?;
+                ControlEvent::Ruled { id }
             }
             ControlEvent::Failed { id, problem } => {
                 self.close(id)?;

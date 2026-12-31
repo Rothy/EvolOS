@@ -5,7 +5,7 @@ use alloc::{collections::VecDeque, vec::Vec};
 use core::time::Duration;
 use evolos_device::PublicKey;
 use evolos_protocol::{
-    ControlEvent, ControlRequest, DeviceProblem, DevicesEvent, MAX_TEXT, NotKept,
+    ControlEvent, ControlProblem, ControlRequest, DeviceProblem, DevicesEvent, MAX_TEXT, NotKept,
     OLDEST_STATE_FORM, Question, STATE_FORM,
 };
 use evolos_unit::{MOST_MESSAGE, Part, Seat};
@@ -363,6 +363,15 @@ impl Automation {
                 Some(Place::Through(leader)) => self.host.wish(id, thing, on, leader),
                 _ => self.control.wish(id, thing, on, devices, now).into(),
             },
+            // Device management cannot do this yet, see issue #47.
+            ControlRequest::KeepRule { id, .. } | ControlRequest::Resume { id, .. } => {
+                let problem = ControlProblem::TooOld;
+                match self.place {
+                    Some(Place::Through(_)) => self.host.refuse(id, problem),
+                    _ => self.control.refuse(id, problem),
+                }
+                Results::default()
+            }
         }
     }
 

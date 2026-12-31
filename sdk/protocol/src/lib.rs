@@ -81,7 +81,7 @@ pub use cloud::{
 };
 pub use control::{
     ControlEvent, ControlProblem, ControlRequest, DeviceSensor, DeviceThing, MAX_WISHES, NotKept,
-    OLDEST_STATE_FORM, STATE_FORM, ThingId, ThingKind, owner,
+    OLDEST_STATE_FORM, OutputRule, RuleWhen, STATE_FORM, ThingId, ThingKind, owner,
 };
 pub use device_wifi::{DeviceWifiEvent, DeviceWifiRequest, KnownWifi, PairWifi};
 pub use devices::{

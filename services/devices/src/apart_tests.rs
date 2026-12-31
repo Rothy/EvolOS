@@ -139,6 +139,9 @@ impl Mind {
             ControlEvent::DeviceGone(owner) => {
                 assert!(self.devices.remove(&owner).is_some(), "nobody named it");
             }
+            ControlEvent::Rule { .. } | ControlEvent::Ruled { .. } => {
+                panic!("device management says nothing about rules yet");
+            }
             ControlEvent::Away => {
                 assert!(self.parts.is_empty(), "half a state");
                 self.active = None;

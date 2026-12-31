@@ -51,6 +51,8 @@ struct Home {
     heard: Vec<AutomationEvent>,
     /// What device management was asked for.
     asked: Vec<(u32, String, bool)>,
+    /// The same about rules on devices.
+    rules: Vec<ControlRequest>,
     /// What it had to keep, each one as a whole.
     kept: Vec<Vec<u8>>,
     /// How many of them nobody has said to be saved.
@@ -99,6 +101,7 @@ impl Home {
             arriving: Parts::default(),
             heard: Vec::new(),
             asked: Vec::new(),
+            rules: Vec::new(),
             kept: Vec::new(),
             unsaved: 0,
             keeping: Vec::new(),
@@ -153,6 +156,9 @@ impl Home {
             match request {
                 ControlRequest::Switch { id, thing, on } => {
                     self.asked.push((id, thing.name, on));
+                }
+                ControlRequest::KeepRule { .. } | ControlRequest::Resume { .. } => {
+                    self.rules.push(request);
                 }
                 ControlRequest::Keep { data, last, .. } => {
                     self.keeping.extend(data);

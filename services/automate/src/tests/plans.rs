@@ -1,5 +1,7 @@
 //! Plans, from what a person says until something is switched, and after a restart.
 
+mod on_devices;
+
 use evolos_protocol::{
     DeviceSensor, EVERY_DAY, Group, MAX_PLANS, Member, Plan, PlanDoes, PlanStart, PlanState, Side,
     Target, Tells, in_parts,
@@ -176,7 +178,7 @@ fn a_plan_counts_once_it_is_saved_and_is_there_after_a_restart() {
         let mut home = Home::with_door(None);
         assert_eq!(home.save_plan(1, None, &door(PlanDoes::TurnsOn)), None);
         let state = home.kept_once();
-        assert_eq!(state[0], STATE_FORM);
+        assert_eq!(state[0], 4, "an older EvolOS can read it");
         home.open(true);
         assert!(home.asked.is_empty() && home.plans.is_empty());
         assert_eq!(home.save(true), Some(Note::Nets(1, 1)));
@@ -201,7 +203,7 @@ fn a_plan_counts_once_it_is_saved_and_is_there_after_a_restart() {
         home.save(true);
         assert!(home.plans.is_empty() && home.answers() == [(2, true)]);
         let state = home.kept.pop().unwrap();
-        assert_eq!(state[0], STATE_FORM, "the number stays");
+        assert_eq!(state[0], 4, "the number stays");
         let mut home = Home::with_door(Some(&state));
         assert_eq!(home.make_plan(&door(PlanDoes::TurnsOn)), 2);
     });

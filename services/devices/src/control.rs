@@ -271,8 +271,7 @@ impl Control {
         let device = match device {
             Ok(device) => device,
             Err(problem) => {
-                let failed = ControlEvent::Failed { id, problem };
-                self.answers.push_back((None, failed));
+                self.refuse(id, problem);
                 return Vec::new();
             }
         };
@@ -288,6 +287,11 @@ impl Control {
         let outputs = switch(&wish, false, devices, now);
         self.wishes.push(wish);
         outputs
+    }
+
+    pub fn refuse(&mut self, id: u32, problem: ControlProblem) {
+        let failed = ControlEvent::Failed { id, problem };
+        self.answers.push_back((None, failed));
     }
 
     /// What a person said. An answer that is too late belongs to no question.

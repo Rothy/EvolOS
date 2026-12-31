@@ -98,7 +98,7 @@ mod tests {
     use evolos_device::{MAX_NAME, PublicKey};
     use evolos_protocol::{
         ControlProblem, DeviceSensor, DeviceThing, Harm, MAX_SAID, MAX_TAG, MAX_TAGS, MAX_WISHES,
-        NetDevice, Tag, ThingKind,
+        NetDevice, OutputRule, RuleWhen, Tag, ThingKind,
     };
     use evolos_unit::{Follower, MOST_MESSAGE, PART, WINDOW};
     use std::fmt::Debug;
@@ -224,7 +224,12 @@ mod tests {
             b"\x00\x03new",
         ];
         let known = known.concat();
-        let events: [(ControlEvent, &[u8]); 15] = [
+        let rule = OutputRule {
+            runs: true,
+            when: RuleWhen::Repeat { on: 300, off: 5 },
+            longest: Some(7),
+        };
+        let events: [(ControlEvent, &[u8]); 17] = [
             (ControlEvent::Active(true), &[0, 1]),
             (ControlEvent::Thing(thing), &[&[1], &named[..]].concat()),
             (
@@ -264,6 +269,20 @@ mod tests {
                 ControlEvent::DeviceGone([7; 16]),
                 &[&[14], &[7; 16][..]].concat(),
             ),
+            (
+                ControlEvent::Rule {
+                    output: lamp(),
+                    rule: Some(rule),
+                },
+                &[
+                    &[15],
+                    &[7; 16][..],
+                    b"\x04lamp",
+                    &[1, 1, 2, 0xAC, 2, 5, 1, 7],
+                ]
+                .concat(),
+            ),
+            (ControlEvent::Ruled { id }, &[16, 6]),
         ];
         for (event, bytes) in events {
             let event = FromLeader::Event {

@@ -609,6 +609,12 @@ impl Watching {
         !self.is_lost && told.is_some_and(|told| told.is_reached && told.thousandths.is_some())
     }
 
+    /// What it measures now, in thousandths.
+    pub fn value(&self, id: &ThingId) -> Option<i32> {
+        let told = self.all.get(id)?.told.as_ref()?;
+        told.thousandths.filter(|_| self.is_measured(id))
+    }
+
     /// The device of each sensor, with its name and its room.
     pub fn places(&self) -> impl Iterator<Item = ([u8; 16], &str, Option<&str>)> {
         let there = self.all.iter().filter(|(_, one)| !one.is_gone);

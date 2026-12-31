@@ -8,12 +8,14 @@ use alloc::{
 };
 use evolos_device::MAX_NAME;
 use evolos_protocol::{
-    ControlRequest, Group, MAX_GROUP_NAME, MAX_GROUPS, MAX_MEMBERS, MAX_TEXT, STATE_FORM, ThingId,
+    ControlRequest, Group, MAX_GROUP_NAME, MAX_GROUPS, MAX_MEMBERS, MAX_PLANS, MAX_TEXT,
+    STATE_FORM, ThingId,
 };
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 
 use crate::{
     groups::{self, MOST_TURNED, Numbered},
+    placing::{Placed, Places},
     planned::{self, Planned, bytes},
     purpose::Purpose,
     watching::MOST_PURPOSES,
@@ -23,6 +25,7 @@ use crate::{
 const FORM: u8 = STATE_FORM;
 /// What a state does not have is left out as before there was any, so an older EvolOS
 /// beside this one can read it too.
+const FORM_WITHOUT_PLACES: u8 = 4;
 const FORM_WITHOUT_NETS: u8 = 3;
 const FORM_WITHOUT_GROUPS: u8 = 2;
 const FORM_WITHOUT_PURPOSES: u8 = 1;
@@ -54,6 +57,8 @@ const _: () = assert!(room_for_notes(MOST_PURPOSES, 0) >= 600);
 /// they switched last are remembered. Usually, there are far fewer groups.
 const _: () = assert!(room_for_notes(0, MOST_GROUPS_BYTES) >= 498);
 const _: () = assert!(room_for_notes(MOST_PURPOSES, MOST_GROUPS_BYTES) >= 112);
+/// What does not fit is found again as soon as its device says which rule it has.
+const MOST_PLACES_BYTES: usize = 8_000;
 /// Nets and plans are counted as they are written, together with all the rest that a person
 /// said. What would leave room for fewer notes than this gets a no.
 const LEAST_NOTES: usize = 100;
@@ -79,6 +84,8 @@ pub struct Saved {
     /// is left.
     pub last_group: u32,
     pub planned: Planned,
+    /// The rules that Automation gave to devices.
+    pub places: Places,
 }
 
 impl Saved {
@@ -92,6 +99,14 @@ impl Saved {
         FRAME_BYTES + bytes(&purposes) + bytes(&(&self.groups, self.last_group))
     }
 
+    fn places_bytes(&self) -> usize {
+        if self.places.is_empty() {
+            0
+        } else {
+            bytes(&self.places)
+        }
+    }
+
     fn said_bytes(&self) -> usize {
         self.other_bytes() + self.planned.said_bytes()
     }
@@ -99,7 +114,7 @@ impl Saved {
     /// How many notes have room beside the rest.
     fn room(&self) -> usize {
         if self.planned.is_worth_saving() {
-            let said = self.other_bytes() + self.planned.bytes();
+            let said = self.other_bytes() + self.planned.bytes() + self.places_bytes();
             (MOST_BYTES.saturating_sub(said) / NOTE_BYTES).min(MOST_NOTES)
         } else {
             room_for_notes(self.purposes.len(), write_groups(self).len())
@@ -236,6 +251,9 @@ impl Memory {
         let others = all.other_bytes();
         let fits = |planned: &Planned| fits(others + planned.said_bytes());
         (all.planned).take(own.planned, &self.kept.planned, is_late, fits);
+        if is_late || state.places == self.kept.places {
+            all.places = own.places;
+        }
         self.kept = state;
         // What was sent before this came can have replaced it, so all of it goes again.
         self.is_lost |= core::mem::take(&mut self.has_sent);
@@ -287,6 +305,12 @@ impl Memory {
         if !new.planned.is_worth_saving() {
             // It is not written then, so it is no news either.
             new.planned.zone.clear();
+            new.places.clear();
+        }
+        let said = new.other_bytes() + new.planned.bytes();
+        let room = MOST_BYTES.saturating_sub(said).min(MOST_PLACES_BYTES);
+        while new.places_bytes() > room {
+            new.places.pop_last();
         }
         let room = new.room();
         while new.notes.len() > room {
@@ -323,8 +347,15 @@ impl Memory {
 fn write(saved: &Saved) -> Vec<u8> {
     let purposes: Vec<&Purpose> = saved.purposes.values().collect();
     let has_nets = saved.planned.is_worth_saving();
+    // Rules on devices come only from plans.
+    let has_places = has_nets && !saved.places.is_empty();
     let written = if has_nets {
-        postcard::to_allocvec(&(FORM, &saved.notes, purposes))
+        let form = if has_places {
+            FORM
+        } else {
+            FORM_WITHOUT_PLACES
+        };
+        postcard::to_allocvec(&(form, &saved.notes, purposes))
     } else if saved.has_groups() {
         postcard::to_allocvec(&(FORM_WITHOUT_NETS, &saved.notes, purposes))
     } else if !purposes.is_empty() {
@@ -336,6 +367,10 @@ fn write(saved: &Saved) -> Vec<u8> {
     data.extend(write_groups(saved));
     if has_nets {
         let written = postcard::to_allocvec(&saved.planned);
+        data.extend(written.expect("it can always be written"));
+    }
+    if has_places {
+        let written = postcard::to_allocvec(&saved.places);
         data.extend(written.expect("it can always be written"));
     }
     data
@@ -367,15 +402,24 @@ fn read(data: &[u8]) -> Result<Saved, Unreadable> {
         _ => read_all::<Purpose>(rest, MOST_PURPOSES)?,
     };
     let (groups, last_group, rest) = match *form {
-        FORM_WITHOUT_NETS | FORM => read_groups(rest)?,
+        FORM_WITHOUT_NETS | FORM_WITHOUT_PLACES | FORM => read_groups(rest)?,
         _ => (Numbered::new(), 0, rest),
     };
     let (planned, rest) = match *form {
-        FORM => planned::read(rest)?,
+        FORM_WITHOUT_PLACES | FORM => planned::read(rest)?,
         _ => (Planned::default(), rest),
     };
+    let (places, rest) = match *form {
+        FORM => read_all::<(ThingId, Placed)>(rest, MAX_PLANS)?,
+        _ => (Vec::new(), rest),
+    };
+    let count = places.len();
+    let places: Places = places.into_iter().collect();
     let is_good = notes.iter().all(|(id, _)| id.name.len() <= MAX_NAME)
         && purposes.iter().all(|one| one.check().is_ok())
+        // None may come twice.
+        && places.len() == count
+        && places.keys().all(|id| id.name.len() <= MAX_NAME)
         && rest.is_empty();
     let purposes = purposes.into_iter().map(|one| (one.sensor.clone(), one));
     let saved = || Saved {
@@ -384,6 +428,7 @@ fn read(data: &[u8]) -> Result<Saved, Unreadable> {
         groups,
         last_group,
         planned,
+        places,
     };
     is_good.then(saved).ok_or(Unreadable::Damaged)
 }
@@ -426,7 +471,7 @@ pub fn read_all<T: DeserializeOwned>(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use evolos_protocol::{Member, Tells, Use};
+    use evolos_protocol::{Member, OutputRule, RuleWhen, Tells, Use};
     use std::{format, string::String, vec};
 
     fn thing(name: impl Into<String>) -> ThingId {
@@ -537,10 +582,70 @@ mod tests {
 
             with.planned.last_plan = 1;
             let data = write(&with);
-            assert_eq!(data[0], FORM);
+            assert_eq!(data[0], FORM_WITHOUT_PLACES);
             assert_eq!(read(&data), Ok(with.clone()));
             assert!(memory.keep(with, false));
         }
+    }
+
+    fn placed(plan: u32) -> Placed {
+        let when = RuleWhen::Pressed {
+            input: thing("button"),
+            time: 300,
+        };
+        let rule = OutputRule {
+            runs: true,
+            when,
+            longest: None,
+        };
+        Placed { plan, rule }
+    }
+
+    /// An older EvolOS reads all of it until the first rule is on a device.
+    #[test]
+    fn rules_on_devices_follow_after_the_rest() {
+        let mut saved = Saved::default();
+        saved.planned.last_plan = 9;
+        let mut data = write(&saved);
+        assert_eq!(data[0], FORM_WITHOUT_PLACES);
+        saved.places.insert(thing("lamp"), placed(9));
+        data[0] = 5;
+        data.push(1);
+        data.extend([0xFF; 16]);
+        data.extend(b"\x04lamp\x09\x01\x00");
+        data.extend([0xFF; 16]);
+        data.extend(b"\x06button\xAC\x02\x00");
+        assert_eq!(write(&saved), data);
+        assert_eq!(read(&data), Ok(saved));
+        for end in data.len() - 10..data.len() {
+            assert_eq!(read(&data[..end]), Err(Unreadable::Damaged));
+        }
+    }
+
+    #[test]
+    fn rules_on_devices_leave_room_for_the_rest() {
+        let mut saved = Saved::default();
+        saved.planned.last_plan = 9;
+        let places = (0..MAX_PLANS).map(|number| (thing(format!("{number:0>32}")), placed(9)));
+        saved.places = places.collect();
+        let mut memory = Memory::default();
+        assert!(memory.keep(saved, false));
+        let count = memory.kept.places.len();
+        assert!((50..MAX_PLANS).contains(&count), "{count}");
+        assert!(write(&memory.kept).len() <= MOST_PLACES_BYTES + 100);
+    }
+
+    /// What this EvolOS noted while the line was broken is newer.
+    #[test]
+    fn places_come_from_whoever_knows_more() {
+        let mut state = Saved::default();
+        state.planned.last_plan = 9;
+        let mut own = state.clone();
+        own.places.insert(thing("lamp"), placed(9));
+        let taken = Memory::default().take(state.clone(), own.clone(), false);
+        assert_eq!(taken.places, own.places, "nothing changed there");
+        let taken = Memory::default().take(own.clone(), state, false);
+        assert_eq!(taken.places, own.places, "another EvolOS did it");
     }
 
     fn group(name: impl Into<String>, members: impl IntoIterator<Item = ThingId>) -> Group {

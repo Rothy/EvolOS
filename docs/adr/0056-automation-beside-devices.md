@@ -87,7 +87,20 @@ A rule on a device is the goal, because it works without EvolOS. Not everything 
 - **It catches up on nothing.** If EvolOS was off at 22:00, nothing happens when it starts at 23:00. Only an output that was on for a limited time goes off. A contact that was not reached for ten minutes or longer starts nothing when it comes back. What lasts as long as its start does is the exception: after a restart, it goes on if its start is so now.
 - **A time of day is the one of the place.** What summer time leaves out happens right after the jump, and what comes twice happens once.
 
-Once device management can [keep a rule on a device](#who-does-what), an automation that fits moves there. The sentence stays the same.
+### Automations on their device
+
+**An automation that fits moves to its device by itself, and the sentence stays the same.** Nobody chooses where it runs. The view only says that the device does it, also while EvolOS is off.
+
+The side of Automation is built. Device management answers each of these requests with "too old" until its side is built too, so no person has it yet ([#47](https://github.com/Rothy/EvolOS/issues/47)). Both sides agreed on this on 2026-12-31. The maintainer has not decided about it.
+
+- **What fits:** an output stays on for a time after an input went on, or it is on while a value is beyond a limit. The start and the output are on the same device. If they were on two, one could fail while the other one goes on. The device uses the same limits as EvolOS does.
+- **What stays in EvolOS:** times of day, "between 22:00 and 6:00", groups, and a contact that goes off, such as many doors that open. The rules of a device cannot say these. An output with more than one automation stays too, because a device would let only one of them have it.
+- **Only one of them does it.** EvolOS leaves an automation alone from the moment it asks the device to keep it. If the device refuses it or loses it, EvolOS carries it out again. As long as nobody knows what a device has, EvolOS does nothing for an automation that it gave to that device before.
+- **It never replaces a rule that somebody else made,** for example over the cable. With each change, it says which rule it believes to be there, and the device keeps what it has if that is wrong.
+- **What a person stops, removes or calls harmful ends on the device too.** If the device is not reached, that happens as soon as it is.
+- **A person who switches the output wins.** The rule waits then. EvolOS lets it go on once the output is as the rule wants it. So a button works again after the lamp was switched off, and a fan that somebody switched off in the heat stays off until it has cooled down.
+- **It needs the right to develop,** like all rules on a device. With less, the automation stays in EvolOS.
+- **What is saved** has form 5 as soon as a device has a rule from here, and stays as it was before that.
 
 ### Desired and reported, for everything
 

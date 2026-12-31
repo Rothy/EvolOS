@@ -1,11 +1,11 @@
 //! The nets and plans in Automation: what a person says about them, and what the plans
 //! switch.
 
-use alloc::{string::String, vec::Vec};
+use alloc::{collections::BTreeMap, string::String, vec::Vec};
 use core::time::Duration;
 use evolos_protocol::{
     AutomationRequest, ControlProblem, ControlRequest, DeviceSensor, DevicesState, Harm, Plan,
-    ThingKind,
+    PlanState, ThingId, ThingKind,
 };
 
 use super::Automation;
@@ -14,10 +14,13 @@ use crate::{
     answers::About,
     around::Around,
     groups::Presence,
+    kept::Kept,
     memory::Saved,
+    placing::{self, Now, Wanted},
     planned::{MAX_ZONE, Planned},
+    running::World,
     watching::Watching,
-    wishes::Wish,
+    wishes::{Wish, Wishes},
 };
 
 impl Automation {
@@ -158,6 +161,9 @@ impl Automation {
             self.running.follow(self.watching.nets.plans(), now);
         }
         let can_run = self.can_save();
+        if can_run {
+            self.look_at_places(now);
+        }
         let around = Around {
             things: &self.things,
             watching: &self.watching,
@@ -171,6 +177,42 @@ impl Automation {
             self.memory.changed();
         }
         self.has_news_of_plans = true;
+    }
+
+    /// Moves what a device can do to that device, and leaves it alone here.
+    fn look_at_places(&mut self, now: Duration) {
+        let wanted = self.wanted_on_devices();
+        let is = Measured {
+            things: &self.things,
+            watching: &self.watching,
+            wishes: &self.wishes,
+        };
+        self.placing.look(&wanted, now, &is);
+        let plans = self.watching.nets.plans();
+        let elsewhere = plans.filter(|(number, plan)| !self.placing.runs_here(*number, plan));
+        let elsewhere = elsewhere.map(|(number, _)| number).collect();
+        self.running.leave_to_devices(elsewhere);
+        if self.placing.take_news() {
+            self.memory.changed();
+        }
+    }
+
+    fn wanted_on_devices(&self) -> BTreeMap<ThingId, Wanted> {
+        let around = Around {
+            things: &self.things,
+            watching: &self.watching,
+            is_complete: self.is_complete,
+        };
+        let is_harmless = |id: &ThingId| {
+            let output = around.output(id);
+            output.is_some_and(|output| output.is_harmless)
+        };
+        placing::wanted(
+            self.watching.nets.plans(),
+            |plan| around.outputs(plan),
+            is_harmless,
+            |number| self.running.is_running(number),
+        )
     }
 
     /// What a person wanted a single time is done, so it goes. If they have just changed it,
@@ -214,11 +256,28 @@ impl Automation {
     pub(super) fn next_wish(&mut self) -> Option<ControlRequest> {
         self.take_orders();
         self.check_jobs();
-        let (wish, job) = self.wishes.next()?;
+        if !self.wishes.can_send(usize::from(self.placing.is_asking())) {
+            return None;
+        }
+        let Some((wish, job)) = self.wishes.next() else {
+            return self.next_place();
+        };
         if let Some(job) = job {
             self.running.left(job);
         }
         Some(wish)
+    }
+
+    /// Whoever wants to switch something comes first.
+    fn next_place(&mut self) -> Option<ControlRequest> {
+        if !self.can_save() {
+            return None;
+        }
+        let request = self.placing.next(&self.wanted_on_devices());
+        if self.placing.take_news() {
+            self.memory.changed();
+        }
+        request
     }
 
     /// What became of a wish. With `is_elsewhere`, somebody has switched it after that.
@@ -229,6 +288,9 @@ impl Automation {
         is_elsewhere: bool,
         now: Duration,
     ) {
+        if matches!(result, Ok(_) | Err(ControlProblem::Unconfirmed)) || is_elsewhere {
+            self.placing.switched(&wish.thing);
+        }
         match (wish.job, result) {
             // It answered, but did something else.
             (Some(job), Ok(on)) if on != wish.on => {
@@ -295,7 +357,10 @@ impl Automation {
         };
         let plans = self.watching.nets.plans();
         let states = plans.map(|(number, plan)| {
-            let state = around.state(number, plan, &self.running, now);
+            let state = match around.state(number, plan, &self.running, now) {
+                PlanState::Ready if self.placing.is_on_device(number, plan) => PlanState::OnDevice,
+                state => state,
+            };
             (number, state, self.running.last(number))
         });
         let states: Vec<_> = states.collect();
@@ -314,6 +379,28 @@ impl Automation {
             }
             Some(About::Sensor) | None => Note::Watches(self.watching.known().len()),
         }
+    }
+}
+
+/// What is measured, for the rules on devices.
+struct Measured<'a> {
+    things: &'a BTreeMap<ThingId, Kept>,
+    watching: &'a Watching,
+    wishes: &'a Wishes,
+}
+
+impl Now for Measured<'_> {
+    fn is_on(&self, output: &ThingId) -> Option<bool> {
+        let thing = &self.things.get(output)?.thing;
+        thing.reported.filter(|_| thing.is_reached)
+    }
+
+    fn value(&self, sensor: &ThingId) -> Option<i32> {
+        self.watching.value(sensor)
+    }
+
+    fn is_switching(&self, output: &ThingId) -> bool {
+        self.wishes.is_open(output)
     }
 }
 

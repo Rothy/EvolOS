@@ -110,37 +110,60 @@ fn day(word: &str) -> Option<u32> {
     u32::try_from(place).ok()
 }
 
-/// Such as "every day", "Mon-Fri" or "Tuesday and Sunday". Bit 0 is Monday.
+/// Such as "every day", "Mon-Fri" or "Tuesday and Sunday". Bit 0 is Monday. In "every day
+/// from Monday to Friday", the days with a name count. What can mean two things is `None`.
 pub(super) fn days(text: &str) -> Option<u8> {
     const TO: &str = "- to till until through bis";
-    const SMALL: &str = "every each on the and from all jeden jede jeder am an und von alle";
+    const AND: &str = "and und";
+    const SMALL: &str = "every each on the from all jeden jede jeder am an von alle";
     let text = text.to_lowercase().replace(['–', '-'], " - ");
-    let words = text.split(|letter: char| letter.is_whitespace() || ",.;/&+".contains(letter));
+    let text = text.replace(['&', '+'], " and ");
+    let words = text.split(|letter: char| letter.is_whitespace() || ",.;/".contains(letter));
     let words: Vec<&str> = words.filter(|word| !word.is_empty()).collect();
-    let mut days = 0;
+    // "Monday" and "Mon-Fri", then "workdays", then "every day".
+    let (mut named, mut some, mut is_every) = (0, 0, false);
+    // "Every day and Sunday" says two things, and "every day, Monday" only one.
+    let (mut is_joined, mut was_and) = (false, false);
     let mut place = 0;
     while let Some(&word) = words.get(place) {
         place += 1;
+        if has(AND, word) {
+            is_joined |= is_every && named | some == 0;
+            was_and = true;
+            continue;
+        }
+        if has(SMALL, word) {
+            continue;
+        }
         if let Some(first) = day(word) {
-            days |= 1 << first;
+            named |= 1 << first;
             if words.get(place).is_some_and(|word| has(TO, word)) {
                 let last = day(words.get(place + 1)?)?;
                 let count = (last + 7 - first) % 7;
-                (0..=count).for_each(|next| days |= 1 << ((first + next) % 7));
+                (0..=count).for_each(|next| named |= 1 << ((first + next) % 7));
                 place += 2;
             }
-            continue;
+        } else {
+            match word {
+                "day" | "days" | "daily" | "everyday" | "tag" | "tage" | "täglich" => {
+                    is_joined |= was_and;
+                    is_every = true;
+                }
+                "workday" | "workdays" | "weekday" | "weekdays" | "werktag" | "werktags"
+                | "werktage" | "wochentags" => some |= WORKDAYS,
+                "weekend" | "weekends" | "wochenende" | "wochenenden" => some |= WEEKEND,
+                _ => return None,
+            }
         }
-        days |= match word {
-            "day" | "days" | "daily" | "everyday" | "tag" | "tage" | "täglich" => EVERY_DAY,
-            "workday" | "workdays" | "weekday" | "weekdays" | "werktag" | "werktags"
-            | "werktage" | "wochentags" => WORKDAYS,
-            "weekend" | "weekends" | "wochenende" | "wochenenden" => WEEKEND,
-            word if has(SMALL, word) => 0,
-            _ => return None,
-        };
+        was_and = false;
     }
-    (days != 0).then_some(days)
+    let days = named | some;
+    if days == 0 {
+        return is_every.then_some(EVERY_DAY);
+    }
+    // "Workdays and Saturday" are six days, but "workdays, Monday" can be one or five.
+    let is_part = named != 0 && named & !some == 0 && named != some;
+    (!is_part && !(is_every && is_joined)).then_some(days)
 }
 
 /// The state of a contact. What "open" means depends on how it is connected.
@@ -198,13 +221,14 @@ pub(super) fn limit(text: &str) -> Option<(Side, i32)> {
         .map(|at| (side, at))
 }
 
-/// Reads "21.5" and "21,5". Nobody knows whether "1,000" is one or a thousand.
+/// Reads "21.5" and "21,5". Nobody knows whether "1,000" or "1.000" is one or a thousand,
+/// but "0.125" is clear.
 fn thousandths(text: &str) -> Option<i32> {
     let minus = text.strip_prefix(['-', '−']);
     let digits = minus.unwrap_or(text.strip_prefix('+').unwrap_or(text));
     let (whole, part) = match digits.split_once(['.', ',']) {
         Some((_, part)) if part.is_empty() || part.len() > 3 => return None,
-        Some((_, part)) if part.len() == 3 && digits.contains(',') => return None,
+        Some((whole, part)) if part.len() == 3 && whole != "0" => return None,
         Some(both) => both,
         None => (digits, ""),
     };

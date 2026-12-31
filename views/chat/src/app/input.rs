@@ -266,7 +266,11 @@ impl App {
     /// Whoever sends something from the line may want to write more.
     pub(crate) fn press(&mut self, action: Action) {
         let view = self.view;
+        self.has_shown_plan();
         self.act(action);
+        if self.has_shown_plan() {
+            return;
+        }
         let is_elsewhere = !matches!(self.focus, None | Some(Action::Send | Action::Write));
         if action == Action::Send && self.view == view && self.has_line() && !is_elsewhere {
             self.focus = self.field();

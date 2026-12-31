@@ -302,6 +302,17 @@ fn days_are_read_as_people_write_them() {
         ("every Monday and Sunday", MONDAY | SUNDAY),
         ("montags", MONDAY),
         ("Mon.", MONDAY),
+        ("every day from Monday to Friday", WORKDAYS),
+        ("every day, Monday to Friday", WORKDAYS),
+        ("täglich von Montag bis Freitag", WORKDAYS),
+        ("jeden Tag Mo-Fr", WORKDAYS),
+        ("daily on weekdays", WORKDAYS),
+        ("workdays, Monday to Friday", WORKDAYS),
+        ("every weekend day", WEEKEND),
+        ("weekend days", WEEKEND),
+        ("every day, Monday and Sunday", MONDAY | SUNDAY),
+        ("workdays & weekends", EVERY_DAY),
+        ("weekends and Monday", WEEKEND | MONDAY),
     ] {
         assert_eq!(days(text), Some(expected), "{text}");
     }
@@ -317,6 +328,10 @@ fn days_are_read_as_people_write_them() {
         "1-5",
         "and",
         "every",
+        "every day and Sunday",
+        "Sunday and every day",
+        "workdays, Monday",
+        "every first Monday",
     ] {
         assert_eq!(days(text), None, "{text}");
     }
@@ -332,6 +347,8 @@ fn limits_and_times_are_read_exactly() {
         ("unter −3", (Side::Below, -3_000)),
         ("less than 20 %", (Side::Below, 20_000)),
         ("above 0.125", (Side::Above, 125)),
+        ("above 0,125", (Side::Above, 125)),
+        ("above 21.55", (Side::Above, 21_550)),
     ] {
         assert_eq!(limit(text), Some(expected), "{text}");
     }
@@ -341,6 +358,9 @@ fn limits_and_times_are_read_exactly() {
         "above",
         "above x",
         "above 1,000",
+        "above 1.000 lx",
+        "above 1.500",
+        "below -1.000",
         "above 1.2345",
         "above 25 kW",
         "above 25 °F",
@@ -463,6 +483,27 @@ fn plain_sentences_need_no_model() {
             on,
         ),
         (
+            "Turn the pump on every day from Monday to Friday at 6:30",
+            390,
+            WORKDAYS,
+            "pump",
+            on,
+        ),
+        (
+            "Schalte die Pumpe täglich von Montag bis Freitag um 6:30 ein",
+            390,
+            WORKDAYS,
+            "Pumpe",
+            on,
+        ),
+        (
+            "Turn the pump on every weekend day at 6:30",
+            390,
+            WEEKEND,
+            "pump",
+            on,
+        ),
+        (
             "Schalte das Hoflicht um 22 Uhr aus",
             1320,
             EVERY_DAY,
@@ -533,7 +574,11 @@ fn everything_else_is_for_a_model() {
         "Turn the light on for a while at 22:00",
         "Turn the light on at 22:00. Then lock the door",
         "Turn the light on at sunset",
+        "Turn the pump on every day and Sunday at 6:30",
+        "Turn the pump on every day except Sunday at 6:30",
+        "Turn the pump on workdays, Monday at 6:30",
         "Schalte das Licht um 22 Uhr nicht aus",
+        "Schalte um 22 Uhr niemals das Licht aus",
         "Schalte das Licht am Montag um 22 Uhr aus",
         "Schalte das Licht morgen um 22 Uhr aus",
         "Schalte das Licht um 7 Uhr abends an",
@@ -577,4 +622,80 @@ fn it_knows_what_shall_happen_by_itself() {
     assert!(!asks_for_answer("Ten minutes later"));
     assert!(!crate::is_wish_for_view("Make an automation for the hall"));
     assert!(!crate::is_wish_for_view("Ich brauche eine Automatisierung"));
+}
+
+#[test]
+fn whoever_means_later_is_understood_in_doubt() {
+    for text in [
+        "Turn the lamp off at half past seven",
+        "Turn the lamp off at 7",
+        "Turn the lamp off at seven",
+        "Turn the lamp on at sunset",
+        "Schalte die lamp um halb acht aus",
+        "Schalte die Lampe um acht aus",
+        "Turn the lamp off in 10 minutes",
+        "Turn the lamp off in 10min",
+        "Turn the lamp off in a second",
+        "lamp off at 10 pm",
+        "lamp off 22:00",
+        "lamp off 22.30",
+        "Schalte die Lampe morgen aus",
+        "Schalte die Lampe am Montag aus",
+        "Schalte die Lampe in einer halben Stunde aus",
+        "Schalte die Lampe später an",
+        "Turn the lamp on tomorrow morning",
+        "Turn the lamp on for 5 minutes",
+        "Turn the lamp off when I go",
+        "Turn the lamp off tonight",
+        "Mach die Lampe an, wenn die Tür aufgeht",
+    ] {
+        assert!(may_be_later(text), "{text}");
+        assert!(may_be_plan(text), "{text}");
+    }
+    for text in [
+        "",
+        "Turn on the light in the living room",
+        "Turn on light 2 at the door",
+        "Turn off the lamp",
+        "Please switch the garden light off now",
+        "Schalte das Licht im Bad um",
+        "Schalte das Licht im Bad an",
+        "Schalte bitte Lampe 2 im Wohnzimmer aus",
+        "Mach das Licht vor der Tür an",
+    ] {
+        assert!(!may_be_later(text), "{text}");
+        assert!(!may_be_plan(text), "{text}");
+    }
+    for text in ["What is on tonight?", "Tell me a joke tomorrow"] {
+        assert!(!may_be_plan(text), "{text}");
+    }
+    assert!(names_state("lamp off") && names_state("Schalte das Licht an"));
+    assert!(!names_state("The lamp in the hall"));
+}
+
+#[test]
+fn a_wish_for_a_single_time_is_recognised() {
+    for text in [
+        "Turn the lamp off in 10 minutes",
+        "Turn the lamp off in 10min",
+        "Turn the lamp off in half an hour",
+        "Turn the lamp on tomorrow morning",
+        "Turn the lamp off tonight at 22:00",
+        "Schalte die Lampe morgen um 7 Uhr an",
+        "Schalte die Lampe in einer halben Stunde aus",
+        "Schalte die Lampe heute Abend aus",
+    ] {
+        assert!(is_only_once(text), "{text}");
+    }
+    for text in [
+        "",
+        "Turn the lamp off at 22:00",
+        "Turn the lamp off every morning, starting tomorrow",
+        "Schalte die Lampe jeden Morgen an",
+        "Schalte die Lampe morgens um 7 Uhr an",
+        "Turn on the light in the kitchen for 10 minutes",
+        "Turn the lamp in 2 rooms off at 22:00",
+    ] {
+        assert!(!is_only_once(text), "{text}");
+    }
 }

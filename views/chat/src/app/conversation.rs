@@ -14,7 +14,7 @@ use alloc::{
     format,
     string::{String, ToString},
 };
-use evolos_actions::{Answer, Call, is_about_plans, may_be_call, view_name};
+use evolos_actions::{Answer, Call, may_be_call, view_name};
 use evolos_protocol::{End, ModelEvent, ModelRequest, Speed, parts};
 
 impl App {
@@ -214,7 +214,7 @@ impl App {
             Ok(Call::SwitchDevice(function, _)) => {
                 self.setup.models.writer.is_some()
                     && self.is_harmless(function)
-                    && !is_about_plans(&self.asked)
+                    && !self.asked_for_later()
             }
             Ok(call) => wish::is_named(*call, &self.asked),
             Err(_) => false,

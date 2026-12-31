@@ -2,6 +2,7 @@
 //! words of the person. Whoever knows the things finds out which ones are meant, and the
 //! person sees the whole plan before it counts.
 
+mod later;
 mod parts;
 mod plain;
 
@@ -13,8 +14,9 @@ use evolos_protocol::{EVERY_DAY, PlanDoes, Side};
 use serde_json::Value;
 
 use crate::{Action, Arguments, Choice, Kind, Parameter, written};
+pub use later::{is_only_once, may_be_later};
 use parts::{days, is_about_the_sun, limit, minute, minute_of_end, seconds, state};
-pub use plain::{asks_for_answer, is_about_plans, wanted_plan};
+pub use plain::{asks_for_answer, is_about_plans, may_be_plan, names_state, wanted_plan};
 
 pub(crate) const MAKE_AUTOMATION: &str = "make_automation";
 pub(crate) const CHANGE_AUTOMATION: &str = "change_automation";
@@ -160,7 +162,8 @@ pub const AUTOMATION_ACTIONS: [Action; 3] = [
     },
     Action {
         name: CHANGE_AUTOMATION,
-        description: "Proposes another version of the selected automation",
+        description: "Proposes another version of the selected automation, or of the one that is \
+                      not saved yet",
         parameters: PLAN,
     },
     Action {
@@ -177,7 +180,7 @@ pub fn about_automation() -> String {
     format!(
         "For automations you have these functions as well:\n{}\n{}\n{CHANGE_AUTOMATION} takes the \
          same arguments as {MAKE_AUTOMATION} and proposes another version of the selected \
-         automation. Give all of them, also what stays as it is.\nUse only names that are there. \
+         automation, or of the one that is not saved yet. Give all of them, also what stays as it is.\nUse only names that are there. \
          If something is missing, ask one short question.\n",
         make.describe(),
         remove.describe(),

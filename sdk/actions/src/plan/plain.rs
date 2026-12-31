@@ -6,7 +6,9 @@ use core::ops::Range;
 use evolos_protocol::{EVERY_DAY, PlanDoes};
 
 use super::{
-    PlanWish, StartWish, name,
+    PlanWish, StartWish,
+    later::may_be_later,
+    name,
     parts::{days, minute, seconds},
 };
 use crate::{QUESTIONS, starts_with_one_of};
@@ -26,7 +28,7 @@ const POLITE: &str = "please bitte";
 const ARTICLES: &str = "the my our den die das der mein meine meinen unser unsere unseren";
 
 /// With one of these, the sentence says more than what happens at a time.
-const MORE: &str = "not never no nicht nie kein keine and und or oder but aber if when whenever \
+const MORE: &str = "not never no nicht nie niemals kein keine and und or oder but aber if when whenever \
     while unless until till before after then only except once wenn sobald falls solange bis vor \
     nach dann nur außer einmal today tomorrow tonight heute morgen for für every each daily jeden \
     jede täglich";
@@ -47,7 +49,7 @@ struct Word {
     is_used: bool,
 }
 
-fn has(all: &str, word: &str) -> bool {
+pub(super) fn has(all: &str, word: &str) -> bool {
     all.split_whitespace().any(|one| one == word)
 }
 
@@ -237,6 +239,20 @@ pub fn is_about_plans(text: &str) -> bool {
     let has_time = take(&mut parts, "at um", 3, minute).is_some();
     let acts = is_in(SWITCHES) && is_in(SWITCHED);
     acts && !is_in(VIEWS) && (has_time || is_in(TRIGGERS))
+}
+
+/// Whether a text names a state, such as "off". Without one, it can be the answer to a
+/// question, such as "the lamp".
+pub fn names_state(text: &str) -> bool {
+    crate::words(text).iter().any(|word| has(SWITCHED, word))
+}
+
+/// Whether a text may be about something that shall happen by itself. In doubt it says
+/// yes, unlike [`is_about_plans`].
+pub fn may_be_plan(text: &str) -> bool {
+    let is_view = crate::words(text).iter().any(|word| has(VIEWS, word));
+    let is_order = names_state(text) && !is_view && !asks_for_answer(text);
+    is_about_plans(text) || is_order && may_be_later(text)
 }
 
 /// Whether a text is a question, such as "Why is this on?".

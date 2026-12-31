@@ -6,26 +6,34 @@ use alloc::{
     string::{String, ToString},
 };
 use evolos_actions::{
-    Call, NoWish, about_automation, asks_for_answer, is_about_plans, plan_wish, wanted_plan,
+    Call, NoWish, PlanWish, about_automation, asks_for_answer, is_about_plans, is_only_once, may_be_later,
+    may_be_plan, names_state, plan_wish, wanted_plan,
 };
-use evolos_automation_view::NoPlan;
+use evolos_automation_view::{Meant, NoPlan};
 
 use crate::{
-    app::{App, View},
+    app::{App, Author, View},
     kept::one_line,
     line::{LITTLE, MUCH, framed},
     wish,
 };
 
 const HERE: &str = "Here it is. Look at it and select Save.";
+const AGAIN: &str = "This happens again and again, and not only once. Select Save only if you want that.";
 const GOES: &str = "Should this automation go? Answer in the view.";
 const IS_GONE: &str = "This automation does not exist any more.";
+const NOT_SAVED: &str = "What is open here is not saved yet, so Cancel is enough to leave it.";
 const SELECT: &str = "Select the automation that you mean, then say it again.";
 /// In the empty line below the net.
 const SAY: &str = "Say what should happen, or ask why";
 /// In the empty conversation above it.
 pub(crate) const SAY_MORE: &str = "Say what should happen by itself, such as \"Turn the hall light \
     off at 22:00\". Or ask why something is on.";
+
+/// What to do with a proposal. EvolOS has nothing yet for a single time.
+fn here(asked: &str) -> &'static str {
+    if is_only_once(asked) { AGAIN } else { HERE }
+}
 
 fn say_about(name: &str) -> String {
     format!("Say what should happen, or ask why. EvolOS knows that you mean: {name}")
@@ -82,6 +90,21 @@ pub(super) fn why_not(problem: &NoPlan) -> (String, bool) {
             );
             (text, false)
         }
+        NoPlan::Unsaved => (
+            "The automation that is open is not saved yet. Save or cancel it first, then say it \
+             again."
+                .into(),
+            false,
+        ),
+        NoPlan::Saving => (
+            "The automation before is still being saved. Say it again in a moment.".into(),
+            false,
+        ),
+        NoPlan::Gone => (IS_GONE.into(), false),
+        NoPlan::Full => (
+            "There is no room for another automation. Remove one first, then say it again.".into(),
+            false,
+        ),
         NoPlan::NotNow => (
             "Automation on this EvolOS cannot save anything now.".into(),
             false,
@@ -89,19 +112,27 @@ pub(super) fn why_not(problem: &NoPlan) -> (String, bool) {
     }
 }
 
+/// Whether the person has to do something in the view before they say it again.
+fn is_in_view(problem: &NoPlan) -> bool {
+    matches!(problem, NoPlan::Unsaved | NoPlan::Full)
+}
+
 /// What the chat remembers for the next answer of a model.
 #[derive(Default)]
 pub(super) struct Talk {
-    /// Selected when the person asked. They can select another one before the answer.
-    selected: Option<u32>,
+    /// What was open or selected when the person asked. That can be another one before the
+    /// answer.
+    meant: Option<Meant>,
     /// EvolOS asked back, so the next words are about an automation too.
     asks: bool,
+    /// The view has just shown something that a person has to decide.
+    pub(crate) shows: bool,
 }
 
 #[cfg(test)]
 impl Talk {
     pub fn select(&mut self, number: u32) {
-        self.selected = Some(number);
+        self.meant = Some(Meant::Plan(number));
     }
 }
 
@@ -112,18 +143,31 @@ impl App {
             return false;
         };
         let has_model = self.can_ask() || self.is_model_coming();
-        match self.automation.propose(&wish, None) {
+        match self.propose(&wish, Meant::New) {
             Ok(()) => {
                 self.editor.clear();
                 self.show_plan();
-                self.hint = Some((HERE.into(), false));
+                self.hint = Some((here(text).into(), false));
             }
             // Without devices, it is about something else. A model may know the right name.
             Err(_) if !self.has_things() => return false,
             Err(NoPlan::Unknown(_)) if has_model => return false,
-            Err(problem) => self.hint = Some((why_not(&problem).0, true)),
+            Err(problem) => {
+                if is_in_view(&problem) {
+                    self.show_plan();
+                }
+                self.hint = Some((why_not(&problem).0, true));
+            }
         }
         true
+    }
+
+    fn propose(&mut self, wish: &PlanWish, about: Meant) -> Result<(), NoPlan> {
+        // What was selected during an earlier visit says nothing about this wish.
+        if self.view != View::Automation {
+            self.automation.look_away();
+        }
+        self.automation.propose(wish, about)
     }
 
     fn show_plan(&mut self) {
@@ -132,30 +176,44 @@ impl App {
         }
         // In a small window, the conversation would cover the proposal.
         self.settle_line();
+        // Whatever key or button somebody presses now was meant for something else. What
+        // they write goes on, and else the next Tab leads to what the view asks.
+        self.spend_click();
+        self.leave_focus();
+        self.focus = self.field().filter(|_| !self.editor.is_blank());
+        self.asked_by_automation.talk.shows = true;
+    }
+
+    /// Whether a proposal or a question has come up in the view since the last time.
+    pub(crate) fn has_shown_plan(&mut self) -> bool {
+        core::mem::take(&mut self.asked_by_automation.talk.shows)
     }
 
     /// A model answered with one of the actions for automations.
     pub(crate) fn plan_of_model(&mut self, call: Call, answer: &str) {
-        let selected = core::mem::take(&mut self.asked_by_automation.talk).selected;
-        let (text, shows, asks) = match (call, selected) {
-            (Call::RemoveAutomation, Some(number)) => {
+        let meant = core::mem::take(&mut self.asked_by_automation.talk).meant;
+        let (text, shows, asks) = match (call, meant) {
+            (Call::RemoveAutomation, Some(Meant::Draft)) => (NOT_SAVED.into(), true, false),
+            (Call::RemoveAutomation, Some(Meant::Plan(number))) => {
                 if self.automation.propose_to_remove(number) {
                     (GOES.to_string(), true, false)
                 } else {
                     (IS_GONE.into(), false, false)
                 }
             }
-            (Call::RemoveAutomation | Call::ChangeAutomation, None) => (SELECT.into(), true, false),
+            (Call::RemoveAutomation, _) | (Call::ChangeAutomation, None) => {
+                (SELECT.into(), true, false)
+            }
             _ => match plan_wish(answer) {
                 None => (wish::UNUSABLE.into(), false, false),
                 Some(Err(what)) => (missing(what).into(), false, true),
                 Some(Ok(wish)) => {
-                    let changes = selected.filter(|_| call == Call::ChangeAutomation);
-                    match self.automation.propose(&wish, changes) {
-                        Ok(()) => (HERE.into(), true, false),
+                    let about = meant.filter(|_| call == Call::ChangeAutomation);
+                    match self.propose(&wish, about.unwrap_or_default()) {
+                        Ok(()) => (here(&self.asked).into(), true, false),
                         Err(problem) => {
                             let (text, asks) = why_not(&problem);
-                            (text, false, asks)
+                            (text, is_in_view(&problem), asks)
                         }
                     }
                 }
@@ -179,6 +237,26 @@ impl App {
         is_about_plans(text) && self.has_things()
     }
 
+    /// Whether what the person asked for may be for later, so that nothing goes on at once.
+    /// "The lamp" only answers a question, and then what they said before it counts too.
+    pub(crate) fn asked_for_later(&self) -> bool {
+        const MOST: usize = 4;
+        if may_be_later(&self.asked) || names_state(&self.asked) {
+            return may_be_later(&self.asked);
+        }
+        let messages = self.messages.iter().rev();
+        let users = messages.filter(|one| one.author == Author::User);
+        for one in users.take(MOST) {
+            if may_be_later(&one.text) {
+                return true;
+            }
+            if names_state(&one.text) {
+                return false;
+            }
+        }
+        false
+    }
+
     /// Without anything to switch or to measure, no automation is possible.
     pub(crate) fn has_things(&self) -> bool {
         self.devices.functions().next().is_some()
@@ -195,9 +273,9 @@ impl App {
         let is_here = self.is_net_open();
         let talk = core::mem::take(&mut self.asked_by_automation.talk);
         if is_here {
-            self.asked_by_automation.talk.selected = self.automation.selected_plan();
+            self.asked_by_automation.talk.meant = self.automation.meant();
         }
-        let is_meant = is_here || talk.asks || is_about_plans(question);
+        let is_meant = is_here || talk.asks || may_be_plan(question);
         if !is_meant || !self.has_things() {
             return String::new();
         }

@@ -4,18 +4,22 @@
 use super::*;
 use super::{
     group_tests::with,
-    tests::{HALL, texts},
+    tests::{HALL, texts, thing},
 };
 use crate::{
     app::{Author, View, tests::*},
     line::{LITTLE, MUCH},
 };
-use evolos_automation_view::{Action as ThingChange, net::Step};
+use evolos_automation_view::{
+    Action as ThingChange, Meant,
+    net::{DraftStep, Kind, Step},
+};
 use evolos_protocol::{
     AutomationRequest, DevicesState, End, KnownPlan, ModelEvent, ModelRequest, Net, NetDevice,
     Plan, PlanDoes, PlanStart, PlanState, SettingsEvent, Target, ThingId, WindowEvent, in_parts,
-    owner,
+    keys, owner,
 };
+use evolos_setup::Marked;
 use std::{format, vec};
 
 const HERE: &str = "Here it is. Look at it and select Save.";
@@ -263,6 +267,10 @@ fn every_sentence_asks_at_most_one_thing() {
         (NoPlan::Unknown(nasty()), 1),
         (NoPlan::Several(nasty()), 1),
         (NoPlan::Unfit(nasty()), 0),
+        (NoPlan::Unsaved, 0),
+        (NoPlan::Saving, 0),
+        (NoPlan::Gone, 0),
+        (NoPlan::Full, 0),
         (NoPlan::NotNow, 0),
     ] {
         let (text, asks) = plan::why_not(&problem);
@@ -422,9 +430,12 @@ fn who_just_writes_in_the_net_writes_in_the_line() {
     write(&mut app, "lamp off");
     assert_eq!(app.editor.letters().iter().collect::<String>(), "lamp off");
 
-    // The search of a new automation keeps its letters.
+    // The clock of a new automation keeps its digits.
     let mut app = at_net();
     app.change_thing(ThingChange::Net(Step::New));
+    app.change_thing(ThingChange::Net(Step::Draft(DraftStep::Begins(
+        Kind::Times,
+    ))));
     app.view();
     press(&mut app, keys::TAB);
     for _ in 0..40 {
@@ -433,7 +444,7 @@ fn who_just_writes_in_the_net_writes_in_the_line() {
         }
         press(&mut app, keys::TAB);
     }
-    assert!(!app.automation.leaves_letters(), "it has a list or a number");
+    assert!(!app.automation.leaves_letters(), "it has a clock");
     write(&mut app, "1");
     assert!(app.editor.letters().is_empty());
 }
@@ -513,4 +524,305 @@ fn a_model_hears_of_automations_that_nobody_has_seen_yet() {
     answers(&mut app, "All right.");
     let learned = learns(&mut app, "Turn the lamp off by itself in the evening");
     assert!(!learned.contains("07:00"), "{learned}");
+}
+
+const NOT_SAVED: &str = "The automation that is open is not saved yet. Save or cancel it first, \
+    then say it again.";
+
+/// The number and the minute of each automation that is saved.
+fn saved(app: &mut App) -> Vec<(Option<u32>, u16)> {
+    let effects = does(app).into_iter();
+    let plans = effects.filter_map(|effect| match effect {
+        Effect::Automation(AutomationRequest::SavePlan { number, plan, .. }) => match plan.start {
+            PlanStart::At { minute, .. } => Some((number, minute)),
+            other => panic!("{other:?}"),
+        },
+        _ => None,
+    });
+    plans.collect()
+}
+
+fn save(app: &mut App) -> Vec<(Option<u32>, u16)> {
+    app.change_thing(ThingChange::Net(Step::Draft(DraftStep::Save)));
+    saved(app)
+}
+
+/// The keyboard was in the net before, and Escape led to the chat.
+fn at_chat_after_the_net() -> App {
+    let mut app = at_net();
+    app.show(View::Chat);
+    app.act(Action::OpenAutomation);
+    app.view();
+    press(&mut app, keys::TAB);
+    assert!(app.automation.focus().is_some());
+    press(&mut app, keys::ESCAPE);
+    assert_eq!(app.view, View::Chat);
+    app
+}
+
+fn letters(app: &App) -> String {
+    app.editor.letters().iter().collect()
+}
+
+#[test]
+fn keys_for_the_next_message_do_not_save_a_proposal() {
+    for usage in [keys::SPACE, keys::ENTER] {
+        let mut app = at_chat_after_the_net();
+        far(&mut app);
+        enter(&mut app, "Turn the lamp off when it is 10 pm");
+        does(&mut app);
+        write(&mut app, "and the");
+        answers(&mut app, MAKE);
+        assert_eq!(app.view, View::Automation);
+        assert_eq!(letters(&app), "and the");
+        press(&mut app, usage);
+        if usage == keys::SPACE {
+            assert_eq!(letters(&app), "and the ", "it goes on in the line");
+            press(&mut app, keys::ENTER);
+        }
+        assert_eq!(does(&mut app), []);
+        assert!(app.automation.shows_net());
+        // It is still there, and only this saves it.
+        assert_eq!(save(&mut app), [(None, 1320)]);
+    }
+}
+
+#[test]
+fn a_second_enter_does_not_save_a_proposal() {
+    for view in [View::Chat, View::Automation] {
+        let mut app = at_chat_after_the_net();
+        app.show(view);
+        app.view();
+        app.focus = app.field();
+        enter(&mut app, "At 10 pm turn the lamp off");
+        assert_eq!((app.view, app.focus), (View::Automation, None));
+        for usage in [keys::ENTER, keys::SPACE, keys::ENTER] {
+            press(&mut app, usage);
+            assert_eq!(does(&mut app), []);
+        }
+        // Whoever goes to the button does save it.
+        press(&mut app, keys::TAB);
+        press(&mut app, keys::ENTER);
+        assert_eq!(saved(&mut app), [(None, 1320)]);
+    }
+}
+
+#[test]
+fn a_key_for_something_in_the_net_does_not_save_a_proposal() {
+    for answer in [MAKE, REMOVE] {
+        let mut app = at_net();
+        plan(&mut app);
+        far(&mut app);
+        select(&mut app);
+        app.focus = app.field();
+        enter(&mut app, "Turn the lamp off when it is 10 pm");
+        does(&mut app);
+        let is_node = |app: &App| {
+            let focus = app.automation.focus();
+            app.focus.is_none() && matches!(focus, Some(ThingChange::Net(Step::Node(_))))
+        };
+        for _ in 0..50 {
+            if is_node(&app) {
+                break;
+            }
+            press(&mut app, keys::TAB);
+        }
+        assert!(is_node(&app), "Tab never comes to a node");
+        answers(&mut app, answer);
+        assert_eq!((app.focus, app.automation.focus()), (None, None));
+        press(&mut app, keys::ENTER);
+        press(&mut app, keys::SPACE);
+        assert_eq!(does(&mut app), []);
+        // The next letters go to the line.
+        write(&mut app, "no");
+        assert_eq!(letters(&app), "no");
+        assert_eq!(does(&mut app), []);
+    }
+}
+
+/// The saved one, as a person selects it.
+fn select(app: &mut App) {
+    assert!(app.automation.propose_to_remove(LAMP));
+    app.change_thing(ThingChange::Net(Step::AskToRemove(false)));
+    app.view();
+    assert_eq!(app.automation.meant(), Some(Meant::Plan(LAMP)));
+}
+
+/// EvolOS has nothing for a single time yet, and a daily one must not look like it.
+#[test]
+fn a_wish_for_one_time_does_not_get_a_daily_one_without_a_word() {
+    let mut app = at_net();
+    far(&mut app);
+    learns(&mut app, "Turn the lamp off tomorrow at 10 pm");
+    answers(&mut app, MAKE);
+    assert!(last(&app).contains("not only once"), "{}", last(&app));
+    assert_eq!(app.take_effects(), []);
+}
+
+#[test]
+fn a_proposal_can_be_changed_before_it_is_saved() {
+    let mut app = at_net();
+    far(&mut app);
+    learns(&mut app, "Turn the lamp off when it is 10 pm");
+    answers(&mut app, MAKE);
+    learns(&mut app, "Ten minutes later");
+    answers(&mut app, CHANGE);
+    assert_eq!(last(&app), HERE);
+    assert_eq!(save(&mut app), [(None, 1330)]);
+
+    let mut app = at_net();
+    far(&mut app);
+    learns(&mut app, "Turn the lamp off when it is 10 pm");
+    answers(&mut app, MAKE);
+    learns(&mut app, "Remove it");
+    answers(&mut app, REMOVE);
+    assert!(last(&app).contains("not saved yet"), "{}", last(&app));
+    assert_eq!(does(&mut app), []);
+    assert_eq!(save(&mut app), [(None, 1320)], "it is still there");
+}
+
+#[test]
+fn a_change_that_is_not_saved_is_changed_and_never_lost() {
+    let later = CHANGE.replace("22:10", "22:20");
+    for (answer, said, minute) in [(later.as_str(), HERE, 1340), (MAKE, NOT_SAVED, 1330)] {
+        let mut app = at_net();
+        plan(&mut app);
+        far(&mut app);
+        select(&mut app);
+        learns(&mut app, "Turn it off instead at 10:10 pm");
+        answers(&mut app, CHANGE);
+        assert_eq!(last(&app), HERE);
+        learns(&mut app, "Ten minutes later");
+        answers(&mut app, answer);
+        assert_eq!(last(&app), said);
+        assert_eq!(app.view, View::Automation);
+        assert_eq!(save(&mut app), [(Some(LAMP), minute)], "{said}");
+    }
+
+    // The same without a model. The sentence stays, so that it can be said again.
+    let mut app = at_net();
+    plan(&mut app);
+    far(&mut app);
+    select(&mut app);
+    learns(&mut app, "Turn it off instead at 10:10 pm");
+    answers(&mut app, CHANGE);
+    app.show(View::Chat);
+    app.view();
+    let sentence = "At 11 pm turn the string off";
+    enter(&mut app, sentence);
+    assert_eq!(app.status(), (NOT_SAVED.into(), true));
+    assert_eq!(
+        (app.view, letters(&app).as_str()),
+        (View::Automation, sentence)
+    );
+    assert_eq!(save(&mut app), [(Some(LAMP), 1330)]);
+}
+
+const SWITCH: &str =
+    r#"{"name": "switch_device", "arguments": {"function": "lamp", "state": "off"}}"#;
+
+#[test]
+fn nothing_for_later_is_switched_at_once() {
+    for text in [
+        "Turn the lamp off at half past seven",
+        "Turn the lamp off at 7",
+        "Turn the lamp on at sunset",
+        "Schalte die lamp um halb acht aus",
+        "Turn the lamp off in 10 minutes",
+        "lamp off at 10 pm",
+        "Schalte die lamp morgen aus",
+        "Turn the lamp on tomorrow morning",
+    ] {
+        let mut app = at_net();
+        far(&mut app);
+        app.show(View::Chat);
+        app.view();
+        let learned = learns(&mut app, text);
+        assert!(learned.contains("make_automation"), "{text}: {learned}");
+        answers(&mut app, SWITCH);
+        assert!(matches!(app.question, Some(Question::Call(_))), "{text}");
+        assert_eq!(does(&mut app), [], "{text}");
+    }
+    // Which lamp is only the answer to a question.
+    let mut app = at_net();
+    far(&mut app);
+    app.show(View::Chat);
+    app.view();
+    learns(&mut app, "Turn it off at half past seven");
+    answers(&mut app, "Which one do you mean?");
+    learns(&mut app, "The lamp");
+    answers(&mut app, SWITCH);
+    assert!(matches!(app.question, Some(Question::Call(_))), "it asks");
+    assert_eq!(does(&mut app), []);
+}
+
+#[test]
+fn what_is_for_now_needs_no_card() {
+    for text in [
+        "Could you turn off the lamp in the living room",
+        "Schalte lamp im Bad um",
+        "I do not need the lamp any more",
+    ] {
+        let mut app = at_net();
+        far(&mut app);
+        app.show(View::Chat);
+        app.view();
+        // What was said before is over with a new order.
+        learns(&mut app, "Turn the pump on at half past seven");
+        answers(&mut app, "All right.");
+        learns(&mut app, "Could you turn the string off");
+        answers(&mut app, "All right.");
+        let learned = learns(&mut app, text);
+        assert!(!learned.contains("make_automation"), "{learned}");
+        answers(&mut app, SWITCH);
+        assert_eq!(app.question, None, "{text}");
+        assert!(!does(&mut app).is_empty(), "{text}");
+    }
+}
+
+#[test]
+fn a_room_from_an_earlier_visit_does_not_decide() {
+    for is_there in [true, false] {
+        let mut app = at_net();
+        let mut lamp = thing("lamp");
+        (lamp.id.owner, lamp.harm) = ([9; 16], evolos_protocol::Harm::Harmless);
+        lamp.room = Some("Cellar".into());
+        app.automation(AutomationEvent::Thing(lamp));
+        app.automation(AutomationEvent::NetDevice(NetDevice {
+            owner: [9; 16],
+            name: "Box in the cellar".into(),
+            tags: vec![],
+        }));
+        app.view();
+        let is_chosen = |app: &App| app.automation.selected_name().as_deref() == Some("Cellar");
+        for _ in 0..50 {
+            press(&mut app, keys::TAB);
+            let focus = app.automation.focus();
+            if let Some(node @ ThingChange::Net(Step::Node(_))) = focus {
+                app.change_thing(node);
+                app.view();
+            }
+            if is_chosen(&app) {
+                break;
+            }
+        }
+        assert!(is_chosen(&app), "nothing leads to the room");
+        if !is_there {
+            app.act(Action::OpenChat);
+            app.view();
+        }
+        app.focus = app.field();
+        enter(&mut app, "At 10 pm turn the lamp off");
+        if is_there {
+            assert_eq!(app.status(), (HERE.into(), false));
+        } else {
+            let (said, is_problem) = app.status();
+            assert!(
+                said.ends_with("Which one do you mean?") && is_problem,
+                "{said}"
+            );
+            assert_eq!(app.view, View::Chat);
+        }
+        assert_eq!(does(&mut app), []);
+    }
 }

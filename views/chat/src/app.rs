@@ -879,6 +879,9 @@ impl App {
             // Elsewhere, the text would become a question.
             self.hint = None;
         }
+        if self.view == View::Automation && view != View::Automation {
+            self.automation.look_away();
+        }
         self.view = view;
         self.settle_line();
         if let Some(open) = self.open.last_mut() {

@@ -2,7 +2,7 @@
 
 use evolos_actions::Layout;
 use evolos_device::{NetworkProblem, PublicKey, Rights};
-use evolos_elements::font::Fonts;
+use evolos_elements::font::{Face, Fonts, Style};
 use evolos_protocol::{
     DeviceInfo, DeviceKind, DeviceProblem, DeviceWifi, DevicesEvent, DevicesRequest, KeysState,
     MAX_DEVICES, MAX_WIFI_RULES, MoveEnd, MoveState, MoveStep, Moving, Offers, Standing, Tag,
@@ -17,6 +17,7 @@ use crate::{
     tests::actions,
     unit_tests::{manager, with_managers},
     wifi_tests::texts,
+    words::plain,
 };
 
 const SIZE: (i32, i32) = (1366, 4000);
@@ -664,6 +665,30 @@ fn no_picture_for_a_model_has_a_name_of_a_network() {
     view.act(Action::Cancel);
     view.act(Action::Back);
     assert!(!view.asks_for_wifi());
+}
+
+/// Else a rule from another manager could look like one that a person knows.
+#[test]
+fn each_letter_of_a_name_leaves_something_on_the_screen() {
+    let mut fonts = Fonts::new();
+    for letter in '!'..=char::MAX {
+        if !WifiName(format!("Harbour{letter}")).is_possible() {
+            continue;
+        }
+        let shown = plain(&letter.to_string());
+        for face in [Face::Regular, Face::Bold] {
+            let style = Style { face, size: 20 };
+            let drawn = fonts.shown(face, &shown);
+            let is_seen = drawn.chars().any(|letter| {
+                let glyph = fonts.glyph(style, letter);
+                glyph.coverage.iter().any(|part| *part > 100)
+            });
+            assert!(is_seen, "U+{:04X}", u32::from(letter));
+        }
+    }
+    let mut view = house();
+    rules(&mut view, &[("", "Harbour\u{1faba}")]);
+    has(&page(&mut view), &["All devices: Harbour\u{25a1}"]);
 }
 
 #[test]

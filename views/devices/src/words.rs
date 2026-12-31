@@ -9,6 +9,7 @@ use evolos_device::{
     Caution, Change, Function, Kind, Link, NetworkProblem, NetworkStatus, Problem, Pull, Refusal,
     Right, Start, Task, Value,
 };
+use evolos_elements::font::with_boxes;
 use evolos_protocol::{DeviceInfo, DeviceKind, DeviceProblem, Standing};
 
 /// Why something did not happen, and what helps.
@@ -243,10 +244,11 @@ pub(crate) const fn network(problem: NetworkProblem) -> &'static str {
     }
 }
 
-/// Anybody can give a network a name with characters that change the text.
+/// Anybody can give a network a name with characters that change the text, or that leave
+/// nothing on the screen.
 pub(crate) fn plain(name: &str) -> String {
-    let letters = name.chars();
-    letters.filter(|letter| !letter.is_control()).collect()
+    let letters = name.chars().filter(|letter| !letter.is_control());
+    with_boxes(&letters.collect::<String>())
 }
 
 pub(crate) fn memory(bytes: u32) -> String {

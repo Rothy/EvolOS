@@ -7,6 +7,7 @@ use alloc::{
 };
 use evolos_device::{Link, PublicKey};
 use evolos_devices_view::manager_name;
+use evolos_elements::font::with_boxes;
 use evolos_protocol::{KeysState, Met, Tag};
 
 use super::{Act, Card, Stage, Way, guess::Doubt};
@@ -124,10 +125,11 @@ fn differs(all: &str, mine: &str) -> String {
     )
 }
 
-/// Anybody can send letters that change the text around them.
+/// Anybody can send letters that change the text around them, or that leave nothing on the
+/// screen.
 pub(super) fn plain(text: &str) -> String {
     let letters = text.chars().filter(|letter| !letter.is_control());
-    letters.take(MOST).collect()
+    with_boxes(&letters.take(MOST).collect::<String>())
 }
 
 /// What the device does, in whole sentences.

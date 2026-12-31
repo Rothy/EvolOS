@@ -38,7 +38,7 @@ A rule is a place and the name of a Wi-Fi. The place is a tag, or all devices. T
 - **Only a press moves devices.** No rule, tag, folder, restart or list from another manager leads to a password.
 - The rules are in the list of devices, so all managers of a [unit](0051-units.md) have them. The list never has a password, a move or the agreement of a person.
 - The list gets version 7 only while there is a rule. Without one, it stays as it was, and an older EvolOS can read it. Each rule can be removed, also the one for all devices.
-- **Everything in the name of a rule can be seen.** EvolOS refuses letters without a picture, letters that turn the direction of a text, spaces at the start or the end and two spaces in a row, also in a list from another manager. Otherwise a rule could look like one that a person knows.
+- **Everything in the name of a rule can be seen.** EvolOS refuses letters without a picture, letters that turn the direction of a text, spaces at the start or the end and two spaces in a row, also in a list from another manager. A picture that no font of EvolOS has is a box in the name. Otherwise a rule could look like one that a person knows.
 - If the rule for all devices proposes another Wi-Fi than the one of this computer, the card for a device at the cable names both and leads to the page. After a new router, the rule can still be the old one.
 
 ### A press names the devices
@@ -99,8 +99,8 @@ The page names the others, and they hold up nobody.
 - **Older firmware cannot move.** It needs [new firmware](0055-firmware-from-evolos.md) or the cable first.
 - **An older manager cannot read version 7 of the list.** While there is a rule, it gets no new copy of the list. A new version of EvolOS there helps, or removing all rules.
 - **A name does not say which device it is.** Whoever can change the list on another manager can put the key of their own board under a name that a person knows. The dialog shows this name, and one press sends the password to that board. Reading does not help against it. Before there were moves, such a board had to be at the cable. EvolOS could remember on each computer which keys it paired itself and name the others apart, but it does not do that yet. Until then, only let computers into a unit that you trust with your Wi-Fi.
-- **Letters of different alphabets can look the same.** So a rule from another manager can still look like a known one. If EvolOS asks for a password that it should know, something is wrong.
-- **A network whose name has something invisible cannot be in a rule,** for example some pictures as letters. The card at the cable can still give it to a device.
+- **Letters of different alphabets can look the same,** and EvolOS shows a box for each letter that it cannot draw. So a rule from another manager can still look like a known one. If EvolOS asks for a password that it should know, something is wrong.
+- **A network whose name has something invisible cannot be in a rule,** for example some pictures as letters, or one with a tone of skin. The card at the cable can still give it to a device.
 - **What the first one proved counts for the other devices of the same yes, however long they are switched off.** If the Wi-Fi changes meanwhile, up to two of them can get lost.
 - **A manager that was removed still knows the passwords** in its own file of keys. Only a new password for the Wi-Fi shuts it out.
 - **There is no new password for the same name yet.** A device that is in a Wi-Fi with this name counts as moved. Until later firmware can do it, the cable helps, or giving the new router the old name and password.

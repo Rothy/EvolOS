@@ -33,8 +33,8 @@ impl WifiName {
     }
 }
 
-/// Not so for the letters that Unicode calls default ignorable, and for each space but the
-/// usual one.
+/// Not so for the letters that Unicode calls default ignorable, for those that only change
+/// the picture before them, and for each space but the usual one.
 fn can_be_seen(letter: char) -> bool {
     let is_hidden = matches!(
         letter,
@@ -47,6 +47,7 @@ fn can_be_seen(letter: char) -> bool {
             | '\u{200b}'..='\u{200f}'
             | '\u{202a}'..='\u{202e}'
             | '\u{2060}'..='\u{206f}'
+            | '\u{20e3}'
             | '\u{2800}'
             | '\u{3164}'
             | '\u{fe00}'..='\u{fe0f}'
@@ -55,6 +56,7 @@ fn can_be_seen(letter: char) -> bool {
             | '\u{fff0}'..='\u{fffb}'
             | '\u{1bca0}'..='\u{1bca3}'
             | '\u{1d173}'..='\u{1d17a}'
+            | '\u{1f3fb}'..='\u{1f3ff}'
             | '\u{e0000}'..='\u{e0fff}'
     );
     letter == ' ' || !(is_hidden || letter.is_control() || letter.is_whitespace())
@@ -197,12 +199,15 @@ mod tests {
             '\u{2060}',
             '\u{2066}',
             '\u{206f}',
+            '\u{20e3}',
             '\u{3000}',
             '\u{3164}',
             '\u{fe0f}',
             '\u{feff}',
             '\u{ffa0}',
             '\u{fff9}',
+            '\u{1f3fb}',
+            '\u{1f3ff}',
             '\u{e0061}',
             '\u{e0100}',
         ] {

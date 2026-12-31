@@ -285,6 +285,26 @@ pub fn missing(text: &str) -> Vec<char> {
     missing
 }
 
+/// A name to which a person agrees, with a box for each picture that no font has. Elsewhere
+/// such a picture leaves nothing, and then two names can look the same.
+pub fn with_boxes(name: &str) -> String {
+    let is_picture = |letter: &char| is_silent(*letter) && !is_control(*letter);
+    if !name.chars().any(|letter| is_picture(&letter)) {
+        return name.into();
+    }
+    let faces = FILES.map(|file| ttf_parser::Face::parse(file, 0));
+    let has = |letter| {
+        let mut faces = faces.iter().flatten();
+        faces.all(|face| face.glyph_index(letter).is_some())
+    };
+    let letters = name.chars();
+    let letters = letters.map(|letter| match is_picture(&letter) && !has(letter) {
+        true => '□',
+        false => letter,
+    });
+    letters.collect()
+}
+
 /// Curves are smooth up to `size`.
 fn load(file: &[u8], size: u16) -> Font {
     let settings = FontSettings {
@@ -448,6 +468,14 @@ mod tests {
         let text = "Ä漢字 αβ ≤ ➡️ ⋮ 👍🏽 1️⃣ ❤️ – „“ ⭐ 🔴\t\u{200B}";
         assert_eq!(missing(text), []);
         assert_eq!(missing("🧿 ⅓ 🧿 🇩🇪"), ['🧿', '⅓', '🇩', '🇪']);
+    }
+
+    #[test]
+    fn a_name_has_a_box_for_each_missing_picture() {
+        assert_eq!(with_boxes("Nest 🪺🇩"), "Nest □□");
+        for name in ["Caf\u{e9} \u{5bb6}", "🏆 ❤\u{FE0F}", "◊", "⋮"] {
+            assert_eq!(with_boxes(name), name);
+        }
     }
 
     #[test]

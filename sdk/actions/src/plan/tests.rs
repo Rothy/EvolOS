@@ -64,6 +64,7 @@ fn a_model_makes_an_automation() {
                     name: "Greenhouse".into(),
                     side: Side::Below,
                     at: 21_500,
+                    unit: "°C",
                 },
                 None,
                 PlanDoes::TurnsOn,
@@ -350,7 +351,18 @@ fn limits_and_times_are_read_exactly() {
         ("above 0,125", (Side::Above, 125)),
         ("above 21.55", (Side::Above, 21_550)),
     ] {
-        assert_eq!(limit(text), Some(expected), "{text}");
+        let found = limit(text).map(|(side, at, _)| (side, at));
+        assert_eq!(found, Some(expected), "{text}");
+    }
+    for (text, unit) in [
+        ("above 25", ""),
+        ("above 25 degrees celsius", "°C"),
+        ("wärmer als 25", "°C"),
+        ("over 60 percent", "%"),
+        ("unter 5 Watt", "W"),
+        ("> 50 lux", "lx"),
+    ] {
+        assert_eq!(limit(text).map(|(_, _, unit)| unit), Some(unit), "{text}");
     }
     for text in [
         "",
@@ -364,6 +376,7 @@ fn limits_and_times_are_read_exactly() {
         "above 1.2345",
         "above 25 kW",
         "above 25 °F",
+        "warmer than 25 %",
         "above 25 or below 10",
         "about 25",
         "above 9999999999",

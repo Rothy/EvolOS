@@ -36,13 +36,15 @@ fn lower(text: &str) -> String {
     small(text.trim()).collect()
 }
 
+/// In letters. "In" is the start of too many names.
+const SHORTEST_PART: usize = 3;
+
 /// How well a name fits. The best way that fits at all counts.
 fn fits(name: &str, wanted: &str, way: usize) -> bool {
     match way {
         0 => name == wanted.trim(),
         1 => lower(name) == lower(wanted),
-        2 => lower(name).starts_with(&lower(wanted)),
-        _ => {
+        2 => {
             const SMALL: [&str; 10] = [
                 "the", "my", "our", "der", "die", "das", "dem", "den", "in", "im",
             ];
@@ -58,6 +60,14 @@ fn fits(name: &str, wanted: &str, way: usize) -> bool {
                     name.split(|letter| !is_letter(letter))
                         .any(|own| own == word)
                 })
+        }
+        // "Door" is the front door as well as the doorbell, so it is asked. In German, the
+        // last part of a word says what it is: "Tür" and "Haustür".
+        _ => {
+            let (name, wanted) = (lower(name), lower(wanted));
+            let mut words = name.split(|letter: char| !letter.is_alphanumeric());
+            wanted.chars().count() >= SHORTEST_PART
+                && (name.starts_with(&wanted) || words.any(|word| word.ends_with(&wanted)))
         }
     }
 }
@@ -106,9 +116,11 @@ impl Automation {
         .collect()
     }
 
-    fn values_named(&self) -> Vec<Candidate<evolos_protocol::ThingId>> {
+    /// Only those with this unit, or all of them if it is empty.
+    fn values_named(&self, unit: &str) -> Vec<Candidate<evolos_protocol::ThingId>> {
         let own = self.sensors.all().map(|(_, one)| one);
         let own = own.filter(|one| self.nets.has(&one.id.owner));
+        let own = own.filter(|one| unit.is_empty() || one.unit == unit);
         own.map(|one| {
             let mut names = Vec::from([
                 one.what.clone(),
@@ -150,7 +162,7 @@ impl Automation {
                 let found = find(&self.things_named(ThingKind::Contact), name, room);
                 let thing = found.unwrap_or_else(|| {
                     let outputs = self.things_named(ThingKind::Output);
-                    Err(unfit(name, [outputs, self.values_named()]))
+                    Err(unfit(name, [outputs, self.values_named("")]))
                 })?;
                 let on = match wish {
                     StartWish::Contact { on, .. } => *on,
@@ -163,11 +175,20 @@ impl Automation {
                 };
                 Ok(PlanStart::Contact { thing, on })
             }
-            StartWish::Value { name, side, at } => {
-                let found = find(&self.values_named(), name, room);
+            StartWish::Value {
+                name,
+                side,
+                at,
+                unit,
+            } => {
+                let found = find(&self.values_named(unit), name, room);
                 let sensor = found.unwrap_or_else(|| {
                     let outputs = self.things_named(ThingKind::Output);
                     let contacts = self.things_named(ThingKind::Contact);
+                    // "Above 60 %" says nothing to a thermometer.
+                    if find(&self.values_named(""), name, room).is_some() {
+                        return Err(NoPlan::Unfit(name.clone()));
+                    }
                     Err(unfit(name, [outputs, contacts]))
                 })?;
                 Ok(PlanStart::Value {
@@ -201,7 +222,7 @@ impl Automation {
         let Some(found) = find(&all, name, room) else {
             let contacts = self.things_named(ThingKind::Contact);
             let is_other = find(&contacts, name, room).is_some()
-                || find(&self.values_named(), name, room).is_some();
+                || find(&self.values_named(""), name, room).is_some();
             return Err(if is_other {
                 NoPlan::Unfit(name.into())
             } else {

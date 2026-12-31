@@ -1,7 +1,7 @@
 //! Reads the plainest sentences without a model, such as "Turn the pump on for 10
 //! minutes every day at 6:30" or "When the door opens, turn the light on". If one word is not understood, all of it is for a model.
 
-use alloc::{string::String, vec::Vec};
+use alloc::{format, string::String, vec::Vec};
 use core::ops::Range;
 use evolos_protocol::{EVERY_DAY, PlanDoes};
 
@@ -19,7 +19,7 @@ const LONGEST: usize = 200;
 
 const VERBS: &str = "turn switch schalte schalt mach mache";
 /// Together with "while" and "solange".
-const KEEPS: &str = "keep leave lass lasse halte";
+const KEEPS: &str = "keep leave lass lasse";
 const STATES: [(&str, bool); 5] = [
     ("on", true),
     ("an", true),
@@ -36,6 +36,17 @@ const MORE: &str = "not never no nicht nie niemals kein keine and und or oder bu
     while unless until till before after then only except once wenn sobald falls solange bis vor \
     nach dann nur außer einmal today tomorrow tonight heute morgen for für every each daily jeden \
     jede täglich";
+
+/// No name has one of these, so the sentence says something that is not understood.
+const NO_NAME: &str = "it them they this that these those everything anything something es sie ihn \
+    alles etwas is are was were be has isnt arent wasnt hasnt dont doesnt ist sind war hat wird \
+    nobody noone niemand keiner keinen again wieder later soon später bald abends nachts morgens \
+    vormittags mittags nachmittags hour hours minute minutes seconds stunde stunden minuten \
+    sekunden uhr to auf turn schalte schalt mach mache";
+/// These can be a part of a name, such as "night light", but not behind one of [`LEADS`].
+const PART_OF_DAY: &str = "morning noon afternoon evening night dark morgen mittag nachmittag \
+    abend nacht dunkeln";
+const LEADS: &str = "the in at am der im";
 
 /// What a sentence calls a day that comes again.
 const AGAIN: &str = "every each daily everyday jeden jede täglich to through bis mondays tuesdays \
@@ -119,10 +130,15 @@ fn state(word: &Word) -> Option<bool> {
 /// Whether these words only call something, and say nothing about when or what.
 pub(super) fn is_plain_name(words: &[Word]) -> bool {
     let says_more = |word: &Word| {
-        let is_day = word.text.chars().count() > 4 && days(&word.text).is_some();
-        is_day || has(MORE, &word.text) || state(word).is_some()
+        let text = word.text.as_str();
+        let is_day = text.chars().count() > 4 && days(text).is_some();
+        let is_not = text.ends_with("n't") || text.ends_with("n’t");
+        is_day || is_not || has(MORE, text) || has(NO_NAME, text) || text.contains(':')
     };
-    !words.iter().any(|word| word.is_used || says_more(word))
+    let is_time = |two: &[Word]| has(LEADS, &two[0].text) && has(PART_OF_DAY, &two[1].text);
+    let says_nothing_else =
+        |word: &Word| !word.is_used && state(word).is_none() && !says_more(word);
+    words.iter().all(says_nothing_else) && !words.windows(2).any(is_time)
 }
 
 /// "On Monday" can be only the next one, so that is for a model.
@@ -170,9 +186,18 @@ pub fn wanted_plan(text: &str) -> Option<PlanWish> {
         return None;
     }
     let mut words = words(text);
-    let between = take(&mut words, "between zwischen", 5, |text| {
+    let polite = words.iter_mut().filter(|word| has(POLITE, &word.text));
+    polite.for_each(|word| word.is_used = true);
+    let between = take(&mut words, "between zwischen", 7, |text| {
         let (from, to) = text.split_once(" and ").or(text.split_once(" und "))?;
-        let both = minute(from).zip(minute_of_end(to));
+        // "Zwischen 8 und 22 Uhr".
+        let is_hour = to.contains("uhr") && from.bytes().all(|one| one.is_ascii_digit());
+        let first = if is_hour {
+            minute(&format!("{from} uhr"))
+        } else {
+            minute(from)
+        };
+        let both = first.zip(minute_of_end(to));
         both.filter(|(from, to)| from != to)
     });
     let time = take(&mut words, "at um", 3, minute);
@@ -193,13 +218,20 @@ pub fn wanted_plan(text: &str) -> Option<PlanWish> {
         has_unit.then(|| seconds(text)).flatten()
     });
 
-    let is_left = |word: &Word| !word.is_used && !has(POLITE, &word.text);
-    let rest: Vec<usize> = (0..words.len()).filter(|&at| is_left(&words[at])).collect();
+    let rest: Vec<usize> = (0..words.len()).filter(|&at| !words[at].is_used).collect();
     let (&verb, rest) = rest.split_first()?;
-    let is_order = has(VERBS, &words[verb].text) || lasts && has(KEEPS, &words[verb].text);
-    if !is_order {
+    let verb = words[verb].text.as_str();
+    // "Dann soll das Licht angehen".
+    let is_told = time.is_none() && has("soll sollen", verb);
+    if !is_told && !has(VERBS, verb) && !(lasts && has(KEEPS, verb)) {
         return None;
     }
+    let state = |word: &Word| match word.text.as_str() {
+        "angehen" if is_told => Some(true),
+        "ausgehen" if is_told => Some(false),
+        _ if is_told => None,
+        _ => state(word),
+    };
     let (&first, &last) = (rest.first()?, rest.last()?);
     let (on, rest) = match (state(&words[first]), state(&words[last])) {
         (Some(on), _) => (on, &rest[1..]),
@@ -246,7 +278,7 @@ const SWITCHES: &str = "turn turns switch switches go goes stay stays schalte sc
 const SWITCHED: &str = "on off an aus ein anschalten einschalten ausschalten anmachen ausmachen \
     angehen ausgehen angeht ausgeht einschaltet ausschaltet anschaltet";
 const TRIGGERS: &str = "when whenever if while wenn sobald falls solange every each daily täglich \
-    jeden workdays weekdays weekends werktags";
+    jeden während workdays weekdays weekends werktags";
 
 /// These do something as well, but only while a person uses them.
 const VIEWS: &str = "view app tool button timer ansicht werkzeug knopf";
@@ -261,11 +293,18 @@ pub fn is_about_plans(text: &str) -> bool {
     let all = crate::words(text);
     let is_in = |some: &str| all.iter().any(|word| has(some, word));
     let whole = all.join(" ");
+    // A "button" is a part of a view as well as a contact.
+    if wanted_plan(text).is_some() {
+        return true;
+    }
     if is_in(BY_ITSELF) || BY_ITSELF_TOO.iter().any(|part| whole.contains(part)) {
         return true;
     }
     let mut parts = words(text.trim_end_matches(['.', '!', '?']));
-    let has_time = take(&mut parts, "at um", 3, minute).is_some();
+    let has_time = take(&mut parts, "at um", 3, minute).is_some()
+        || ["as soon as", "as long as"]
+            .iter()
+            .any(|part| whole.contains(part));
     let acts = is_in(SWITCHES) && is_in(SWITCHED);
     acts && !is_in(VIEWS) && (has_time || is_in(TRIGGERS))
 }

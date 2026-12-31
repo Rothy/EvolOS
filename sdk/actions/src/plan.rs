@@ -42,11 +42,12 @@ pub enum StartWish {
         name: String,
         opens: bool,
     },
-    /// In thousandths of the unit.
+    /// In thousandths of the unit. Without a unit, nobody said which one is meant.
     Value {
         name: String,
         side: Side,
         at: i32,
+        unit: &'static str,
     },
 }
 
@@ -228,8 +229,13 @@ fn read(all: &Arguments) -> Result<PlanWish, NoWish> {
         } else if let Some(opens) = opening(&is) {
             StartWish::Opening { name, opens }
         } else {
-            let (side, at) = limit(&is).ok_or(NoWish::State)?;
-            StartWish::Value { name, side, at }
+            let (side, at, unit) = limit(&is).ok_or(NoWish::State)?;
+            StartWish::Value {
+                name,
+                side,
+                at,
+                unit,
+            }
         }
     } else if is_about_the_sun(&when) {
         return Err(NoWish::Sun);

@@ -164,12 +164,75 @@ fn draft_is_dropped(view: &mut Automation) {
 }
 
 #[test]
+fn a_part_of_a_name_is_asked_about_and_never_guessed() {
+    let mut view = home();
+    let contact = |owner, name: &str| {
+        let mut one = window(owner, "Hall", Some(true));
+        one.id.name = name.into();
+        AutomationEvent::Thing(one)
+    };
+    let opens = |name: &str| StartWish::Opening {
+        name: name.into(),
+        opens: true,
+    };
+    let found = |view: &mut Automation, name: &str| {
+        let done = view.propose(&wish(opens(name), "lamp"), Meant::New);
+        done.map(|()| {
+            let draft = view.net.draft.as_ref().unwrap();
+            let Some(PlanStart::Contact { thing, .. }) = draft.start.clone() else {
+                panic!("{:?}", draft.start);
+            };
+            draft_is_dropped(view);
+            thing.name
+        })
+    };
+    view.event(contact(20, "Doorbell"));
+    view.event(contact(21, "Front door"));
+    assert_eq!(found(&mut view, "door"), Ok("Front door".into()));
+    assert_eq!(found(&mut view, "doorb"), Ok("Doorbell".into()));
+    view.event(contact(22, "Türklingel"));
+    assert_eq!(found(&mut view, "Tür"), Ok("Türklingel".into()));
+    view.event(contact(23, "Haustür"));
+    assert_eq!(found(&mut view, "Tür"), Err(NoPlan::Several("Tür".into())));
+    assert_eq!(found(&mut view, "Haustür"), Ok("Haustür".into()));
+    assert_eq!(found(&mut view, "do"), Err(NoPlan::Unknown("do".into())));
+}
+
+#[test]
+fn a_value_needs_the_unit_that_was_said() {
+    let mut view = home();
+    let above = |unit| StartWish::Value {
+        name: "office".into(),
+        side: Side::Above,
+        at: 60_000,
+        unit,
+    };
+    let propose = |view: &mut Automation, unit| {
+        let done = view.propose(&wish(above(unit), "lamp"), Meant::New);
+        done.map(|()| draft_is_dropped(view))
+    };
+    assert_eq!(propose(&mut view, ""), Ok(()));
+    let no = Err(NoPlan::Unfit("office".into()));
+    assert_eq!(propose(&mut view, "%"), no, "it is a thermometer");
+    let mut damp = sensor(7, "humidity", 48_000);
+    damp.room = Some("Office".into());
+    view.event(AutomationEvent::Sensor(damp));
+    assert_eq!(propose(&mut view, "%"), Ok(()));
+    assert_eq!(propose(&mut view, "°C"), Ok(()));
+    assert_eq!(
+        propose(&mut view, ""),
+        Err(NoPlan::Several("office".into()))
+    );
+}
+
+#[test]
 fn a_value_can_start_something() {
     let mut view = home();
     let start = |name: &str| StartWish::Value {
         name: name.into(),
         side: Side::Above,
         at: 25_000,
+        unit: "°C",
     };
     for name in [
         "temperature",

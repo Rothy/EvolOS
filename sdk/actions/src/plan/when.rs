@@ -10,7 +10,16 @@ use super::{
 };
 
 const EVENT: &str = "when whenever if wenn sobald falls";
-const LASTING: &str = "while solange";
+const LASTING: &str = "while solange während";
+/// The first word can stand for all of them.
+const LONG: &[(&str, &str)] = &[
+    ("as soon as", "when"),
+    ("every time when", "when"),
+    ("every time", "when"),
+    ("jedes mal wenn", "wenn"),
+    ("immer wenn", "wenn"),
+    ("as long as", "while"),
+];
 /// "When I open the door": who does it does not matter.
 const PEOPLE: &str = "i we you someone somebody anyone anybody ich wir du jemand man";
 
@@ -20,11 +29,12 @@ enum Turn {
     Goes(bool),
 }
 
-/// At the end of the clause, behind the name.
+/// At the end of the clause, behind the name. An alarm that "goes off" begins to ring, so
+/// that can mean both.
 const TURNS: &[(&str, Turn)] = &[
     (
         "opens|open|opened|is open|is opened|gets opened|are open|öffnet|sich öffnet|aufgeht|\
-         auf geht|auf ist|offen ist|geöffnet ist|geöffnet wird|aufgemacht wird",
+         auf geht|auf ist|offen ist|offen steht|geöffnet ist|geöffnet wird|aufgemacht wird",
         Turn::Opens(true),
     ),
     (
@@ -33,12 +43,12 @@ const TURNS: &[(&str, Turn)] = &[
         Turn::Opens(false),
     ),
     (
-        "goes on|turns on|is on|is turned on|is switched on|is pressed|gets pressed|angeht|\
+        "goes on|turns on|is on|is turned on|is switched on|is pressed|is pushed|gets pressed|angeht|\
          an geht|an ist|eingeschaltet wird|gedrückt wird",
         Turn::Goes(true),
     ),
     (
-        "goes off|turns off|is off|is turned off|is switched off|is released|ausgeht|aus geht|\
+        "turns off|is off|is turned off|is switched off|is released|ausgeht|aus geht|\
          aus ist|ausgeschaltet wird|losgelassen wird",
         Turn::Goes(false),
     ),
@@ -55,16 +65,21 @@ const DEEDS: &[(&str, Turn)] = &[
         Turn::Opens(false),
     ),
     (
-        "press|presses|push|pushes|drücke|drückt|drückst|drücken",
+        "press|presses|drücke|drückt|drückst|drücken",
         Turn::Goes(true),
     ),
 ];
 
-const SIDES: &str = "above over below under more less higher lower greater über unter mehr";
+const SIDES: &str = "above over below under more less fewer higher lower greater warmer hotter \
+    colder cooler über unter mehr weniger höher niedriger wärmer kälter kühler";
 /// Between a name and "above 25".
-const RISES: &str = "is are goes gets rises climbs falls drops";
+const RISES: &str = "is are goes gets becomes rises climbs falls drops";
 /// Behind "über 25 Grad".
-const STEIGT: &str = "ist geht steigt klettert fällt sinkt liegt";
+const STEIGT: &str = "ist geht steigt klettert fällt sinkt liegt hat wird";
+
+/// What a thermometer in a room measures: "it is warmer in the bedroom".
+const IT: &str = "it es";
+const PLACES: &str = "in im";
 
 pub(super) struct Clause {
     pub start: StartWish,
@@ -80,7 +95,14 @@ fn begins(word: &Word) -> Option<bool> {
 /// Takes the clause out of the sentence. It is at the start, up to a comma or a verb that
 /// begins the order, or at the end. The words of the order are left.
 pub(super) fn take_clause(text: &str, words: &mut [Word], verbs: &str) -> Option<Clause> {
-    let mut leads = (0..words.len()).filter(|&at| begins(&words[at]).is_some());
+    shorten(words);
+    let is_lead = |at: usize| {
+        // "If" in German, and what a temperature does in English.
+        let is_verb = words[at].text == "falls"
+            && words.get(at + 1).is_some_and(|word| has(SIDES, &word.text));
+        !words[at].is_used && begins(&words[at]).is_some() && !is_verb
+    };
+    let mut leads = (0..words.len()).filter(|&at| is_lead(at));
     let (first, None) = (leads.next()?, leads.next()) else {
         return None;
     };
@@ -89,12 +111,14 @@ pub(super) fn take_clause(text: &str, words: &mut [Word], verbs: &str) -> Option
     let inside = first + 1..words.len();
     let (start, end) = if !is_front {
         (read(text, &words[inside])?, words.len())
-    } else if let Some(comma) = inside.clone().find(|&at| words[at].has_comma) {
-        (read(text, &words[first + 1..=comma])?, comma + 1)
     } else {
-        // "Switch" can also be a part of the name.
-        let mut verbs = inside.filter(|&at| has(verbs, &words[at].text));
-        verbs.find_map(|at| Some((read(text, &words[first + 1..at])?, at)))?
+        let comma = inside.clone().find(|&at| words[at].has_comma);
+        let comma = comma.map(|at| at + 1);
+        // "Switch" can also be a part of the name, such as in "press the light switch turn".
+        let is_verb = |at: usize| words.get(at).is_some_and(|word| has(verbs, &word.text));
+        let orders = inside.filter(|&at| is_verb(at) && !is_verb(at + 1));
+        let mut ends = comma.into_iter().chain(orders);
+        ends.find_map(|end| Some((read(text, &words[first + 1..end])?, end)))?
     };
     // "Wenn die Tür aufgeht, dann schalte ...".
     let next = words.get(end).filter(|_| is_front);
@@ -104,6 +128,20 @@ pub(super) fn take_clause(text: &str, words: &mut [Word], verbs: &str) -> Option
         .iter_mut()
         .for_each(|word| word.is_used = true);
     Some(Clause { start, lasts })
+}
+
+/// Puts one word in place of several.
+fn shorten(words: &mut [Word]) {
+    for (long, short) in LONG {
+        let count = long.split(' ').count();
+        let found = words.windows(count).position(|some| joined(some) == *long);
+        if let Some(at) = found {
+            words[at].text = String::from(*short);
+            words[at + 1..at + count]
+                .iter_mut()
+                .for_each(|word| word.is_used = true);
+        }
+    }
 }
 
 fn read(text: &str, words: &[Word]) -> Option<StartWish> {
@@ -147,10 +185,16 @@ fn deed(text: &str, words: &[Word]) -> Option<StartWish> {
         return started(text, behind, turn);
     }
     let (last, before) = rest.split_last()?;
+    // "Wenn ich auf den Knopf drücke".
+    let before = match before.split_first() {
+        Some((first, name)) if first.text == "auf" => name,
+        _ => before,
+    };
     started(text, before, turn_in(DEEDS, &last.text)?)
 }
 
-/// "The bedroom goes above 25 °C" and "das Schlafzimmer über 25 Grad steigt".
+/// "The bedroom goes above 25 °C", "das Schlafzimmer über 25 Grad steigt" and "it is
+/// warmer than 25 degrees in the bedroom".
 fn value(text: &str, words: &[Word]) -> Option<StartWish> {
     let side = words.iter().position(|word| has(SIDES, &word.text))?;
     let (called, says) = words.split_at(side);
@@ -162,9 +206,30 @@ fn value(text: &str, words: &[Word]) -> Option<StartWish> {
         Some((last, before)) if has(STEIGT, &last.text) => before,
         _ => says,
     };
-    let (side, at) = limit(&joined(says))?;
+    let place = says.iter().position(|word| has(PLACES, &word.text));
+    let (says, place) = says.split_at(place.unwrap_or(says.len()));
+    let (called, is_place) = match called.split_first() {
+        Some((it, rest)) if has(IT, &it.text) => match (rest, place) {
+            (rest, []) => (rest, true),
+            ([], place) => (place, true),
+            _ => return None,
+        },
+        _ if place.is_empty() => (called, false),
+        _ => return None,
+    };
+    let called = match called.split_first() {
+        Some((first, name)) if is_place && has(PLACES, &first.text) => name,
+        _ if is_place => return None,
+        _ => called,
+    };
+    let (side, at, unit) = limit(&joined(says))?;
     let name = called_in(text, called)?;
-    Some(StartWish::Value { name, side, at })
+    Some(StartWish::Value {
+        name,
+        side,
+        at,
+        unit,
+    })
 }
 
 /// The name as the person wrote it, without "the".
@@ -172,8 +237,8 @@ fn called_in(text: &str, words: &[Word]) -> Option<String> {
     let articles = words.iter().take_while(|word| has(ARTICLES, &word.text));
     let words = &words[articles.count()..];
     let (first, last) = (words.first()?, words.last()?);
-    // Nobody knows what "it" is.
-    let is_other = has(PEOPLE, &first.text) || has("it es", &first.text);
+    // The sun rises in German with the word for a door that opens.
+    let is_other = has(PEOPLE, &first.text) || has("sun sonne moon mond", &first.text);
     let called = &text[first.place.start..last.place.end];
     let is_in_a_row = called.split_whitespace().count() == words.len();
     let is_name = !is_other && is_in_a_row && is_plain_name(words) && !called.contains(',');

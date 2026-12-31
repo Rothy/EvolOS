@@ -16,8 +16,12 @@ fn goes(name: &str, on: bool) -> StartWish {
 }
 
 fn value(name: &str, side: Side, at: i32) -> StartWish {
-    let name = name.into();
-    StartWish::Value { name, side, at }
+    StartWish::Value {
+        name: name.into(),
+        side,
+        at,
+        unit: "°C",
+    }
 }
 
 #[test]
@@ -53,7 +57,7 @@ fn it_reads_what_starts_something() {
             ON,
         ),
         (
-            "When the light switch goes off turn the hall light off",
+            "When the light switch turns off turn the hall light off",
             goes("light switch", false),
             None,
             "hall light",
@@ -129,6 +133,83 @@ fn it_reads_what_starts_something() {
             "Lüfter",
             PlanDoes::While,
         ),
+        (
+            "When I press the light switch turn the fan on",
+            goes("light switch", true),
+            None,
+            "fan",
+            ON,
+        ),
+        (
+            "When the temperature falls below 18 degrees, turn the heater on",
+            value("temperature", Side::Below, 18_000),
+            None,
+            "heater",
+            ON,
+        ),
+        (
+            "Turn the fan on when it is warmer than 25 degrees in the bedroom",
+            value("bedroom", Side::Above, 25_000),
+            None,
+            "fan",
+            ON,
+        ),
+        (
+            "Falls es im Schlafzimmer wärmer als 25 Grad ist, schalte den Lüfter ein",
+            value("Schlafzimmer", Side::Above, 25_000),
+            None,
+            "Lüfter",
+            ON,
+        ),
+        (
+            "Please, as soon as the front door opens, turn on the night light",
+            opens("front door", true),
+            None,
+            "night light",
+            ON,
+        ),
+        (
+            "When the front door opens turn on the hall light, please",
+            opens("front door", true),
+            None,
+            "hall light",
+            ON,
+        ),
+        (
+            "Jedes Mal wenn ich auf den Knopf drücke, schalte das Flurlicht für eine halbe Stunde an",
+            goes("Knopf", true),
+            None,
+            "Flurlicht",
+            PlanDoes::OnFor(1800),
+        ),
+        (
+            "Keep the fan on as long as the window is open",
+            opens("window", true),
+            None,
+            "fan",
+            PlanDoes::While,
+        ),
+        (
+            "Wenn die Haustür aufgeht, soll das Flurlicht angehen",
+            opens("Haustür", true),
+            None,
+            "Flurlicht",
+            ON,
+        ),
+        (
+            "Wenn die Haustür aufgeht, schalte zwischen 10 Uhr 30 und 18 Uhr 30 das Flurlicht an",
+            opens("Haustür", true),
+            Some((630, 1110)),
+            "Flurlicht",
+            ON,
+        ),
+        (
+            "Wenn die Haustür zwischen 8 und 22 Uhr aufgeht, schalte das Flurlicht aus",
+            opens("Haustür", true),
+            Some((480, 1320)),
+            "Flurlicht",
+            OFF,
+        ),
     ] {
         let expected = PlanWish {
             start,
@@ -175,6 +256,28 @@ fn what_is_not_clear_is_for_a_model() {
         "Wenn die Tür nicht zu ist, mach das Licht an",
         "Wenn, wenn, wenn",
         "when while",
+        // What rings, "goes off".
+        "When the smoke alarm goes off, turn the hall light on",
+        // This stops it.
+        "Halte die Pumpe an, solange das Fenster offen ist",
+        "When the door opens, turn it on",
+        "Wenn die Tür aufgeht, mach es an",
+        "Wenn sie aufgeht, mach das Licht an",
+        "When the door isn't open, turn the light on",
+        "When the door isn’t open, turn the light on",
+        "When nobody opens the door, turn the light on",
+        "Wenn niemand die Tür öffnet, mach das Licht an",
+        "When the door opens, turn on the light in 5 minutes",
+        "When the door opens, turn on the light later",
+        "When the door opens, turn on the light from 22:00 to 6:00",
+        "When I open the door in the evening, turn on the light",
+        "Schalte um 6 Uhr abends das Licht an",
+        "Wenn die Tür wieder aufgeht, mach das Licht an",
+        "Wenn die Sonne aufgeht, mach das Licht aus",
+        "When I press the light switch on the wall turn the lamp on",
+        "When I push the front door, turn the light on",
+        "When it is warmer than 60 % in the bath, turn the fan on",
+        "Turn the light on at 22:00 as soon as the door opens",
         "when",
     ] {
         assert_eq!(wanted_plan(text), None, "{text}");

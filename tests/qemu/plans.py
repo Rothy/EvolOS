@@ -16,7 +16,7 @@ from fake_time import AHEAD
 from qemu import Guest
 
 if TYPE_CHECKING:
-    from boot_test import Person
+    from boot_test import Person, Picture
 
 BOOT_TIMEOUT = 300
 REPLY_TIMEOUT = 60
@@ -104,20 +104,18 @@ def make_automations(guest: Guest, person: Person, device: FakeDevice, own: str)
     person.guest.screenshot(ROOT / "target" / "plans-sunset.png")
     save(guest, person, 4)
     person.guest.screenshot(ROOT / "target" / "plans-sunset-saved.png")
-    person.press("esc")
     be_reminded(guest, person)
     person.shut_down()
 
 
 def be_reminded(guest: Guest, person: Person) -> None:
     """Above the chat, until the person has seen it."""
-    chat = person.look()
+    leave(person)
     propose(person, "Remind me in 2 minutes to look at the oven")
     guest.screenshot(ROOT / "target" / "plans-reminder.png")
     log = len(guest.output)
     save(guest, person, 5)
-    person.press("esc")
-    person.wait("the chat", lambda now: now == chat)
+    chat = leave(person)
     guest.expect("[automate] plan 6 tells the person", 4 * MINUTE, log)
     person.wait("the reminder above the chat", lambda now: now != chat)
     person.look()
@@ -126,6 +124,14 @@ def be_reminded(guest: Guest, person: Person) -> None:
     person.press("ret")
     guest.expect("[automate] nets: 1, plans: 4", REPLY_TIMEOUT, log)
     person.wait("the chat without the reminder", lambda now: now == chat)
+
+
+def leave(person: Person) -> Picture:
+    """The first Escape only takes back what is chosen. Returns the chat, which has a clock."""
+    person.press("esc")
+    person.press("esc")
+    person.wait("the chat", lambda now: now.shows_clock())
+    return person.look()
 
 
 def propose(person: Person, sentence: str) -> None:

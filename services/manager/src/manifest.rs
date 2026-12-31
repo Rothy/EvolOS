@@ -1097,6 +1097,19 @@ mod tests {
         assert_eq!(neighbours("hda").collect::<Vec<_>>(), ["sound"]);
     }
 
+    /// Without a connection, a cell has no channel to ask on.
+    #[test]
+    fn only_the_player_may_play_and_only_the_chat_sets_the_volume() {
+        for (service, expected) in [
+            (Service::Sound, ["player", "sound"]),
+            (Service::Mixer, ["chat", "sound"]),
+        ] {
+            let all = CONNECTIONS.iter().filter(|it| it.service == service);
+            let all: Vec<_> = all.map(|it| it.cells).collect();
+            assert_eq!(all, [expected], "{service:?}");
+        }
+    }
+
     /// A damaged file could take it over.
     #[test]
     fn the_player_holds_no_rights_at_all() {

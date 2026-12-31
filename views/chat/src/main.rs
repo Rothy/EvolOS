@@ -327,7 +327,8 @@ impl Chat {
                         self.app.views_connected();
                     }
                     Service::Devices => {
-                        self.devices = Some(Link::new(channel));
+                        // One tag for hundreds of devices is as many messages at once.
+                        self.devices = Some(Link::new_long(channel));
                         self.app.devices_lost();
                         self.app.devices_connected();
                     }

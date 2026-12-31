@@ -23,12 +23,12 @@ use crate::{
 /// As long as device management waits for an answer.
 const PATIENCE: Duration = Duration::from_secs(60);
 
-/// One thing that can do harm.
+/// One thing that can do harm, as it was when its card opened.
 #[derive(Debug)]
-struct Known {
-    device: PublicKey,
-    function: String,
-    facts: Facts,
+pub(super) struct Known {
+    pub device: PublicKey,
+    pub function: String,
+    pub facts: Facts,
 }
 
 /// What stands on the card. The group can change behind it, and the card does not.
@@ -38,7 +38,7 @@ pub(super) struct Card {
     on: bool,
     /// Everything that is switched, and whether it needs a yes.
     things: Vec<(ThingId, bool)>,
-    asked: Vec<Known>,
+    pub(super) asked: Vec<Known>,
 }
 
 /// What a person agreed to on one card.

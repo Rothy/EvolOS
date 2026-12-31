@@ -4,6 +4,7 @@ use alloc::{
     format,
     string::{String, ToString},
 };
+use core::mem::take;
 use evolos_device::{MAX_NAME, PublicKey};
 use evolos_elements::{
     editor::Editor,
@@ -27,6 +28,10 @@ use crate::{
 type Scene<'a> = AnyScene<'a, Action>;
 
 const NAMELESS: &str = "New device";
+
+/// For [`PairingProblem::Away`] after a [`DevicesEvent::Pairing`] with the same number.
+pub const READY_WITHOUT_LIST: &str = "The device is ready, but the computer that keeps your list \
+                                      does not answer. Plug it in again later. It keeps its Wi-Fi.";
 
 /// What a person does and what the service says about it.
 impl Devices {
@@ -112,8 +117,14 @@ impl Devices {
             }
             DevicesEvent::NotPaired { problem, .. } => {
                 self.draft.saving = None;
-                self.draft.step = "";
-                self.draft.problem = not_paired(&problem);
+                let had_step = !take(&mut self.draft.step).is_empty();
+                self.draft.problem = match problem {
+                    PairingProblem::Away if had_step => READY_WITHOUT_LIST.into(),
+                    PairingProblem::Away if let Some(reason) = self.lasting_reason() => {
+                        reason.into()
+                    }
+                    problem => not_paired(&problem),
+                };
             }
             _ => {}
         }
@@ -169,7 +180,8 @@ const fn step_text(step: PairingStep) -> &'static str {
     }
 }
 
-/// Why a device at the cable did not get into the list or into its Wi-Fi.
+/// Why a device at the cable did not get into the list or into its Wi-Fi. See also
+/// [`READY_WITHOUT_LIST`].
 pub fn not_paired(problem: &PairingProblem) -> String {
     match problem {
         PairingProblem::Unplugged => "The device is not connected any more.".into(),
@@ -198,7 +210,7 @@ pub fn not_paired(problem: &PairingProblem) -> String {
         PairingProblem::Name => "Another device has this name.".into(),
         PairingProblem::Full => "There is no room for another device.".into(),
         PairingProblem::Passive => {
-            "This EvolOS keeps a copy for its unit. Pair the device on the active manager.".into()
+            "Another computer looks after your devices. Pair the device there.".into()
         }
         PairingProblem::NoPassword => {
             "EvolOS does not know the password of this Wi-Fi. Open your keys, or type it.".into()
@@ -211,6 +223,11 @@ pub fn not_paired(problem: &PairingProblem) -> String {
         }
         PairingProblem::OldFirmware => {
             "The device is in another Wi-Fi. It needs newer firmware before it can change that."
+                .into()
+        }
+        PairingProblem::Away => {
+            "The computer that keeps the list of your devices does not answer. Switch it on, or \
+             plug the device in there."
                 .into()
         }
     }
@@ -332,7 +349,7 @@ fn describe(one: &Plugged) -> (String, String) {
 }
 
 /// What the dialog for pairing asks.
-pub(crate) fn draw_pair(scene: &mut Scene, at: At, draft: &mut Draft) -> i32 {
+pub(crate) fn draw_pair(scene: &mut Scene, at: At, draft: &mut Draft, has_unit: bool) -> i32 {
     let mut flow = Flow::new(at);
     if draft.saving.is_some() {
         let step = if draft.step.is_empty() {
@@ -344,8 +361,13 @@ pub(crate) fn draw_pair(scene: &mut Scene, at: At, draft: &mut Draft) -> i32 {
         flow.near(|at| scene.note(at, "Leave the cable where it is. This can take a minute."));
         return flow.height();
     }
-    let text = "The device then belongs to this EvolOS and takes new firmware from it. After that, \
-                it needs the cable only for power.";
+    let text = if has_unit {
+        "The device then belongs to your unit and takes new firmware from it. After that, it needs \
+         the cable only for power."
+    } else {
+        "The device then belongs to this EvolOS and takes new firmware from it. After that, it \
+         needs the cable only for power."
+    };
     flow.add(|at| scene.body(at, text));
     flow.add(|at| {
         field(

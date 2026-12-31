@@ -59,6 +59,7 @@ from stranger import gets_no_answer  # noqa: E402
 from tasks import add_reporter, find_tasks, finish_task  # noqa: E402
 from two_lines import TwoLines, in_one_network, in_two_networks  # noqa: E402
 from units import (  # noqa: E402
+    change_at_both,
     finish_first_start,
     let_in,
     neighbor,
@@ -2097,6 +2098,12 @@ SCENES = [
     (
         "runs Automation on another computer and switches a light of the first one",
         run_automation_apart,
+        None,
+        lambda: FakeNetwork(device=FakeDevice(), neighbor=FakeNetwork("e1000e")),
+    ),
+    (
+        "changes a device from another computer, which says so while it cannot",
+        change_at_both,
         None,
         lambda: FakeNetwork(device=FakeDevice(), neighbor=FakeNetwork("e1000e")),
     ),

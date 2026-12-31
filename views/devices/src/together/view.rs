@@ -34,7 +34,7 @@ const LAMP: i32 = 10;
 impl Devices {
     pub(crate) fn draw_together(&self, scene: &mut Scene, at: At, device: &Device) -> i32 {
         let key = device.info.key;
-        let is_passive = self.is_passive();
+        let can_change = self.can_change();
         let of_page = |side| {
             let all = self.introductions.iter();
             all.filter(move |(_, one)| match side {
@@ -43,7 +43,7 @@ impl Devices {
             })
         };
         let all: Vec<_> = of_page(Side::Asks).chain(of_page(Side::Acts)).collect();
-        if is_passive && all.is_empty() {
+        if !can_change && all.is_empty() {
             return 0;
         }
         let mut flow = Flow::new(at);
@@ -53,13 +53,13 @@ impl Devices {
             "{name} can use an output of another device directly, also while EvolOS is off. For \
              example, a button here switches a lamp there."
         );
-        if !is_passive {
+        if can_change {
             flow.near(|at| scene.note(at, &text));
         }
         for (&number, info) in all {
             flow.add(|at| self.draw_use(scene, at, number, info));
         }
-        if is_passive {
+        if !can_change {
             return flow.height();
         }
         match self.obstacle(device, Side::Asks, None) {
@@ -75,7 +75,7 @@ impl Devices {
 
     fn draw_use(&self, scene: &mut Scene, at: At, number: u32, info: &IntroductionInfo) -> i32 {
         let mut buttons = Vec::new();
-        if !self.is_passive() && can_end(info.state) {
+        if self.can_change() && can_end(info.state) {
             if info.state == IntroductionState::Lost {
                 let again = Some(Action::RepairUse(number));
                 buttons.push(Button::new(again, "Set up again", Look::Outlined));
@@ -202,9 +202,11 @@ impl Devices {
             (Some(function), None) => format!("Let {asks} use {function}?"),
             (None, _) => format!("What should {asks} use?"),
         };
-        let buttons = use_buttons(&draft, acts, function.as_deref());
+        let agree = self.if_may(Action::Agree);
+        let buttons = use_buttons(&draft, acts, function.as_deref(), agree);
         let body = |scene: &mut Scene, at| {
             let mut flow = Flow::new(at);
+            flow.add(|at| self.draw_why_not(scene, at));
             flow.add(|at| scene.alert(at, Tone::Warning, "", &draft.problem));
             flow.add(|at| match (acts, &function) {
                 (Some(acts), Some(function)) => {
@@ -340,10 +342,10 @@ impl Devices {
              devices ends, and what they can use of it. The others hear of it as soon as EvolOS \
              reaches them, and every output stays as it is then. If one device stopped a rule of \
              another one, that rule rests until its device starts again. The removed device does \
-             not hear of it, and still knows this EvolOS until you remove it there with a cable."
+             not hear of it, and still knows EvolOS until you remove it there with a cable."
         } else {
-            "EvolOS forgets this device and cannot use it any more. The device still knows this \
-             EvolOS until you remove it there with a cable."
+            "EvolOS forgets this device and cannot use it any more. The device still knows EvolOS \
+             until you remove it there with a cable."
         }
         .into()
     }
@@ -359,6 +361,7 @@ fn use_buttons(
     draft: &Draft,
     acts: Option<&Device>,
     function: Option<&str>,
+    agree: Option<Action>,
 ) -> Vec<Button<'static, Action>> {
     let button = |action, label, look| Button::new(action, label, look);
     if draft.saving.is_some() {
@@ -376,7 +379,7 @@ fn use_buttons(
             Harm::Harmless => Look::Strong,
             Harm::Possible | Harm::Unknown => Look::Danger,
         };
-        buttons.push(button(Some(Action::Agree), "Allow this", look));
+        buttons.push(button(agree, "Allow this", look));
     }
     buttons
 }

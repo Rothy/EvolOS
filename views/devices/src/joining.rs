@@ -36,6 +36,7 @@ impl Devices {
         }
         if let Some((id, _)) = self.units.get(place) {
             self.effects.push(DevicesRequest::JoinUnit(*id));
+            self.has_allowed = false;
             self.meet(Joining::Connecting);
         }
     }
@@ -55,6 +56,7 @@ impl Devices {
     pub(crate) fn allow_joining(&mut self) -> Result<(), String> {
         let name = unit_name(&self.draft.unit.text()).ok_or(NAME_RULE)?;
         self.effects.push(DevicesRequest::AllowJoin(name));
+        self.has_allowed = true;
         self.meet(Joining::Allowed);
         Ok(())
     }
@@ -109,12 +111,12 @@ impl Devices {
             let mut flow = Flow::new(at);
             if !self.can_join() {
                 let text = "Only an EvolOS without devices and without a unit can join. Remove \
-                            them here first, and pair the devices again on the active manager.";
+                            them here first, and pair the devices again on a computer of the unit.";
                 flow.add(|at| scene.body(at, text));
             } else {
-                let text = "This EvolOS gets a copy of all devices in the unit. First select \"Let \
-                            another EvolOS join\" in the unit on its active manager. Then select \
-                            the unit here.";
+                let text = "You can then use and change all devices of the unit here, too. First \
+                            select \"Let another EvolOS join\" in the unit on the computer that \
+                            keeps the list. Then select the unit here.";
                 flow.add(|at| scene.body(at, text));
                 if !entries.is_empty() {
                     flow.add(|at| scene.list(at, &entries));
@@ -144,8 +146,9 @@ impl Devices {
         let mut draft = take(&mut self.draft);
         scene.dialog("Let another EvolOS join", &mut scroll, |scene, at| {
             let mut flow = Flow::new(at);
-            let text = "It becomes a passive manager and gets a copy of your list, with the names \
-                        of all devices. Your keys for models stay here.";
+            let text = "It can then change all your devices, and gets your list with their names. \
+                        Your keys for models stay here.";
+            flow.add(|at| self.draw_why_not(scene, at));
             flow.add(|at| scene.body(at, text));
             if !draft.problem.is_empty() {
                 flow.add(|at| scene.alert(at, Tone::Warning, "", &draft.problem));
@@ -154,7 +157,8 @@ impl Devices {
             flow.add(|at| field(scene, at, label, &mut draft.unit, Field::Unit));
             flow.add(|at| {
                 let cancel = Button::new(Some(Action::Cancel), "Cancel", Look::Outlined);
-                let allow = Button::new(Some(Action::Save), "Allow one try", Look::Strong);
+                let allow = self.if_may(Action::Save);
+                let allow = Button::new(allow, "Allow one try", Look::Strong);
                 scene.buttons(at, &[cancel, allow])
             });
             flow.height()
@@ -165,15 +169,15 @@ impl Devices {
 
     pub(crate) fn draw_meeting(&mut self, scene: &mut Scene) {
         let mut scroll = take(&mut self.dialog);
-        let is_active = self.unit.is_some();
+        let has_allowed = self.has_allowed;
         let title = match self.joining {
             Some(Joining::Digits(_)) => "Do both screens show the same digits?",
             Some(Joining::Failed(_)) => "The other EvolOS did not join",
-            _ if is_active => "Let another EvolOS join",
+            _ if has_allowed => "Let another EvolOS join",
             _ => "Join a unit",
         };
         let title = match self.joining {
-            Some(Joining::Failed(_)) if !is_active => "This EvolOS did not join",
+            Some(Joining::Failed(_)) if !has_allowed => "This EvolOS did not join",
             _ => title,
         };
         scene.dialog(title, &mut scroll, |scene, at| {
@@ -211,7 +215,7 @@ impl Devices {
                 }
                 Some(Joining::Failed(problem)) => {
                     flow.add(|at| scene.alert(at, Tone::Warning, "", explain(problem)));
-                    let (action, label) = if is_active {
+                    let (action, label) = if has_allowed {
                         (Action::AskAllow, "Allow another try")
                     } else {
                         (Action::FindUnits, "Search again")
@@ -238,8 +242,8 @@ const fn explain(problem: JoinProblem) -> &'static str {
     match problem {
         JoinProblem::Unreachable => "The other EvolOS did not answer. Is it still switched on?",
         JoinProblem::NotAllowed => {
-            "Nobody has allowed this on the active manager, or the one try is used up. Select \
-             \"Let another EvolOS join\" there, and then try again."
+            "Nobody has allowed this on the computer that keeps the list, or the one try is used \
+             up. Select \"Let another EvolOS join\" there, and then try again."
         }
         JoinProblem::Stopped => "The other side ended it.",
         JoinProblem::TimedOut => "It took too long. Nothing was changed.",

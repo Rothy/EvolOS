@@ -14,10 +14,14 @@ mod access_tests;
 mod apart;
 #[cfg(test)]
 mod apart_tests;
+mod asked;
 mod board;
 mod computer;
 #[cfg(test)]
 mod computer_tests;
+mod desk;
+#[cfg(test)]
+mod desk_tests;
 mod firmware;
 #[cfg(test)]
 mod firmware_tests;
@@ -47,7 +51,7 @@ mod wifi;
 mod wifi_tests;
 mod words;
 
-pub use plugged::not_paired;
+pub use plugged::{READY_WITHOUT_LIST, not_paired};
 pub use setup::{Choose, Sort, access};
 pub use state::{Action, Devices, Field, Known, Show};
 pub use unit::manager_name;

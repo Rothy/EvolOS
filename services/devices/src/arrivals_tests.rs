@@ -414,6 +414,93 @@ fn a_yes_counts_only_for_what_the_person_saw() {
     assert!(third.number > second.number, "never an old number again");
 }
 
+/// The device was paired here, and another computer keeps the list.
+fn handed_on() -> (Desk, PublicKey) {
+    let (mut desk, met) = Desk::met(with_parts(&[THERMOMETER]));
+    let key = desk.cable.device.key();
+    assert!(desk.agree(Some(met.number), PairWifi::Keep).is_ok());
+    desk.arrivals.hand_on(1, PORT, key, desk.now);
+    desk.pass(60);
+    assert_eq!(desk.chat.len(), 1, "nobody knows yet whether it is added");
+    (desk, key)
+}
+
+fn hears(desk: &mut Desk, event: &DevicesEvent) {
+    desk.arrivals.told(event, desk.now);
+}
+
+#[test]
+fn a_device_that_another_computer_added_counts_as_known() {
+    let (mut desk, device) = handed_on();
+    hears(&mut desk, &DevicesEvent::Paired { id: 2, device });
+    desk.pass(5);
+    assert_eq!(desk.chat.len(), 1, "that was another one");
+    hears(&mut desk, &DevicesEvent::Paired { id: 1, device });
+    desk.pass(10);
+    let met = desk.last();
+    assert_eq!((met.known, desk.chat.len()), (Some(device), 2));
+    assert!(desk.rejoin(met.number).is_ok());
+
+    // The copy of the list has it, and then a person removes it.
+    desk.devices.add(device, "Attic", &[]).unwrap();
+    desk.pass(1);
+    assert_eq!(desk.arrivals.deadline(), None);
+    desk.devices = Devices::default();
+    let news = desk.arrivals.show_all(&desk.devices);
+    assert!(matches!(&news[..], [DevicesEvent::Met(met)] if met.known.is_none()));
+}
+
+#[test]
+fn it_counts_as_known_only_for_a_while() {
+    let is_known = |desk: &mut Desk| {
+        desk.arrivals.unplugged(PORT);
+        desk.plug_in();
+        desk.pass(10);
+        desk.last().known.is_some()
+    };
+    // Without the cable, the copy of the list has to know it.
+    let (mut desk, device) = handed_on();
+    hears(&mut desk, &DevicesEvent::Paired { id: 1, device });
+    desk.pass(10);
+    assert!(desk.last().known.is_some());
+    assert!(!is_known(&mut desk));
+
+    // The copy never comes.
+    let (mut desk, device) = handed_on();
+    hears(&mut desk, &DevicesEvent::Paired { id: 1, device });
+    desk.pass(130);
+    let news = desk.arrivals.show_all(&desk.devices);
+    assert!(matches!(&news[..], [DevicesEvent::Met(met)] if met.known.is_none()));
+    assert_eq!(desk.arrivals.deadline(), None);
+
+    // Nobody added it, or nobody says anything, because the chat is a new one.
+    let (mut desk, _) = handed_on();
+    let problem = PairingProblem::Away;
+    hears(&mut desk, &DevicesEvent::NotPaired { id: 1, problem });
+    assert_eq!(desk.arrivals.deadline(), None);
+    desk.pass(10);
+    assert_eq!(desk.chat.len(), 2, "it says where it is now");
+    assert!(!is_known(&mut desk), "one click adds it");
+    let (mut desk, device) = handed_on();
+    desk.pass(70);
+    assert_eq!(desk.arrivals.deadline(), None);
+    hears(&mut desk, &DevicesEvent::Paired { id: 1, device });
+    assert!(!is_known(&mut desk));
+}
+
+/// The person unplugs it while the other computer has not answered yet.
+#[test]
+fn it_is_known_also_if_it_was_plugged_in_again_meanwhile() {
+    let (mut desk, device) = handed_on();
+    desk.arrivals.unplugged(PORT);
+    desk.plug_in();
+    desk.pass(10);
+    assert_eq!(desk.last().known, None);
+    hears(&mut desk, &DevicesEvent::Paired { id: 1, device });
+    desk.pass(10);
+    assert_eq!(desk.last().known, Some(device));
+}
+
 #[test]
 fn only_a_known_device_can_join_again() {
     let (mut desk, met) = Desk::met(with_parts(&[THERMOMETER]));
@@ -430,6 +517,7 @@ fn only_a_known_device_can_join_again() {
         key: Some(key),
         functions: vec![],
         name: None,
+        is_typed: false,
     };
     assert_eq!(desk.rejoin(met.number), Ok(agreed));
 }

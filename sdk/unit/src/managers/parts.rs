@@ -27,6 +27,9 @@ pub(super) struct Parts {
     /// The passive manager said on this line what it has, and once more after the
     /// last copy. What it said on an earlier line can be wrong after a power cut.
     pub has_answered: bool,
+    /// The passive manager had the newest list at least once on this line. Before, its
+    /// own one can name somebody else as the active manager, and then it drops messages.
+    pub has_had_list: bool,
 }
 
 impl Parts {
@@ -140,14 +143,34 @@ pub(super) fn is_with_active(seat: &Seat, id: u32, other: PublicKey) -> bool {
     })
 }
 
+/// Whether messages for the part with this name count on this line now, in both
+/// directions.
+fn is_way(name: PartName, id: u32, open: &Open, seat: &Seat) -> bool {
+    let parts = &open.parts;
+    is_with_active(seat, id, open.secured.other)
+        && match name {
+            PartName::Automation => parts.copy.is_some(),
+            // Only the active manager says something about them, see `AboutComputers`.
+            PartName::Computers => false,
+            // It needs no copy of Automation, so a damaged file of that does not stop it.
+            // The passive side cannot know whether the other one is too old for it, and
+            // waits for its first word.
+            PartName::Desk if id < FIRST_ACCEPTED => !open.joins,
+            PartName::Desk => !open.joins && parts.is_known && parts.has_had_list,
+        }
+}
+
 /// What a part says to the same part on another EvolOS.
 impl<P: Part> Managers<P> {
-    /// The number of the line on which messages for parts reach this manager now.
-    /// Another number is another line, and what was on its way before is gone.
-    pub fn way(&self, to: PublicKey) -> Option<u32> {
+    /// The number of the line on which messages for the part with this name reach this
+    /// manager now. Another number is another line, and what was on its way before is
+    /// gone.
+    pub fn way(&self, name: PartName, to: PublicKey, part: &P) -> Option<u32> {
         let mut lines = self.lines.iter();
         let found = lines.find(|line| match &line.state {
-            State::Open(open) => open.secured.other == to && open.parts.copy.is_some(),
+            State::Open(open) => {
+                open.secured.other == to && is_way(name, line.id, open, part.seat())
+            }
             _ => false,
         });
         found.map(|line| line.id)
@@ -157,14 +180,15 @@ impl<P: Part> Managers<P> {
     /// bytes. Without a [`Managers::way`], nothing is sent.
     pub fn send_message(
         &mut self,
-        part: PartName,
+        name: PartName,
         to: PublicKey,
         data: &[u8],
+        part: &P,
     ) -> Vec<Act<P::Told>> {
-        if let Some(id) = self.way(to)
+        if let Some(id) = self.way(name, to, part)
             && data.len() <= MOST_MESSAGE
         {
-            self.write(id, &Talk::Message(part, data.into()));
+            self.write(id, &Talk::Message(name, data.into()));
         }
         self.acts()
     }
@@ -181,9 +205,13 @@ impl<P: Part> Managers<P> {
         if name == PartName::Computers {
             return self.hear_about_computers(id, from, &data, part);
         }
-        if open.parts.copy.is_some() && is_with_active(part.seat(), id, from) {
-            let part = name;
-            self.acts.push(Act::Message { part, from, data });
+        if is_way(name, id, open, part.seat()) {
+            self.acts.push(Act::Message {
+                part: name,
+                from,
+                line: id,
+                data,
+            });
         }
     }
 }

@@ -156,12 +156,12 @@ fn a_move_that_ended_for_another_computer_can_begin_again() {
     has(
         &shown,
         &[
-            "The move ended when another computer was chosen to manage your devices. Start it \
-             again here.",
+            "The move ended when the list of your devices went to another computer. Start it \
+             again.",
             "Move the other one",
         ],
     );
-    has_not(&shown, &["manages your devices now"]);
+    has_not(&shown, &["keeps the list"]);
 }
 
 /// A group can be inside of another one that has its own Wi-Fi.

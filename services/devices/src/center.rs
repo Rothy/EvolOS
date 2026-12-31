@@ -5,18 +5,23 @@ use alloc::{collections::VecDeque, string::String, vec::Vec};
 use core::time::Duration;
 use evolos_device::{PublicKey, Request};
 use evolos_protocol::{
-    ConnectionEvent, ControlEvent, ControlRequest, DeviceConnectionRequest, DeviceListRequest,
-    DeviceWifiEvent, DeviceWifiRequest, DevicesEvent, DevicesRequest, PairingProblem, RemoteAnswer,
-    RemoteSide, Saving, SessionEvent, UnitConnectionEvent, UnitConnectionRequest,
-    VISITS_PER_MESSAGE,
+    ConnectionEvent, ControlEvent, ControlRequest, DeskState, DeviceConnectionRequest,
+    DeviceListRequest, DeviceProblem, DeviceWifiEvent, DeviceWifiRequest, DevicesEvent,
+    DevicesRequest, FIRST_ACCEPTED, PairingProblem, RemoteAnswer, RemoteSide, Saving, SessionEvent,
+    UnitConnectionEvent, UnitConnectionRequest, VISITS_PER_MESSAGE,
 };
 use evolos_secure::{Identity, Random};
-use evolos_unit::{Act, Answer, Call, Managers, News, Order, Part, PartName, Unit, Unreadable};
+use evolos_unit::{
+    Act, Answer, Call, MOST_MESSAGE, Managers, News, Order, Part, PartName, Unit, Unreadable,
+};
+use serde::Serialize;
 
 use crate::{
     arrivals::Agreed,
     automation::{Automation, Results},
-    devices::{Devices, Input, NotAdded, Output},
+    desk::{self, Desk, FromDesk, ToDesk, Way, id_of_request, is_of_another, refused, way},
+    devices::{Devices, Input, NotAdded, Output, Watcher, forget},
+    front::{self, Front, PairedHere},
     lines::{Lines, Step},
     pairing::{Paired, wipe},
     remote::{self, ForRemote, Here, Rules, There, Wish},
@@ -37,12 +42,25 @@ pub enum Effect {
     Restart,
 }
 
+/// Where a paired device got its place in the list.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Added {
+    /// Here, under this key.
+    Here(Vec<Effect>, PublicKey),
+    /// Another computer keeps the list. Its answer comes with [`Center::next_shown`].
+    Later,
+}
+
 pub struct Center {
     pub devices: Devices,
     pub on_stick: OnStick,
     lines: Lines,
     managers: Managers<Devices>,
     automation: Automation,
+    /// For the people at other managers, while this one keeps the list.
+    pub(crate) desk: Desk,
+    /// For the person here, while another one does.
+    pub(crate) front: Front,
     /// What managers want at this computer.
     here: Here,
     /// What a person here wants from other computers.
@@ -64,6 +82,9 @@ pub struct Center {
     /// Carries the messages between two EvolOS in place of the library.
     #[cfg(test)]
     pub(crate) fake: Option<crate::apart_tests::FakeLine>,
+    /// The same for the desk.
+    #[cfg(test)]
+    pub(crate) fake_desk: Option<crate::desk_tests::FakeLines>,
     /// Hears the direct calls in place of the library.
     #[cfg(test)]
     pub(crate) fake_calls: Option<crate::remote_tests::FakeCalls>,
@@ -77,6 +98,8 @@ impl Center {
             lines: Lines::new(random),
             managers: Managers::new(random),
             automation: Automation::new(),
+            desk: Desk::default(),
+            front: Front::default(),
             here: Here::new(random),
             there: There::new(random),
             for_remote: VecDeque::new(),
@@ -89,6 +112,8 @@ impl Center {
             questions: 0,
             #[cfg(test)]
             fake: None,
+            #[cfg(test)]
+            fake_desk: None,
             #[cfg(test)]
             fake_calls: None,
         }
@@ -274,7 +299,8 @@ impl Center {
     /// Takes a device into the list after pairing. The visits begin at once.
     pub fn paired(&mut self, name: &str, paired: &Paired) -> Result<Vec<Effect>, PairingProblem> {
         if self.devices.is_fixed() {
-            return Err(PairingProblem::Passive);
+            // It obeys the unit already, but nobody takes it into the list now.
+            return Err(PairingProblem::Away);
         }
         let result = self.devices.paired(paired.key, name, &paired.addresses);
         let outputs = result.map_err(|problem| match problem {
@@ -286,25 +312,86 @@ impl Center {
     }
 
     /// Takes over what a pairing led to. A device that only got its Wi-Fi keeps
-    /// everything that the list has about it.
+    /// everything that the list has about it. `id` is the one of the request.
     pub fn agreed(
         &mut self,
+        id: u32,
         agreed: &Agreed,
         paired: &Paired,
-    ) -> Result<(Vec<Effect>, PublicKey), PairingProblem> {
-        let mut effects = Vec::new();
-        if let Some(name) = &agreed.name {
-            effects = self.paired(name, paired)?;
-            self.devices.expect(paired.key, agreed.functions.clone());
+        now: Duration,
+    ) -> Result<Added, PairingProblem> {
+        let device = paired.key;
+        let new = agreed.name.as_ref().map(|name| PairedHere {
+            id: Some(id),
+            device,
+            name: name.clone(),
+            is_typed: agreed.is_typed,
+            at: paired.addresses.clone(),
+            functions: agreed.functions.clone(),
+        });
+        match new {
+            Some(new) if self.devices.is_passive() => {
+                self.front.paired(new, now);
+                Ok(Added::Later)
+            }
+            Some(new) => Ok(Added::Here(self.take_in(new)?, device)),
+            None => {
+                self.at_cable(device);
+                Ok(Added::Here(Vec::new(), device))
+            }
         }
-        self.devices.decide_wifi(paired.key);
-        Ok((effects, paired.key))
+    }
+
+    /// The device obeys the unit already, so a name that another one has does not stop it.
+    fn take_in(&mut self, new: PairedHere) -> Result<Vec<Effect>, PairingProblem> {
+        let name = &self.devices.name_for(new.device, &new.name, new.is_typed);
+        let paired = Paired {
+            key: new.device,
+            addresses: new.at,
+        };
+        let effects = self.paired(name, &paired)?;
+        self.devices.expect(new.device, new.functions);
+        self.devices.decide_wifi(new.device);
+        Ok(effects)
+    }
+
+    /// The same for a device that another manager paired. `from`: which one. `None` if it was
+    /// paired here while another computer kept the list. Then it is only added if this one is
+    /// the active manager of a unit by now. Otherwise the answer is
+    /// [`PairingProblem::Away`]: the device obeys a unit that this computer has left. The
+    /// chat here hears an answer only with a [`PairedHere::id`].
+    pub(crate) fn add(&mut self, from: Option<PublicKey>, new: PairedHere) -> Vec<Effect> {
+        let (id, device) = (new.id, new.device);
+        let is_ours = self.devices.unit().is_some() && !self.devices.is_fixed();
+        let result = if from.is_some() || is_ours {
+            self.take_in(new)
+        } else {
+            Err(PairingProblem::Away)
+        };
+        let (mut effects, problem) = match result {
+            Ok(effects) => (effects, None),
+            Err(problem) => (Vec::new(), Some(problem)),
+        };
+        let answer = id.map(|id| match problem {
+            Some(problem) => DevicesEvent::NotPaired { id, problem },
+            None => DevicesEvent::Paired { id, device },
+        });
+        match (from, answer) {
+            (Some(from), Some(answer)) => self.desk.added(from, device, answer),
+            (None, Some(answer)) => effects.push(Effect::Chat(answer)),
+            _ => {}
+        }
+        effects
     }
 
     /// The device with this key says something over the cable, or somebody says so in its
     /// name. What a person does there goes before a move.
     pub fn at_cable(&mut self, key: PublicKey) {
-        self.devices.decide_wifi(key);
+        if self.devices.is_passive() {
+            self.front.at_cable(key);
+        } else {
+            self.devices.decide_wifi(key);
+        }
     }
 
     /// The number for a new question to the cell `keys`.
@@ -331,7 +418,13 @@ impl Center {
                 Output::Chat(event) => {
                     self.automation.heard(&event);
                     self.told_unit(&event);
-                    effects.push(Effect::Chat(event));
+                    self.desk.heard(&event);
+                    let event = self.desk.take_answer(event);
+                    let event = event.filter(|event| self.is_page_here(event));
+                    if let Some(event) = event.filter(|event| self.front.lets_through(event)) {
+                        self.front.told(&event);
+                        effects.push(Effect::Chat(event));
+                    }
                 }
                 Output::Control { number, result } => self.automation.answered(number, result),
                 Output::Measured(device) => self.automation.measured(device),
@@ -344,6 +437,19 @@ impl Center {
             }
         }
         effects
+    }
+
+    /// Whether the chat here has this page open. A device also says what it measures if only
+    /// another manager looks at it.
+    fn is_page_here(&self, event: &DevicesEvent) -> bool {
+        match event {
+            DevicesEvent::Details { device, .. }
+            | DevicesEvent::Part { device, .. }
+            | DevicesEvent::Picture { device, .. } => {
+                self.devices.is_watched_by(Watcher::Here, *device)
+            }
+            _ => true,
+        }
     }
 
     /// Hands on what came out of Automation, if none of it is for a device.
@@ -362,7 +468,7 @@ impl Center {
         if let Some(fake) = &self.fake {
             return fake.way(to);
         }
-        self.managers.way(to)
+        self.managers.way(PartName::Automation, to, &self.devices)
     }
 
     /// To Automation on another EvolOS.
@@ -372,15 +478,135 @@ impl Center {
             fake.said.push((to, message.into()));
             return Vec::new();
         }
-        let acts = self
-            .managers
-            .send_message(PartName::Automation, to, message);
+        self.send(PartName::Automation, to, message)
+    }
+
+    fn send(&mut self, name: PartName, to: PublicKey, message: &[u8]) -> Vec<Effect> {
+        let acts = self.managers.send_message(name, to, message, &self.devices);
         // A message is on its way or not, and leads to nothing else here.
         let effects = acts.into_iter().filter_map(|act| match act {
             Act::Network(request) => Some(Effect::Units(request)),
             _ => None,
         });
         effects.collect()
+    }
+
+    /// To the desk or the front of another EvolOS.
+    fn say_desk(&mut self, to: PublicKey, message: &impl Serialize) -> Vec<Effect> {
+        let message = postcard::to_allocvec(message).expect("a message can always be written");
+        if message.len() > MOST_MESSAGE {
+            // It would disappear without a word.
+            return Vec::from([Effect::Note("a message for another manager is too long")]);
+        }
+        #[cfg(test)]
+        if let Some(fake) = &mut self.fake_desk {
+            fake.said.push((to, message));
+            return Vec::new();
+        }
+        self.send(PartName::Desk, to, &message)
+    }
+
+    /// Something from the desk or the front of another EvolOS. The number of the line says
+    /// who kept the list when it was read. That can be somebody else by now.
+    pub(crate) fn hear_desk(
+        &mut self,
+        from: PublicKey,
+        line: u32,
+        data: &[u8],
+        now: Duration,
+    ) -> Vec<Effect> {
+        if line < FIRST_ACCEPTED {
+            match FromDesk::read(data) {
+                Some(message) => self.front.receive(message, from, line, now),
+                None => self.front.unreadable(from, line),
+            }
+            return Vec::new();
+        }
+        let Some(message) = ToDesk::read(data) else {
+            self.desk.unreadable(from, line);
+            return Vec::new();
+        };
+        let steps = self.desk.receive(message, from, line, &self.devices);
+        self.do_for_desk(steps, now)
+    }
+
+    fn do_for_desk(&mut self, steps: Vec<desk::Step>, now: Duration) -> Vec<Effect> {
+        let mut effects = Vec::new();
+        for step in steps {
+            effects.extend(match step {
+                desk::Step::Say(to, message) => self.say_desk(to, &message),
+                desk::Step::Ask(request) => self.asked(request, now),
+                desk::Step::Watch(who, device) => {
+                    let outputs = self.devices.watch(Watcher::Manager(who), device, now);
+                    self.follow_all(outputs, now)
+                }
+                desk::Step::AtCable(device) => {
+                    self.devices.decide_wifi(device);
+                    Vec::new()
+                }
+                desk::Step::Add(from, new) => self.add(Some(from), new),
+                desk::Step::Note(note) => Vec::from([Effect::Note(note)]),
+            });
+        }
+        effects
+    }
+
+    /// Goes on with the managers that show the list of this one, or with the one whose list
+    /// this one shows.
+    pub(crate) fn go_on_desk(&mut self, now: Duration) -> Vec<Effect> {
+        let way = |to| self.managers.way(PartName::Desk, to, &self.devices);
+        let unit = self.devices.unit();
+        let active = unit.map(|unit| unit.role.active);
+        let there = active.filter(|_| self.devices.is_passive());
+        let there = there.map(|key| front::There {
+            key,
+            line: way(key),
+        });
+        let others = unit.filter(|_| there.is_none());
+        let others = others.into_iter().flat_map(|unit| &unit.members.all);
+        let ways: Vec<(PublicKey, u32)> = others
+            .filter_map(|one| Some((one.key, way(one.key)?)))
+            .collect();
+        #[cfg(test)]
+        let ways = match &self.fake_desk {
+            Some(fake) => fake.ways.clone(),
+            None => ways,
+        };
+        let steps = self.desk.go_on(&ways, &self.devices, now);
+        let mut effects = self.do_for_desk(steps, now);
+        let turn = self.front.go_on(there, now);
+        if let Some(there) = there {
+            for message in &turn.messages {
+                effects.extend(self.say_desk(there.key, message));
+            }
+        }
+        effects.extend(turn.note.map(Effect::Note));
+        effects.extend(turn.chat.into_iter().map(Effect::Chat));
+        if turn.shows_copy {
+            effects.extend(self.follow(Vec::from([Step::Device(Input::ChatConnected)]), now));
+        }
+        for new in turn.add_here {
+            effects.extend(self.add(None, new));
+        }
+        effects
+    }
+
+    /// Whether this computer has something to say to another one about the devices.
+    #[cfg(test)]
+    pub(crate) fn is_desk_due(&self, now: Duration) -> bool {
+        let due = [self.desk.deadline(), self.front.deadline()];
+        due.into_iter().flatten().any(|due| due <= now)
+    }
+
+    /// The next event for the chat from the manager that keeps the list. Ask only while
+    /// nothing else waits for the chat and it reads.
+    pub fn next_shown(&mut self) -> Option<DevicesEvent> {
+        self.front.next()
+    }
+
+    /// Which computer changes the devices for the person here.
+    pub fn desk_state(&self) -> DeskState {
+        self.front.state()
     }
 
     /// Whether this EvolOS can prove who it is.
@@ -405,6 +631,7 @@ impl Center {
         self.act(acts, now);
         self.lose_views(now);
         self.here.chat_connected(now);
+        self.front.chat_connected();
         self.show_all(now)
     }
 
@@ -412,6 +639,9 @@ impl Center {
     pub fn chat_lost(&mut self, now: Duration) {
         self.lose_views(now);
         self.here.chat_lost(now);
+        self.front.chat_lost();
+        self.desk.chat_lost();
+        self.devices.chat_lost();
     }
 
     fn lose_views(&mut self, now: Duration) {
@@ -426,6 +656,14 @@ impl Center {
     pub fn show_all(&mut self, now: Duration) -> Vec<Effect> {
         self.here.tell_choice();
         let mut effects = self.follow(Vec::from([Step::Device(Input::ChatConnected)]), now);
+        let state = self.front.state();
+        let is_unit = |effect: &Effect| matches!(effect, Effect::Chat(DevicesEvent::Unit(_)));
+        // A chat that hears nothing about it knows that it is here.
+        if state != DeskState::Here
+            && let Some(at) = effects.iter().position(is_unit)
+        {
+            effects.insert(at + 1, Effect::Chat(DevicesEvent::Desk(state)));
+        }
         // It needs the device in its list to show what this is about.
         let question = self.automation.question();
         let question = question.map(|question| DevicesEvent::Question(Some(question)));
@@ -530,7 +768,11 @@ impl Center {
 
     pub(crate) fn act(&mut self, acts: Vec<Act<Vec<Output>>>, now: Duration) -> Vec<Effect> {
         let mut effects = Vec::new();
-        for act in acts {
+        // These are encrypted already. An answer to a message that came with them is
+        // encrypted only below, so it has to leave behind them, or its line ends.
+        let is_network = |act: &Act<_>| matches!(act, Act::Network(_));
+        let (network, others): (Vec<_>, Vec<_>) = acts.into_iter().partition(is_network);
+        for act in network.into_iter().chain(others) {
             match act {
                 Act::Network(request) => effects.push(Effect::Units(request)),
                 Act::News(news) => {
@@ -542,8 +784,14 @@ impl Center {
                     self.changed();
                     effects.extend(self.told(outputs));
                 }
-                Act::Message { part, from, data } => match part {
+                Act::Message {
+                    part,
+                    from,
+                    line,
+                    data,
+                } => match part {
                     PartName::Automation => effects.extend(self.message(from, &data, now)),
+                    PartName::Desk => effects.extend(self.hear_desk(from, line, &data, now)),
                     // The library uses it by itself.
                     PartName::Computers => {}
                 },
@@ -571,7 +819,12 @@ impl Center {
         effects
     }
 
-    pub fn chat(&mut self, request: DevicesRequest, now: Duration) -> Vec<Effect> {
+    pub fn chat(&mut self, mut request: DevicesRequest, now: Duration) -> Vec<Effect> {
+        // These numbers belong to other managers, and so would the answer.
+        if id_of_request(&mut request).is_some_and(|id| is_of_another(*id)) {
+            forget(request);
+            return Vec::new();
+        }
         let mut effects = match request {
             DevicesRequest::Answer { number, agreed } => {
                 let devices = &mut self.devices;
@@ -633,10 +886,36 @@ impl Center {
                 let steps = self.here.shown.close_from_afar(now);
                 self.carry_out(steps, now)
             }
+            request if way(&request) == Way::Desk => self.wanted(request, now),
             request => self.asked(request, now),
         };
         effects.extend(self.settle(now));
         effects
+    }
+
+    /// What the person here wants from the computer that keeps the list. The front hears of
+    /// another one only with the next [`Center::go_on`], so it does not decide this.
+    fn wanted(&mut self, mut request: DevicesRequest, now: Duration) -> Vec<Effect> {
+        if self.devices.is_passive() {
+            let answers = self.front.ask(request);
+            return answers.into_iter().map(Effect::Chat).collect();
+        }
+        // It changes nothing, and nobody asks again if the list stays here after all.
+        if let DevicesRequest::Watch(device) = request {
+            let outputs = self.devices.watch(Watcher::Here, device, now);
+            return self.follow_all(outputs, now);
+        }
+        let problem = match self.devices.is_fixed() {
+            // The list is changing hands.
+            true => Some(DeviceProblem::NotReached),
+            false => self.desk.own_problem(&mut request, &self.devices),
+        };
+        if let Some(problem) = problem {
+            let answer = refused(&request, problem);
+            return answer.map(Effect::Chat).into_iter().collect();
+        }
+        self.desk.asked(None, &request, &self.devices);
+        self.asked(request, now)
     }
 
     fn answer_remote(&mut self, number: u32, answer: RemoteAnswer, now: Duration) -> Vec<Effect> {
@@ -738,6 +1017,7 @@ impl Center {
         effects.extend(self.act(acts, now));
         effects.extend(self.settle(now));
         effects.extend(self.go_on_apart(now));
+        effects.extend(self.go_on_desk(now));
         effects.extend(self.go_on_remote(now));
         effects
     }
@@ -837,7 +1117,9 @@ impl Center {
         let automation = self.automation.deadline(self.managers.may_be_replaced());
         let remote = [self.here.deadline(), self.there.deadline()];
         let all = [self.devices.deadline(), lines, managers, automation];
-        all.into_iter().chain(remote).flatten().min()
+        let desk = [self.desk.deadline(), self.front.deadline()];
+        let all = all.into_iter().chain(remote).chain(desk);
+        all.flatten().min()
     }
 
     /// Devices obey only the active manager.

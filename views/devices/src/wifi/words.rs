@@ -67,7 +67,7 @@ pub(super) fn are_in(there: usize, all: usize) -> String {
     }
 }
 
-/// The same without a chance to look, on a passive manager.
+/// The same without a chance to look, because the computer that keeps the list is away.
 pub(super) fn is_for(all: usize) -> String {
     match all {
         1 => "1 device uses it.".into(),
@@ -216,11 +216,11 @@ pub(super) fn end(end: MoveEnd, network: &str, all: u16, name: &str) -> String {
     match end {
         MoveEnd::Done => String::new(),
         MoveEnd::First(_) if all <= 1 => String::new(),
-        MoveEnd::Stopped if all <= 1 => "You stopped the move.".into(),
-        MoveEnd::Stopped => "You stopped the move. The others stay where they are.".into(),
+        // Somebody at another computer of the unit can do it, too.
+        MoveEnd::Stopped if all <= 1 => "The move was stopped.".into(),
+        MoveEnd::Stopped => "The move was stopped. The others stay where they are.".into(),
         MoveEnd::NoPassword => format!(
-            "EvolOS had no password for \"{network}\" any more, so the move ended. Start it again \
-             here."
+            "EvolOS had no password for \"{network}\" any more, so the move ended. Start it again."
         ),
         MoveEnd::Unreachable if all <= 1 => {
             "EvolOS did not reach it, so it was not moved. Is it switched on, and is its old Wi-Fi \
@@ -246,9 +246,8 @@ pub(super) fn end(end: MoveEnd, network: &str, all: u16, name: &str) -> String {
             "EvolOS does not reach {name} any more, and it is not the only one. So no other \
              device was moved after it."
         ),
-        // It is read here only if this computer manages them again, or still does.
-        MoveEnd::Replaced => "The move ended when another computer was chosen to manage your \
-                              devices. Start it again here."
+        MoveEnd::Replaced => "The move ended when the list of your devices went to another \
+                              computer. Start it again."
             .into(),
     }
 }
@@ -283,8 +282,8 @@ pub(super) fn changes_now(name: &str, has_time: bool) -> String {
 pub(super) fn is_before(name: &str) -> String {
     let name = plain(name);
     format!(
-        "First, EvolOS waits for {name}, which it told before you stopped. This can take up to 8 \
-         minutes."
+        "First, EvolOS waits for {name}, which it told before the last move was stopped. This can \
+         take up to 8 minutes."
     )
 }
 
@@ -292,8 +291,8 @@ pub(super) fn is_before(name: &str) -> String {
 pub(super) fn can_still_go(name: &str) -> String {
     let name = plain(name);
     format!(
-        "{name} was told before you stopped, so it can still change its Wi-Fi. This can take up to \
-         8 minutes."
+        "{name} was told before the move was stopped, so it can still change its Wi-Fi. This can \
+         take up to 8 minutes."
     )
 }
 
@@ -308,13 +307,55 @@ pub(super) fn time_left(left: Duration, is_all: bool) -> String {
     }
 }
 
-/// On a passive manager.
-pub(super) fn who_manages(name: &str) -> String {
-    match plain(name) {
-        name if name.is_empty() => {
-            "Another computer manages your devices. Change their Wi-Fi there.".into()
+/// In place of the button that moves them, if another computer keeps the list. It has no
+/// name if it started the unit.
+pub(super) fn move_there(others: usize, there: usize, keeper: Option<&str>) -> String {
+    match (others, there, keeper) {
+        (1, 0, Some(name)) => format!("To move it, open this page on {name}."),
+        (_, 0, Some(name)) => format!("To move them, open this page on {name}."),
+        (1, _, Some(name)) => format!("To move the other one, open this page on {name}."),
+        (_, _, Some(name)) => format!("To move the other {others}, open this page on {name}."),
+        (1, 0, None) => "To move it, open this page on the computer that keeps your list.".into(),
+        (_, 0, None) => "To move them, open this page on the computer that keeps your list.".into(),
+        (1, _, None) => {
+            "To move the other one, open this page on the computer that keeps your list.".into()
         }
-        name => format!("The computer {name} manages your devices. Change their Wi-Fi there."),
+        (_, _, None) => {
+            format!(
+                "To move the other {others}, open this page on the computer that keeps your list."
+            )
+        }
+    }
+}
+
+/// The same in the question whether to use a Wi-Fi.
+pub(super) fn wait_there(count: usize, names: &str, keeper: Option<&str>) -> String {
+    match (count, keeper) {
+        (1, Some(name)) => {
+            format!("{names} stays where it is until somebody moves it on {name}.")
+        }
+        (_, Some(name)) => {
+            format!("These stay where they are until somebody moves them on {name}: {names}.")
+        }
+        (1, None) => format!(
+            "{names} stays where it is until somebody moves it on the computer that keeps your \
+             list."
+        ),
+        (_, None) => format!(
+            "These stay where they are until somebody moves them on the computer that keeps your \
+             list: {names}."
+        ),
+    }
+}
+
+/// Below the networks to choose from, if this computer may not send a password.
+pub(super) fn type_there(keeper: Option<&str>) -> String {
+    match keeper {
+        Some(name) => format!("For a Wi-Fi that is not here, open this page on {name}."),
+        None => {
+            "For a Wi-Fi that is not here, open this page on the computer that keeps your list."
+                .into()
+        }
     }
 }
 
@@ -343,6 +384,9 @@ pub(super) fn ask_use(place: Option<&str>, network: &str) -> String {
 }
 
 pub(super) const NOBODY_MOVES: &str = "No device has to move now.";
+
+/// The same if the computer that keeps the list has to move some of them.
+pub(super) const NOBODY_MOVES_YET: &str = "No device moves now.";
 
 /// The same if some of them would have to.
 pub(super) const NOBODY_CAN_MOVE: &str = "No device can move there yet.";

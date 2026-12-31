@@ -34,17 +34,18 @@ pub enum Return {
     /// The devices change hands just now, or the stick here would forget it with a
     /// restart.
     NotYet,
-    /// Only the active manager can change it.
-    OnActive,
+    /// Only the computer that keeps the list of devices can change it. `can_change`: the
+    /// pages of the devices work here, because it answers.
+    OnActive {
+        can_change: bool,
+    },
 }
 
 const ELSEWHERE: &str = "Automation runs on another EvolOS";
 /// For a wish that came in the moment in which Automation moved.
 pub(crate) const MOVED: &str =
     "Automation runs on another EvolOS now, so nothing happened. Switch this there.";
-/// The rights of a device are only on its page there.
-pub(crate) const NOT_ALLOWED: &str =
-    "EvolOS may not switch this. The page of the device on the active manager says why.";
+
 const NOT_REACHED: &str = "Your devices are not reached, so nothing can be switched here now. Is \
                            the EvolOS that manages them switched on, in the same network, and as \
                            new as this one?";
@@ -54,8 +55,8 @@ const NOT_SERVED: &str = "The EvolOS that manages your devices is connected. If 
 const NOT_KNOWN: &str = "The EvolOS that manages your devices does not know this one any more, so \
                          nothing can be switched here. Open the unit of your devices, leave it, \
                          and join again.";
-const PAIR_THERE: &str = "Pair devices and accept their functions on the EvolOS that manages them. \
-                          Their outputs and contacts then appear here.";
+const PAIR_THERE: &str = "Pair devices and accept their functions, here or on another computer of \
+                          the unit. Their outputs and contacts then appear here.";
 
 /// Why the things of the EvolOS with the devices are missing.
 const fn why_missing(contact: Contact) -> &'static str {
@@ -79,9 +80,13 @@ impl Return {
                 "See and switch your things there. Automation cannot run here again right now. If \
                  this stays for more than a minute, this EvolOS cannot save it on its stick."
             }
-            Return::OnActive => {
-                "See and switch your things there. To change that, open the unit on the active \
-                 manager."
+            Return::OnActive { can_change: true } => {
+                "See and switch your things there, or open the page of a device here. To change \
+                 where it runs, open the unit on the computer that keeps your list."
+            }
+            Return::OnActive { can_change: false } => {
+                "See and switch your things there. To change where it runs, open the unit on the \
+                 computer that keeps your list."
             }
         }
     }
@@ -136,12 +141,18 @@ impl Automation {
             Runs::With { manager, contact } => {
                 let is_missing = self.devices == DevicesState::Missing;
                 let is_refused = is_missing && *contact == Contact::Refused;
-                let way = is_refused.then_some((Action::ShowDevices, "Show devices"));
+                // Then nothing is shown because nobody has paired or accepted anything.
+                let has_devices = self.devices == DevicesState::Active;
+                let shows = is_refused || has_devices;
+                let way = shows.then_some((Action::ShowDevices, "Show devices"));
                 (("Managed by", manager.as_str()), way)
             }
             Runs::Elsewhere { on, back } => {
-                let can_return = *back == Return::Now;
-                let way = can_return.then_some((Action::RunHere, "Run it here"));
+                let way = match back {
+                    Return::Now => Some((Action::RunHere, "Run it here")),
+                    Return::NotYet => None,
+                    Return::OnActive { .. } => Some((Action::ShowDevices, "Show devices")),
+                };
                 (("Runs on", on.as_str()), way)
             }
         };

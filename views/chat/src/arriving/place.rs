@@ -3,6 +3,7 @@
 
 use alloc::string::String;
 use evolos_device::Link;
+use evolos_protocol::DeskState;
 
 use super::{Stage, after::REACHED_WITHIN, words};
 use crate::app::App;
@@ -18,7 +19,7 @@ pub(super) enum Place {
 
 impl App {
     pub(super) fn place_of(&mut self, port: u32) -> Place {
-        let (now, has_network, is_passive) = (self.now, self.has_network(), self.is_passive());
+        let (now, has_network, has_list) = (self.now, self.has_network(), self.has_list());
         let mut talks = self.arriving.talks.iter_mut();
         let Some(talk) = talks.find(|talk| talk.met.port == port) else {
             return Place::Missing;
@@ -38,7 +39,7 @@ impl App {
                     self.arriving.done.push(port);
                 }
             }
-            Link::Connected { name, .. } if has_waited && !is_passive => {
+            Link::Connected { name, .. } if has_waited && has_list => {
                 return Place::Unreached(name.as_str().into());
             }
             Link::Connected { .. } => {}
@@ -53,6 +54,15 @@ impl App {
             self.hint = Some((words::in_the_list(name), false));
         }
         Place::Fine
+    }
+
+    /// Whether this computer knows how the devices are, and can add a new one. Either it
+    /// keeps the list, or the one that does answers.
+    pub(super) fn has_list(&self) -> bool {
+        match self.devices.desk() {
+            DeskState::Here => self.devices.keeps_list(),
+            desk => desk == DeskState::Open,
+        }
     }
 
     /// Whether this PC has an address. As long as nobody says anything about it, it has.

@@ -71,6 +71,7 @@ impl<P: Part> Managers<P> {
                 (seen.has, seen.cannot_save) = (version, cannot_save);
                 // Otherwise the list follows.
                 if version == part.seat().shared().map(|(newest, _)| newest) {
+                    open.parts.has_had_list = true;
                     let newest = open.secured.write(&Talk::Newest);
                     let known = Talk::Known(part.known(other));
                     self.send(id, [newest, open.secured.write(&known)]);

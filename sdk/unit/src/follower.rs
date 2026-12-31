@@ -21,6 +21,13 @@ pub enum PartName {
     /// Who can be operated, and where they are. It has no [`Follower`], only messages
     /// from the active manager to the others: `AboutComputers`.
     Computers,
+    /// What a person at another manager wants from the active one, and what they see. It
+    /// has no [`Follower`], only messages. Never send a [`Talk::Copy`] for it: an older
+    /// EvolOS skips that and then ends the line at the first [`Talk::Part`].
+    ///
+    /// [`Talk::Copy`]: crate::talk::Talk::Copy
+    /// [`Talk::Part`]: crate::talk::Talk::Part
+    Desk,
 }
 
 /// What the active manager keeps of such a part, and what all others have a
@@ -117,7 +124,10 @@ mod tests {
         let expected = [&[1, 1][..], &[2; 32], &[1, 2], b"on"].concat();
         assert_eq!(follower.write(), expected);
         assert_eq!(Follower::read(&expected), Ok(follower));
-        assert_eq!(postcard::to_allocvec(&PartName::Automation).unwrap(), [0]);
+        let names = [PartName::Automation, PartName::Computers, PartName::Desk];
+        for (at, name) in names.iter().enumerate() {
+            assert_eq!(postcard::to_allocvec(name).unwrap(), [at as u8]);
+        }
     }
 
     #[test]

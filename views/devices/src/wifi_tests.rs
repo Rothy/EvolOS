@@ -16,7 +16,11 @@ const SIZE: (i32, i32) = (1366, 4000);
 
 /// All texts on the screen, with spaces between the lines.
 pub(crate) fn texts(view: &mut Devices) -> String {
-    let items = view.view(&mut Fonts::new(), SIZE);
+    texts_in(view, SIZE)
+}
+
+pub(crate) fn texts_in(view: &mut Devices, size: (i32, i32)) -> String {
+    let items = view.view(&mut Fonts::new(), size);
     let texts = items.iter().filter_map(|item| match &item.shape {
         Shape::Text { text, .. } => Some(text.trim()),
         _ => None,

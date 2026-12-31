@@ -18,11 +18,14 @@ use evolos_device::{
 };
 use evolos_protocol::{
     DeviceDetails, DeviceInfo, DeviceKind, DeviceProblem, DeviceSetup, DevicesEvent, FIRST_RIGHTS,
-    FunctionInfo, MAX_SAID, MAX_TAGS, Offers, PartInfo, Said, Standing, Tag, ThingId, Update,
+    FunctionInfo, Harm, MAX_SAID, MAX_TAGS, Offers, PartInfo, Said, Standing, Tag, ThingId, Update,
     Updates, add_tag, can_change_wifi,
 };
 
-use crate::{pairing::places, saved::SavedDevice};
+use crate::{
+    pairing::{places, wipe},
+    saved::SavedDevice,
+};
 use introducing::Asking;
 use leading::Lead;
 use sensing::Sensing;
@@ -90,6 +93,13 @@ pub enum Wish {
 }
 
 impl Wish {
+    /// Nobody does it, so its password goes at once.
+    pub fn forget(self) {
+        if let Wish::Setup(DeviceSetup::Join(access)) = self {
+            wipe(access);
+        }
+    }
+
     /// Whether it depends on what is connected, so that this is compared first.
     fn needs_functions(&self) -> bool {
         !matches!(
@@ -128,7 +138,7 @@ struct Watch {
 }
 
 /// Bytes of a picture at most, enough for 256 times 128 dots.
-const MAX_DOTS: usize = 4096;
+pub(crate) const MAX_DOTS: usize = 4096;
 
 #[derive(Clone, PartialEq, Eq)]
 struct Shown {
@@ -425,7 +435,7 @@ impl Device {
 
     /// Takes all of these tags or none.
     pub fn tag(&mut self, tags: Vec<Tag>) -> Outcome {
-        let is_fine = tags.len() <= MAX_TAGS && tags.iter().all(Tag::is_valid);
+        let is_fine = are_tags(&tags);
         if is_fine {
             self.tags.clear();
             for tag in tags {
@@ -612,8 +622,10 @@ impl Device {
         let id = Some(asker);
         let mut outcome = Outcome::default();
         if let Err(problem) = self.check(&wish) {
+            wish.forget();
             outcome.fail(id, problem);
         } else if self.jobs.len() >= MOST_JOBS {
+            wish.forget();
             outcome.fail(id, DeviceProblem::Busy);
         } else {
             self.add(id, wish, now);
@@ -731,11 +743,16 @@ impl Device {
     }
 
     fn tell_details(&self, outcome: &mut Outcome) {
+        outcome.events.extend(self.page());
+    }
+
+    /// What its open page shows, without the screen. It stays news for the chat.
+    pub fn page(&self) -> Vec<DevicesEvent> {
         let Some(about) = &self.about else {
-            return;
+            return Vec::new();
         };
         let device = self.key;
-        outcome.events.push(DevicesEvent::Details {
+        let mut events = Vec::from([DevicesEvent::Details {
             device,
             details: Box::new(DeviceDetails {
                 own_name: printable(&about.name),
@@ -746,14 +763,15 @@ impl Device {
                 network: self.network.clone(),
                 parts: self.parts.len() as u8,
             }),
-        });
+        }]);
         for (index, part) in self.parts.iter().enumerate() {
-            outcome.events.push(DevicesEvent::Part {
+            events.push(DevicesEvent::Part {
                 device,
                 index: index as u8,
                 part: part.clone(),
             });
         }
+        events
     }
 
     /// The fixed rules. They count when the wish arrives and once more right
@@ -822,7 +840,7 @@ impl Device {
                 if !matches!(known.function.kind, Kind::Output { .. }) {
                     return Err(DeviceProblem::NotAnOutput);
                 }
-                let is_harmless = known.said.harm == evolos_protocol::Harm::Harmless;
+                let is_harmless = known.said.harm == Harm::Harmless;
                 (is_harmless || *agreed)
                     .then_some(())
                     .ok_or(DeviceProblem::Consent)
@@ -830,6 +848,12 @@ impl Device {
             Wish::Permit(permit) => self.output(&permit.function).map(|_| ()),
             _ => Ok(()),
         }
+    }
+
+    /// Whether a person has to say yes before this is switched.
+    pub fn needs_consent(&self, function: &str) -> bool {
+        let known = self.find(function);
+        known.is_ok_and(|known| known.said.harm != Harm::Harmless)
     }
 
     fn find(&self, name: &str) -> Result<&Known, DeviceProblem> {
@@ -1162,27 +1186,30 @@ impl Device {
     }
 
     fn tell_picture(&self, outcome: &mut Outcome) {
+        outcome.events.extend(self.picture());
+    }
+
+    /// All of its screen. It stays news for the chat.
+    pub fn picture(&self) -> Vec<DevicesEvent> {
         let device = self.key;
         let Some(picture) = &self.picture else {
-            outcome.events.push(DevicesEvent::Picture {
+            return Vec::from([DevicesEvent::Picture {
                 device,
                 width: 0,
                 height: 0,
                 start: 0,
                 dots: Vec::new(),
-            });
-            return;
+            }]);
         };
         let parts = picture.dots.chunks(PICTURE_PART).enumerate();
-        outcome
-            .events
-            .extend(parts.map(|(index, dots)| DevicesEvent::Picture {
-                device,
-                width: picture.width,
-                height: picture.height,
-                start: (index * PICTURE_PART) as u16,
-                dots: dots.to_vec(),
-            }));
+        let parts = parts.map(|(index, dots)| DevicesEvent::Picture {
+            device,
+            width: picture.width,
+            height: picture.height,
+            start: (index * PICTURE_PART) as u16,
+            dots: dots.to_vec(),
+        });
+        parts.collect()
     }
 
     fn set_state(&mut self, name: &str, measured: Option<(bool, Duration)>, outcome: &mut Outcome) {
@@ -1243,6 +1270,14 @@ impl Device {
                 true
             }
             _ => false,
+        }
+    }
+
+    /// Whether a yes to these functions still fits, or was said already.
+    pub fn can_accept(&self, seen: &[Function]) -> bool {
+        match &self.changed {
+            Some(changed) => changed == seen,
+            None => self.known.iter().map(|known| &known.function).eq(seen),
         }
     }
 
@@ -1387,8 +1422,13 @@ pub fn is_name(name: &str) -> bool {
             .all(|char| char.is_alphanumeric() || matches!(char, ' ' | '-' | '_'))
 }
 
+/// Whether a device can have all of these tags.
+pub fn are_tags(tags: &[Tag]) -> bool {
+    tags.len() <= MAX_TAGS && tags.iter().all(Tag::is_valid)
+}
+
 /// A device that was taken over can claim anything.
-fn are_possible(functions: &[Function]) -> bool {
+pub(crate) fn are_possible(functions: &[Function]) -> bool {
     functions.iter().enumerate().all(|(index, function)| {
         let mut earlier = functions[..index].iter();
         is_name(&function.name) && !earlier.any(|other| is_same(&other.name, &function.name))

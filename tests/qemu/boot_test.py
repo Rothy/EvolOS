@@ -36,6 +36,7 @@ from fake_network import ANSWER, ROUTER, FakeNetwork  # noqa: E402
 from fake_site import FakeSite  # noqa: E402
 from fat32 import write_image  # noqa: E402
 from files_test import Volume  # noqa: E402
+from groups import use_group  # noqa: E402
 from hanging import SILENT, deaf_chat, hanging_chat, replace_chat  # noqa: E402
 from large_disks import LargeDisks  # noqa: E402
 from no_screen import NO_SCREEN, without_screen  # noqa: E402
@@ -2023,6 +2024,12 @@ SCENES = [
         lambda: FakeNetwork(device=FakeDevice()),
     ),
     (
+        "watches the window of a group, and switches the rest of it after one yes",
+        use_group,
+        None,
+        lambda: FakeNetwork(device=FakeDevice(has_window=True)),
+    ),
+    (
         "is safe from an Automation that somebody has taken over",
         with_intruder,
         None,
@@ -2258,7 +2265,7 @@ def run(*parts: str) -> None:
                 replace_chat(folder / "stick", REPLACED_CHAT[scene])
             if scene is with_intruder:
                 replace_automation(folder / "stick")
-            if scene is watch_freezer:
+            if scene in (watch_freezer, use_group):
                 shorten_minutes(folder / "stick")
             if isinstance(scene, tuple) and finish_task in scene:
                 add_reporter(folder / "stick")

@@ -17,6 +17,7 @@ mod disks;
 mod driver;
 mod driver_list;
 mod frames;
+mod groups;
 mod hand;
 mod hardware;
 mod install;
@@ -75,7 +76,7 @@ pub use cloud::{
 };
 pub use control::{
     ControlEvent, ControlProblem, ControlRequest, DeviceSensor, DeviceThing, MAX_WISHES, NotKept,
-    OLDEST_STATE_FORM, STATE_FORM, ThingId, ThingKind,
+    OLDEST_STATE_FORM, STATE_FORM, ThingId, ThingKind, owner,
 };
 pub use devices::{
     Board, BoardProblem, BoardStep, ChangeProblem, Changing, Contact, DeviceDetails, DeviceInfo,
@@ -90,6 +91,9 @@ pub use disks::{DiskContent, DiskInfo};
 pub use driver::{Broken, CardLink, Ethernet, InputDriver, NetworkDriver, Started};
 pub use driver_list::{DriverNews, DriverProblem, DriverWish, ListedDriver};
 pub use frames::{FrameJoin, split_frame};
+pub use groups::{
+    Group, KnownGroup, MAX_GROUP_NAME, MAX_GROUPS, MAX_MEMBERS, Member, Parts, Tells, in_parts,
+};
 pub use hand::{Hand, Hands, Missed};
 pub use hardware::{
     Bus, DeviceIds, MAX_ABOUT, MAX_CLASSES, MAX_DEVICE_NAME, MAX_PLACE, PciRange, TextJoin,

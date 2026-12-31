@@ -23,7 +23,9 @@ LIGHT = "garden light"
 
 
 class FakeDevice(FakeServer):
-    def __init__(self, has_cable: bool = False, address: str = ADDRESS) -> None:
+    def __init__(
+        self, has_cable: bool = False, address: str = ADDRESS, has_window: bool = False
+    ) -> None:
         super().__init__(address, PORT)
         self.mac = b"\x52\x55\x00\x00\x00" + bytes.fromhex(address[-2:])
         self.is_on = True
@@ -34,7 +36,7 @@ class FakeDevice(FakeServer):
         self.cable: socket.socket | None = None
         cargo = [find_cargo(), "run", "--quiet", "--locked", "--target", host_target()]
         self.program = subprocess.Popen(
-            [*cargo, "--package", "evolos-fake-device"],
+            [*cargo, "--package", "evolos-fake-device", "--", *["window"] * has_window],
             cwd=ROOT,
             stdin=subprocess.PIPE,
             stdout=subprocess.PIPE,
@@ -98,6 +100,10 @@ class FakeDevice(FakeServer):
     def set_temperature(self, degrees: float) -> None:
         """A thermometer on the bus measures this from now on."""
         assert self._do(f"temperature {round(degrees * 1000)}") == "done"
+
+    def move_window(self, is_open: bool) -> None:
+        """There is a contact at it, if the device was made with one."""
+        assert self._do(f"window {'open' if is_open else 'closed'}") == "done"
 
     def apply(self, pin: int, millivolts: int) -> None:
         assert self._do(f"apply {pin} {millivolts}") == "done"

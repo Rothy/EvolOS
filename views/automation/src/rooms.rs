@@ -57,7 +57,7 @@ impl Automation {
     }
 }
 
-fn fits(one: &Kept, words: &[&str]) -> bool {
+pub(crate) fn fits(one: &Kept, words: &[&str]) -> bool {
     let kind = kind_name(one.kind);
     words.iter().all(|word| {
         let is_in = |text: &str| has_letters(text, word);

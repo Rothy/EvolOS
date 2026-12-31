@@ -3,6 +3,7 @@ use std::{format, vec::Vec};
 use evolos_protocol::Proof;
 
 use super::*;
+use crate::answers::MOST_ANSWERS;
 
 const COLD: i32 = -18_000;
 const WARM: i32 = -5_000;

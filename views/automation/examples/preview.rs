@@ -22,6 +22,8 @@ use evolos_protocol::{
 
 #[path = "../src/net/example.rs"]
 mod example;
+#[path = "preview/groups.rs"]
+mod groups;
 
 const NOW: Duration = Duration::from_secs(4000);
 const USUAL: (i32, i32) = (1366, 768);
@@ -521,6 +523,7 @@ fn main() {
     save_empty(&folder);
     save_sensors(&folder);
     save_net(&folder);
+    groups::save_groups(&folder);
     let mut view = home();
     save(&mut view, &folder, "1-home", TALL);
     save(&mut view, &folder, "1-home-usual", USUAL);

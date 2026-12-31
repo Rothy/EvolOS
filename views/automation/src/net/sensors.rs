@@ -2,6 +2,7 @@
 //! automation: a value that is wrong for its place, and somebody who hears of it.
 
 use alloc::{format, string::String, vec::Vec};
+use core::time::Duration;
 use evolos_protocol::{Limit, Sensor, Side, Watched};
 
 use super::{
@@ -15,9 +16,9 @@ use crate::{
 
 pub(super) fn net(sensors: &Sensors) -> Net {
     let mut net = Net::default();
-    let groups = sensors.groups(&[], |_, _| true);
-    let mut all: Vec<(u32, &Sensor)> = groups.iter().filter_map(|group| group.main).collect();
-    // The groups move with their state, and in the net everything keeps its place.
+    let cards = sensors.cards(&[], |_, _| true);
+    let mut all: Vec<(u32, &Sensor)> = cards.iter().filter_map(|card| card.main).collect();
+    // The cards move with their state, and in the net everything keeps its place.
     all.sort_by_key(|(number, _)| *number);
     for (number, sensor) in all {
         if let Some(limit) = sensor.limit {
@@ -30,14 +31,7 @@ pub(super) fn net(sensors: &Sensors) -> Net {
 fn add(net: &mut Net, source: u32, sensor: &Sensor, limit: Limit) {
     let state = state(sensor, limit);
     if let Watched::Away { since } = sensor.watched {
-        let own = net.away.iter_mut().find(|away| away.system.is_none());
-        match own.map(|away| &mut away.since) {
-            Some(Some(first)) => *first = since.min(*first),
-            _ => net.away.push(Away {
-                system: None,
-                since: Some(since),
-            }),
-        }
+        add_away(net, since);
     }
     let at = format!("{} {}", number(limit.at), sensor.unit);
     let (limit_name, does) = match limit.side {
@@ -80,6 +74,18 @@ fn add(net: &mut Net, source: u32, sensor: &Sensor, limit: Limit) {
         sentence,
         ..Link::new(thing, Does::Tells, you)
     });
+}
+
+/// No device is reached. That is one cause, however many hear of it.
+pub(super) fn add_away(net: &mut Net, since: Duration) {
+    let own = net.away.iter_mut().find(|away| away.system.is_none());
+    match own.map(|away| &mut away.since) {
+        Some(Some(first)) => *first = since.min(*first),
+        _ => net.away.push(Away {
+            system: None,
+            since: Some(since),
+        }),
+    }
 }
 
 fn state(sensor: &Sensor, limit: Limit) -> State {

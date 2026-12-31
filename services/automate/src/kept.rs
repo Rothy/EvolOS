@@ -1,9 +1,9 @@
 //! One thing on the list, and whether it is still as Automation left it.
 
-use alloc::{borrow::ToOwned, string::String};
+use alloc::{borrow::ToOwned, collections::BTreeMap, string::String};
 use core::time::Duration;
 use evolos_device::MAX_NAME;
-use evolos_protocol::{DeviceThing, MAX_SAID, MAX_TAG, Thing, ThingKind};
+use evolos_protocol::{DeviceThing, MAX_SAID, MAX_TAG, Thing, ThingId, ThingKind};
 
 use crate::memory::Wanted;
 
@@ -116,4 +116,17 @@ pub fn short(text: String, bytes: usize) -> String {
         return text;
     }
     text[..text.floor_char_boundary(bytes)].to_owned()
+}
+
+/// All that belongs to one device.
+pub fn of_owner<T>(
+    all: &BTreeMap<ThingId, T>,
+    owner: [u8; 16],
+) -> impl Iterator<Item = (&ThingId, &T)> {
+    let first = ThingId {
+        owner,
+        name: String::new(),
+    };
+    let own = all.range(first..);
+    own.take_while(move |(id, _)| id.owner == owner)
 }

@@ -57,6 +57,23 @@ A [thing](0048-home-automation.md#one-list-of-things) is what a person would nam
 
 A person puts sensors, actuators or whole devices into a group, such as "Garden" or "All windows downstairs". An automation can use a group like a thing: any of them, or all of them. A thing can be in several groups.
 
+The maintainer agreed on 2026-12-30 to how this works for a person:
+
+- **Nobody has to type.** *New group* in the view of Automation, then select what belongs to it. EvolOS suggests a name, which can be changed. A whole device brings all that it has, also what is connected to it later.
+- **A group is one line at the top of the list** that says how it goes, such as "2 of 6 are open: Kitchen, Bath". If it has outputs, one switch is for all of them. What can do harm is asked once for the whole group, and the question names each of these things.
+- **One question for windows and doors:** "When should EvolOS tell you?" with *After 15 minutes open*, *At once* and *Never*. All open contacts of a group are one alert. A contact that comes into the group later is watched too, without another question.
+- **In the net, a group is one node** that can be opened.
+- **Rooms stay as they are.** They come from the tags of the devices, and nobody has to keep both.
+
+How it works inside:
+
+- **A group is what a person said, and nothing else:** its name, its members, the answer, and which contacts are the other way round. Everything on its line follows from its members, so it cannot get old. The form is in [`groups.rs`](../../sdk/protocol/src/groups.rs).
+- **A contact that is on is a window that is closed,** because a magnet at a closed window closes the usual contact. EvolOS does not ask, but shows at once what it takes for open. If that is wrong, one button turns it round.
+- **A contact that is not reached for 30 minutes is no closed window.** The group says so, and an alert too.
+- **The chat asks for the whole group, and device management still decides about each thing.** The chat answers its questions with yes only for exactly the things that were on the card, and for this one time. So a group gives no right that a single switch does not have.
+- **When such a yes counts.** The question has to be about the same device, function and direction as on the card, and about the same name, device, room, connection and harm. Each thing counts once. The rest of the yes ends when the group is done, after a minute, after a no, after another wish of the person for one of these things, wherever they said it, and when a connection or a device is lost. What was not switched then stays as it is, and the group names it. Whatever is different or came into the group later gets a card of its own.
+- **What needs a yes is switched one after the other,** because device management has one open question at a time. The others are switched up to four at a time.
+
 **We call it a group, not a unit,** because a [unit](0051-units.md) is already the name for several EvolOS that work together, and a person sees that word in the list of devices.
 
 ### Desired and reported, for everything
@@ -119,7 +136,7 @@ An automation is made in the chat. The AI gets the things, groups and automation
 | 1 | Automation as a part of its own, with one list of things | [#70](https://github.com/Rothy/EvolOS/issues/70) | Built, tested in QEMU, and tried with a real board |
 | 2 | One standard for active and passive | [#71](https://github.com/Rothy/EvolOS/issues/71) | Built, and [tested without real PCs](#how-far-it-is-tested) |
 | 3 | Taking in and removing: never, manually, automatically | [#73](https://github.com/Rothy/EvolOS/issues/73) | Not built |
-| 4 | Groups | [#74](https://github.com/Rothy/EvolOS/issues/74) | Not built |
+| 4 | Groups | [#74](https://github.com/Rothy/EvolOS/issues/74) | [Built](#what-we-chose-for-groups) on 2026-12-30, without automations that use them |
 | 5 | Find systems, and adapters from the community | [#72](https://github.com/Rothy/EvolOS/issues/72), [#46](https://github.com/Rothy/EvolOS/issues/46) | Not built |
 | 6 | Show the rules of others, and move them | [#49](https://github.com/Rothy/EvolOS/issues/49) | Not built |
 
@@ -127,7 +144,7 @@ The [net](0057-the-net-of-automations.md) shows all of it, and [views](0058-view
 
 ## What is built
 
-Step 1 on 2026-12-28, and step 2 on 2026-12-29.
+Step 1 on 2026-12-28, step 2 on 2026-12-29, and [groups](#groups) on 2026-12-30.
 
 **One list of things.** The cell [`automate`](../../services/automate/src/lib.rs) keeps it, and `show automation` opens it as a [view](../../views/automation/src/lib.rs), sorted by room. It has every output and every contact of a paired device whose functions a person accepted, with the name, the device, the room, and the desired and the reported state. A person can switch an output there. What was not measured is shown as not known.
 
@@ -146,6 +163,18 @@ Step 1 on 2026-12-28, and step 2 on 2026-12-29.
 **Changed elsewhere is not a fault.** If something else is measured later than what Automation wanted, the list says "Changed, but not from here" and when EvolOS noticed it. If a wish did not happen at all, the list says what it should be and what is measured.
 
 **An old state says so.** If a state was measured more than a minute ago, the list says when. Without the right "observe", it says only what the device measured after a switch.
+
+### What we chose for groups
+
+- **Limits:** 50 groups, 300 members in all of them, and 150 contacts that are the other way round. A whole device counts as one member. So the state of Automation always fits, also with 200 sensors that are for something.
+- **A contact that trembles:** open or closed for less than two seconds is neither. *At once* tells at the first moment, and the alert ends once the contact was closed for two seconds. The 15 minutes, and the 30 for a contact that is not reached, are noticed up to ten seconds late.
+- **A whole device is what it has now.** If a person accepts a description without the contact, the group does not miss it. A contact that was selected alone is missed.
+- **What nobody knows changes nothing.** While a contact is not reached, an alert stays, and the time does not go on.
+- **A yes only once it is known what was saved.** If this EvolOS takes the devices over, it hears the last state right after. Until then, a person who saves a group gets a no and can select **Save** again.
+- **After a restart, a sensor is missed only with a proof.** Until its device was read, nobody says that all is well. If the device sends its other sensors for 15 minutes without this one, it is gone.
+- **One group has one alert at a time.** The order is: something is open, something does not exist any more, no device is reached, a contact is not reached. [Tasks](0059-monitoring-and-tasks.md) look at each cause.
+- **An older EvolOS cannot read groups.** The state has form 3 as soon as there was a group. An EvolOS from before then offers to start Automation over, and leaves the state as it is until a person agrees.
+- **Not built:** automations that use a group, and groups that the AI proposes.
 
 ### Automation on another EvolOS
 
@@ -185,8 +214,9 @@ It could also give false notes to keep, one record every ten seconds and six mor
 - The scene `tests/qemu/boot_test.py "runs Automation on another computer"` does the same with two computers in QEMU, and passed on 2026-12-29.
 - [`intruder`](../../tests/intruder/src/main.rs) is a cell that takes the place of Automation in EvolOS, lies, floods its channels, logs all it receives and crashes. In QEMU, none of its wishes was carried out, nobody saw a card, and it got no key.
 - In QEMU, a person switches the light of a fake device from the list, after a no and a yes, and again after Automation was ended.
+- In QEMU, on 2026-12-30, a person makes a group of the light and the window of a fake device, and says when EvolOS should tell them. The window stays open, the alert comes, and it goes once the window is closed. One yes switches the group. After Automation was ended, the group is still watched. A minute has three seconds there. The scene is `tests/qemu/boot_test.py "watches the window"`.
 - On 2026-12-28, EvolOS in QEMU switched an output of a real board from the list, after a yes on the card. An agent watched this with the tool for the cable.
-- **Not tested:** a real PC, two real PCs with Automation on the other one, a slow network between them, and a real device with an output that somebody called harmless.
+- **Not tested:** a real PC, two real PCs with Automation on the other one, a slow network between them, a real device with an output that somebody called harmless, and a real window contact.
 
 ## Alternatives
 

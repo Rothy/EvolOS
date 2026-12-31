@@ -45,9 +45,10 @@ fn main() {
         cell.serve_devices();
         cell.serve_chat();
         cell.serve_tasks();
+        // First, because it can have something for the others, and then all sleep.
+        write(cell.automation.look(now()));
         cell.ask_devices();
         cell.tell_chat();
-        write(cell.automation.look(now()));
         cell.tell_tasks();
         cell.sleep();
     }
@@ -161,8 +162,9 @@ impl Cell {
             return;
         };
         let mut result = chat.flush();
+        // A group is never cut in two, and all of it has room in the link.
         while result.is_ok()
-            && !chat.is_behind()
+            && (!chat.is_behind() || self.automation.is_telling_group())
             && let Some(event) = self.automation.next_for_chat(now())
         {
             result = chat.send(&event);

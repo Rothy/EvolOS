@@ -2111,6 +2111,7 @@ dependencies = [
  "evolos-device",
  "postcard",
  "serde",
+ "sha2",
 ]
 
 [[package]]

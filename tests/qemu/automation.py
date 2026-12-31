@@ -46,14 +46,16 @@ def replace_automation(stick: Path) -> None:
     shutil.copyfile(compile_cell("intruder"), stick / "EVOLOS" / "AUTOMATE.ELF")
 
 
-def allow_control(person: Person, device: FakeDevice, own: str) -> None:
+def allow_control(
+    person: Person, device: FakeDevice, own: str, functions: tuple[str, ...] = ("parts", LIGHT)
+) -> None:
     """The device accepts this EvolOS, and a person accepts its functions."""
     person.wait_for_chat()
     device.own(own, "observe,control")
     person.wait("a visit", lambda _: device.visits > 0)
     open_page(person, "balc")
     accept_functions(person)
-    for _ in ["All devices", "Tags", "parts", LIGHT, "Observe", "Control"]:
+    for _ in ["All devices", "Tags", *functions, "Observe", "Control"]:
         person.press("tab")
     person.press("ret")
     close_page(person)

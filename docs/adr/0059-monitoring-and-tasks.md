@@ -59,7 +59,7 @@ The maintainer decided on 2026-12-28:
 
 On 2026-12-30: the cell for tasks, the list for people, and the way for a part to have tasks. Automation is the first one that has any.
 
-**A sensor that is [for something](0052-automation.md#what-is-built) makes tasks,** in [`chores.rs`](../../services/automate/src/chores.rs): if its value was wrong for too long, if it sends nothing for 30 minutes, if its firmware cannot say how old a value is, or if its device was removed. If no device is reached for 30 minutes, that is one task and not one for each. A task closes only once something proves that its reason is gone, so a restart closes none. If a person turned the alerts of a sensor off, it makes no tasks.
+**A sensor that is [for something](0052-automation.md#what-is-built) makes tasks,** in [`chores.rs`](../../services/automate/src/chores.rs): if its value was wrong for too long, if it sends nothing for 30 minutes, if its firmware cannot say how old a value is, or if its device was removed. If no device is reached for 30 minutes, that is one task and not one for each. A task closes only once something proves that its reason is gone, so a restart closes none. If a person turned the alerts of a sensor off, it makes no tasks. A [group](0056-automation-beside-devices.md#groups) whose windows or doors EvolOS watches has two: a contact is not reached for 30 minutes, or something in it does not exist any more. An open window is only an alert, because it is not work for somebody.
 
 **The cell [`tasks`](../../services/tasks/src/lib.rs) has no rights,** only channels: to the storage, the clock and the chat, and one to each part that can have tasks. The messages are in [`tasks.rs`](../../sdk/protocol/src/tasks.rs).
 

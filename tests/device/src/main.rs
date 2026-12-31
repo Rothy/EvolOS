@@ -1,5 +1,6 @@
 //! A device for the boot test. `tests/qemu/fake_device.py` gives it an address
-//! and carries the bytes, one line for each step:
+//! and carries the bytes, one line for each step. With the argument `window`, it has a
+//! contact at a window too:
 //!
 //! ```text
 //! key                      its public key
@@ -13,6 +14,7 @@
 //! bare                     takes everything off the board, so that it is a new
 //!                          ESP32-C3 at the cable. Returns the file for it
 //! apply PIN MILLIVOLTS     holds a pin at this voltage
+//! window open|closed       moves the magnet at the contact
 //! temperature THOUSANDTHS  a thermometer on the bus measures this
 //! firmware                 the version that runs
 //! permits                  which devices may use what here
@@ -24,17 +26,19 @@
 
 use std::{
     collections::BTreeMap,
+    env,
     io::{BufRead, stdin},
     net::IpAddr,
 };
 
 use evolos_cable::{key, rights};
-use evolos_device::{Function, Kind, Owner, Publisher, Reply, Request, Rule, TIMES, When};
+use evolos_device::{Function, Kind, Owner, Publisher, Pull, Reply, Request, Rule, TIMES, When};
 use evolos_fake_device::{
     BareBoard, FakeDevice, LIGHT_SENSOR, Place, SCREEN, THERMOMETER, firmware_file, signed,
 };
 
 const LIGHT: u8 = 8;
+const WINDOW: u8 = 4;
 /// What a new board gets.
 const CHIP: &str = "ESP32-C3";
 const VERSION: &str = "0.9.0";
@@ -53,7 +57,21 @@ fn main() {
         pin: 6,
         kind: Kind::Bus { clock: 7 },
     };
-    let mut device = FakeDevice::new(&[light, bus]);
+    let window = Function {
+        name: "window".try_into().expect("a short name"),
+        pin: WINDOW,
+        // The usual contact is closed while its magnet is near, and leads to the ground.
+        kind: Kind::Input {
+            active_low: true,
+            pull: Pull::Up,
+        },
+    };
+    let mut functions = vec![light, bus];
+    if env::args().any(|word| word == "window") {
+        functions.push(window);
+    }
+    let mut device = FakeDevice::new(&functions);
+    device.board.force(WINDOW, false);
     device.board.plug(LIGHT_SENSOR);
     device.board.plug(SCREEN);
     let mut addresses: Vec<IpAddr> = Vec::new();
@@ -118,6 +136,10 @@ fn main() {
                 let pin = pin.parse().expect("a pin");
                 let millivolts = millivolts.parse().expect("millivolts");
                 device.board.apply(pin, millivolts);
+                "done".into()
+            }
+            ["window", place] => {
+                device.board.force(WINDOW, place == "open");
                 "done".into()
             }
             ["temperature", degrees] => {

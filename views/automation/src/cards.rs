@@ -12,7 +12,7 @@ use evolos_protocol::{DevicesState, Proof, Sensor, Use, Watched};
 
 use crate::{
     alerts::SETTLES,
-    sensors::Group,
+    sensors::Card,
     state::{Action, Automation},
     view::Scene,
     words::long_ago,
@@ -37,10 +37,10 @@ const ONLY_HERE: &str = "You see it on the screen of this EvolOS, and only while
 
 impl Automation {
     /// The cards that fit the search, from the top.
-    pub(crate) fn shown_groups(&self) -> Vec<Group<'_>> {
+    pub(crate) fn shown_cards(&self) -> Vec<Card<'_>> {
         let search: String = small(&self.search.text()).collect();
         let words: Vec<&str> = search.split_whitespace().collect();
-        self.sensors.groups(&words, fits)
+        self.sensors.cards(&words, fits)
     }
 
     /// Whether its card asks what it is for. Another EvolOS that watches it asks there.
@@ -49,21 +49,21 @@ impl Automation {
         is_open && self.devices != DevicesState::Passive
     }
 
-    pub(crate) fn draw_cards(&self, scene: &mut Scene, at: At) -> i32 {
+    pub(crate) fn draw_cards(&self, scene: &mut Scene, at: At, cards: &[Card]) -> i32 {
         let mut flow = Flow::new(at);
-        for group in self.shown_groups() {
+        for card in cards {
             flow.add(|at| {
-                scene.card(at, &title(&group), |scene, at| {
-                    self.draw_card(scene, at, &group)
+                scene.card(at, &title(card), |scene, at| {
+                    self.draw_card(scene, at, card)
                 })
             });
         }
         flow.height()
     }
 
-    fn draw_card(&self, scene: &mut Scene, at: At, group: &Group) -> i32 {
+    fn draw_card(&self, scene: &mut Scene, at: At, card: &Card) -> i32 {
         let mut flow = Flow::new(at);
-        if let Some((number, sensor)) = group.main {
+        if let Some((number, sensor)) = card.main {
             flow.near(|at| scene.heading(at, 1, &value(sensor)));
             if let Some(ago) = self.old(sensor).filter(|_| sensor.what_for.is_none()) {
                 flow.near(|at| scene.note(at, &format!("Measured {ago} ago")));
@@ -73,7 +73,7 @@ impl Automation {
                 flow.add(|at| self.draw_purpose(scene, at, number, sensor));
             }
         }
-        let others = group.others.iter().map(|one| match self.old(one) {
+        let others = card.others.iter().map(|one| match self.old(one) {
             Some(ago) => format!("{} ({ago} ago)", named(one)),
             None => named(one),
         });
@@ -216,7 +216,7 @@ impl Automation {
     }
 }
 
-fn fits(sensor: &Sensor, word: &str) -> bool {
+pub(crate) fn fits(sensor: &Sensor, word: &str) -> bool {
     let room = sensor.room.as_deref().unwrap_or_default();
     let what_for = sensor.what_for.map_or("", name);
     let texts = [&sensor.what, &sensor.from, room, what_for];
@@ -229,11 +229,11 @@ pub(crate) fn name(what_for: Use) -> &'static str {
 }
 
 /// What a person called it. The name of the device tells two freezers apart.
-fn title(group: &Group) -> String {
-    let Some(one) = group.one() else {
+fn title(card: &Card) -> String {
+    let Some(one) = card.one() else {
         return String::new();
     };
-    called(group.main.map_or(one, |(_, sensor)| sensor))
+    called(card.main.map_or(one, |(_, sensor)| sensor))
 }
 
 fn called(sensor: &Sensor) -> String {

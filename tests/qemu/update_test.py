@@ -16,14 +16,15 @@ import fake_driver  # noqa: E402
 import fake_serial_driver  # noqa: E402
 import versions_on_stick as versions  # noqa: E402
 from boot_test import FAILED, Person, Picture, agree_to_install  # noqa: E402
-from build import build_system  # noqa: E402
+from build import CELL_TARGET, build_system, compile_package  # noqa: E402
 from drivers_test import make_driver  # noqa: E402
 from fake_network import FakeNetwork  # noqa: E402
 from fat32 import write_image  # noqa: E402
 from large_disks import LargeDisks  # noqa: E402
 from qemu import Guest  # noqa: E402
 from release import PURPOSE, sign  # noqa: E402
-from versions import LIST_FILE, current  # noqa: E402
+from test_channel import CHANNEL  # noqa: E402
+from versions import LIST_FILE, TEST_CHANNEL, current, write_list  # noqa: E402
 
 BOOT_TIMEOUT = 300
 # A new version has to run without a crash for half a minute.
@@ -375,6 +376,39 @@ def nothing_false_gets_in(stick: Stick) -> None:
     stick.start(stick.expect_old)
 
 
+def a_test_pc_follows_its_channel(stick: Stick) -> None:
+    """It takes the newest test version, also if a higher one for people is there."""
+    built = compile_package(
+        "evolos-updates", CELL_TARGET, ROOT / "target" / "test-channel", for_test={TEST_CHANNEL: CHANNEL}
+    )
+    files = stick.folder / "channel"
+    shutil.copytree(stick.files.parent, files)
+    shutil.copyfile(built / "updates", files / "EVOLOS" / "UPDATES.ELF")
+    write_list(files / "EVOLOS", versions.names_in(files / "EVOLOS"))
+    test_pc = Stick(files, stick.folder)
+    name = f"{OLD}-test.0123abcd"
+
+    def scene(guest: Guest, owner: Owner, network: FakeNetwork) -> None:
+        publish(network, test_pc, same_but_new(test_pc, "CLOCK.ELF"), NUMBER + 5, NEWEST)
+        for_people = network.github.files
+        publish(network, test_pc, same_but_new(test_pc, "CLOCK.ELF"), NUMBER + 1, name)
+        channel = {
+            f"{RELEASES}/download/{CHANNEL}/{path.rsplit('/', 1)[1]}": data
+            for path, data in network.github.files.items()
+        }
+        network.github.files = for_people | channel
+        owner.begin(network)
+        owner.choose(BUTTON, "Available")
+        log = len(guest.output)
+        owner.choose(BUTTON, "TakesOver")
+        guest.expect(f"version {name} takes over", REPLY_TIMEOUT, log)
+        guest.expect("this version works and stays", TRIAL_TIMEOUT, log)
+        paths = {request.split()[1].decode() for request in network.github.requests}
+        assert paths == {f"{RELEASES}/download/{CHANNEL}/{file}" for file in (LIST_FILE, "CLOCK.ELF")}
+
+    online(test_pc, scene)
+
+
 def off_asks_nobody(stick: Stick) -> None:
     def scene(guest: Guest, owner: Owner, network: FakeNetwork) -> None:
         publish(network, stick, same_but_new(stick, "CLOCK.ELF"))
@@ -616,6 +650,7 @@ SCENES: list[tuple[str, Callable[[Stick], None]]] = [
     ("an update without a restart", an_update_without_a_restart),
     ("a broken update goes back without a restart", a_broken_update_goes_back),
     ("no false list and no false file gets in", nothing_false_gets_in),
+    ("a test PC follows its own channel, and nothing else", a_test_pc_follows_its_channel),
     ("off asks nobody", off_asks_nobody),
     ("a driver from the signed list starts at once, stays and can be removed", a_listed_driver_stays),
     ("a driver from the signed list starts for a device inside the PC", a_listed_driver_reaches_into_the_pc),

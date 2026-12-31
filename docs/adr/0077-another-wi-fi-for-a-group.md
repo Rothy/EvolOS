@@ -74,6 +74,10 @@ For the first device, EvolOS prefers one that it reaches over an address of IPv6
 
 **Each yes needs a first one of its own.** A move waits for devices that are switched off, so a person can add devices to it days later. What was proven for the first yes can be wrong by then, and the password can be a new one.
 
+**A lost device keeps nobody waiting.** If a person agrees once more, the page still says that EvolOS has not reached it, and it still counts as lost. If it comes back to its old Wi-Fi while that move goes on, it has its turn. If the move is over, the page offers to move it.
+
+What went wrong with a device is forgotten as soon as another Wi-Fi counts for it, because it has not tried that one.
+
 Eight minutes are enough for a device that needs 189 seconds to give up and then some time to find the old Wi-Fi. They do not pass while EvolOS itself has no network.
 
 A device that is switched off waits for its turn until it is back, or until the move is over.
@@ -116,7 +120,7 @@ The service `devices`, on a PC, with the code of the real firmware on boards in 
 - Up to 30 devices move. The first or a later one goes back, is out of reach, starts anew or refuses, and each end of a move is reached.
 - EvolOS starts again at each second of a move. Nobody is told after that without a press.
 - A list from another manager leads to no question for a password. A manager that takes over ends the move, at each second of it.
-- A person takes the first or a later device in the middle of its turn, in three ways. A second yes comes an hour after the first. A rule or a tag goes while the move waits.
+- A person takes the first or a later device in the middle of its turn, in three ways. A second yes comes an hour after the first, or while a device is lost. A rule or a tag goes while the move waits.
 - New firmware and a move, one begun at different moments of the other, never overlap.
 - The cell as a whole pairs one device and moves another one with the same password. The tests look for this password in all messages to the chat, in the log, in the saved list and in the copy for other managers.
 

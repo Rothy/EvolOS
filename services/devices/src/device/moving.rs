@@ -83,6 +83,9 @@ pub struct Wifi {
     pub has_failed: bool,
     /// How often its turn ended before it was told.
     pub passes: u8,
+    /// It was lost already when a person agreed once more. If it comes back while the move
+    /// goes on, it has its turn.
+    pub can_return: bool,
     told: Option<Told>,
     /// Where it was told to go last, and whether it said that it got this.
     goes_to: Option<(WifiName, bool)>,
@@ -288,6 +291,14 @@ impl Device {
                 }
                 Some(Judged::Trying) | None => {}
             }
+        } else if matches!(
+            self.wifi.state,
+            MoveState::Failed(_) | MoveState::NotMoved(_)
+        ) && let Some((tried, _)) = &self.wifi.goes_to
+            && wanted != Some(tried)
+        {
+            // That says nothing about the Wi-Fi of its rule now.
+            self.wifi.state = MoveState::Still;
         }
     }
 }

@@ -183,18 +183,19 @@ impl Devices {
             let is_here = device.is_in(&network);
             let wifi = &mut device.wifi;
             if !is_running {
-                wifi.is_named = false;
+                (wifi.is_named, wifi.can_return) = (false, false);
             }
             if is_meant {
                 wifi.is_named = true;
                 wifi.passes = 0;
-                // One that still tries because of an earlier wish is judged first.
-                if wifi.state != MoveState::Tries {
-                    wifi.state = if is_here {
-                        MoveState::Still
-                    } else {
-                        MoveState::Waits
-                    };
+                wifi.can_return = wifi.state == MoveState::Away && !is_here;
+                match wifi.state {
+                    // One that still tries because of an earlier wish is judged first.
+                    MoveState::Tries => {}
+                    // Nobody can tell it anything, and the page says what helps.
+                    MoveState::Away if !is_here => {}
+                    _ if is_here => wifi.state = MoveState::Still,
+                    _ => wifi.state = MoveState::Waits,
                 }
             }
         }
@@ -213,7 +214,8 @@ impl Devices {
                 end: None,
                 counted: None,
             });
-            let mut waiting = self.all.iter().filter(|device| waits(device)).peekable();
+            let is_missing = |device: &&Device| waits(device) || device.wifi.can_return;
+            let mut waiting = self.all.iter().filter(is_missing).peekable();
             let is_reached = waiting.peek().is_none() || waiting.any(Device::is_connected);
             if !is_reached && !self.moves.has_turn() {
                 self.end_move(MoveEnd::Unreachable);
@@ -290,7 +292,7 @@ impl Devices {
         };
         let can_still_go = device.stop_move();
         let wifi = &mut device.wifi;
-        wifi.is_on_turn = false;
+        (wifi.is_on_turn, wifi.can_return) = (false, false);
         let was_away = wifi.is_named && wifi.state == MoveState::Away;
         if matches!(
             wifi.state,
@@ -399,10 +401,18 @@ impl Devices {
         }
         let (rules, folders) = (&self.wifi_rules, &self.folders);
         let last = self.moves.last.as_ref();
+        let running = last.filter(|last| last.end.is_none());
         for device in &mut self.all {
             if !matches!(device.wifi.state, MoveState::Still | MoveState::Tries) {
                 let wanted = rules.wanted(folders, device);
                 device.settle_wifi(wanted);
+                let has_returned = device.wifi.can_return && device.wifi.state != MoveState::Away;
+                if has_returned && let Some(running) = running {
+                    device.wifi.can_return = false;
+                    if !device.is_in(&running.network) {
+                        device.wifi.state = MoveState::Waits;
+                    }
+                }
                 if waits(device) && wanted != last.map(|last| &last.network) {
                     // Another rule counts for it by now, so nobody would ever tell it.
                     device.wifi.is_named = false;
@@ -730,7 +740,7 @@ impl Devices {
     }
 
     /// A person agreed to a new move while this device still tried because of the last one.
-    /// So it gets its turn in that one.
+    /// So it gets its turn in that one, if it is not lost.
     fn wait_again(&mut self, turn: &Turn) {
         let last = self.moves.last.as_ref().filter(|last| last.end.is_none());
         let Some(network) = last.map(|last| last.network.clone()) else {
@@ -741,7 +751,11 @@ impl Devices {
             && device.wifi.is_named
             && !device.is_in(&network)
         {
-            device.wifi.state = MoveState::Waits;
+            if device.wifi.state == MoveState::Away {
+                device.wifi.can_return = true;
+            } else {
+                device.wifi.state = MoveState::Waits;
+            }
         }
     }
 }

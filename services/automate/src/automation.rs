@@ -290,8 +290,12 @@ impl Automation {
             {
                 Some(Note::NotOnDevice(problem))
             }
-            ControlEvent::Rule { output, rule } => {
-                self.placing.told(output, rule);
+            ControlEvent::Rule {
+                output,
+                rule,
+                waits,
+            } => {
+                self.placing.told(output, rule, waits);
                 None
             }
             ControlEvent::Switched { id, on } => {
@@ -639,6 +643,7 @@ impl Automation {
 
     fn learn(&mut self, told: DeviceThing, now: Duration) -> Option<Note> {
         let id = told.id.clone();
+        self.placing.measured(&id);
         if !self.has_room(&id) {
             let is_first = !self.has_ignored;
             self.has_ignored = true;
@@ -669,6 +674,9 @@ impl Automation {
         let Some(kept) = self.things.get_mut(&id) else {
             let mut kept = Kept::new(told);
             kept.remember(waiting);
+            if self.placing.does_itself(&id) {
+                kept.follow_rule();
+            }
             let is_elsewhere = !self.wishes.is_open(&id) && kept.compare(now);
             self.things.insert(id.clone(), kept);
             if is_elsewhere {
@@ -681,6 +689,9 @@ impl Automation {
         kept.learn(told);
         if waiting.is_some() {
             kept.remember(waiting);
+        }
+        if self.placing.does_itself(&id) {
+            kept.follow_rule();
         }
         let is_elsewhere = !self.wishes.is_open(&id) && kept.compare(now);
         if kept.wanted() != wanted {

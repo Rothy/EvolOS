@@ -341,6 +341,11 @@ fn what_a_device_does_by_itself_says_so_and_is_no_fault() {
     assert!(!view.net.model.places[place].is_red);
     node(&mut view, &Key::Output(lights().id));
     assert!(says(&mut view, "also while EvolOS is off"));
+
+    learn_with(&mut view, 1, &evening(), PlanState::NotTaken, None);
+    let place = view.net.model.place(&Key::Room("garden".into())).unwrap();
+    assert!(!view.net.model.places[place].is_red);
+    assert!(says(&mut view, "Until then, it goes on as before."));
 }
 
 #[test]

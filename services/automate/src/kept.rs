@@ -95,6 +95,16 @@ impl Kept {
         }
     }
 
+    /// An automation on the device decides about it, so what was desired before is over. That
+    /// is no change by somebody else.
+    pub fn follow_rule(&mut self) {
+        let thing = &mut self.thing;
+        if thing.reported.is_some() && thing.reported != thing.desired {
+            (thing.desired, thing.changed_elsewhere) = (None, None);
+            self.is_confirmed = false;
+        }
+    }
+
     /// Compares only what is measured now. Not being reached is no change, and an
     /// old state can be from before the last wish. What never was as desired is a fault, and nobody else has to do with it. True
     /// if it was changed elsewhere.

@@ -4,9 +4,14 @@
 
 mod fit;
 
-use alloc::collections::{BTreeMap, BTreeSet};
+use alloc::{
+    collections::{BTreeMap, BTreeSet},
+    vec::Vec,
+};
 use core::time::Duration;
-use evolos_protocol::{ControlProblem, ControlRequest, OutputRule, Plan, RuleWhen, ThingId};
+use evolos_protocol::{
+    ControlProblem, ControlRequest, OutputRule, Plan, RuleWhen, Target, ThingId,
+};
 use serde::{Deserialize, Serialize};
 
 pub use fit::rule_of;
@@ -25,8 +30,9 @@ pub struct Placed {
     pub rule: OutputRule,
 }
 
-/// The rules that Automation gave to devices, by their outputs.
-pub type Places = BTreeMap<ThingId, Placed>;
+/// The rules from here that devices may have, by their outputs. There are two while nobody
+/// knows whether the device has taken the newer one, which is the last.
+pub type Places = BTreeMap<ThingId, Vec<Placed>>;
 
 /// What an output should do by itself.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -52,6 +58,16 @@ enum Ask {
     Resume,
 }
 
+/// What a device said about one output.
+struct Known {
+    rule: Option<OutputRule>,
+    /// Somebody else has switched the output, and the rule does nothing until it counts again.
+    waits: bool,
+    /// What is measured can be from before this. It says that a lamp is off that somebody has
+    /// just turned on.
+    is_ahead: bool,
+}
+
 struct Open {
     /// `None` until it left.
     number: Option<u32>,
@@ -63,13 +79,11 @@ struct Open {
 pub struct Placing {
     places: Places,
     /// What devices said on this channel. What is not in here, nobody knows.
-    known: BTreeMap<ThingId, Option<OutputRule>>,
+    known: BTreeMap<ThingId, Known>,
     /// Only one at a time.
     open: Option<Open>,
     /// What did not work, and when to try the same once more.
     again: BTreeMap<ThingId, (Ask, Duration)>,
-    /// Somebody may have switched these, and then their rule waits.
-    held: BTreeSet<ThingId>,
     last_number: u32,
     has_news: bool,
 }
@@ -78,7 +92,7 @@ pub struct Placing {
 /// EvolOS, because a device would let only one of them have it.
 pub fn wanted<'a>(
     plans: impl Iterator<Item = (u32, &'a Plan)>,
-    outputs_of: impl Fn(&Plan) -> alloc::vec::Vec<ThingId>,
+    outputs_of: impl Fn(&Plan) -> Vec<ThingId>,
     is_harmless: impl Fn(&ThingId) -> bool,
     is_running: impl Fn(u32) -> bool,
 ) -> BTreeMap<ThingId, Wanted> {
@@ -106,6 +120,24 @@ pub fn wanted<'a>(
     all
 }
 
+/// Whether a value counts for this limit, or lies beyond it.
+fn reached(value: i32, limit: i32, up: bool) -> bool {
+    if up { value >= limit } else { value <= limit }
+}
+
+/// A new rule begins with the output off. So it must be off already, and the rule must not
+/// turn it on at once, because somebody can have turned it off just now.
+fn can_begin(rule: &OutputRule, output: &ThingId, now: &impl Now) -> bool {
+    let stays_off = match &rule.when {
+        RuleWhen::Pressed { .. } => true,
+        RuleWhen::Measured { sensor, on, off } => now
+            .value(sensor)
+            .is_some_and(|value| !reached(value, *on, on > off)),
+        RuleWhen::Repeat { .. } | RuleWhen::Other => false,
+    };
+    stays_off && now.is_on(output) == Some(false)
+}
+
 /// Whether the output already is as the rule wants it. Only then can the rule go on without
 /// taking back what a person has switched.
 fn is_as_wanted(rule: &OutputRule, output: &ThingId, now: &impl Now) -> bool {
@@ -116,9 +148,6 @@ fn is_as_wanted(rule: &OutputRule, output: &ThingId, now: &impl Now) -> bool {
         RuleWhen::Pressed { .. } => !is_on,
         RuleWhen::Measured { sensor, on, off } => {
             let is_up = on > off;
-            let reached = |value: i32, limit: i32, up: bool| {
-                if up { value >= limit } else { value <= limit }
-            };
             now.value(sensor).is_some_and(|value| match is_on {
                 true => reached(value, *on, is_up),
                 false => reached(value, *off, !is_up),
@@ -143,15 +172,29 @@ impl Placing {
         core::mem::take(&mut self.has_news)
     }
 
-    fn place(&mut self, output: &ThingId, placed: Option<Placed>) {
-        if self.places.get(output) == placed.as_ref() {
+    fn place(&mut self, output: &ThingId, placed: Vec<Placed>) {
+        let before = self.places.get(output).map_or(&[][..], Vec::as_slice);
+        if before == placed {
             return;
         }
         self.has_news = true;
-        match placed {
-            Some(placed) => _ = self.places.insert(output.clone(), placed),
-            None => _ = self.places.remove(output),
+        if placed.is_empty() {
+            self.places.remove(output);
+        } else {
+            self.places.insert(output.clone(), placed);
         }
+    }
+
+    /// Forgets the rules that the device does not have. True if it has lost one from here.
+    fn clean(&mut self, output: &ThingId) -> bool {
+        let (Some(known), Some(placed)) = (self.known.get(output), self.places.get(output)) else {
+            return false;
+        };
+        let has = |placed: &&Placed| known.rule.as_ref() == Some(&placed.rule);
+        let left: Vec<Placed> = placed.iter().filter(has).take(1).cloned().collect();
+        let is_lost = known.rule.is_none();
+        self.place(output, left);
+        is_lost
     }
 }
 
@@ -162,7 +205,6 @@ impl Placing {
         self.known.clear();
         self.open = None;
         self.again.clear();
-        self.held.clear();
     }
 
     pub fn end_role(&mut self) {
@@ -172,26 +214,33 @@ impl Placing {
         };
     }
 
-    pub fn told(&mut self, output: ThingId, rule: Option<OutputRule>) {
-        if !self.known.contains_key(&output) && rule.is_some() {
-            // Nobody knows what happened to it before.
-            self.held.insert(output.clone());
-        }
-        if self.known.get(&output) != Some(&rule) {
-            self.again.remove(&output);
-            self.known.insert(output, rule);
+    /// With `waits`, somebody else has switched the output, and its rule does nothing.
+    /// What was measured at the same time comes right after this.
+    pub fn told(&mut self, output: ThingId, rule: Option<OutputRule>, waits: bool) {
+        let known = Known {
+            rule,
+            waits,
+            is_ahead: true,
+        };
+        self.known.insert(output, known);
+    }
+
+    /// The output says how it is now.
+    pub fn measured(&mut self, output: &ThingId) {
+        if let Some(known) = self.known.get_mut(output) {
+            known.is_ahead = false;
         }
     }
 
     pub fn gone(&mut self, output: &ThingId) {
         self.known.remove(output);
-        self.held.remove(output);
     }
 
-    /// EvolOS has switched it, for a person or for another automation.
-    pub fn switched(&mut self, output: &ThingId) {
-        if self.places.contains_key(output) {
-            self.held.insert(output.clone());
+    /// EvolOS has switched it, for a person or for another automation. The device says so
+    /// too, but only later. With `is_ahead`, what is measured is from before that.
+    pub fn switched(&mut self, output: &ThingId, is_ahead: bool) {
+        if let Some(known) = self.known.get_mut(output) {
+            (known.waits, known.is_ahead) = (true, is_ahead);
         }
     }
 
@@ -207,31 +256,42 @@ impl Placing {
             return false;
         };
         let Open { output, ask, .. } = open;
-        match (result, ask) {
-            (Ok(()), Ask::Resume) => _ = self.held.remove(&output),
+        let problem = match (result, &ask) {
+            (Ok(()), Ask::Resume) => {
+                if let Some(known) = self.known.get_mut(&output) {
+                    known.waits = false;
+                }
+                None
+            }
             (Ok(()), Ask::Keep(rule)) => {
-                if rule.is_none() {
-                    self.place(&output, None);
-                }
-                self.held.remove(&output);
-                self.known.insert(output, rule);
-            }
-            (Err(problem), ask) => {
-                let wait = match problem {
-                    ControlProblem::Unreachable
-                    | ControlProblem::Unconfirmed
-                    | ControlProblem::Busy
-                    | ControlProblem::Passive
-                    | ControlProblem::Changed => SOON,
-                    _ => LATER,
+                let known = Known {
+                    rule: rule.clone(),
+                    waits: false,
+                    is_ahead: false,
                 };
-                // The device never had it, so EvolOS has to carry it out.
-                let is_new = self.known.get(&output) == Some(&None);
-                if is_new && problem != ControlProblem::Unconfirmed {
-                    self.place(&output, None);
-                }
-                self.again.insert(output, (ask, now + wait));
+                self.known.insert(output.clone(), known);
+                None
             }
+            // It may have it or not. The device says it anew.
+            (Err(ControlProblem::Unconfirmed), Ask::Keep(_)) => {
+                self.known.remove(&output);
+                Some(ControlProblem::Unconfirmed)
+            }
+            (Err(problem), _) => Some(problem),
+        };
+        self.clean(&output);
+        if let Some(problem) = problem {
+            let wait = match problem {
+                ControlProblem::Unreachable
+                | ControlProblem::Unconfirmed
+                | ControlProblem::Busy
+                | ControlProblem::Passive
+                | ControlProblem::Changed => SOON,
+                _ => LATER,
+            };
+            self.again.insert(output, (ask, now + wait));
+        } else {
+            self.again.remove(&output);
         }
         true
     }
@@ -239,31 +299,56 @@ impl Placing {
 
 /// What happens next.
 impl Placing {
-    /// Whether EvolOS carries out this automation itself.
-    pub fn runs_here(&self, number: u32, plan: &Plan) -> bool {
-        let Some((output, _)) = rule_of(plan) else {
-            return true;
-        };
-        let placed = self.places.get(&output);
-        let Some(placed) = placed.filter(|placed| placed.plan == number) else {
-            return true;
-        };
-        match self.known.get(&output) {
-            // It most likely has it, and does it right now.
-            None => false,
-            Some(Some(rule)) if *rule == placed.rule => false,
-            Some(_) => !self.is_open(&output),
+    /// The rule from here that the device has, or may have.
+    fn has(&self, output: &ThingId) -> Option<&Placed> {
+        let placed = self.places.get(output)?;
+        match self.known.get(output) {
+            Some(Known {
+                rule: Some(rule), ..
+            }) => placed.iter().find(|one| one.rule == *rule),
+            Some(_) if !self.is_open(output) => None,
+            // It is on its way, or nobody has heard of the device yet.
+            _ => placed.last(),
         }
     }
 
-    /// The device said that it does it, so it also works without EvolOS.
-    pub fn is_on_device(&self, number: u32, plan: &Plan) -> bool {
-        let is_there = |(output, rule): (ThingId, OutputRule)| {
-            let placed = self.places.get(&output);
-            placed.is_some_and(|placed| placed.plan == number)
-                && self.known.get(&output) == Some(&Some(rule))
+    /// Whether EvolOS carries out this automation itself. As long as the device does what
+    /// was said before, both would switch the same output.
+    pub fn runs_here(&self, number: u32, plan: &Plan) -> bool {
+        let Target::Output(output) = &plan.target else {
+            return true;
         };
-        rule_of(plan).is_some_and(is_there)
+        let has = self.has(output);
+        has.is_none_or(|has| has.plan != number && rule_of(plan).is_none())
+    }
+
+    /// The device said that it does it, so it also works without EvolOS.
+    pub fn is_on_device(&self, plan: &Plan) -> bool {
+        rule_of(plan).is_some_and(|(output, rule)| {
+            let known = self.known.get(&output);
+            known.is_some_and(|known| known.rule == Some(rule)) && self.is_ours(&output)
+        })
+    }
+
+    /// The device still does what was said before the last change.
+    pub fn is_behind(&self, number: u32, plan: &Plan) -> bool {
+        let Target::Output(output) = &plan.target else {
+            return false;
+        };
+        let Some(has) = self.has(output) else {
+            return false;
+        };
+        if !plan.runs {
+            return has.plan == number;
+        }
+        let is_right = rule_of(plan).is_some_and(|(_, rule)| rule == has.rule);
+        !is_right && !self.runs_here(number, plan)
+    }
+
+    /// The device decides about this output now, by a rule from here.
+    pub fn does_itself(&self, output: &ThingId) -> bool {
+        let known = self.known.get(output);
+        known.is_some_and(|known| !known.waits) && self.is_ours(output)
     }
 
     fn is_open(&self, output: &ThingId) -> bool {
@@ -279,7 +364,7 @@ impl Placing {
         let all: BTreeSet<ThingId> = self.places.keys().chain(wanted.keys()).cloned().collect();
         for output in &all {
             if !self.is_open(output) {
-                self.settle(output, wanted.get(output));
+                self.settle(output, wanted.get(output), now);
             }
         }
         if self.open.is_some() {
@@ -301,72 +386,98 @@ impl Placing {
         again.is_some_and(|(before, at)| before == ask && now < *at)
     }
 
-    /// The rule that the device has is the one that Automation gave it.
+    /// The device said that it has a rule, and it is from here.
     fn is_ours(&self, output: &ThingId) -> bool {
-        let placed = self.places.get(output).map(|placed| &placed.rule);
-        placed.is_some_and(|rule| self.known.get(output) == Some(&Some(rule.clone())))
+        let known = self.known.get(output);
+        known.is_some_and(|known| known.rule.is_some()) && self.has(output).is_some()
     }
 
     /// Notes what the device has by now.
-    fn settle(&mut self, output: &ThingId, wanted: Option<&Wanted>) {
+    fn settle(&mut self, output: &ThingId, wanted: Option<&Wanted>, now: Duration) {
         let Some(known) = self.known.get(output) else {
             return;
         };
-        if let Some(wanted) = wanted.filter(|wanted| known.as_ref() == Some(&wanted.rule)) {
+        if let Some(wanted) = wanted.filter(|wanted| known.rule.as_ref() == Some(&wanted.rule)) {
             let placed = Placed {
                 plan: wanted.plan,
                 rule: wanted.rule.clone(),
             };
-            self.place(output, Some(placed));
-        } else if !self.is_ours(output) {
-            // Somebody gave the device another rule, or took this one away.
-            self.place(output, None);
+            self.place(output, Vec::from([placed]));
+            return;
+        }
+        let last = self.places.get(output).and_then(|placed| placed.last());
+        let last = last.map(|placed| Ask::Keep(Some(placed.rule.clone())));
+        if self.clean(output)
+            && let Some(last) = last
+        {
+            // One that loses it each time must not write it again and again.
+            self.again.insert(output.clone(), (last, now + SOON));
         }
     }
 
     /// What this output needs to do what it should. Only after [`Placing::settle`].
     fn missing(&self, output: &ThingId, wanted: Option<&Wanted>, is: &impl Now) -> Option<Ask> {
         let known = self.known.get(output)?;
+        if known.is_ahead || is.is_switching(output) {
+            return None;
+        }
+        // Each change turns the output off. If a person has it on, the rule waits, so there
+        // is time.
+        let can_change = !(known.waits && is.is_on(output) == Some(true));
         match wanted {
-            Some(wanted) if known.as_ref() == Some(&wanted.rule) => {
-                let can_go_on = self.held.contains(output)
-                    && !is.is_switching(output)
-                    && is_as_wanted(&wanted.rule, output, is);
+            Some(wanted) if known.rule.as_ref() == Some(&wanted.rule) => {
+                let can_go_on = known.waits && is_as_wanted(&wanted.rule, output, is);
                 can_go_on.then_some(Ask::Resume)
             }
-            Some(wanted) if known.is_none() || self.is_ours(output) => {
-                (!wanted.is_running).then(|| Ask::Keep(Some(wanted.rule.clone())))
+            Some(wanted) if wanted.is_running => None,
+            Some(wanted) if known.rule.is_none() => {
+                let can_begin = can_begin(&wanted.rule, output, is);
+                can_begin.then(|| Ask::Keep(Some(wanted.rule.clone())))
             }
-            None if self.is_ours(output) => Some(Ask::Keep(None)),
+            _ if self.is_ours(output) && can_change => {
+                Some(Ask::Keep(wanted.map(|wanted| wanted.rule.clone())))
+            }
             _ => None,
         }
     }
 
-    /// Leaves now.
-    pub fn next(&mut self, wanted: &BTreeMap<ThingId, Wanted>) -> Option<ControlRequest> {
-        let open = self.open.as_mut().filter(|open| open.number.is_none())?;
+    /// Leaves now, if it still is what the output needs.
+    pub fn next(
+        &mut self,
+        wanted: &BTreeMap<ThingId, Wanted>,
+        is: &impl Now,
+    ) -> Option<ControlRequest> {
+        let open = self.open.take_if(|open| open.number.is_none())?;
+        let Open { output, ask, .. } = open;
+        let wanted = wanted.get(&output);
+        if self.missing(&output, wanted, is).as_ref() != Some(&ask) {
+            return None;
+        }
         self.last_number = self.last_number.wrapping_add(1) & !OWN;
         let id = self.last_number | OWN;
-        open.number = Some(id);
-        let output = open.output.clone();
-        let rule = match open.ask.clone() {
-            Ask::Resume => return Some(ControlRequest::Resume { id, output }),
-            Ask::Keep(rule) => rule,
+        self.open = Some(Open {
+            number: Some(id),
+            output: output.clone(),
+            ask: ask.clone(),
+        });
+        let Ask::Keep(rule) = ask else {
+            return Some(ControlRequest::Resume { id, output });
         };
-        let instead_of = self.known.get(&output).cloned().flatten();
-        // From here on, the device may have it.
-        if let (Some(rule), None, Some(wanted)) = (&rule, &instead_of, wanted.get(&output)) {
-            let placed = Placed {
+        if let (Some(rule), Some(wanted)) = (&rule, wanted) {
+            // From here on, the device may have it, or still the one before.
+            let mut placed = self.places.get(&output).cloned().unwrap_or_default();
+            placed.push(Placed {
                 plan: wanted.plan,
                 rule: rule.clone(),
-            };
-            self.place(&output, Some(placed));
+            });
+            self.place(&output, placed);
         }
+        let known = self.known.get(&output);
         Some(ControlRequest::KeepRule {
             id,
+            instead_of: known.and_then(|known| known.rule.clone()),
             output,
             rule,
-            instead_of,
         })
     }
 

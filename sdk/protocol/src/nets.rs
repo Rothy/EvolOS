@@ -297,6 +297,8 @@ pub enum PlanState {
     Missed,
     /// The device does it by itself, also while EvolOS is off.
     OnDevice,
+    /// The device still does what was said before the last change.
+    NotTaken,
 }
 
 /// What became of a plan when it started last.

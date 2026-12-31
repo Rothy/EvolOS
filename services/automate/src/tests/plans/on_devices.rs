@@ -24,8 +24,22 @@ fn rule(seconds: u32) -> OutputRule {
 impl Home {
     /// The device says what its lamp does by itself.
     fn tell_rule(&mut self, rule: Option<OutputRule>) {
+        self.tell_rule_that(rule, false);
+    }
+
+    fn tell_rule_that(&mut self, rule: Option<OutputRule>, waits: bool) {
         let output = id("lamp");
-        self.tell(ControlEvent::Rule { output, rule });
+        self.tell(ControlEvent::Rule {
+            output,
+            rule,
+            waits,
+        });
+    }
+
+    /// The device says it, and that its lamp is off.
+    fn tell_rule_and_off(&mut self, rule: Option<OutputRule>) {
+        self.tell_rule(rule);
+        self.measure("lamp", OFF);
     }
 
     /// The only request about a rule since the last time: its number, the new rule and the
@@ -51,7 +65,7 @@ impl Home {
     /// With one plan that the device has taken.
     fn with_bell() -> (Home, u32) {
         let mut home = Home::with_door(None);
-        home.tell_rule(None);
+        home.tell_rule_and_off(None);
         let number = home.make_plan(&bell());
         let (asked, new, before) = home.asked_rule();
         assert_eq!((new.as_ref(), before), (Some(&rule(300)), None));
@@ -61,6 +75,26 @@ impl Home {
         assert_eq!(home.state_of(number), PlanState::OnDevice);
         assert!(home.rules.is_empty());
         (home, number)
+    }
+
+    /// The device measures this now.
+    fn warmth(&mut self, thousandths: i32) {
+        self.tell(ControlEvent::Bus {
+            owner: [7; 16],
+            is_accepted: true,
+        });
+        self.tell(ControlEvent::Sensor(DeviceSensor {
+            id: id("5F:temperature"),
+            part: "HTS221".into(),
+            is_certain: true,
+            what: "temperature".into(),
+            unit: "°C".into(),
+            thousandths: Some(thousandths),
+            measured: Some(self.time),
+            device: "balcony".into(),
+            room: None,
+            is_reached: true,
+        }));
     }
 
     #[track_caller]
@@ -99,6 +133,7 @@ fn without_a_word_of_the_device_evolos_does_it() {
         // It moves only after the lamp is off again.
         home.open(false);
         home.tell_rule(None);
+        home.measure("lamp", ON);
         assert!(home.rules.is_empty());
         assert_eq!(home.pass(300), lamp(false));
         assert_eq!(home.asked_rule().1, Some(rule(300)));
@@ -108,7 +143,7 @@ fn without_a_word_of_the_device_evolos_does_it() {
 #[test]
 fn a_device_that_cannot_leaves_it_to_evolos() {
     let mut home = Home::with_door(None);
-    home.tell_rule(None);
+    home.tell_rule_and_off(None);
     let number = home.make_plan(&bell());
     let (asked, ..) = home.asked_rule();
     let problem = ControlProblem::NotAllowed;
@@ -136,7 +171,7 @@ fn what_a_person_changes_or_removes_reaches_the_device() {
     home.save(true);
     let (asked, new, before) = home.asked_rule();
     assert_eq!((new, before), (None, Some(rule(60))));
-    home.tell_rule(None);
+    home.tell_rule_and_off(None);
     let note = home.tell(ControlEvent::Ruled { id: asked });
     assert_eq!(note, Some(Note::OnDevices(0)));
     assert!(home.rules.is_empty());
@@ -152,8 +187,9 @@ fn after_a_restart_the_device_goes_on_alone() {
     home.open(true);
     assert_eq!(home.obey(), [], "nobody has heard of the device yet");
     home.open(false);
-    home.tell_rule(Some(rule(300)));
-    // Nobody knows whether somebody has switched the lamp before.
+    // Somebody has switched the lamp while EvolOS was off.
+    home.tell_rule_that(Some(rule(300)), true);
+    home.measure("lamp", OFF);
     home.resume();
     home.open(true);
     assert_eq!(home.obey(), []);
@@ -171,6 +207,66 @@ fn a_button_still_works_after_a_person_switched_the_lamp() {
     home.resume();
     home.pass(20);
     assert!(home.rules.is_empty());
+
+    // A neighbor or the page of the device did it.
+    home.tell_rule_that(Some(rule(300)), true);
+    home.measure("lamp", ON);
+    assert!(home.rules.is_empty());
+    home.measure("lamp", OFF);
+    home.resume();
+}
+
+/// The person once turned the lamp off, and now the button turns it on.
+#[test]
+fn what_a_device_does_by_itself_was_not_somebody_else() {
+    let (mut home, _) = Home::with_bell();
+    home.switch("lamp", false);
+    home.pass(20);
+    home.rules.clear();
+    home.tell_rule(Some(rule(300)));
+    let note = home.tell(ControlEvent::Thing(output("lamp", ON)));
+    assert_eq!(note, None);
+    home.tell_rule_that(Some(rule(300)), true);
+    home.switch("lamp", false);
+    let note = home.tell(ControlEvent::Thing(output("lamp", ON)));
+    assert_eq!(note, Some(Note::ChangedElsewhere));
+}
+
+/// EvolOS begins, and the fan moves once it is cool again.
+#[test]
+fn a_fan_in_the_heat_moves_later() {
+    let mut home = Home::with_door(None);
+    home.tell_rule_and_off(None);
+    home.warmth(26_000);
+    let number = home.make_plan(&Plan {
+        does: PlanDoes::While,
+        ..warm()
+    });
+    assert_eq!(home.obey(), lamp(true));
+    assert!(home.rules.is_empty());
+    assert_eq!(home.state_of(number), PlanState::Running);
+    home.warmth(20_000);
+    assert_eq!(home.obey(), lamp(false));
+    home.pass(1);
+    let (asked, new, _) = home.asked_rule();
+    home.tell_rule(new);
+    home.tell(ControlEvent::Ruled { id: asked });
+    assert_eq!(home.state_of(number), PlanState::OnDevice);
+}
+
+#[test]
+fn a_device_that_does_not_take_a_change_is_not_silent() {
+    let (mut home, number) = Home::with_bell();
+    let stopped = Plan {
+        runs: false,
+        ..bell()
+    };
+    home.save_plan(71, Some(number), &stopped);
+    home.save(true);
+    let (asked, ..) = home.asked_rule();
+    let problem = ControlProblem::NotAllowed;
+    home.tell(ControlEvent::Failed { id: asked, problem });
+    assert_eq!(home.state_of(number), PlanState::NotTaken);
 }
 
 #[test]

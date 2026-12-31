@@ -92,7 +92,9 @@ impl State {
             | State::Plan(PlanState::Ready | PlanState::Running | PlanState::OnDevice) => {
                 Mood::Well
             }
-            State::Quiet | State::NotBegun | State::Plan(PlanState::Stopped) => Mood::Pale,
+            State::Quiet
+            | State::NotBegun
+            | State::Plan(PlanState::Stopped | PlanState::NotTaken) => Mood::Pale,
             _ => Mood::Red,
         }
     }

@@ -273,12 +273,13 @@ mod tests {
                 ControlEvent::Rule {
                     output: lamp(),
                     rule: Some(rule),
+                    waits: true,
                 },
                 &[
                     &[15],
                     &[7; 16][..],
                     b"\x04lamp",
-                    &[1, 1, 2, 0xAC, 2, 5, 1, 7],
+                    &[1, 1, 2, 0xAC, 2, 5, 1, 7, 1],
                 ]
                 .concat(),
             ),

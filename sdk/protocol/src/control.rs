@@ -113,7 +113,9 @@ pub struct OutputRule {
 /// Times are in milliseconds, and values in thousandths.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum RuleWhen {
-    /// On for this time when the input goes on. Until it is over, the input changes nothing.
+    /// On for this time when the input goes on. Each time that it goes on again, the time
+    /// begins anew, as at EvolOS. A device that cannot do that gets no such rule, and the
+    /// answer is [`ControlProblem::TooOld`].
     Pressed { input: ThingId, time: u32 },
     /// On from `on` in the direction away from `off`, until it is back at `off`.
     Measured { sensor: ThingId, on: i32, off: i32 },
@@ -171,10 +173,14 @@ pub enum ControlRequest {
         rule: Option<OutputRule>,
         /// The one of the last [`ControlEvent::Rule`]. If the device has another one by
         /// now, nothing changes, and [`ControlProblem::Changed`] comes after the new one.
+        /// After [`ControlProblem::Unconfirmed`], another [`ControlEvent::Rule`] follows as
+        /// soon as the device was asked, also if nothing changed.
         instead_of: Option<OutputRule>,
     },
     /// Somebody switched this output, and since then its rule waits. Now the rule counts
-    /// again, at once. The answers are the same as with [`ControlRequest::KeepRule`].
+    /// again, at once. What its input started before is over, or a lamp that a person has
+    /// just turned off would go on again. The answers are the same as with
+    /// [`ControlRequest::KeepRule`].
     Resume { id: u32, output: ThingId },
 }
 
@@ -253,10 +259,15 @@ pub enum ControlEvent {
     /// What the device says that it does with this output by itself. `None` means that it
     /// said that there is nothing. As long as none of these came, nobody knows it, also
     /// after [`ControlEvent::Complete`]. After a start, each output gets one before the
-    /// first [`ControlEvent::Thing`] that says that its device is reached.
+    /// first [`ControlEvent::Thing`] that says that its device is reached. It comes again
+    /// with each change, and each time the [`ControlEvent::Thing`] that was read together
+    /// with it follows, also if that is as before.
     Rule {
         output: ThingId,
         rule: Option<OutputRule>,
+        /// Somebody else has switched the output, such as a person or a neighbor. The rule
+        /// does nothing until [`ControlRequest::Resume`].
+        waits: bool,
     },
     /// The device keeps the rule, or it counts again.
     Ruled {

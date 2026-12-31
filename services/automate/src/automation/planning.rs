@@ -273,7 +273,13 @@ impl Automation {
         if !self.can_save() {
             return None;
         }
-        let request = self.placing.next(&self.wanted_on_devices());
+        let wanted = self.wanted_on_devices();
+        let is = Measured {
+            things: &self.things,
+            watching: &self.watching,
+            wishes: &self.wishes,
+        };
+        let request = self.placing.next(&wanted, &is);
         if self.placing.take_news() {
             self.memory.changed();
         }
@@ -289,7 +295,10 @@ impl Automation {
         now: Duration,
     ) {
         if matches!(result, Ok(_) | Err(ControlProblem::Unconfirmed)) || is_elsewhere {
-            self.placing.switched(&wish.thing);
+            let kept = self.things.get(&wish.thing);
+            let reported = kept.and_then(|kept| kept.thing.reported);
+            let is_known = wish.has_news || result.is_ok_and(|on| reported == Some(on));
+            self.placing.switched(&wish.thing, !is_known);
         }
         match (wish.job, result) {
             // It answered, but did something else.
@@ -358,7 +367,10 @@ impl Automation {
         let plans = self.watching.nets.plans();
         let states = plans.map(|(number, plan)| {
             let state = match around.state(number, plan, &self.running, now) {
-                PlanState::Ready if self.placing.is_on_device(number, plan) => PlanState::OnDevice,
+                PlanState::Ready if self.placing.is_on_device(plan) => PlanState::OnDevice,
+                PlanState::Ready | PlanState::Stopped if self.placing.is_behind(number, plan) => {
+                    PlanState::NotTaken
+                }
                 state => state,
             };
             (number, state, self.running.last(number))

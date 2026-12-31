@@ -410,7 +410,7 @@ fn read(data: &[u8]) -> Result<Saved, Unreadable> {
         _ => (Planned::default(), rest),
     };
     let (places, rest) = match *form {
-        FORM => read_all::<(ThingId, Placed)>(rest, MAX_PLANS)?,
+        FORM => read_all::<(ThingId, Vec<Placed>)>(rest, MAX_PLANS)?,
         _ => (Vec::new(), rest),
     };
     let count = places.len();
@@ -420,6 +420,7 @@ fn read(data: &[u8]) -> Result<Saved, Unreadable> {
         // None may come twice.
         && places.len() == count
         && places.keys().all(|id| id.name.len() <= MAX_NAME)
+        && places.values().all(|rules| !rules.is_empty())
         && rest.is_empty();
     let purposes = purposes.into_iter().map(|one| (one.sensor.clone(), one));
     let saved = || Saved {
@@ -608,11 +609,11 @@ mod tests {
         saved.planned.last_plan = 9;
         let mut data = write(&saved);
         assert_eq!(data[0], FORM_WITHOUT_PLACES);
-        saved.places.insert(thing("lamp"), placed(9));
+        saved.places.insert(thing("lamp"), vec![placed(9)]);
         data[0] = 5;
         data.push(1);
         data.extend([0xFF; 16]);
-        data.extend(b"\x04lamp\x09\x01\x00");
+        data.extend(b"\x04lamp\x01\x09\x01\x00");
         data.extend([0xFF; 16]);
         data.extend(b"\x06button\xAC\x02\x00");
         assert_eq!(write(&saved), data);
@@ -626,7 +627,8 @@ mod tests {
     fn rules_on_devices_leave_room_for_the_rest() {
         let mut saved = Saved::default();
         saved.planned.last_plan = 9;
-        let places = (0..MAX_PLANS).map(|number| (thing(format!("{number:0>32}")), placed(9)));
+        let places =
+            (0..MAX_PLANS).map(|number| (thing(format!("{number:0>32}")), vec![placed(9)]));
         saved.places = places.collect();
         let mut memory = Memory::default();
         assert!(memory.keep(saved, false));
@@ -641,7 +643,7 @@ mod tests {
         let mut state = Saved::default();
         state.planned.last_plan = 9;
         let mut own = state.clone();
-        own.places.insert(thing("lamp"), placed(9));
+        own.places.insert(thing("lamp"), vec![placed(9)]);
         let taken = Memory::default().take(state.clone(), own.clone(), false);
         assert_eq!(taken.places, own.places, "nothing changed there");
         let taken = Memory::default().take(own.clone(), state, false);

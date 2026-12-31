@@ -94,11 +94,11 @@ picture = "devices.png"
 address = "features/remote-maintenance"
 name = "Remote maintenance"
 title = "Remote maintenance with EvolOS: PCs and microcontrollers"
-description = "See how another PC is, restart it, see its screen and update boards over the network. Without an account, and never in secret."
+description = "See the screen of another PC, use its mouse and keyboard, restart it and update boards over the network. No account, and never in secret."
 source = "website/remote-maintenance.md"
 lead = "Remote maintenance in EvolOS means: you look after your other PCs and boards from the one in front of you, in your own network and without an account."
 picture = "see-another-screen.png"
-answers = ["other-computers", "other-screens", "device-firmware"]
+answers = ["other-computers", "other-screens", "operate", "device-firmware"]
 
 [[page]]
 address = "security"

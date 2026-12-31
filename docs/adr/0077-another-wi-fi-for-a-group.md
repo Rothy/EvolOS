@@ -142,7 +142,7 @@ Not tested: a real device, a real Wi-Fi and a real PC. The [scenes in QEMU](../.
 
 - Firmware that remembers two networks, and moves only once EvolOS confirmed it. The place that tells a device to change and the one that judges the result are small and [apart from the rest](../../services/devices/src/device/moving.rs), so that they can be exchanged.
 - A new password for a Wi-Fi that keeps its name.
-- Handing passwords from one manager to another.
+- Handing passwords from one manager to another. So only the one that keeps the list of devices can move them, or give one another Wi-Fi on its page. On each of the others, a person can [change the rules and stop a move](0051-units.md#what-is-built-of-this), see how far it is, and give a device its Wi-Fi over the cable.
 
 ## Alternatives
 

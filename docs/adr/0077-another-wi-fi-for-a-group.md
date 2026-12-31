@@ -1,6 +1,6 @@
 # ADR 0077: How a group of devices gets another Wi-Fi
 
-- **Status:** Proposed. What the maintainer decided on 2026-12-29 and 2026-12-30 is marked, everything else is a proposal
+- **Status:** Accepted by the maintainer on 2026-12-31. What they decided before, on 2026-12-29 and 2026-12-30, is marked
 - **Date:** 2026-12-30
 
 ## Context
@@ -28,7 +28,7 @@ Also on 2026-12-30, with "ja" ("yes"): the cell `devices` may see the password f
 
 ## Decision
 
-Except for what is marked above, all of this is proposed.
+The maintainer accepted all of this on 2026-12-31. What they decided themselves before is marked above.
 
 ### A rule says what should be, and moves nothing
 

@@ -1,6 +1,6 @@
 # ADR 0076: EvolOS gives devices their Wi-Fi from the file of keys
 
-- **Status:** Proposed. What the maintainer decided on 2026-12-29 and 2026-12-30 is marked, everything else is a proposal
+- **Status:** Accepted by the maintainer on 2026-12-31. What they decided before, on 2026-12-29 and 2026-12-30, is marked
 - **Date:** 2026-12-30
 
 ## Context
@@ -29,7 +29,7 @@ This decision is about the first part, a device at the cable. [ADR 0077](0077-an
 
 ## Decision
 
-Except for what is marked above, all of this is proposed.
+The maintainer accepted all of this on 2026-12-31. What they decided themselves before is marked above.
 
 ### EvolOS asks the device before it asks the person
 

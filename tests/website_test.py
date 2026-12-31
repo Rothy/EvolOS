@@ -74,6 +74,13 @@ class Website(unittest.TestCase):
         self.assertEqual(notify.changes(before, now), [f"{build.SITE}/", f"{build.SITE}/added/", f"{build.SITE}/gone/"])
         self.assertEqual(notify.changes(now, now), [])
 
+    def test_the_workflow_keeps_folders_and_lists_apart(self) -> None:
+        workflow = (ROOT / ".github/workflows/website.yml").read_text(encoding="utf-8")
+        folders = set(re.findall(r"mkdir -p target/website/(\S+)", workflow))
+        lists = set(re.findall(r"> \.\./(\S+)", workflow))
+        self.assertTrue(folders and lists)
+        self.assertEqual(folders & lists, set())
+
     def test_a_notice_carries_the_key(self) -> None:
         with mock.patch("urllib.request.urlopen") as call:
             call.return_value.__enter__.return_value.status = 202

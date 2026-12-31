@@ -6,6 +6,18 @@ use evolos_protocol::AutomationRequest;
 
 use crate::state::Automation;
 
+/// What a sentence of a person is about.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Meant {
+    /// An automation that does not exist yet.
+    #[default]
+    New,
+    /// The saved one with this number.
+    Plan(u32),
+    /// The one that is open and not saved yet.
+    Draft,
+}
+
 /// Why a wish of a person is no plan yet.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum NoPlan {
@@ -15,6 +27,14 @@ pub enum NoPlan {
     Several(String),
     /// It is there, but cannot start or do that.
     Unfit(String),
+    /// The one that is open has unsaved work of the person, which would be lost.
+    Unsaved,
+    /// The one before is still being saved.
+    Saving,
+    /// What it is about does not exist any more.
+    Gone,
+    /// There are as many as EvolOS can keep.
+    Full,
     /// Automation cannot save anything now.
     NotNow,
 }
@@ -26,17 +46,28 @@ impl Automation {
         self.name_of_selected()
     }
 
-    /// The number of the one plan that is selected. A model that wants to change it says
-    /// this number later, so nobody changes another one than the person asked about.
-    pub fn selected_plan(&mut self) -> Option<u32> {
+    /// What a sentence such as "ten minutes later" is about: the one that is open and not
+    /// saved yet, else the saved one that is selected. Whoever asks a model keeps the answer
+    /// until the model has answered, so nobody changes another one than the person meant.
+    pub fn meant(&mut self) -> Option<Meant> {
+        self.refresh_net();
+        if self.has_draft_to_change() {
+            return Some(Meant::Draft);
+        }
+        self.meant_plan().map(Meant::Plan)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn selected_plan(&mut self) -> Option<u32> {
         self.refresh_net();
         self.meant_plan()
     }
 
-    /// Shows a plan that nobody has agreed to yet. With a number in `changes`, it takes the
-    /// place of that plan, whatever is selected by now. The person saves it or leaves it.
-    pub fn propose(&mut self, wish: &PlanWish, changes: Option<u32>) -> Result<(), NoPlan> {
-        self.show_wish(wish, changes)
+    /// Shows a plan that nobody has agreed to yet, in the place of what it is about. The
+    /// person saves it or leaves it. Nothing has the focus afterwards, so that no key that
+    /// was meant for something else can save it. The next Tab leads to Save.
+    pub fn propose(&mut self, wish: &PlanWish, about: Meant) -> Result<(), NoPlan> {
+        self.show_wish(wish, about)
     }
 
     /// Asks the person whether this plan shall go. `false` if it does not exist.

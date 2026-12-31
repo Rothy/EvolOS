@@ -404,7 +404,7 @@ fn a_copy_shows_the_groups_and_changes_nothing() {
     let mut view = home(&all, None, Watched::Well);
     assert!(says(&mut view, "New group") && says(&mut view, "Change"));
     view.event(AutomationEvent::Devices(DevicesState::Passive));
-    assert!(says(&mut view, "Windows, Downstairs") && says(&mut view, "With the active manager"));
+    assert!(says(&mut view, "Windows, Downstairs") && says(&mut view, "With another computer"));
     assert!(!says(&mut view, "New group") && !says(&mut view, "When should"));
     assert_eq!(steps(&mut view), [GroupStep::Show(7)]);
     for one in [

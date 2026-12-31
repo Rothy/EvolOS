@@ -254,7 +254,10 @@ fn a_problem_stays_until_something_is_measured_or_wanted_again() {
         (Unreachable, "was not reached"),
         (Unconfirmed, "nobody knows whether"),
         (Busy, "Try again"),
-        (Passive, "active manager"),
+        (
+            Passive,
+            "another computer of your unit, so nothing happened",
+        ),
         (Refused, "refused"),
     ];
     for (problem, text) in all {
@@ -441,7 +444,8 @@ fn an_empty_view_says_what_to_do() {
         assert!(shows(&mut view, Action::ShowDevices));
     }
     view.event(AutomationEvent::Devices(DevicesState::Passive));
-    assert!(says(&mut view, "active manager"));
+    assert!(says(&mut view, "Automation runs on another computer"));
+    assert!(says(&mut view, "See and switch your things there"));
     write(&mut view, "x");
     assert!(
         !shows(&mut view, Action::Search),
@@ -1158,7 +1162,7 @@ fn the_active_manager_says_where_automation_runs_and_takes_it_back() {
         ] {
             assert!(says(&mut view, text), "{text}");
         }
-        assert!(!says(&mut view, "active manager"), "it is this one");
+        assert!(!says(&mut view, "keeps your list"), "it is this one");
         for size in [SIZE, NARROW] {
             assert!(has(&mut view, Action::RunHere, size), "{size:?}");
         }
@@ -1186,19 +1190,54 @@ fn it_does_not_come_back_while_the_stick_would_forget_that() {
 }
 
 #[test]
-fn a_passive_manager_only_says_where_automation_runs() {
+fn another_computer_says_where_automation_runs_and_shows_the_devices() {
     for mut view in two_views(DevicesState::Passive) {
         view.set_runs(elsewhere(Return::OnActive));
         for text in [
             APART,
-            "See and switch your things there. To change that, open the unit on the active \
-             manager.",
+            "See and switch your things there, or open the page of a device here. To change where \
+             it runs, open the unit on the computer that keeps your list.",
             "Runs on Kitchen",
         ] {
             assert!(says(&mut view, text), "{text}");
         }
         assert!(!says(&mut view, "Run it here"));
-        assert!(!has(&mut view, Action::RunHere, SIZE));
+        for size in [SIZE, NARROW] {
+            assert!(!has(&mut view, Action::RunHere, size), "{size:?}");
+            assert!(has(&mut view, Action::ShowDevices, size), "{size:?}");
+        }
+    }
+}
+
+/// People read who keeps the list, and not what the code calls it.
+#[test]
+fn no_text_has_a_word_of_the_code_for_a_role() {
+    let all = [
+        Runs::Here,
+        with_cellar(Contact::None),
+        with_cellar(Contact::Connected),
+        with_cellar(Contact::Refused),
+        elsewhere(Return::Now),
+        elsewhere(Return::NotYet),
+        elsewhere(Return::OnActive),
+    ];
+    for state in [
+        DevicesState::Active,
+        DevicesState::Passive,
+        DevicesState::Missing,
+    ] {
+        for runs in &all {
+            for mut view in two_views(state) {
+                view.event(AutomationEvent::Unreadable(true));
+                view.set_runs(runs.clone());
+                for size in [SIZE, NARROW] {
+                    let shown = texts(&mut view, size).join(" ").to_lowercase();
+                    for word in ["active manager", "passive", "keeper"] {
+                        assert!(!shown.contains(word), "{word} with {runs:?} and {state:?}");
+                    }
+                }
+            }
+        }
     }
 }
 
@@ -1253,7 +1292,7 @@ fn whoever_is_connected_or_refused_learns_something_else() {
     }
 }
 
-/// Devices belong to the other EvolOS, so nobody can pair one here.
+/// Each computer of the unit can pair a device, also the one that runs Automation.
 #[test]
 fn whoever_runs_automation_without_things_says_where_to_pair() {
     let mut view = with([]);
@@ -1265,9 +1304,11 @@ fn whoever_runs_automation_without_things_says_where_to_pair() {
         Paired::Accepted,
     ] {
         view.set_paired(paired);
-        assert!(says(&mut view, "on the EvolOS that manages them"));
+        assert!(says(&mut view, "here or on another computer of the unit"));
         assert!(says(&mut view, "Managed by Cellar"));
-        assert!(!has(&mut view, Action::ShowDevices, SIZE));
+        for size in [SIZE, NARROW] {
+            assert!(has(&mut view, Action::ShowDevices, size), "{size:?}");
+        }
     }
 }
 
@@ -1297,15 +1338,15 @@ fn a_late_wish_is_told_where_to_go() {
     view.event(AutomationEvent::Devices(DevicesState::Passive));
     view.set_runs(elsewhere(Return::Now));
     assert!(says(&mut view, "so nothing happened. Switch this there"));
-    assert!(!says(&mut view, "active manager"));
+    assert!(!says(&mut view, "another computer of your unit"));
 }
 
 /// The note said where to go. Once this EvolOS can switch again, that is wrong.
 #[test]
 fn a_late_wish_is_forgotten_once_automation_is_back() {
     let problem = ControlProblem::Passive;
-    let note = "so nothing happened. Switch this there";
-    let old_note = "Do this on the active manager";
+    let note = "Automation runs on another EvolOS now, so nothing happened";
+    let old_note = "Automation runs on another computer of your unit, so nothing happened";
     let with = || {
         // Without the right "Observe", no measurement ever takes the note away.
         let mut view = with([thing("lamp", None, None)]);

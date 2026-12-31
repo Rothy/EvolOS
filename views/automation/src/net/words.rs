@@ -484,8 +484,7 @@ pub(super) const GROUP_NOT_SAVED: &str = "What you did with a group is not saved
 pub(super) const UNREADABLE: &str = "This version cannot read what Automation has saved.";
 pub(super) const MISSING: &str =
     "Your devices have not answered yet, so nothing can be switched now.";
-pub(super) const PASSIVE: &str =
-    "This EvolOS only keeps a copy. Your automations run on the active manager.";
+pub(super) const PASSIVE: &str = "Your automations run on another computer of your unit.";
 pub(super) const APART: &str = "Automation and your devices are not on the same EvolOS.";
 pub(super) const UNANSWERED: &str = "Automation started again before it had answered you.";
 pub(super) const IGNORED: &str = "There is more in this net than EvolOS can show.";

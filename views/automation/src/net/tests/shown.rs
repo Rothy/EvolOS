@@ -387,7 +387,10 @@ fn what_needs_a_person_stands_above_the_net() {
     assert!(says(&mut view, "Your devices have not answered yet"));
     assert!(says(&mut view, "There are 2 more messages."));
     view.event(AutomationEvent::Devices(DevicesState::Passive));
-    assert!(says(&mut view, "This EvolOS only keeps a copy."));
+    assert!(says(
+        &mut view,
+        "Your automations run on another computer of your unit."
+    ));
     let mut view = home();
     let since = NOW - Duration::from_secs(60);
     view.event(AutomationEvent::Sensor(crate::tests::cards::freezer(

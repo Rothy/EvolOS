@@ -34,7 +34,7 @@ All checks together take more than an hour. So nobody runs them for a change, ho
 
 - **The scenes in QEMU** that use what you changed, by a part of their name: `python tests/qemu/boot_test.py "builds a driver"`
 
-**Builds take turns.** If you work in several copies of the repository, or several agents do, many builds at the same time slow down the whole PC. With `python tools/turn.py` in front, a command waits until it is next, says which builds run now, and leaves some processors free for you. Two builds run at the same time, but only one of the tools in each copy. The tools and tests here do that by themselves when they build. Do not put it in front of a test in QEMU or a program that keeps running, because everybody else would wait for its end.
+**Builds take turns.** If you work in several copies of the repository, or several agents do, many builds at the same time slow down the whole PC. With `python tools/turn.py` in front, a command waits until it is next, says which builds run now, and leaves some processors free for you. Two builds run at the same time, but only one of the tools in each copy. With `EVOLOS_TURN_FIRST` set, a build is the next one. That is only for the test agent, because many others wait for its rounds. The tools and tests here do that by themselves when they build. Do not put it in front of a test in QEMU or a program that keeps running, because everybody else would wait for its end.
 
 After a change to the kernel, the boot loader or the protocol between the cells, that is more scenes, but still not all of them. A new version needs the [update test](../tests/qemu/update_test.py) too.
 

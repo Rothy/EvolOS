@@ -38,8 +38,8 @@ buttons!(Step {
 buttons!(DraftStep {
     Reach::Picture => Open(_), Dial(_), Done, Search, Cancel;
     Reach::Action("make_automation") => Begins(_), Contact(_), Value(_), Output(_), Group(_),
-        On(_), Above(_), Does(_), Turn(..), Day(_), Days(_), Once, Sun(_), Clock, Long(_),
-        AnyTime;
+        On(_), Above(_), Does(_), Turn(..), Day(_), Days(_), Once, Sun(_), Clock, Long(_), You,
+        AnyTime, Words;
     // Nothing runs before a person agreed to it here.
     Reach::Person => Save;
 });

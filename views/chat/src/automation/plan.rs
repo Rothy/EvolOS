@@ -125,6 +125,15 @@ pub(super) fn why_not(problem: &NoPlan) -> (String, bool) {
             "Automation on this EvolOS cannot save anything now.".into(),
             false,
         ),
+        NoPlan::Elsewhere(Some(name)) => {
+            let name = one_line(name);
+            let text = format!("Automation runs on \"{name}\". Say it there.");
+            (text, false)
+        }
+        NoPlan::Elsewhere(None) => (
+            "Automation runs on another EvolOS of your unit. Say it there.".into(),
+            false,
+        ),
     }
 }
 

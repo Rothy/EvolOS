@@ -43,6 +43,8 @@ pub enum NoPlan {
     Full,
     /// Automation cannot save anything now.
     NotNow,
+    /// Another EvolOS of the unit runs Automation, with its name if it is known.
+    Elsewhere(Option<String>),
 }
 
 impl Automation {

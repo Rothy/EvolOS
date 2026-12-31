@@ -1,6 +1,6 @@
 //! What the page "Wi-Fi" of the devices needs from this program: the names of the networks,
 //! the way to the keys, and time to read before a click counts.
-//! See docs/adr/0076-wi-fi-for-devices.md
+//! See docs/adr/0077-another-wi-fi-for-a-group.md
 
 use evolos_devices_view::{Action as Change, KeysWish};
 use evolos_protocol::{Key, KeysRequest, keys};

@@ -107,7 +107,7 @@ If the planned way stops in the middle, the old one takes over again. Its number
 
 | Sent | Not sent |
 |---|---|
-| Devices with names, tags, functions and rights, folders, the list of managers, centers, automations | The private key of the manager |
+| Devices with names, tags, functions and rights, folders, the list of managers, centers, automations, the names in the [rules for Wi-Fi](0077-another-wi-fi-for-a-group.md) | The private key of the manager |
 | Who runs [Automation](0056-automation-beside-devices.md#active-and-passive-once-for-all), and what it remembers | |
 | | Keys from `keys.kdbx`: [EvolOS copies them only from a stick](0025-models-in-the-cloud-and-keys.md). How they get to another manager is [issue 5](https://github.com/Rothy/EvolOS/issues/5) |
 

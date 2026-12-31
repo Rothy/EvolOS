@@ -1,5 +1,5 @@
 """Two devices with the same tag move to another Wi-Fi over the network, one after the other,
-after a person agreed to their names. See docs/adr/0076-wi-fi-for-devices.md
+after a person agreed to their names. See docs/adr/0077-another-wi-fi-for-a-group.md
 
 The keys are also in views/chat/src/devices/wifi/steps_tests.rs, which needs no QEMU."""
 

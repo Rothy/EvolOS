@@ -1,6 +1,6 @@
 //! The page "Wi-Fi" of the devices: which Wi-Fi all of them use, which one a group uses
 //! instead, and how far a move is. A rule moves nothing and holds no password.
-//! See docs/adr/0076-wi-fi-for-devices.md
+//! See docs/adr/0077-another-wi-fi-for-a-group.md
 
 mod agree;
 #[cfg(test)]

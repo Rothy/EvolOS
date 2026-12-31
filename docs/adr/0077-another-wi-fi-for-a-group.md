@@ -90,7 +90,7 @@ The page names the others, and they hold up nobody.
 
 ## Limits
 
-- **Firmware 0.9.x keeps a Wi-Fi in which EvolOS does not reach it,** for example one for guests. Then only the cable helps. Because one device goes first, this happens to one device, and later to two at most. The dialog has to say so.
+- **Firmware 0.9.x keeps a Wi-Fi in which EvolOS does not reach it,** for example one for guests. Then only the cable helps. Because one device goes first, this happens to one device, and later to two at most. The dialog says so.
 - **Older firmware cannot move.** It needs [new firmware](0055-firmware-from-evolos.md) or the cable first. On 2026-12-30, 0.9.1 is not on `main` yet, so no real device can be moved until then.
 - **An older manager cannot read version 7 of the list.** While there is a rule, it gets no new copy of the list. A new version of EvolOS there helps, or removing all rules.
 - **A manager that was removed still knows the passwords** in its own file of keys. Only a new password for the Wi-Fi shuts it out.
@@ -102,7 +102,7 @@ The page names the others, and they hold up nobody.
 
 ## Tested
 
-On a PC, with the code of the real firmware on boards in memory and the real encryption. The radio and the cell `keys` were played by the tests:
+The service `devices`, on a PC, with the code of the real firmware on boards in memory and the real encryption. The radio and the cell `keys` were played by the tests:
 
 - Up to 30 devices move. The first or a later one goes back, is out of reach, starts anew or refuses, and each end of a move is reached.
 - EvolOS starts again at each second of a move. Nobody is told after that without a press.
@@ -110,7 +110,15 @@ On a PC, with the code of the real firmware on boards in memory and the real enc
 - New firmware and a move, one begun at different moments of the other, never overlap.
 - The cell as a whole pairs one device and moves another one with the same password. The tests look for this password in all messages to the chat, in the log, in the saved list and in the copy for other managers.
 
-Not tested: a real device, a real Wi-Fi and EvolOS in QEMU. These tests are about the service `devices`, not about the page.
+[All parts together](../../tests/arriving) run on a PC as well: the chat with the page and the cells `devices`, `keys`, `wifi` and `automate`, with up to five devices that run the code of the real firmware. A person opens the page there, chooses the Wi-Fi and reads the names before the yes. Played are the drivers, the stick, the access points and the person:
+
+- A rule for all, and another Wi-Fi for a group of three, from the file of keys and typed. A device outside of the group is told nothing. A new device at the cable gets the Wi-Fi of the rule, and a tag that is set later only asks.
+- The first device does not find the Wi-Fi, gets a mistyped password or is not reached. The password changes in the middle, two devices are away, one has old firmware, a person presses stop. A device that nobody reaches any more comes back with the cable.
+- The power goes, or the cell `keys` crashes, at each half second of a move. No device gets lost, nobody else is told, and one more press moves the rest.
+- A second computer of the unit with the same file of keys sees the rules and moves nothing, also after it took over, until somebody presses there. Somebody who operates this computer from another one can do everything on the page, but a click for what they have not seen yet does nothing. That session itself is played.
+- The tests look for each password and each name of a network in all messages between the cells, in the log, on both sticks, in the copy for the other manager and in what a model learns when a person asks about the open page. Only the names in the rules are on the stick.
+
+Not tested: a real device, a real Wi-Fi and a real PC. The [scenes for QEMU](../../tests/qemu/device_wifi.py) are written, but nobody has run them yet.
 
 ## Not built
 

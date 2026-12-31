@@ -20,6 +20,7 @@ use evolos_setup::network;
 use super::{Scene, draw_fact};
 use crate::{
     app::{Action, App, Question},
+    settings::agreed_to,
     web::Asked,
 };
 
@@ -98,6 +99,7 @@ impl App {
         let forgets = "The conversation is not saved.";
         let restart = (Action::Run(Call::Restart), "Restart");
         let shut_down = (Action::Run(Call::ShutDown), "Shut down", Look::Strong);
+        let value;
         let (title, text, buttons) = match question {
             Question::Power => (
                 "Shut down or restart?",
@@ -111,6 +113,7 @@ impl App {
             ),
             Question::Call(call) => {
                 let use_it = (Action::Run(call), "Use it", Look::Strong);
+                value = agreed_to(call);
                 let (title, text, button) = match call {
                     Call::Restart => (
                         "Restart this PC?",
@@ -135,6 +138,8 @@ impl App {
                         (Action::Run(call), "Look", Look::Strong),
                     ),
                     Call::CheckNetwork => ("Check the network?", "", use_it),
+                    Call::Set(..) => ("Change this setting?", value.as_str(), use_it),
+                    Call::Undo => ("Take the last change back?", "", use_it),
                     Call::MakeTool => ("Make a tool?", "", use_it),
                     Call::OpenView => ("Open this view?", "", use_it),
                     Call::UseView => ("Use this view?", "", use_it),

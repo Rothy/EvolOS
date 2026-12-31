@@ -6,6 +6,7 @@
 extern crate alloc;
 
 mod marks;
+mod reach;
 mod shown;
 mod state;
 #[cfg(test)]

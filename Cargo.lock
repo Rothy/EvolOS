@@ -1566,6 +1566,7 @@ dependencies = [
 name = "evolos-analysis-view"
 version = "0.1.0"
 dependencies = [
+ "evolos-actions",
  "evolos-device",
  "evolos-elements",
  "evolos-protocol",
@@ -2334,6 +2335,7 @@ dependencies = [
 name = "evolos-tasks-view"
 version = "0.1.0"
 dependencies = [
+ "evolos-actions",
  "evolos-elements",
  "evolos-protocol",
  "evolos-setup",

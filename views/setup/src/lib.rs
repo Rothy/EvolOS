@@ -18,12 +18,14 @@ pub mod models;
 pub mod network;
 mod other_keys;
 mod question;
+mod reach;
 mod sections;
 mod settings;
 mod sharing;
 mod sound;
 mod state;
 mod updates;
+mod values;
 mod view;
 mod wifi;
 
@@ -33,6 +35,7 @@ pub use question::key_of;
 pub use sections::LOSES_NETWORK;
 pub use sharing::{Consent, Consents, Part};
 pub use state::{LONGEST_PASSPHRASE, Setup};
+pub use values::shown;
 pub use view::{Known, OwnModel, layout_name};
 
 use alloc::{format, string::String};
@@ -130,10 +133,6 @@ pub enum Action {
     FindUpdate,
     InstallUpdate,
     StopUpdate,
-    /// Louder or quieter by one step.
-    Volume(bool),
-    /// Mutes everything, or ends that.
-    Mute,
     TrySound,
     /// Opens the question whether to erase the disk with this number.
     Install(u32),

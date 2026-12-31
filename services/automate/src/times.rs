@@ -6,8 +6,8 @@ use evolos_protocol::{EVERY_DAY, MINUTES_OF_DAY};
 use evolos_zones::Zone;
 
 const DAY: i64 = MINUTES_OF_DAY as i64;
-/// Longer than any clock is set back or forward at once.
-const AROUND: i64 = 3 * 60;
+/// In the far north and south, the sun can stay away for half a year.
+const YEAR: i64 = 366;
 
 /// Where a person is, and when the steady clock began there. Every minute here is counted
 /// from 1970: a real one in UTC, a local one on the clock of the place.
@@ -57,18 +57,55 @@ impl Place {
         days: u8,
         is_done: impl Fn(i64) -> bool,
     ) -> Option<i64> {
-        let offset = self.offset(after);
-        let today = day(after + offset);
+        let today = day(self.local(after));
         // When the clock is set back, the local minute can be an earlier one.
         let days = (today - 1..=today + 8).filter(|day| is_on(*day, days) && !is_done(*day));
-        let mut minutes = days.flat_map(|day| {
-            let local = day * DAY + i64::from(time);
-            let near = local - offset;
-            let (one, other) = (self.offset(near - AROUND), self.offset(near + AROUND));
-            let around = local - one.max(other)..=local - one.min(other);
-            around.filter(move |minute| *minute > after && self.reached(*minute).contains(&local))
-        });
-        minutes.next()
+        let mut minutes = days.flat_map(|day| self.minutes_of(day, time));
+        minutes.find(|minute| *minute > after)
+    }
+
+    /// The real minute with this local time on this day. If it comes twice, the first one.
+    pub fn once(&self, day: u32, time: u16) -> Option<i64> {
+        self.minutes_of(day.into(), time).next()
+    }
+
+    /// Each real minute with this local time on this day. In autumn, that can be two.
+    fn minutes_of(&self, day: i64, time: u16) -> impl Iterator<Item = i64> + use<'_> {
+        let local = day * DAY + i64::from(time);
+        // No place is a whole day away from UTC, so the clock is set between these at most.
+        let (one, other) = (self.offset(local - DAY), self.offset(local + DAY));
+        let around = local - one.max(other)..=local - one.min(other);
+        around.filter(move |minute| self.reached(*minute).contains(&local))
+    }
+
+    /// The real minute that is so many minutes after the sun sets on this day, or rises.
+    fn sun(&self, day: i64, sets: bool, after: i16) -> Option<i64> {
+        Some(self.zone.sun(day, sets)? + i64::from(after))
+    }
+
+    /// The day whose sunset or sunrise brings this real minute, if there is one. That can
+    /// be the day before, as the sun can set after midnight.
+    pub fn day_by_sun(&self, minute: i64, sets: bool, after: i16) -> Option<i64> {
+        let today = day(self.local(minute));
+        (today - 1..=today + 1).find(|day| self.sun(*day, sets, after) == Some(minute))
+    }
+
+    /// The next one of them, as in [`Place::next`].
+    pub fn next_by_sun(
+        &self,
+        later_than: i64,
+        (sets, after, days): (bool, i16, u8),
+        is_done: impl Fn(i64) -> bool,
+    ) -> Option<i64> {
+        if !self.zone.has_sun() {
+            return None;
+        }
+        let today = day(self.local(later_than));
+        let mut days = (today - 1..=today + YEAR).filter(|day| is_on(*day, days) && !is_done(*day));
+        days.find_map(|day| {
+            self.sun(day, sets, after)
+                .filter(|minute| *minute > later_than)
+        })
     }
 
     /// Whether it is between the two times of a day now. The first can be the later one.
@@ -175,6 +212,59 @@ mod tests {
                 }
             }
         }
+    }
+
+    /// Compared with a look at every minute.
+    #[test]
+    fn no_sunset_is_missed() {
+        let at = |name| Place {
+            started: 0,
+            zone: evolos_zones::find(name).unwrap(),
+        };
+        // 20 June 2027. In Reykjavik, the sun sets after midnight then.
+        let june = 1_813_449_600 / 60;
+        for place in [at("Europe/Berlin"), at("Atlantic/Reykjavik")] {
+            for around in [SPRING, june, AUTUMN] {
+                for (sets, after) in [(false, 0), (true, 0), (false, -180), (true, 180)] {
+                    let days = |minute| place.day_by_sun(minute, sets, after);
+                    let all = (around - 2 * DAY..around + 3 * DAY).filter_map(|minute| {
+                        let day = days(minute)?;
+                        Some((minute, day))
+                    });
+                    let all: Vec<(i64, i64)> = all.collect();
+                    assert!((4..=6).contains(&all.len()), "once a day: {all:?}");
+                    assert!(all.windows(2).all(|two| two[0].1 + 1 == two[1].1));
+                    for two in all.windows(2) {
+                        let next = |later_than, is_done: &dyn Fn(i64) -> bool| {
+                            place.next_by_sun(later_than, (sets, after, EVERY_DAY), is_done)
+                        };
+                        assert_eq!(next(two[0].0 - 1, &|_| false), Some(two[0].0));
+                        assert_eq!(next(two[0].0, &|_| false), Some(two[1].0));
+                        let done = |day| day == two[0].1;
+                        assert_eq!(next(two[0].0 - 1, &done), Some(two[1].0));
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn the_sun_comes_back_after_the_winter() {
+        let troll = Place {
+            started: 0,
+            zone: evolos_zones::find("Antarctica/Troll").unwrap(),
+        };
+        // 21 June 2027.
+        let winter = 1_813_536_000 / 60;
+        let next = troll.next_by_sun(winter, (false, 0, EVERY_DAY), |_| false);
+        let days = (next.unwrap() - winter) / DAY;
+        assert!((20..60).contains(&days), "{days}");
+        let utc = Place {
+            started: 0,
+            zone: evolos_zones::find("UTC").unwrap(),
+        };
+        let next = utc.next_by_sun(winter, (false, 0, EVERY_DAY), |_| false);
+        assert_eq!(next, None, "it has no city");
     }
 
     #[test]

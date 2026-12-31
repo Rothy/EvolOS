@@ -81,6 +81,17 @@ fn at(hour: u16, minute: u16, days: u8, does: PlanDoes) -> Plan {
     plan(PlanStart::At { minute, days }, does)
 }
 
+/// Only on the day with this real minute, which is no edge of a day in Berlin.
+fn once(near: i64, hour: u16, minute: u16, does: PlanDoes) -> Plan {
+    let day = (near / (24 * 60)) as u32;
+    let minute = hour * 60 + minute;
+    plan(PlanStart::Once { day, minute }, does)
+}
+
+fn sun(sets: bool, after: i16, days: u8, does: PlanDoes) -> Plan {
+    plan(PlanStart::Sun { sets, after, days }, does)
+}
+
 fn door(on: bool, does: PlanDoes) -> Plan {
     let thing = id("door");
     plan(PlanStart::Contact { thing, on }, does)
@@ -246,6 +257,156 @@ fn a_time_of_day_starts_on_its_days_and_wakes_nobody_before() {
     stage.wait(7 * DAY - 60);
     assert_eq!(stage.lamp(), [true, true, true, true, false, false]);
     assert!(stage.looks <= 7, "{}", stage.looks);
+}
+
+#[test]
+fn the_sun_starts_its_plans_once_a_day_and_wakes_nobody_before() {
+    let plans = [
+        sun(true, -30, WORKDAYS, PlanDoes::TurnsOn),
+        sun(false, 0, EVERY_DAY, PlanDoes::TurnsOff),
+    ];
+    let mut stage = Stage::at(MONDAY, plans);
+    stage.looks = 0;
+    stage.wait(7 * DAY);
+    let berlin = evolos_zones::find("Europe/Berlin").unwrap();
+    let monday = MONDAY / (24 * 60);
+    let mut expected = Vec::new();
+    for day in monday..monday + 7 {
+        let seconds = |sets, after| {
+            let minute = berlin.sun(day, sets).unwrap() + after;
+            ((minute - MONDAY) * 60) as u64
+        };
+        // On the first morning and on Sunday, it is off already, and is told once more.
+        expected.push((seconds(false, 0), "lamp".into(), false));
+        if day < monday + 5 {
+            expected.push((seconds(true, -30), "lamp".into(), true));
+        }
+    }
+    assert_eq!(stage.did(), expected);
+    assert!(stage.looks <= 13, "{}", stage.looks);
+}
+
+#[test]
+fn a_sunset_that_is_over_does_not_start_anything() {
+    // Monday, 18:00, about two hours after it.
+    let evening = MONDAY + 12 * 60;
+    let mut stage = Stage::at(evening, [sun(true, 0, EVERY_DAY, PlanDoes::TurnsOn)]);
+    assert_eq!(stage.lamp(), []);
+    stage.wait(20 * 3600);
+    assert_eq!(stage.lamp(), []);
+    // Somebody plays with the clock right after it.
+    stage.wait(3 * 3600);
+    assert_eq!(stage.lamp(), [true]);
+    stage.set_time(evening + 21 * 60);
+    stage.wait(3 * 3600);
+    assert_eq!(stage.lamp(), []);
+    stage.wait(DAY);
+    assert_eq!(stage.lamp(), [true]);
+}
+
+#[test]
+fn a_place_without_a_sun_starts_the_other_plans() {
+    let plans = [
+        sun(true, 0, EVERY_DAY, PlanDoes::TurnsOff),
+        at(7, 0, EVERY_DAY, PlanDoes::TurnsOn),
+    ];
+    let mut stage = Stage::at(MONDAY, plans);
+    assert!(stage.running.has_sun());
+    stage.running.set_zone(evolos_zones::find("UTC"));
+    assert!(stage.running.has_time() && !stage.running.has_sun());
+    stage.wait(2 * DAY);
+    assert_eq!(stage.lamp(), [true, true]);
+}
+
+#[test]
+fn a_single_time_comes_once_and_is_finished_when_it_worked() {
+    let mut stage = Stage::at(MONDAY, [once(MONDAY + 24 * 60, 6, 30, PlanDoes::TurnsOn)]);
+    // A try before it is not the real start.
+    stage.running.attempt(1, true, stage.now, &stage.room);
+    stage.look();
+    assert_eq!(stage.lamp(), [true]);
+    stage.looks = 0;
+    stage.wait(DAY + 30 * 60 - 1);
+    assert_eq!((stage.lamp(), stage.running.finished()), (vec![], vec![]));
+    assert!(
+        !stage.running.is_missed(1) && stage.looks <= 2,
+        "{}",
+        stage.looks
+    );
+    stage.wait(1);
+    assert_eq!(
+        (stage.lamp(), stage.running.finished()),
+        (vec![true], vec![1])
+    );
+    stage.wait(8 * DAY);
+    assert_eq!(stage.lamp(), []);
+    assert!(!stage.running.is_missed(1));
+}
+
+#[test]
+fn a_single_time_is_finished_only_when_all_of_it_worked() {
+    // It goes off again before that.
+    let mut stage = Stage::at(MONDAY, [once(MONDAY, 6, 30, PlanDoes::OnFor(600))]);
+    stage.wait(30 * 60);
+    assert_eq!(
+        (stage.lamp(), stage.running.finished()),
+        (vec![true], vec![])
+    );
+    let still = stage.running.still();
+    stage.wait(600);
+    assert_eq!(
+        (stage.lamp(), stage.running.finished()),
+        (vec![false], vec![1])
+    );
+    // Also if EvolOS started again meanwhile.
+    stage.restart(still, Some(MONDAY + 35));
+    assert!(!stage.running.is_missed(1) && stage.running.finished().is_empty());
+    stage.wait(600);
+    assert_eq!(
+        (stage.lamp(), stage.running.finished()),
+        (vec![false], vec![1])
+    );
+
+    // What did not work stays, and a person can try it again.
+    let mut stage = Stage::at(MONDAY, [once(MONDAY, 6, 30, PlanDoes::TurnsOn)]);
+    stage.answer = Some(Err(ControlProblem::Unreachable));
+    stage.wait(3600);
+    assert!(stage.running.finished().is_empty() && !stage.running.is_missed(1));
+    assert_eq!(
+        stage.last().unwrap().result,
+        Some(Err(ControlProblem::Unreachable))
+    );
+    stage.answer = Some(Ok(()));
+    stage.running.attempt(1, true, stage.now, &stage.room);
+    stage.look();
+    assert_eq!(stage.running.finished(), [1]);
+}
+
+#[test]
+fn a_single_time_that_nobody_was_there_for_is_missed() {
+    let plans = [once(MONDAY, 6, 30, PlanDoes::TurnsOn)];
+    let mut stage = Stage::at(MONDAY, plans.clone());
+    stage.restart(Stills::new(), None);
+    assert!(!stage.running.is_missed(1), "nobody knows the time");
+    stage.set_time(MONDAY + 60);
+    assert!(stage.running.is_missed(1) && stage.running.finished().is_empty());
+    stage.wait(2 * DAY);
+    assert_eq!(stage.lamp(), []);
+    // The PC slept over it.
+    let mut stage = Stage::at(MONDAY, plans);
+    stage.now += seconds(2 * 3600);
+    stage.look();
+    assert!(stage.running.is_missed(1) && stage.lamp().is_empty());
+}
+
+/// In spring, 02:30 never comes. In autumn, it comes twice.
+#[test]
+fn summer_time_starts_a_single_time_once() {
+    for (change, expected) in [(SPRING, 120 * 60), (AUTUMN, 90 * 60)] {
+        let mut stage = Stage::at(change - 120, [once(change, 2, 30, PlanDoes::Turns)]);
+        stage.wait(DAY);
+        assert_eq!(stage.did(), [(expected, "lamp".into(), true)]);
+    }
 }
 
 #[test]

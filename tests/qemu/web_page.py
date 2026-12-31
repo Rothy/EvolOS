@@ -28,8 +28,13 @@ MISSING = (1258, 28)
 SERVICES = 1710
 RUNNING = b"\x6f\xd3\xb5"
 END = (1552, 1042)
+# The lowest place that the bar beside the cells reaches.
+BAR = (1912, 1070)
+BAR_COLOR = b"\x62\x88\x7f"
+# The name of the chosen cell and what it may do, beside the pointer.
+DETAILS = (1524, 840, 1700, 1010)
 AGAIN = (776, 580)
-FIRST_VIEW = (78, 285)
+FIRST_VIEW = (187, 285)
 
 
 def trust_test_sites(stick: Path) -> None:
@@ -55,6 +60,10 @@ def last_service(now: Picture) -> tuple[int, int]:
     return SERVICES, rows[-1] - 4
 
 
+def is_at_the_end(now: Picture) -> bool:
+    return now.color(*BAR) == BAR_COLOR
+
+
 def end_view(guest: Guest, person: Person) -> None:
     """Ends the cell of the open view and opens the view again."""
     log = len(guest.output)
@@ -62,12 +71,15 @@ def end_view(guest: Guest, person: Person) -> None:
     person.click(*EVOLOS)
     person.wait("the cells", lambda now: now.shows_menu())
     person.move(SERVICES, 500)
-    top = last_service(person.look())
+    assert not is_at_the_end(person.look())
     guest.wheel_down(20)
-    # A busy PC rests before it scrolls, and the click would miss the cell.
-    person.wait("the end of the list", lambda now: last_service(now) != top)
-    person.click(*last_service(person.look()))
+    # A busy PC rests before and while it scrolls, and the click would miss the cell.
+    person.wait("the end of the list", is_at_the_end)
+    cells = person.look()
+    person.click(*last_service(cells))
+    person.wait("the chosen cell", lambda now: now.part(*DETAILS) != cells.part(*DETAILS))
     guest.wheel_down(20)
+    person.wait("the end of the list", is_at_the_end)
     person.look()
     person.click(*END)
     guest.expect("end view 1", REPLY_TIMEOUT, log)

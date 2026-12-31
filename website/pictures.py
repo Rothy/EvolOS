@@ -26,6 +26,8 @@ PROFILE = "hero-wide@1"
 LARGEST = 4 * 1024 * 1024
 # The service takes 30 orders a minute from us.
 PAUSE = 2
+# Each picture costs a call. More new ones than this at once are a reason for a person to look.
+MOST = 10
 
 
 def place(picture: bytes, store: Path = STORE) -> Path:
@@ -71,29 +73,37 @@ def make(picture: bytes, key: str, secret: str, store: Path = STORE, service: st
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--go", action="store_true", help="send the pictures; without it, only say which ones")
+    parser.add_argument("--most", type=int, default=MOST, help=f"send nothing if more pictures are new, {MOST} if not given")
     chosen = parser.parse_args()
     files = sorted((TARGET / "site" / "images").glob("*.png"))
     if not files:
         sys.exit("Build the website first: python website/build.py")
-    new = [file for file in files if not place(file.read_bytes()).exists()]
-    print(f"{len(files)} pictures, {len(new)} without small versions")
+    large = [file for file in files if file.stat().st_size > LARGEST]
+    new = [file for file in files if file not in large and not place(file.read_bytes()).exists()]
+    print(f"{len(files)} pictures, {len(new)} without small versions, {len(large)} larger than 4 MB stay as they are")
     if not chosen.go:
         print("\n".join(file.name for file in new))
         return
+    if len(new) > chosen.most:
+        sys.exit(f"{len(new)} new pictures are more than {chosen.most}. Nothing was sent. Look at them, then use --most {len(new)}")
     key, secret = os.environ.get("APIZONE_KEY_ID", ""), os.environ.get("APIZONE_SECRET", "")
     if not key or not secret:
         sys.exit("Set APIZONE_KEY_ID and APIZONE_SECRET")
+    refused = 0
     for file in new:
-        picture = file.read_bytes()
-        if len(picture) > LARGEST:
-            print(f"{file.name}: larger than 4 MB, stays as it is")
-            continue
         try:
-            print(f"{file.name}: {make(picture, key, secret)} versions", flush=True)
-            time.sleep(PAUSE)
+            print(f"{file.name}: {make(file.read_bytes(), key, secret)} versions", flush=True)
         except urllib.error.HTTPError as error:
             code = re.search(r'"code"\s*:\s*"(\w+)"', error.read().decode(errors="replace"))
-            sys.exit(f"{file.name}: the service answered {error.code} {code[1] if code else ''}")
+            problem = f"{file.name}: the service answered {error.code} {code[1] if code else ''}"
+            # These are about the picture. Everything else would be the same for the next one.
+            if error.code not in (400, 413, 415, 422):
+                sys.exit(problem)
+            print(problem, flush=True)
+            refused += 1
+        time.sleep(PAUSE)
+    if refused:
+        sys.exit(f"{refused} pictures were refused, the others are ready")
     print("Build the website again to use them")
 
 

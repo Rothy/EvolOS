@@ -62,6 +62,8 @@ If nothing is known about a device, EvolOS begins an analysis instead of saying 
 
 It needs a model that can see and search. So far, that is only Claude in the cloud. It reads photos from the folder `EVOLOS\PHOTOS` on the stick, because a phone shows the small letters on a chip better than most webcams. An EvolOS that is installed on a PC takes them from a stick that is plugged in. It does not use the [picture of a camera](0063-cameras.md) yet.
 
+A person finds it as **Upcycling** in the menu, beside the other views that they use, or writes `upcycle`. Decided on 2026-12-31. Both lead to where the person left it.
+
 How it is built:
 
 - **[`analysis`](../../services/analysis) holds no rights.** It reads photos of any origin and answers that quote the web, so it must not reach anything else. The storage reads the photos for it, and its questions go through the chat to the model, like those of the [workshop](0035-workshop-for-drivers.md).

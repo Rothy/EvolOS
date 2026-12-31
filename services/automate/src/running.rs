@@ -71,6 +71,8 @@ struct One {
     /// The value is beyond the limit, and was not back by the margin since then.
     is_beyond: Option<bool>,
     hold: Hold,
+    /// It has already started before a restart, because something was still on then.
+    has_begun: bool,
 }
 
 /// What became of the last start.
@@ -118,6 +120,7 @@ impl One {
             days: VecDeque::new(),
             is_beyond: None,
             hold: Hold::default(),
+            has_begun: false,
         }
     }
 
@@ -172,6 +175,7 @@ impl Running {
             {
                 one.compare(value.thousandths);
             }
+            one.has_begun |= self.lasting.has(number);
             self.plans.insert(number, one);
         }
         for (number, one) in old {
@@ -315,6 +319,9 @@ impl Running {
         };
         let new = still.into_iter().filter(|(thing, _)| !is_held(thing));
         self.lasting.remember(new.collect(), self.started, now);
+        for (number, one) in &mut self.plans {
+            one.has_begun |= self.lasting.has(*number);
+        }
     }
 
     /// Whether [`Running::still`] says something new since the last time.
@@ -375,6 +382,11 @@ impl Running {
         self.place().is_some()
     }
 
+    /// Whether anybody knows when the sun rises and sets. UTC is no place on earth.
+    pub fn has_sun(&self) -> bool {
+        self.place().is_some_and(|place| place.zone.has_sun())
+    }
+
     /// Whether a plan may start now. `None` if nobody knows how late it is.
     fn is_its_time(&self, number: u32, now: Duration) -> Option<bool> {
         match self.plans.get(&number)?.plan.between {
@@ -395,21 +407,47 @@ impl Running {
             return;
         };
         for minute in (last + 1).max(minute - MOST_MINUTES + 1)..=minute {
+            let begins = place.begins(minute);
             for local in place.reached(minute) {
-                self.look_at_minute(local, place.begins(minute), now, world);
+                let (day, time) = (times::day(local), times::time(local));
+                let is_due = |start: &PlanStart| match *start {
+                    PlanStart::At { minute, days } => minute == time && times::is_on(day, days),
+                    PlanStart::Once { day: only, minute } => {
+                        minute == time && i64::from(only) == day
+                    }
+                    _ => false,
+                };
+                let due = |start: &PlanStart| is_due(start).then_some(day);
+                self.start_due(due, begins, now, world);
             }
+            // The sun does not care for the clock.
+            let due = |start: &PlanStart| match *start {
+                PlanStart::Sun { sets, after, days } => {
+                    let day = place.day_by_sun(minute, sets, after);
+                    day.filter(|day| times::is_on(*day, days))
+                }
+                _ => None,
+            };
+            self.start_due(due, begins, now, world);
         }
     }
 
-    fn look_at_minute(&mut self, local: i64, begins: Duration, now: Duration, world: &impl World) {
-        let (day, time) = (times::day(local), times::time(local));
+    /// `day_of` says for which day a start comes in the minute that begins then.
+    fn start_due(
+        &mut self,
+        day_of: impl Fn(&PlanStart) -> Option<i64>,
+        begins: Duration,
+        now: Duration,
+        world: &impl World,
+    ) {
         let mut due = Vec::new();
         for (number, one) in &mut self.plans {
-            let is_due = matches!(one.plan.start, PlanStart::At { minute, days }
-                if minute == time && times::is_on(day, days));
+            let Some(day) = day_of(&one.plan.start) else {
+                continue;
+            };
             // Nobody wants what was over when they said it.
             let counts = one.plan.runs && begins > one.since;
-            if counts && is_due && !one.days.contains(&day) {
+            if counts && !one.days.contains(&day) {
                 one.days.push_back(day);
                 if one.days.len() > MOST_DAYS {
                     one.days.pop_front();
@@ -435,6 +473,14 @@ impl Running {
                     (PlanStart::At { minute, days }, _) => {
                         let is_done = |day| one.days.contains(&day);
                         place.next(looked_at, *minute, *days, is_done)
+                    }
+                    (&PlanStart::Sun { sets, after, days }, _) => {
+                        let is_done = |day| one.days.contains(&day);
+                        place.next_by_sun(looked_at, (sets, after, days), is_done)
+                    }
+                    (PlanStart::Once { day, minute }, _) => {
+                        let next = place.once(*day, *minute);
+                        next.filter(|minute| *minute > looked_at)
                     }
                     (_, Some(range)) if one.plan.does == PlanDoes::While => {
                         place.next_edge(looked_at, range)
@@ -597,6 +643,42 @@ impl Running {
         let hold = self.plans.get(&number).map(|one| &one.hold);
         let is_held = hold.is_some_and(|hold| hold.held.values().any(|is_on| *is_on));
         is_held || self.lasting.has(number)
+    }
+
+    /// When the single time of a plan was, if it is over.
+    fn was_at(&self, one: &One) -> Option<Duration> {
+        let PlanStart::Once { day, minute } = one.plan.start else {
+            return None;
+        };
+        let place = self.place()?;
+        let minute = place.once(day, minute)?;
+        (self.looked_at? >= minute).then(|| place.begins(minute))
+    }
+
+    /// Its single time is over, and it did not start. A try before that says nothing.
+    pub fn is_missed(&self, number: u32) -> bool {
+        self.plans.get(&number).is_some_and(|one| {
+            let has_run = |at| one.run.as_ref().is_some_and(|run| run.at >= at);
+            let was_at = self.was_at(one);
+            was_at.is_some_and(|at| !one.has_begun && !has_run(at))
+        })
+    }
+
+    /// Plans for a single time that have worked, so nobody needs them any more.
+    pub fn finished(&self) -> Vec<u32> {
+        let is_finished = |(number, one): &(&u32, &One)| {
+            self.was_at(one).is_some_and(|at| {
+                let has_worked = match &one.run {
+                    Some(run) if run.at >= at => {
+                        run.open == 0 && run.problem.or(run.late).is_none()
+                    }
+                    _ => one.has_begun,
+                };
+                has_worked && !self.is_running(**number)
+            })
+        };
+        let finished = self.plans.iter().filter(is_finished);
+        finished.map(|(number, _)| *number).collect()
     }
 
     pub fn last(&self, number: u32) -> Option<LastRun> {

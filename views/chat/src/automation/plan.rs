@@ -6,8 +6,8 @@ use alloc::{
     string::{String, ToString},
 };
 use evolos_actions::{
-    Call, NoWish, PlanWish, about_automation, asks_for_answer, is_about_plans, is_only_once,
-    may_be_later, may_be_plan, names_state, plan_wish, wanted_plan,
+    Call, NoWish, PlanWish, StartWish, about_automation, asks_for_answer, is_about_plans,
+    is_only_once, may_be_later, may_be_plan, names_state, plan_wish, wanted_plan,
 };
 use evolos_automation_view::{Meant, NoPlan};
 
@@ -21,6 +21,11 @@ use crate::{
 const HERE: &str = "Here it is. Look at it and select Save.";
 const AGAIN: &str =
     "This happens again and again, and not only once. Select Save only if you want that.";
+const OVER: &str = "This time is over today. Which time do you mean?";
+const NO_TIME: &str = "EvolOS does not know what time it is. Connect it to the internet, and \
+    choose your time zone in Setup. Then say it again.";
+const NO_PLACE: &str = "EvolOS does not know where you are, so it cannot tell when the sun rises and \
+    sets. Choose your time zone in Setup, then say it again.";
 const GOES: &str = "Should this automation go? Answer in the view.";
 const IS_GONE: &str = "This automation does not exist any more.";
 const NOT_SAVED: &str = "What is open here is not saved yet, so Cancel is enough to leave it.";
@@ -31,9 +36,15 @@ const SAY: &str = "Say what should happen, or ask why";
 pub(crate) const SAY_MORE: &str = "Say what should happen by itself, such as \"Turn the hall light \
     off at 22:00\". Or ask why something is on.";
 
-/// What to do with a proposal. EvolOS has nothing yet for a single time.
-fn here(asked: &str) -> &'static str {
-    if is_only_once(asked) { AGAIN } else { HERE }
+/// What to do with a proposal. A model can make something that comes again out of a wish for
+/// a single time.
+fn here(asked: &str, wish: &PlanWish) -> &'static str {
+    let comes_again = matches!(wish.start, StartWish::At { .. } | StartWish::Sun { .. });
+    if comes_again && is_only_once(asked) {
+        AGAIN
+    } else {
+        HERE
+    }
 }
 
 fn say_about(name: &str) -> String {
@@ -47,7 +58,7 @@ pub(super) fn missing(what: NoWish) -> &'static str {
             "When should it happen? Say a time such as 22:00 or 7 pm, or name a contact or a value."
         }
         NoWish::Sun => {
-            "Sunrise and sunset cannot start anything yet. Which time should it be instead?"
+            "Should it happen at sunrise or at sunset? You can also say 30 minutes before sunset."
         }
         NoWish::State => {
             "How should the contact or the value be? Say on or off, or a limit such as above 25."
@@ -91,6 +102,9 @@ pub(super) fn why_not(problem: &NoPlan) -> (String, bool) {
             );
             (text, false)
         }
+        NoPlan::Over => (OVER.into(), true),
+        NoPlan::NoTime => (NO_TIME.into(), false),
+        NoPlan::NoPlace => (NO_PLACE.into(), false),
         NoPlan::Unsaved => (
             "The automation that is open is not saved yet. Save or cancel it first, then say it \
              again."
@@ -148,7 +162,7 @@ impl App {
             Ok(()) => {
                 self.editor.clear();
                 self.show_plan();
-                self.hint = Some((here(text).into(), false));
+                self.hint = Some((here(text, &wish).into(), false));
             }
             // Without devices, it is about something else. A model may know the right name.
             Err(_) if !self.has_things() => return false,
@@ -168,6 +182,9 @@ impl App {
         if self.view != View::Automation {
             self.automation.look_away();
         }
+        self.tell_zone();
+        // It hears of the time only while it is open.
+        self.automation.set_clock(self.setup.clock.on_the_wall());
         self.automation.propose(wish, about)
     }
 
@@ -220,7 +237,7 @@ impl App {
                 Some(Ok(wish)) => {
                     let about = meant.filter(|_| call == Call::ChangeAutomation);
                     match self.propose_plan(&wish, about.unwrap_or_default()) {
-                        Ok(()) => (here(&self.asked).into(), true, false),
+                        Ok(()) => (here(&self.asked, &wish).into(), true, false),
                         Err(problem) => {
                             let (text, asks) = why_not(&problem);
                             (text, is_in_view(&problem), asks)

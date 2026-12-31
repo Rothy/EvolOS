@@ -393,6 +393,24 @@ def places(folder: Path, behavior: dict[str, tuple]) -> dict[str, list[str]]:
     return found
 
 
+def arc_minutes(text: str) -> int:
+    """Degrees, minutes and perhaps seconds without a space: `+5230` or `+0131721`."""
+    digits = text[1:]
+    seconds = digits[-2:] if len(digits) > 5 else "0"
+    whole = digits.removesuffix(seconds) if len(digits) > 5 else digits
+    found = int(whole[:-2]) * 60 + int(whole[-2:]) + (int(seconds) >= 30)
+    return -found if text[0] == "-" else found
+
+
+def coordinates(folder: Path) -> dict[str, tuple[int, int]]:
+    """Where the city of each zone is, in minutes of arc to the north and to the east."""
+    found = {}
+    for _, where, name, *_ in rows(folder / "zone.tab"):
+        north, east = re.fullmatch(r"([+-]\d+)([+-]\d+)", where).groups()
+        found[name] = (arc_minutes(north), arc_minutes(east))
+    return found
+
+
 def moment(day: tuple[int, int, int, int]) -> str:
     return "Moment {{ month: {}, week: {}, weekday: {}, minute: {} }}".format(*day)
 
@@ -400,14 +418,17 @@ def moment(day: tuple[int, int, int, int]) -> str:
 def table(folder: Path, behavior: dict[str, tuple]) -> str:
     rules: list[tuple] = []
     text = ""
+    where = coordinates(folder)
     for name, words in sorted(places(folder, behavior).items(), key=lambda entry: (entry[0] != "UTC", entry[0])):
         standard, summer = rule(name, folder)
         if summer and summer not in rules:
             rules.append(summer)
         summer_text = f"Some(&RULES[{rules.index(summer)}])" if summer else "None"
         known = exceptions(name, folder, behavior[name])
+        # UTC has no city.
+        city = f"Some({where[name]})" if name != "UTC" else "None"
         text += (
-            f'Zone {{ name: "{name}", places: "{", ".join(words)}", standard: {standard}, '
+            f'Zone {{ name: "{name}", places: "{", ".join(words)}", city_at: {city}, standard: {standard}, '
             f"summer: {summer_text}, exceptions: &{known} }},\n"
         )
     rules_text = "".join(

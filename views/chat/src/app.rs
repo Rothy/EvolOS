@@ -140,6 +140,8 @@ pub enum Action {
     SeeAlert,
     OpenTasks,
     OpenMusic,
+    /// Opens the view for old devices, where it was left.
+    OpenUpcycling,
     /// Opens the menu with the views, for the keyboard.
     ShowViews,
     /// Opens the question whether to share the view of this message.

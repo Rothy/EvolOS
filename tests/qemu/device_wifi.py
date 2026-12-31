@@ -17,7 +17,7 @@ from fake_network import FakeNetwork
 from qemu import Guest
 
 if TYPE_CHECKING:
-    from boot_test import Person, Picture
+    from boot_test import Person
 
 BOOT_TIMEOUT = 300
 REPLY_TIMEOUT = 60

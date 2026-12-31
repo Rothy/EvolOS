@@ -25,7 +25,8 @@ pub use neighbor::{
     Event, Events, MAX_EVENTS, MAX_PERMITS, MAX_TARGETS, Permit, Permits, Target, Targets,
 };
 pub use network::{
-    Access, Addresses, Change, Link, NetworkName, NetworkProblem, NetworkStatus, Password,
+    Access, Addresses, Change, Failed, Link, NetworkName, NetworkProblem, NetworkStatus, Networks,
+    Password, Trouble, Used,
 };
 pub use owner::{MAX_OWNERS, Owner, Owners, PublicKey, Right, Rights};
 pub use part::{
@@ -100,9 +101,10 @@ pub enum Request {
         name: Name,
     },
     Network,
-    /// Tries another network and keeps it only if that works.
+    /// Tries another network and keeps it only if that works. It becomes the
+    /// only one.
     Join(Access),
-    /// Forgets the network.
+    /// Forgets all networks.
     Leave,
     /// Gives the device a name.
     Rename(Name),
@@ -180,6 +182,23 @@ pub enum Request {
     Listen(Option<Ear>),
     /// What was heard, from the character with this number.
     Heard(u32),
+    /// Both networks that the device keeps, and which one it uses. Firmware
+    /// before 0.10.0 understands neither this nor the next three.
+    Networks,
+    /// Keeps a second network and stays in the first. It can have the same name
+    /// and another password.
+    Prepare(Access),
+    /// Goes to another network and comes back, unless [`Request::Confirm`]
+    /// arrives there in time. Nothing is saved before.
+    Move(Access),
+    /// The device was reached in this network, so it becomes the first. Never
+    /// over the cable, which proves nothing.
+    Confirm {
+        which: Used,
+        /// Whether the other one stays as the second. After a trial, that is the
+        /// one from before.
+        keep_other: bool,
+    },
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -222,6 +241,7 @@ pub enum Reply {
     /// Whether the device listens now.
     Listening(bool),
     Heard(Heard),
+    Networks(Networks),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -359,6 +379,13 @@ pub enum Refusal {
     /// It is not one of [`SPEEDS`].
     Speed,
     NotListening,
+    /// The device is on trial in another network or uses its second one. That has
+    /// to be confirmed or over first.
+    NotConfirmed,
+    /// The device is not in this network now.
+    NotInUse,
+    /// This is only possible over the network.
+    OnlyNetwork,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]

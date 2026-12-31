@@ -22,8 +22,8 @@ pub use neighbors::Order;
 use embedded_hal::i2c::I2c;
 use evolos_device::{
     About, Access, Addresses, By, Caution, Ear, Function, Functions, Heard, Kept, Kind, Name,
-    NetworkProblem, Owner, Owners, PART, Problem, PublicKey, Publisher, Publishers, Pull, Refusal,
-    Reply, Request, Right, Rights, Rules, Start, Task, Voltage,
+    NetworkName, NetworkProblem, Owner, Owners, PART, Problem, PublicKey, Publisher, Publishers,
+    Pull, Refusal, Reply, Request, Right, Rights, Rules, Start, Task, Voltage,
     frame::{Frame, refusal},
 };
 use evolos_parts::Parts;
@@ -31,7 +31,7 @@ use evolos_secure::{Identity, Key, Random};
 use kept::Place;
 use managers::Lead;
 use neighbors::Neighbors;
-use network::Network;
+use network::{Network, Saved};
 use rules::Outputs;
 use serde::{Serialize, de::DeserializeOwned};
 use update::Update;
@@ -105,6 +105,17 @@ pub trait Board {
     fn read_firmware(&mut self, start: u32, data: &mut [u8; PART]) -> bool;
 }
 
+/// The second one goes where firmware before 0.10.0 does not see it.
+fn keep(board: &mut impl Board, [first, second]: &Saved) -> bool {
+    let mut save = || kept::save_with(board, Place::Network, first, second);
+    // The other time, so that no password from before is left.
+    let is_saved = save();
+    if is_saved {
+        save();
+    }
+    is_saved
+}
+
 /// Who sent a request.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Asker {
@@ -145,8 +156,9 @@ impl<B: Board> Node<B> {
             _ => (Functions::new(), Kept::Damaged),
         };
         // Without a readable one, the device waits for a cable.
-        let network = kept::load::<Option<Access>>(&mut board, Place::Network);
-        let network = Network::new(network.ok().flatten().flatten());
+        let networks = kept::load_with(&mut board, Place::Network).ok().flatten();
+        let (first, second): (Option<Access>, Option<Access>) = networks.unwrap_or_default();
+        let network = Network::new([first, second]);
         let name = kept::load(&mut board, Place::Name).ok().flatten();
         let key = kept::load::<Option<Key>>(&mut board, Place::Key);
         // If the list is damaged, nobody is an owner.
@@ -191,10 +203,10 @@ impl<B: Board> Node<B> {
             Request::Switch { name, on } => self.switch(name, *on, asker),
             Request::Read { name } => self.find(name).and_then(|function| self.state(function)),
             Request::Network => Ok(Reply::Network(self.network.status())),
-            Request::Join(access) if self.network.join(access) => {
-                Ok(Reply::Network(self.network.status()))
+            Request::Join(access) => {
+                let joined = self.network.join(access);
+                joined.map(|()| Reply::Network(self.network.status()))
             }
-            Request::Join(_) => Err(Refusal::Access),
             Request::Leave => self.leave(),
             Request::Rename(name) => self.rename(name),
             Request::Owners => Ok(self.listed()),
@@ -238,6 +250,20 @@ impl<B: Board> Node<B> {
             Request::Voltage(pin) => self.voltage(*pin),
             Request::Listen(ear) => self.listen(*ear),
             Request::Heard(from) => self.heard(*from),
+            Request::Networks => Ok(self.networks()),
+            Request::Prepare(access) => {
+                let board = &mut self.board;
+                let prepared = self.network.prepare(access, |new| keep(board, new));
+                prepared.map(|()| self.networks())
+            }
+            Request::Move(access) => self.network.go(access).map(|()| self.networks()),
+            Request::Confirm { .. } if asker == Asker::Cable => Err(Refusal::OnlyNetwork),
+            Request::Confirm { which, keep_other } => {
+                let board = &mut self.board;
+                let save = |new: &Saved| keep(board, new);
+                let confirmed = self.network.confirm(*which, *keep_other, save);
+                confirmed.map(|()| self.networks())
+            }
         };
         result.unwrap_or_else(Reply::Refused)
     }
@@ -250,6 +276,7 @@ impl<B: Board> Node<B> {
             Request::About | Request::Functions => None,
             Request::Read { .. }
             | Request::Network
+            | Request::Networks
             | Request::Search
             | Request::Measure(_)
             | Request::Health
@@ -261,6 +288,9 @@ impl<B: Board> Node<B> {
             Request::Switch { .. } | Request::Resume(_) => Some(Right::Control),
             Request::Describe(_)
             | Request::Join(_)
+            | Request::Prepare(_)
+            | Request::Move(_)
+            | Request::Confirm { .. }
             | Request::Leave
             | Request::Rename(_)
             | Request::Owners
@@ -347,9 +377,22 @@ impl<B: Board> Node<B> {
     /// `turn` is the one of [`Self::network`] that the radio works on.
     pub fn network_connected(&mut self, turn: u32, addresses: &Addresses, signal: i8) {
         let board = &mut self.board;
-        self.network.connected(turn, addresses, signal, |access| {
-            kept::save(board, Place::Network, &Some(access.clone()))
-        });
+        let save = |new: &Saved| keep(board, new);
+        self.network.connected(turn, addresses, signal, save);
+    }
+
+    /// The network that the radio should listen for now, without leaving the one
+    /// it is in. Then call [`Self::network_heard`].
+    pub fn looks_for(&self) -> Option<NetworkName> {
+        self.network.looks_for().cloned()
+    }
+
+    pub fn network_heard(&mut self, turn: u32, is_there: bool) {
+        self.network.heard(turn, is_there);
+    }
+
+    fn networks(&self) -> Reply {
+        Reply::Networks(self.network.all(self.board.milliseconds()))
     }
 
     pub fn network_failed(&mut self, turn: u32, problem: NetworkProblem) {

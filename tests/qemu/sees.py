@@ -19,6 +19,7 @@ from units import (
     finish_first_start,
     let_in,
     neighbor,
+    open_unit,
     second_stick,
     start_unit,
     to_the_chat,
@@ -63,8 +64,7 @@ def see_another_computer(guest: Guest, person: Person, network: FakeNetwork) -> 
         kitchen = type(person)(second, folder)
         finish_first_start(person, kitchen)
         start_unit(person)
-        person.press("tab")
-        person.press("ret")  # The unit
+        open_unit(person)
         let_in(person, kitchen, always=True)
 
         choose(kitchen, ["shift-tab", "shift-tab", "ret", "tab", "tab", "tab", "ret"])  # Ask here

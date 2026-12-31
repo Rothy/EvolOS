@@ -61,6 +61,7 @@ from units import (  # noqa: E402
     finish_first_start,
     let_in,
     neighbor,
+    open_unit,
     second_stick,
     start_unit,
     take_over,
@@ -1796,8 +1797,7 @@ def join_a_unit(guest: Guest, person: Person, network: FakeNetwork) -> None:
         other = Person(second, folder)
         finish_first_start(person, other)
         start_unit(person)
-        person.press("tab")
-        person.press("ret")  # The unit
+        open_unit(person)
         let_in(person, other)
         to_the_chat(other)
         other.shut_down()

@@ -14,7 +14,7 @@ from build import compile_cell
 from fake_network import FakeNetwork
 from fat32 import write_image
 from qemu import Guest
-from units import CHOICE_SAVED, finish_first_start, let_in, neighbor, start_unit
+from units import CHOICE_SAVED, finish_first_start, let_in, neighbor, open_unit, start_unit
 
 if TYPE_CHECKING:
     from boot_test import Person, Picture
@@ -107,8 +107,7 @@ def become_a_unit(person: Person, kitchen: Person, attic: Person) -> None:
     """Everybody may always operate every computer. All show the unit at the end."""
     finish_first_start(person, kitchen, attic)
     start_unit(person)
-    person.press("tab")
-    person.press("ret")  # The unit
+    open_unit(person)
     let_in(person, kitchen, always=True)
     let_in(person, attic, "attic", others=2, always=True)
 

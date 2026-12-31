@@ -72,6 +72,13 @@ def start_unit(person: Person) -> None:
     person.look()
 
 
+def open_unit(person: Person) -> None:
+    """From the list, as long as no device is in it."""
+    for _ in ["Wi-Fi", "The unit"]:
+        person.press("tab")
+    person.press("ret")
+
+
 def let_in(
     person: Person, other: Person, name: str = "kitchen", others: int = 1, always: bool = False
 ) -> None:

@@ -2,6 +2,7 @@
 
 - **Status:** Proposed. The points marked with a date were decided by the maintainer.
 - **Date:** 2026-12-27
+- **Changed on 2026-12-31:** a person can change devices at every managing PC, also at the same time as somebody else. This is decided and not built yet, see [how it works](#what-two-managers-say-to-each-other-about-this).
 - **Changed on 2026-12-29:** several managers work at the same time, and computers can belong to a unit without managing it. This is decided, and [the first part is built](#every-manager-can-change-everything).
 
 ## Context
@@ -83,6 +84,26 @@ The maintainer decided on 2026-12-29 (translated): "Activating the management on
 
 **Only the first part of this is built.** Every manager sees how another computer of the unit is, updates it, restarts it and operates it, see [ADR 0073](0073-operate-another-evolos.md). The devices are still changed only by the active manager, and whoever joins becomes a passive manager.
 
+**The maintainer decided on 2026-12-31** that a person can change devices at every managing PC, also at the same time as somebody else. From this follows:
+
+- What a person wants at another manager is done by the active one, as if somebody had asked at its own screen. Only the one who asked gets the answer, and all see what became of it.
+- While the active one answers, the others show what it says. Without it, they show their own copy, say so, and offer nothing that cannot work.
+- If two people change the same thing, the last one counts. But a change that was made without having seen the newest one is not done, and the person reads that. Otherwise a right that somebody has just taken away would come back.
+- **Nothing waits for a connection, and nothing is done later.** A wish leaves at once, or the person hears that nothing was changed. If the connection ends before the answer, they hear that nobody knows. The only exception is a device that was just paired: it belongs to the unit already, so its place in the list is asked for again.
+- **No password travels.** So moving devices to another Wi-Fi over the network stays at the active manager, see [ADR 0077](0077-another-wi-fi-for-a-group.md).
+- What a device allows only one of the managers does not count for what this one asks the active one to do. EvolOS gives all managers the same rights, and only the tool for developers can do it differently.
+
+### What two managers say to each other about this
+
+[`services/devices/src/desk.rs`](../../services/devices/src/desk.rs) has every message. They use the connection that the managers have already, beside the list and what Automation says.
+
+- **The active manager begins,** as soon as the other one has the newest list: `Here`, with the number of the form. Before that, the other one says nothing. An EvolOS before 0.8.0 would end the connection at a word that it does not know, and gets none.
+- **The form is one number for all bytes** that can be inside. Two managers with different numbers do not try to understand each other, and the page says which computer needs the update. A test keeps the bytes of every message and every value in it. It fails when one of them changes, and then the number goes up.
+- **To the active manager** go `Open` for a new chat, `Ask` with exactly what the chat asked, `Heard` for the events that the chat took, and `AtCable` and `Paired` for a device at the cable there.
+- **From it** come `Event`, the first word to each wish as `Took`, and `Complete` once everything that is there was named.
+- **Events are states and no list of messages.** At most 16 are on their way. For everything else, the active manager remembers only that it is old. So a slow computer holds up nobody and gets the newest state.
+- **One table says for each request where it is done, another one for each event who gets it.** Both sides look there. An event that would restart a computer, show a question or install something never leaves its own one, and is dropped if it arrives.
+
 ### Two ways to change
 
 | | Planned | Emergency |
@@ -115,7 +136,7 @@ The state has a version made of the number of the active manager and a counter. 
 
 **A passive manager shows whether it is ready:** how old its copy is, how many devices know it already, and what is missing, such as a key. "Ready: 41 of 43 devices know this PC." Nobody should find that out in an emergency.
 
-It shows all devices, but changes nothing yet. [Later](#every-manager-can-change-everything), it passes requests on to the active one.
+It shows all devices, but changes nothing yet. [Later](#what-two-managers-say-to-each-other-about-this), it passes requests on to the active one.
 
 ### Finding and joining
 

@@ -92,6 +92,8 @@ pub(crate) struct NetView {
     /// The automation that is in sight, and how high the net was then.
     pub(super) in_sight: Option<(u64, i32)>,
     pointer: (i32, i32),
+    /// Where the Tab key goes first, after something was proposed.
+    pub(crate) next: Option<Step>,
     /// The time on the wall and the steady clock at the same moment.
     wall: Option<(Duration, Duration)>,
 }
@@ -111,8 +113,17 @@ impl NetView {
     /// Whoever opens the view again begins with the net. What they have not saved stays.
     pub fn close(&mut self) {
         self.page = Page::Net;
-        self.asked = None;
         self.foot_height = 0;
+        self.look_away();
+    }
+
+    pub fn look_away(&mut self) {
+        (self.starts, self.place, self.effects) = (None, None, None);
+        self.all_rooms = false;
+        self.next = None;
+        self.forget_selection();
+        self.begin_columns();
+        self.changed();
     }
 
     pub fn point(&mut self, place: (i32, i32)) {
@@ -247,6 +258,7 @@ impl Automation {
 
     pub(crate) fn step(&mut self, step: Step) {
         let had_focus = self.focus.is_some();
+        self.net.next = None;
         self.refresh_net();
         let next = match step {
             Step::Draft(did) => return self.draft_step(did),
@@ -326,6 +338,9 @@ impl Automation {
                 }
             }
             Step::Change => {
+                if self.show_unsaved() {
+                    return;
+                }
                 let known = self.meant_plan().and_then(|number| self.nets.plan(number));
                 if let Some(known) = known.filter(|_| self.may_change_nets()) {
                     let draft = Draft::of(known);
@@ -463,6 +478,8 @@ impl Automation {
         let open = self.draft().map(|draft| draft.open);
         let next = match open {
             Some(Some(part)) => return self.draft_step(DraftStep::Open(part)),
+            // Only "Cancel" gives up what the person has made.
+            Some(None) if self.has_unsaved() => return,
             Some(None) => return self.draft_step(DraftStep::Cancel),
             None if self.net.asked.is_some() => {
                 self.net.asked = None;
@@ -504,8 +521,13 @@ impl Automation {
     /// Whether there is something that Escape closes before the view itself.
     pub(super) fn can_go_back(&self) -> bool {
         let net = &self.net;
+        if net.page == Page::Net
+            && let Some(draft) = self.draft()
+        {
+            // It is still there when the person comes back.
+            return draft.open.is_some() || !self.has_unsaved();
+        }
         net.page == Page::Devices
-            || self.draft().is_some()
             || net.asked.is_some()
             || net.source.is_some()
             || net.selected.is_some()

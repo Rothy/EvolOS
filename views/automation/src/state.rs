@@ -509,6 +509,7 @@ impl Automation {
                 self.put_choice_aside();
                 self.groups.was_removed = false;
                 self.net.close();
+                self.leave_focus();
             }
             Action::Net(step) => self.step(step),
             Action::AskToForget(is_asked) => self.is_asked_to_forget = is_asked,
@@ -697,6 +698,18 @@ impl Automation {
     }
 
     pub fn move_focus(&mut self, forward: bool) {
+        let offered = self.net.next.take();
+        let offered = offered.filter(|_| forward && self.focus.is_none() && self.is_net_shown());
+        if let Some(action) = offered.map(Action::Net)
+            && let Some(stop) = self
+                .stops
+                .iter()
+                .find(|stop| stop.action == action)
+                .copied()
+        {
+            self.go(Some(action));
+            return self.net.show(&stop);
+        }
         if let Some(stop) = next_stop(&self.stops, self.focus, forward) {
             self.go(Some(stop.action));
             if self.is_net_shown() {

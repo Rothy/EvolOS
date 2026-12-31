@@ -50,6 +50,8 @@ pub(super) const CHANGED_ELSEWHERE: &str = "Somebody else has just changed this 
                                             Select \"Save\" to put yours in its place.";
 pub(super) const REMOVED_ELSEWHERE: &str =
     "Somebody else has just removed this automation. Select \"Save\" to make it again.";
+pub(super) const NOT_SAVED_YET: &str =
+    "You have not saved this one yet. Save or cancel it before you begin another one.";
 /// What is true for each automation, said once near the button that saves it.
 pub(super) const WHILE_ON: &str = "It works while EvolOS runs.";
 pub(super) const WHILE_ON_SLOW: &str =

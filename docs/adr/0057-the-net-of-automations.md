@@ -103,7 +103,7 @@ In the net, in one of two ways that lead to the same place:
 - **Say it.** Below the net is the [line to the AI](0039-a-line-in-every-view.md), and it [knows what is there](0056-automation-beside-devices.md#the-ai-knows-what-is-there) and what is selected: "ten minutes later" is enough.
 - **Tap it.** The sentence is the editor. Each part that can be different, such as the time or the lamp, opens its few choices right there. There is no form and no language for rules.
 
-**A proposal is dashed in the net and does nothing until a person saves it.** The model writes proposals. Fixed code checks them and carries them out, without a model.
+**A proposal is dashed in the net and does nothing until a person saves it.** A proposal can appear while somebody presses a key for something else, so it never takes the focus: the next Tab leads to Save, and Enter alone saves nothing. It never takes the place of something that the person has made and not saved. The model writes proposals. Fixed code checks them and carries them out, without a model.
 
 ## What is built
 

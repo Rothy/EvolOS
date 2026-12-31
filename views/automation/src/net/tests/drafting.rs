@@ -414,3 +414,102 @@ fn a_thing_that_goes_is_not_chosen() {
     let draft = view.net.draft.as_ref().unwrap();
     assert!(draft.target.is_none() && draft.start.is_none());
 }
+
+#[test]
+fn only_looking_at_the_times_limits_nothing() {
+    let between = |view: &Automation| view.net.draft.as_ref().unwrap().between;
+    let mut view = home();
+    node(&mut view, &Key::Output(lamp().id));
+    act(&mut view, Step::Change);
+    let look = DraftStep::Open(Part::Between);
+    draft(&mut view, look);
+    assert!(says(&mut view, "from 22:00 to 06:00") && between(&view).is_some());
+    draft(&mut view, look);
+    assert_eq!(between(&view), None);
+    draft(&mut view, look);
+    draft(&mut view, DraftStep::Open(Part::Does));
+    assert_eq!(between(&view), None);
+    draft(&mut view, look);
+    act(&mut view, Step::Back);
+    assert_eq!(between(&view), None);
+    // Whoever agrees or changes them wants them.
+    draft(&mut view, look);
+    draft(&mut view, DraftStep::Done);
+    assert_eq!(between(&view), Some((22 * 60, 6 * 60)));
+    draft(&mut view, DraftStep::Open(Part::Between));
+    draft(&mut view, DraftStep::AnyTime);
+    draft(&mut view, look);
+    draft(&mut view, DraftStep::Turn(Dial::FromHour, true));
+    draft(&mut view, look);
+    assert_eq!(between(&view), Some((23 * 60, 6 * 60)));
+    draft(&mut view, DraftStep::AnyTime);
+    draft(&mut view, look);
+    assert_eq!(
+        save(&mut view).2.between,
+        Some((22 * 60, 6 * 60)),
+        "they saw it"
+    );
+}
+
+#[test]
+fn choosing_a_time_once_more_keeps_it() {
+    let mut view = home();
+    new_draft(&mut view);
+    draft(&mut view, DraftStep::Open(Part::Time));
+    draft(&mut view, DraftStep::Turn(Dial::Hour, true));
+    draft(&mut view, DraftStep::Days(0b1));
+    draft(&mut view, DraftStep::Begins(Kind::Times));
+    let start = PlanStart::At {
+        minute: 9 * 60,
+        days: 0b1,
+    };
+    assert_eq!(save(&mut view).2.start, start);
+}
+
+/// Nothing that a person made goes away without a word.
+#[test]
+fn unsaved_work_comes_first() {
+    let garden = Net {
+        name: "Garden".into(),
+        ..Net::default()
+    };
+    let mut view = home();
+    learn_net(&mut view, 2, &garden);
+    new_draft(&mut view);
+    let left = "You have not saved this one yet.";
+    assert!(!says(&mut view, left));
+    act(&mut view, Step::Net(2));
+    assert!(!says(&mut view, "08:00"));
+    act(&mut view, Step::New);
+    assert!(says(&mut view, "08:00") && says(&mut view, left));
+    // The same holds while it is being saved, and after that has failed.
+    let (id, ..) = save(&mut view);
+    act(&mut view, Step::Net(2));
+    act(&mut view, Step::New);
+    assert!(says(&mut view, "Saving"));
+    answer(&mut view, id, false);
+    assert!(says(&mut view, "EvolOS could not save this."));
+    draft(&mut view, DraftStep::Cancel);
+    act(&mut view, Step::Net(2));
+    act(&mut view, Step::New);
+    assert_eq!(view.net.draft.as_ref().map(|draft| draft.net), Some(2));
+}
+
+#[test]
+fn escape_keeps_what_a_person_has_made() {
+    let mut view = home();
+    act(&mut view, Step::New);
+    draft(&mut view, DraftStep::Begins(Kind::Times));
+    press(&mut view, keys::ESCAPE);
+    assert_eq!(open(&view), None);
+    assert_eq!(press(&mut view, keys::ESCAPE), Some(Action::Close));
+    view.act(Action::Close);
+    assert!(says(&mut view, "08:00"), "it is there when they come back");
+    draft(&mut view, DraftStep::Cancel);
+    assert!(view.net.draft.is_none());
+
+    act(&mut view, Step::New);
+    press(&mut view, keys::ESCAPE);
+    press(&mut view, keys::ESCAPE);
+    assert!(view.net.draft.is_none(), "there was nothing in it");
+}

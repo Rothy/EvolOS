@@ -546,6 +546,7 @@ impl Automation {
         for (is_true, text) in [
             (draft.is_new_elsewhere, words::CHANGED_ELSEWHERE),
             (draft.is_gone, words::REMOVED_ELSEWHERE),
+            (draft.was_left, words::NOT_SAVED_YET),
             (self.nets.is_not_saved(About::Draft), words::NOT_SAVED),
         ] {
             if is_true {

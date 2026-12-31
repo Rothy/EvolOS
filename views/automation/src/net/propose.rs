@@ -6,10 +6,17 @@ use evolos_actions::{PlanWish, StartWish};
 use evolos_elements::names::small;
 use evolos_protocol::{PlanStart, Target, ThingKind};
 
-use super::{draft::Draft, model::End, paths::Names, state::Page, words};
+use super::{
+    draft::{Draft, DraftStep},
+    model::End,
+    paths::Names,
+    state::{Page, Step},
+    words,
+};
 use crate::{
     groups::{value_name, words as group_words},
-    plans::NoPlan,
+    nets::About,
+    plans::{Meant, NoPlan},
     state::Automation,
     things::Kept,
     words::full_name,
@@ -202,27 +209,30 @@ impl Automation {
             .ok_or_else(|| NoPlan::Unfit(name.into()))
     }
 
-    pub(crate) fn show_wish(
-        &mut self,
-        wish: &PlanWish,
-        changes: Option<u32>,
-    ) -> Result<(), NoPlan> {
-        let known = changes.map(|number| self.nets.plan(number).cloned());
-        let is_saving = self.nets.is_saving(crate::nets::About::Draft);
-        let has_no_room = changes.is_none() && self.nets.is_full();
-        if known == Some(None) || is_saving || has_no_room || !self.may_change_nets() {
-            return Err(NoPlan::NotNow);
+    pub(crate) fn show_wish(&mut self, wish: &PlanWish, about: Meant) -> Result<(), NoPlan> {
+        if self.nets.is_saving(About::Draft) {
+            return Err(NoPlan::Saving);
         }
-        let Some((open, _)) = self.nets.open() else {
+        let open = self.nets.open().filter(|_| self.may_change_nets());
+        let Some((open, _)) = open else {
             return Err(NoPlan::NotNow);
         };
+        if about != Meant::Draft && self.has_unsaved() {
+            return Err(NoPlan::Unsaved);
+        }
         self.refresh_net();
-        let mut draft = match known.flatten() {
-            Some(known) => Draft::of(&known),
-            None => Draft::new(open),
+        let fresh = match about {
+            Meant::Draft => None,
+            Meant::Plan(number) => {
+                let known = self.nets.plan(number).ok_or(NoPlan::Gone)?;
+                Some(Draft::of(known))
+            }
+            Meant::New if self.nets.is_full() => return Err(NoPlan::Full),
+            Meant::New => Some(Draft::new(open)),
         };
+        let net = fresh.as_ref().or(self.net.draft.as_ref());
         // The names are those of the net with the automation.
-        self.nets.choose(draft.net);
+        self.nets.choose(net.ok_or(NoPlan::Gone)?.net);
         let found = self.start_of(&wish.start).and_then(|start| {
             let target = self.target_of(&wish.target)?;
             Ok((start, target))
@@ -234,15 +244,34 @@ impl Automation {
                 return Err(no);
             }
         };
+        let is_fresh = fresh.is_some();
+        let Some(mut draft) = fresh.or(self.net.draft.take()) else {
+            return Err(NoPlan::Gone);
+        };
+        let had_work = !is_fresh && draft.has_work();
+        draft.show(None);
         draft.between = wish
             .between
             .filter(|_| !matches!(start, PlanStart::At { .. }));
         (draft.start, draft.target, draft.does) = (Some(start), Some(target), wish.does);
+        if !had_work {
+            draft.begin_here();
+        }
         self.net.page = Page::Net;
         self.put_choice_aside();
-        (self.net.selected, self.net.source) = (None, None);
-        self.open_draft(draft);
+        (self.net.selected, self.net.source, self.net.asked) = (None, None, None);
+        self.nets.forget_failure(About::Draft);
+        self.net.draft = Some(draft);
+        self.net.changed();
+        self.offer(Step::Draft(DraftStep::Save));
         Ok(())
+    }
+
+    /// Whatever key somebody presses now was meant for something else. Only the Tab key
+    /// leads to what is offered.
+    fn offer(&mut self, next: Step) {
+        self.go(None);
+        self.net.next = Some(next);
     }
 
     pub(crate) fn ask_to_remove(&mut self, number: u32) -> bool {
@@ -255,6 +284,7 @@ impl Automation {
         self.put_choice_aside();
         self.net.asked = Some(number);
         self.select_plan(number);
+        self.offer(Step::AskToRemove(false));
         true
     }
 

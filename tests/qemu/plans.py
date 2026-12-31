@@ -34,7 +34,7 @@ def make_automations(guest: Guest, person: Person, device: FakeDevice, own: str)
     allow_control(person, device, own, ("parts", LIGHT, "window"))
     guest.expect("[automate] things: 2, ready", REPLY_TIMEOUT)
 
-    say_harmless(person)
+    say_harmless(person, ("parts", "window"))
     starts = next_minute(TIME_TO_WRITE)
     log = len(guest.output)
     propose(person, f"turn the {LIGHT} on for 1 minute at {clock(starts)}")
@@ -80,6 +80,11 @@ def propose(person: Person, sentence: str) -> None:
 
 def save(guest: Guest, person: Person, count: int) -> None:
     log = len(guest.output)
+    # A key that was meant for something else saves nothing.
+    guest.key("ret")
+    time.sleep(2)
+    assert SAVED not in guest.output[log:], "nobody agreed yet"
+    person.press("tab")
     person.press("ret")
     guest.expect(SAVED, REPLY_TIMEOUT, log)
     guest.expect(f"[automate] nets: 1, plans: {count}", REPLY_TIMEOUT, log)

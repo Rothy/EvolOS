@@ -12,7 +12,7 @@ use super::{
     kind::Kind,
     model::{Key, Source},
     sentence::Part,
-    state::Step,
+    state::{Page, Step},
     words,
 };
 use crate::{
@@ -121,8 +121,45 @@ impl Automation {
         has_any && is_good
     }
 
+    /// Whether there is one that the person would miss, in whatever net.
+    pub(super) fn has_unsaved(&self) -> bool {
+        let draft = self.net.draft.as_ref();
+        self.nets.is_saving(About::Draft) || draft.is_some_and(Draft::is_in_the_way)
+    }
+
+    /// Whether a sentence can be about the draft that the person sees.
+    pub(crate) fn has_draft_to_change(&self) -> bool {
+        let draft = self.draft();
+        draft.is_some_and(|draft| draft.start.is_some() || draft.target.is_some())
+    }
+
+    /// Whoever begins something else sees first what they have not saved yet. Returns
+    /// whether there is something.
+    pub(super) fn show_unsaved(&mut self) -> bool {
+        if !self.has_unsaved() {
+            return false;
+        }
+        let is_shown = self.draft().is_some();
+        let Some(draft) = &mut self.net.draft else {
+            return false;
+        };
+        draft.was_left = !is_shown;
+        let (net, part) = (draft.net, draft.open);
+        self.nets.choose(net);
+        self.net.page = Page::Net;
+        self.net.asked = None;
+        self.net.changed();
+        if self.focus.is_some() {
+            self.go(Some(step(part.map_or(DraftStep::Save, DraftStep::Open))));
+        }
+        true
+    }
+
     /// A new one, with whatever the person has selected.
     pub(super) fn begin_draft(&mut self) {
+        if self.show_unsaved() {
+            return;
+        }
         let Some((net, _)) = self.nets.open().filter(|_| self.may_change_nets()) else {
             return;
         };
@@ -155,7 +192,8 @@ impl Automation {
     }
 
     /// Everything about the old one is over.
-    pub(super) fn open_draft(&mut self, draft: Draft) {
+    pub(super) fn open_draft(&mut self, mut draft: Draft) {
+        draft.begin_here();
         self.nets.forget_failure(About::Draft);
         self.net.asked = None;
         let part = draft.open;
@@ -220,6 +258,7 @@ impl Automation {
         let Some(draft) = &mut self.net.draft else {
             return;
         };
+        draft.was_left = false;
         let mut next = None;
         match did {
             DraftStep::Open(part) => {
@@ -227,10 +266,15 @@ impl Automation {
                 draft.show((!is_open).then_some(part));
             }
             DraftStep::Begins(Kind::Times) => {
-                draft.begin_with(PlanStart::At {
+                // Whoever has chosen one already keeps it.
+                let is_time = matches!(draft.start, Some(PlanStart::At { .. }));
+                let morning = (!is_time).then_some(PlanStart::At {
                     minute: MORNING,
                     days: EVERY_DAY,
                 });
+                if let Some(morning) = morning {
+                    draft.begin_with(morning);
+                }
                 draft.show(Some(Part::Time));
                 next = Some(step(DraftStep::Dial(Dial::Hour)));
             }
@@ -302,6 +346,7 @@ impl Automation {
                 next = draft.go_on(Part::Between);
             }
             DraftStep::Done => {
+                draft.agree();
                 let part = draft.open;
                 next = part.and_then(|part| draft.go_on(part));
             }
@@ -310,8 +355,8 @@ impl Automation {
             DraftStep::Save | DraftStep::Cancel => {}
         }
         // Whoever opens it wants to say from when to when.
-        if did == DraftStep::Open(Part::Between) && draft.between.is_none() {
-            draft.between = Some(EVENING);
+        if did == DraftStep::Open(Part::Between) {
+            draft.suggest_between(EVENING);
         }
         let part = draft.open;
         self.net.changed();
@@ -386,7 +431,10 @@ impl Automation {
         self.effects.push(request);
         let has_keyboard = self.focus.is_some();
         if let Some(draft) = &mut self.net.draft {
+            // The person sees the times and saves them.
+            draft.agree();
             draft.show(None);
+            draft.was_left = false;
             (draft.sent, draft.has_keyboard) = (Some(sent), has_keyboard);
         }
     }

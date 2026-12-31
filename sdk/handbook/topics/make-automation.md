@@ -4,4 +4,4 @@
 >
 > Covers: make_automation, change_automation, remove_automation
 
-Write what should happen, such as "turn the garden light on at 22:00", or select **New automation** in the net and tap the parts of the sentence. It counts once you select **Save**. It can start at a time, by a contact or by a value, and switch an output or a group that you called harmless. EvolOS has to be running. After a contact changes, it can take a minute, so it is not for light switches. Sunset is not possible yet.
+Write what should happen, such as "turn the garden light on at 22:00", or select **New automation** in the net and tap the parts of the sentence. It counts once you select **Save**. What you have not saved stays there when you leave the net. It can start at a time, by a contact or by a value, and switch an output or a group that you called harmless. EvolOS has to be running. After a contact changes, it can take a minute, so it is not for light switches. Sunset is not possible yet.

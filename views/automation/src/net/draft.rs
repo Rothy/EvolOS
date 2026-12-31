@@ -87,7 +87,20 @@ pub(crate) struct Draft {
     pub is_gone: bool,
     /// The person used Enter to save it.
     pub has_keyboard: bool,
+    /// How it was before the person did something with it.
+    base: Settings,
+    /// The times of "between" are only a first idea, until the person agrees.
+    only_looks: bool,
+    /// The person wanted to begin something else, and this is not saved yet.
+    pub was_left: bool,
 }
+
+type Settings = (
+    Option<PlanStart>,
+    Option<(u16, u16)>,
+    Option<Target>,
+    PlanDoes,
+);
 
 impl Draft {
     pub fn new(net: u32) -> Draft {
@@ -110,7 +123,43 @@ impl Draft {
             is_new_elsewhere: false,
             is_gone: false,
             has_keyboard: false,
+            base: (None, None, None, PlanDoes::TurnsOn),
+            only_looks: false,
+            was_left: false,
         }
+    }
+
+    fn settings(&self) -> Settings {
+        let between = self.between.filter(|_| !self.only_looks);
+        let (start, target) = (self.start.clone(), self.target.clone());
+        (start, between, target, self.does)
+    }
+
+    /// What it says now is not from the hand of the person.
+    pub fn begin_here(&mut self) {
+        self.base = self.settings();
+    }
+
+    /// Whether the person has changed something in it by hand.
+    pub fn has_work(&self) -> bool {
+        self.settings() != self.base
+    }
+
+    /// Whether something else may not take its place without a word.
+    pub fn is_in_the_way(&self) -> bool {
+        self.has_work() || self.before.is_some() && !self.is_untouched()
+    }
+
+    /// Shows from when to when it could count.
+    pub fn suggest_between(&mut self, times: (u16, u16)) {
+        if self.open == Some(Part::Between) && self.between.is_none() {
+            (self.between, self.only_looks) = (Some(times), true);
+        }
+    }
+
+    /// The person agrees to the times that they see.
+    pub fn agree(&mut self) {
+        self.only_looks = false;
     }
 
     pub fn of(known: &KnownPlan) -> Draft {
@@ -162,6 +211,9 @@ impl Draft {
     }
 
     pub fn show(&mut self, part: Option<Part>) {
+        if part != Some(Part::Between) && core::mem::take(&mut self.only_looks) {
+            self.between = None;
+        }
         (self.open, self.typed, self.rows) = (part, None, None);
         self.search.clear();
         self.scroll = Scroll::default();
@@ -215,6 +267,7 @@ impl Draft {
             self.number.set(&number_text(value));
             return self.read_number();
         }
+        self.agree();
         let is_hour = dial.is_hour();
         let Some(minute) = self.minute(dial) else {
             return;
@@ -232,6 +285,7 @@ impl Draft {
     /// One digit on a clock. Two of them are a number. Returns the dial that comes next, if
     /// this one is full.
     pub fn digit(&mut self, dial: Dial, digit: u16) -> Option<Dial> {
+        self.agree();
         let before = self.typed.take();
         let is_second = before == Some((dial, 1));
         let is_hour = dial.is_hour();

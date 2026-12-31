@@ -1,7 +1,7 @@
 //! What a model may do with the net: it looks, and it proposes. It never saves anything.
 
 use super::*;
-use crate::NoPlan;
+use crate::{Meant, NoPlan};
 use evolos_actions::{PlanWish, StartWish};
 use evolos_protocol::Side;
 
@@ -38,7 +38,7 @@ fn a_proposal_is_shown_and_never_saved() {
     act(&mut view, Step::Things);
     let mut wish = wish(pressed("Button"), "Lamp");
     wish.between = Some((60, 120));
-    assert_eq!(view.propose(&wish, None), Ok(()));
+    assert_eq!(view.propose(&wish, Meant::New), Ok(()));
     assert!(view.is_net_shown());
     assert!(says(&mut view, "from 01:00 to 02:00") && says(&mut view, "Save"));
     assert_eq!(view.take_effects(), []);
@@ -72,10 +72,14 @@ fn a_name_is_found_as_people_say_it() {
         ("desk lamp", output(21, "desk lamp")),
         ("all lights", Some(Target::Group(7))),
     ] {
-        assert_eq!(view.propose(&wish(daily(), name), None), Ok(()), "{name}");
+        assert_eq!(
+            view.propose(&wish(daily(), name), Meant::New),
+            Ok(()),
+            "{name}"
+        );
         assert_eq!(target(&view), found, "{name}");
     }
-    let no = |view: &mut Automation, wish: &PlanWish| view.propose(wish, None).unwrap_err();
+    let no = |view: &mut Automation, wish: &PlanWish| view.propose(wish, Meant::New).unwrap_err();
     draft(&mut view, DraftStep::Cancel);
     assert_eq!(
         no(&mut view, &wish(daily(), "lamp")),
@@ -108,7 +112,7 @@ fn a_name_is_found_as_people_say_it() {
     assert!(view.net.draft.is_none());
     // The room that the person looks at decides.
     node(&mut view, &Key::Room("bath".into()));
-    assert_eq!(view.propose(&wish(daily(), "lamp"), None), Ok(()));
+    assert_eq!(view.propose(&wish(daily(), "lamp"), Meant::New), Ok(()));
     assert_eq!(target(&view), output(20, "lamp"));
 }
 
@@ -126,13 +130,13 @@ fn a_value_can_start_something() {
         "temperature (Office)",
     ] {
         assert_eq!(
-            view.propose(&wish(start(name), "lamp"), None),
+            view.propose(&wish(start(name), "lamp"), Meant::New),
             Ok(()),
             "{name}"
         );
         assert!(says(&mut view, "rises above") && says(&mut view, "25 °C"));
     }
-    let unfit = view.propose(&wish(start("button"), "lamp"), None);
+    let unfit = view.propose(&wish(start("button"), "lamp"), Meant::New);
     assert_eq!(unfit, Err(NoPlan::Unfit("button".into())));
 }
 
@@ -142,17 +146,20 @@ fn only_the_plan_that_was_meant_is_changed() {
     // The person has selected something else by now.
     node(&mut view, &Key::Output(lamp().id));
     assert_eq!(view.selected_plan(), Some(2));
-    assert_eq!(view.propose(&wish(daily(), "lights"), Some(1)), Ok(()));
+    assert_eq!(
+        view.propose(&wish(daily(), "lights"), Meant::Plan(1)),
+        Ok(())
+    );
     draft(&mut view, DraftStep::Save);
     assert_eq!(sent(&mut view).1, Some(1));
     // And nothing changes while that is saved.
-    let other = view.propose(&wish(daily(), "lamp"), None);
-    assert_eq!(other, Err(NoPlan::NotNow));
+    let other = view.propose(&wish(daily(), "lamp"), Meant::New);
+    assert_eq!(other, Err(NoPlan::Saving));
 
     let mut view = home();
     view.event(AutomationEvent::PlanGone(1));
-    let gone = view.propose(&wish(daily(), "lights"), Some(1));
-    assert_eq!(gone, Err(NoPlan::NotNow));
+    let gone = view.propose(&wish(daily(), "lights"), Meant::Plan(1));
+    assert_eq!(gone, Err(NoPlan::Gone));
     assert!(!view.propose_to_remove(1) && view.propose_to_remove(2));
     assert!(says(&mut view, "Remove this automation?"));
     assert_eq!(view.take_effects(), []);
@@ -160,7 +167,7 @@ fn only_the_plan_that_was_meant_is_changed() {
     assert!(!says(&mut view, "Remove this automation?"));
     view.event(AutomationEvent::Devices(DevicesState::Passive));
     assert_eq!(
-        view.propose(&wish(daily(), "lamp"), None),
+        view.propose(&wish(daily(), "lamp"), Meant::New),
         Err(NoPlan::NotNow)
     );
 }
@@ -233,4 +240,91 @@ fn the_time_zone_comes_first_on_each_channel() {
     view.set_zone("Europe/Berlin");
     view.connected();
     assert_eq!(view.take_effects(), [berlin()]);
+}
+
+/// The answer of a model can come while somebody presses a key for something else.
+#[test]
+fn no_key_saves_a_proposal_by_accident() {
+    let mut view = home();
+    press(&mut view, keys::TAB);
+    assert!(view.focus.is_some());
+    assert_eq!(view.propose(&wish(daily(), "lamp"), Meant::New), Ok(()));
+    view.view(&mut Fonts::new(), SIZE);
+    for key in [keys::ENTER, keys::SPACE, keys::ENTER] {
+        assert_eq!(press(&mut view, key), None);
+    }
+    assert_eq!(view.take_effects(), []);
+    press(&mut view, keys::TAB);
+    assert_eq!(view.focus, Some(Action::Net(Step::Draft(DraftStep::Save))));
+    act(&mut view, Step::Draft(DraftStep::Save));
+    sent(&mut view);
+
+    let mut view = home();
+    node(&mut view, &Key::Output(lamp().id));
+    act(&mut view, Step::AskToRemove(true));
+    view.focus = Some(Action::Net(Step::Remove));
+    assert!(view.propose_to_remove(1));
+    view.view(&mut Fonts::new(), SIZE);
+    assert_eq!(press(&mut view, keys::ENTER), None);
+    press(&mut view, keys::TAB);
+    assert_eq!(
+        view.focus,
+        Some(Action::Net(Step::AskToRemove(false))),
+        "it leads to the answer that keeps it"
+    );
+}
+
+/// "Ten minutes later" is about what the person sees.
+#[test]
+fn a_sentence_changes_the_proposal_that_is_open() {
+    let later = |minute| StartWish::At {
+        minute,
+        days: EVERY_DAY,
+    };
+    let mut view = home();
+    assert_eq!(view.meant(), None);
+    assert_eq!(view.propose(&wish(daily(), "lamp"), Meant::New), Ok(()));
+    assert_eq!(view.meant(), Some(Meant::Draft));
+    let changed = view.propose(&wish(later(70), "lamp"), Meant::Draft);
+    assert_eq!(changed, Ok(()));
+    // Nobody has done anything with it by hand, so another one can take its place.
+    assert_eq!(view.propose(&wish(later(80), "lights"), Meant::New), Ok(()));
+    draft(&mut view, DraftStep::Save);
+    let (_, number, plan) = sent(&mut view);
+    assert_eq!(
+        (number, plan),
+        (None, super::plan(at(80), lights().id, PlanDoes::TurnsOn))
+    );
+
+    let mut view = home();
+    node(&mut view, &Key::Output(lights().id));
+    assert_eq!(view.meant(), Some(Meant::Plan(1)));
+    act(&mut view, Step::Change);
+    draft(&mut view, DraftStep::Turn(Dial::Hour, true));
+    let new = view.propose(&wish(daily(), "lamp"), Meant::New);
+    assert_eq!(new, Err(NoPlan::Unsaved), "the change would be lost");
+    let same = view.propose(&wish(later(70), "lights"), Meant::Draft);
+    assert_eq!(same, Ok(()));
+    let new = view.propose(&wish(daily(), "lamp"), Meant::New);
+    assert_eq!(new, Err(NoPlan::Unsaved), "it still belongs to a saved one");
+    draft(&mut view, DraftStep::Save);
+    let (_, number, plan) = sent(&mut view);
+    assert_eq!((number, plan.start), (Some(1), at(70)));
+
+    let mut view = home();
+    let gone = view.propose(&wish(daily(), "lamp"), Meant::Draft);
+    assert_eq!(gone, Err(NoPlan::Gone));
+}
+
+#[test]
+fn a_room_from_an_earlier_visit_decides_nothing() {
+    let mut view = home();
+    let other = output(20, "lamp", "Bath", Some(false));
+    view.event(AutomationEvent::Thing(other));
+    node(&mut view, &Key::Room("bath".into()));
+    view.look_away();
+    assert_eq!(
+        view.propose(&wish(daily(), "lamp"), Meant::New),
+        Err(NoPlan::Several("lamp".into()))
+    );
 }

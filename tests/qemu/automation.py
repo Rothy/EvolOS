@@ -148,11 +148,11 @@ def press_switch(guest: Guest, person: Person, device: FakeDevice, is_on: bool =
     assert device.light_is_on() == is_on, "nobody agreed yet"
 
 
-def say_harmless(person: Person) -> None:
+def say_harmless(person: Person, before: tuple[str, ...] = ("parts",)) -> None:
     """On the page of the device."""
     person.look()
     open_page(person, "balc")
-    for _ in ["All devices", "Tags", "parts", "Turn off", LIGHT]:
+    for _ in ["All devices", "Tags", *before, "Turn off", LIGHT]:
         person.press("tab")
     person.press("ret")
     person.look()

@@ -70,7 +70,15 @@ impl Automation {
         self.show_wish(wish, about)
     }
 
-    /// Asks the person whether this plan shall go. `false` if it does not exist.
+    /// The person looks at something else now. What they have selected here decides nothing
+    /// any more, neither which lamp a sentence means nor what a key does.
+    pub fn look_away(&mut self) {
+        self.net.look_away();
+        self.leave_focus();
+    }
+
+    /// Asks the person whether this plan shall go. `false` if it does not exist. The next
+    /// Tab leads to the answer that keeps it.
     pub fn propose_to_remove(&mut self, number: u32) -> bool {
         self.ask_to_remove(number)
     }

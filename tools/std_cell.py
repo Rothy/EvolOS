@@ -9,6 +9,9 @@ from build import ROOT, build_environment, find_cargo
 
 STD = ROOT / "sdk" / "std"
 TARGET = STD / "cell-target.json"
+# Some libraries are built again whenever `RUSTC_BOOTSTRAP` changes. In one folder, this cell and all others
+# would throw away the work of each other in every build.
+FOLDER = ROOT / "target" / "std"
 # Keeps the part of `std` for a system with one thread and no other help.
 FLAGS = (
     '--cfg=getrandom_backend="rdrand"',
@@ -42,7 +45,7 @@ def cargo(order: str, program: str, *more: str, for_test: dict[str, str] | None 
     turn.run(
         [
             find_cargo(), order, "--release", "--locked", "--package", f"evolos-{program}", "--bin", program,
-            "--features", "cell", *ARGUMENTS, *more,
+            "--features", "cell", "--target-dir", str(FOLDER), *ARGUMENTS, *more,
         ],
         cwd=ROOT,
         env=build_environment(for_test) | variables(),
@@ -52,4 +55,4 @@ def cargo(order: str, program: str, *more: str, for_test: dict[str, str] | None 
 
 def build(program: str, for_test: dict[str, str] | None = None) -> Path:
     cargo("build", program, for_test=for_test)
-    return ROOT / "target" / TARGET.stem / "release" / program
+    return FOLDER / TARGET.stem / "release" / program

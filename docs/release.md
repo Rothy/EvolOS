@@ -27,6 +27,16 @@ For maintainers. A PC takes a new version only with the signature of a key it kn
 3. Try the version on a real PC: copy the folders `EFI` and `EVOLOS` from the zip file onto a stick.
 4. Publish the draft on GitHub as the latest release. Only then other PCs find it.
 
+## For test PCs
+
+Our own test PCs follow a [channel of their own](adr/0078-test-channel.md). This builds a version for them and signs it with a key that only they trust. It makes that key the first time.
+
+```
+python tools/test_channel.py
+```
+
+The signed files are in `target/publish-test`. Copy the contents of the zip file onto the stick of a new test PC once. With `--upload`, the files go to the release `test` on GitHub, where everybody can see them. Before the first time, make this release there as a pre-release.
+
 ## Drivers
 
 Shared drivers are not part of a version. EvolOS loads them from a signed list when a person asks for it, see [ADR 0054](adr/0054-drivers-from-a-signed-list.md). Your key for versions signs the list too, but a signature counts only for one of both.

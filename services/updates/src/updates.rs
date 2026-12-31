@@ -14,6 +14,9 @@ mod driver;
 use driver::{Load, Wanted};
 
 const RELEASES: &str = "https://github.com/Rothy/EvolOS/releases";
+/// A build for our own test PCs follows this release, where all files of the newest
+/// test version are. Builds for people have none, see docs/adr/0078-test-channel.md.
+const CHANNEL: Option<&str> = option_env!("EVOLOS_TEST_CHANNEL");
 /// The PC has enough to do right after the start.
 const FIRST_LOOK: Duration = Duration::from_secs(60);
 const DAY: Duration = Duration::from_secs(24 * 60 * 60);
@@ -24,6 +27,20 @@ const TRIES: u32 = 8;
 /// Doubles with each failure.
 const PAUSE: Duration = Duration::from_secs(5);
 const LONGEST_PAUSE: Duration = Duration::from_secs(60);
+
+fn list_address(channel: Option<&str>) -> String {
+    match channel {
+        Some(channel) => format!("{RELEASES}/download/{channel}/{LIST_FILE}"),
+        None => format!("{RELEASES}/latest/download/{LIST_FILE}"),
+    }
+}
+
+fn file_address(channel: Option<&str>, version: &str, name: &str) -> String {
+    match channel {
+        Some(channel) => format!("{RELEASES}/download/{channel}/{name}"),
+        None => format!("{RELEASES}/download/v{version}/{name}"),
+    }
+}
 
 pub enum Input {
     ChatConnected,
@@ -216,7 +233,7 @@ impl Updates {
         if is_by_hand {
             self.state = UpdateState::Checking;
         }
-        let address = format!("{RELEASES}/latest/download/{LIST_FILE}");
+        let address = list_address(CHANNEL);
         if self.has_fetcher {
             self.ask(FetchRequest::Get { id, address });
         } else {
@@ -280,7 +297,7 @@ impl Updates {
                 if let Some(new) = self.new.as_ref().filter(|_| is_wanted) {
                     let version = &new.version;
                     self.job = Some(Job::File(File {
-                        address: format!("{RELEASES}/download/v{version}/{name}"),
+                        address: file_address(CHANNEL, version, &name),
                         bytes: bytes as usize,
                         done: 0,
                         filled: 0,

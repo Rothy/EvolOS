@@ -75,7 +75,10 @@ fn questions_about_this_computer_find_their_topic() {
         ("Where do I see my open tasks?", "tasks"),
         ("Wie schließe ich eine Aufgabe?", "tasks"),
         ("How do I make a new automation?", "make-automation"),
-        ("Wie lege ich eine neue Automatisierung an?", "make-automation"),
+        (
+            "Wie lege ich eine neue Automatisierung an?",
+            "make-automation",
+        ),
         ("How do I make a second net?", "nets"),
         ("Wie kommt ein Gerät ins Netz?", "nets"),
         ("What switches my light?", "net"),

@@ -3,15 +3,27 @@
 use alloc::vec;
 use core::time::Duration;
 
-use evolos_device::{Function, PublicKey, Rights};
-use evolos_protocol::{DeviceProblem, DeviceSetup, DevicesEvent, DevicesRequest, Said, Tag};
+use evolos_device::{Access, Function, Password, PublicKey, Rights};
+use evolos_fake_device::FakeDevice;
+use evolos_protocol::{
+    DeviceProblem, DeviceSetup, DevicesEvent, DevicesRequest, PairingProblem, Said, Tag,
+};
 use evolos_unit::Part;
 
 use crate::{
-    Devices, Input, Output, Watcher,
+    Added, Agreed, Devices, Effect, Input, Output, Paired, Watcher,
+    front::PairedHere,
     managers_tests::{Home, device},
     tests::output,
 };
+
+/// Lines of the desk to managers that only a test plays.
+#[derive(Default)]
+pub struct FakeLines {
+    pub ways: Vec<(PublicKey, u32)>,
+    /// What this computer said to whom.
+    pub said: Vec<(PublicKey, Vec<u8>)>,
+}
 
 const NOW: Duration = Duration::from_secs(100);
 
@@ -212,4 +224,104 @@ fn whoever_waits_for_a_device_hears_that_the_list_is_another_one() {
         problem: DeviceProblem::Unreachable,
     });
     assert_eq!(outputs.last(), Some(&failed));
+}
+
+/// The device obeys the unit before its name is known, so no name stops it any more.
+#[test]
+fn a_device_from_the_cable_gets_a_name_that_is_free() {
+    let mut home = two();
+    let now = home.now;
+    let new = FakeDevice::new(&[]).key();
+    let mut agree = |at: usize, key, name: Option<&str>, is_typed| {
+        let agreed = Agreed {
+            key: Some(key),
+            name: name.map(String::from),
+            is_typed,
+            ..Agreed::default()
+        };
+        let addresses = Vec::new();
+        let paired = Paired { key, addresses };
+        let center = &mut home.pcs[at].center;
+        let added = center.agreed(1, &agreed, &paired, now);
+        let name = center.devices.name(key).map(String::from);
+        (added, name)
+    };
+    let is_here = |(added, name): (Result<Added, PairingProblem>, Option<String>), expected| {
+        assert!(matches!(added, Ok(Added::Here(..))), "{added:?}");
+        assert_eq!(name.as_deref(), expected);
+    };
+    is_here(agree(0, new, Some("lamp 2"), true), Some("lamp 3"));
+    // Somebody changed the name since the person saw it.
+    is_here(agree(0, new, Some("Thermometer"), false), Some("lamp 3"));
+    is_here(agree(0, new, Some("Attic"), true), Some("Attic"));
+
+    // The other manager keeps no list. It only knows when a device has its Wi-Fi.
+    let other = FakeDevice::new(&[]).key();
+    assert_eq!(
+        agree(1, other, Some("Cellar"), true),
+        (Ok(Added::Later), None)
+    );
+    is_here(agree(1, device(0), None, false), Some("Lamp 0"));
+}
+
+/// Another computer kept the list when it was paired, and does not any more.
+#[test]
+fn a_device_that_waited_is_added_where_the_list_is() {
+    let mut home = two();
+    let key = FakeDevice::new(&[]).key();
+    let new = |id| PairedHere {
+        id,
+        device: key,
+        name: "Lamp 1".into(),
+        is_typed: false,
+        at: Vec::new(),
+        functions: Vec::new(),
+    };
+    let away = |id| {
+        let problem = PairingProblem::Away;
+        [Effect::Chat(DevicesEvent::NotPaired { id, problem })]
+    };
+    assert_eq!(home.pcs[1].center.add(None, new(Some(4))), away(4));
+    home.pcs[0].center.devices.seat_mut().pause(true);
+    assert_eq!(home.pcs[0].center.add(None, new(Some(5))), away(5));
+    home.pcs[0].center.devices.seat_mut().pause(false);
+    assert!(!home.pcs[0].center.devices.knows(key));
+    let effects = home.pcs[0].center.add(None, new(Some(6)));
+    let paired = |id| Effect::Chat(DevicesEvent::Paired { id, device: key });
+    assert_eq!(effects.last(), Some(&paired(6)));
+    assert_eq!(home.pcs[0].center.devices.name(key), Some("Lamp 3"));
+    // The chat that asked is gone.
+    let effects = home.pcs[0].center.add(None, new(None));
+    let is_answer = |one: &Effect| matches!(one, Effect::Chat(DevicesEvent::Paired { .. }));
+    assert!(!effects.iter().any(is_answer));
+
+    // This computer has left the unit.
+    home.ask(0, DevicesRequest::EndUnit);
+    let gone = FakeDevice::new(&[]).key();
+    let new = PairedHere {
+        device: gone,
+        ..new(Some(7))
+    };
+    assert_eq!(home.pcs[0].center.add(None, new), away(7));
+}
+
+#[test]
+fn only_the_manager_with_the_list_gives_a_device_another_wifi() {
+    let mut home = two();
+    let access = Access {
+        name: "Garage".try_into().unwrap(),
+        password: Password("a long password".try_into().unwrap()),
+    };
+    home.pcs[1].events.clear();
+    home.ask(
+        1,
+        DevicesRequest::Setup {
+            id: 3,
+            device: device(0),
+            setup: DeviceSetup::Join(access),
+        },
+    );
+    let problem = DeviceProblem::Passive;
+    let failed = DevicesEvent::Failed { id: 3, problem };
+    assert_eq!(home.pcs[1].events, [failed]);
 }

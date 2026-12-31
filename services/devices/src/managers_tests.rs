@@ -49,6 +49,8 @@ pub(crate) struct Pc {
     /// What its chat says when it is asked how this computer is. `None`: it hangs, or
     /// there is none.
     pub says: Option<PcState>,
+    /// Its chat takes what another manager shows it.
+    pub reads: bool,
     /// How often it wanted to restart itself without its chat.
     pub restarts: usize,
     /// What its `UNIT.DAT` has, and what is still on the way there.
@@ -187,6 +189,7 @@ fn pc(list: &[u8], record: &[u8], unit_file: &[u8]) -> Pc {
         log: Vec::new(),
         keys: Vec::new(),
         says: None,
+        reads: true,
         restarts: 0,
         unit_file: unit_file.into(),
         saving: Vec::new(),
@@ -279,6 +282,10 @@ impl Home {
         loop {
             if let Some(effect) = self.waiting.pop_front() {
                 return Some(effect);
+            }
+            for pc in self.pcs.iter_mut().filter(|pc| pc.is_on && pc.reads) {
+                let shown = core::iter::from_fn(|| pc.center.next_shown());
+                pc.events.extend(shown);
             }
             let mut all = self.pcs.iter_mut().enumerate();
             let (at, what) = all.find_map(|(at, pc)| Some((at, pc.center.next_remote()?)))?;
@@ -538,7 +545,23 @@ impl Home {
                     self.read_files(at);
                 }
             }
+            self.go_on_desks();
         }
+    }
+
+    /// A cell does not sleep while its desk has something to do.
+    fn go_on_desks(&mut self) {
+        for _ in 0..10_000 {
+            let mut pcs = self.pcs.iter().enumerate();
+            let is_due = |at: usize, pc: &Pc| pc.is_on && pc.center.is_desk_due(self.now_of(at));
+            let Some((at, _)) = pcs.find(|(at, pc)| is_due(*at, pc)) else {
+                return;
+            };
+            let now = self.now_of(at);
+            let effects = self.pcs[at].center.go_on_desk(now);
+            self.follow(at, effects);
+        }
+        panic!("a desk never sleeps");
     }
 
     /// Like [`Home::pass`] for the first PC, with an Automation that always wants to

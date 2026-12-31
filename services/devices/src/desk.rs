@@ -5,22 +5,28 @@
 //!
 //! The side of the manager that keeps the list is [`Desk`], the other one is
 //! [`crate::front::Front`].
-#![allow(
-    dead_code,
-    unused_variables,
-    reason = "both sides come next, and until then nobody says anything"
-)]
 
-use alloc::{boxed::Box, string::String, vec::Vec};
+mod visit;
+
+use alloc::{boxed::Box, collections::VecDeque, string::String, vec::Vec};
 use core::{net::SocketAddr, time::Duration};
-use evolos_device::{Function, PublicKey};
-use evolos_protocol::{DeviceProblem, DeviceSetup, DevicesEvent, DevicesRequest};
+use evolos_device::{Function, Kind, MAX_FUNCTIONS, PublicKey};
+use evolos_protocol::{
+    DeviceProblem, DeviceSetup, DevicesEvent, DevicesRequest, FROM_ANOTHER_PC, PairingProblem,
+};
+use evolos_secure::is_usable;
 use serde::{Deserialize, Serialize};
 
-use crate::{devices::Devices, front::PairedHere};
+use crate::{
+    devices::{Devices, forget},
+    front::PairedHere,
+};
+use visit::{Old, Thing, Visit};
 
 #[cfg(test)]
 mod bytes_tests;
+#[cfg(test)]
+mod visit_tests;
 
 /// Of the bytes of everything below, and of all variants that travel. Two computers with
 /// different numbers do not try to understand each other. A test holds the bytes and says
@@ -32,6 +38,7 @@ const HASH: u64 = 0xe7c5_4370_fc1c_dd7c;
 /// More events are not on their way at once, so a slow network piles up nothing.
 pub const ON_WAY: u8 = 16;
 /// Requests without a [`FromDesk::Took`].
+#[allow(dead_code, reason = "the other side counts them")]
 pub const MOST_ASKED: usize = 8;
 /// Requests of one manager that the other one took and that still wait for their answer.
 pub const MOST_OPEN: usize = 16;
@@ -445,18 +452,155 @@ pub enum Step {
     Note(&'static str),
 }
 
+/// How many devices that left are kept, in case one of them keeps the Wi-Fi.
+const MOST_REMOVED: usize = 16;
+/// See [`ToDesk::Paired::at`].
+const MOST_PLACES: usize = 2;
+
+/// Whether this number can only belong to a request of another manager.
+pub fn is_of_another(number: u32) -> bool {
+    number & !(FROM_ANOTHER_PC - 1) == FROM_ANOTHER_PC
+}
+
+/// What this request edits. Whoever did not see that must not replace it.
+fn edits(request: &DevicesRequest) -> Option<Thing> {
+    match request {
+        DevicesRequest::Folders(_) => Some(Thing::Folders),
+        DevicesRequest::Tag { device, .. }
+        | DevicesRequest::Allow { device, .. }
+        | DevicesRequest::Describe { device, .. }
+        | DevicesRequest::Say { device, .. }
+        | DevicesRequest::Accept { device, .. }
+        | DevicesRequest::Rename { device, .. } => Some(Thing::Device(device.0)),
+        _ => None,
+    }
+}
+
+/// What the person has to have seen as it is now.
+fn relies_on(request: &DevicesRequest) -> Vec<Thing> {
+    match request {
+        // One says itself what was seen, and the other one replaces nothing else.
+        DevicesRequest::Accept { .. } | DevicesRequest::Rename { .. } => Vec::new(),
+        DevicesRequest::Switch { device, .. } => Vec::from([Thing::Device(device.0)]),
+        DevicesRequest::Introduce { introduction, .. } => {
+            let both = [introduction.asks, introduction.acts];
+            both.map(|device| Thing::Device(device.0)).into()
+        }
+        _ => edits(request).into_iter().collect(),
+    }
+}
+
+/// What the answer is about.
+fn about(request: &DevicesRequest) -> Option<Old> {
+    match request {
+        DevicesRequest::Read { device, .. }
+        | DevicesRequest::Switch { device, .. }
+        | DevicesRequest::Describe { device, .. }
+        | DevicesRequest::Setup { device, .. }
+        | DevicesRequest::Update { device, .. } => Some(Old::Device(*device)),
+        DevicesRequest::Introduce { introduction, .. }
+        | DevicesRequest::EndIntroduction { introduction, .. } => {
+            Some(Old::Introduction(introduction.clone()))
+        }
+        _ => None,
+    }
+}
+
+/// A device that has to take what somebody wrote. Its list changes only with the answer.
+struct Describing {
+    number: u32,
+    device: PublicKey,
+    /// `None`: the chat here.
+    who: Option<PublicKey>,
+}
+
 /// The side of the manager that keeps the list: who else shows it, and what they do not
 /// know yet.
 #[derive(Default)]
-pub struct Desk {}
+pub struct Desk {
+    visits: Vec<Visit>,
+    /// How many requests of others got a number.
+    count: u32,
+    describing: Vec<Describing>,
+    /// The names of the last devices that left the list, and which manager removed them.
+    removed: VecDeque<(String, Option<PublicKey>)>,
+}
 
 impl Desk {
     /// Something is different for the chat here, so for the others as well.
-    pub fn heard(&mut self, event: &DevicesEvent) {}
+    pub fn heard(&mut self, event: &DevicesEvent) {
+        for visit in &mut self.visits {
+            visit.heard(event);
+        }
+    }
 
     /// Keeps an answer for another manager. Gives back what is for the chat here.
-    pub fn take_answer(&mut self, event: DevicesEvent) -> Option<DevicesEvent> {
-        Some(event)
+    pub fn take_answer(&mut self, mut event: DevicesEvent) -> Option<DevicesEvent> {
+        if let DevicesEvent::KeepsWifi(name) = event {
+            return self.keeps_wifi(name).map(DevicesEvent::KeepsWifi);
+        }
+        let Some(number) = id_of_answer(&mut event).copied() else {
+            return Some(event);
+        };
+        let mut describing = self.describing.iter();
+        if let Some(at) = describing.position(|one| one.number == number) {
+            let one = self.describing.remove(at);
+            self.edited(one.who, Thing::Device(one.device.0));
+        }
+        if !is_of_another(number) {
+            return Some(event);
+        }
+        // Whoever asked can be gone.
+        for open in self.visits.iter_mut().filter_map(|one| one.open.as_mut()) {
+            open.answer(number, &event);
+        }
+        None
+    }
+
+    /// Gives the name back if it is for the chat here.
+    fn keeps_wifi(&mut self, name: String) -> Option<String> {
+        let at = self.removed.iter().position(|(one, _)| *one == name);
+        let who = at.and_then(|at| self.removed.remove(at)?.1);
+        let mut visits = self.visits.iter_mut();
+        let visit = visits.find(|visit| Some(visit.who) == who);
+        match visit.and_then(|visit| visit.open.as_mut()) {
+            Some(open) => open.keeps_wifi(name),
+            None => return Some(name),
+        }
+        None
+    }
+
+    /// The chat here asks for this, or another manager, and it will be done now.
+    pub fn asked(&mut self, who: Option<PublicKey>, request: &DevicesRequest, devices: &Devices) {
+        if let Some(thing) = edits(request) {
+            self.edited(who, thing);
+        }
+        match request {
+            DevicesRequest::Describe { id, device, .. } => self.describing.push(Describing {
+                number: *id,
+                device: *device,
+                who,
+            }),
+            DevicesRequest::Remove { device } => {
+                self.removed.truncate(MOST_REMOVED - 1);
+                if let Some(name) = devices.name(*device) {
+                    self.removed.push_front((name.into(), who));
+                }
+            }
+            _ => {}
+        }
+    }
+
+    /// Everybody gets it once more, also if nothing changed: whoever edited it waits for it.
+    fn edited(&mut self, who: Option<PublicKey>, thing: Thing) {
+        for visit in &mut self.visits {
+            if Some(visit.who) != who {
+                visit.edited(thing);
+            }
+            if let Some(open) = &mut visit.open {
+                open.mark(thing);
+            }
+        }
     }
 
     /// `line`: the number of the line on which it came, see [`evolos_unit::Act::Message`].
@@ -466,13 +610,180 @@ impl Desk {
         from: PublicKey,
         line: u32,
         devices: &Devices,
-        now: Duration,
     ) -> Vec<Step> {
-        Vec::new()
+        let mut visits = self.visits.iter_mut();
+        let Some(visit) = visits.find(|one| (one.who, one.line) == (from, line)) else {
+            return Vec::new();
+        };
+        match message {
+            ToDesk::Open { stream } => {
+                let is_first = visit.open.is_none();
+                visit.begin(stream, devices);
+                let note = is_first.then_some(Step::Note("another computer shows the devices"));
+                // The page that was open belongs to the last chat.
+                let steps = [Step::Watch(from, None)].into_iter().chain(note);
+                steps.collect()
+            }
+            ToDesk::Heard { count } => {
+                visit.heard_events(count);
+                Vec::new()
+            }
+            ToDesk::AtCable { stream, device } => {
+                let open = visit.open_as(stream);
+                open.map(|_| Step::AtCable(device)).into_iter().collect()
+            }
+            ToDesk::Ask {
+                stream,
+                number,
+                seen,
+                request,
+            } => {
+                if visit.open_as(stream).is_none() {
+                    forget(request);
+                    return Vec::new();
+                }
+                let (result, step) = match self.take(from, seen, request, devices) {
+                    Ok(step) => (Taken::Yes, Some(step)),
+                    Err(problem) => (Taken::No(problem), None),
+                };
+                let took = FromDesk::Took {
+                    stream,
+                    number,
+                    result,
+                };
+                let steps = [Step::Say(from, took)].into_iter().chain(step);
+                steps.collect()
+            }
+            ToDesk::Paired {
+                stream,
+                id,
+                device,
+                name,
+                is_typed,
+                mut at,
+                mut functions,
+            } => {
+                // It is said again until there is an answer.
+                let open = visit.open_as(stream).filter(|open| !open.is_full());
+                let Some(open) = open.filter(|_| !devices.is_fixed()) else {
+                    return Vec::new();
+                };
+                let unit = devices.unit();
+                let is_member = unit.is_some_and(|unit| unit.members.knows(device));
+                if is_member || !is_usable(&device.0) {
+                    let problem = PairingProblem::Nonsense;
+                    open.add_answer(None, DevicesEvent::NotPaired { id, problem });
+                    return Vec::new();
+                }
+                at.truncate(MOST_PLACES);
+                // The same rule as at the cable here: a person has to look at an output.
+                let steers = |one: &Function| matches!(one.kind, Kind::Output { .. });
+                if functions.len() > MAX_FUNCTIONS || functions.iter().any(steers) {
+                    functions.clear();
+                }
+                let new = PairedHere {
+                    id: Some(id),
+                    device,
+                    name,
+                    is_typed,
+                    at,
+                    functions,
+                };
+                Vec::from([Step::Add(from, new)])
+            }
+        }
+    }
+
+    /// Says what has to be done for the request of this manager, or why nothing is.
+    fn take(
+        &mut self,
+        who: PublicKey,
+        seen: u32,
+        mut request: DevicesRequest,
+        devices: &Devices,
+    ) -> Result<Step, DeviceProblem> {
+        if let Some(problem) = self.problem(who, seen, &mut request, devices) {
+            forget(request);
+            return Err(problem);
+        }
+        let about = about(&request);
+        let mut visits = self.visits.iter_mut();
+        let visit = visits.find(|visit| visit.who == who);
+        if let Some(open) = visit.and_then(|visit| visit.open.as_mut()) {
+            if let DevicesRequest::Watch(device) = request {
+                open.watch(device.filter(|device| devices.knows(*device)));
+                return Ok(Step::Watch(who, device));
+            }
+            if let Some(id) = id_of_request(&mut request) {
+                self.count = (self.count + 1) % FROM_ANOTHER_PC;
+                let number = FROM_ANOTHER_PC | self.count;
+                open.ask(number, core::mem::replace(id, number), about);
+            }
+        }
+        self.asked(Some(who), &request, devices);
+        Ok(Step::Ask(request))
+    }
+
+    /// Takes the yes of a person out of the request if they said it to something else.
+    fn problem(
+        &self,
+        who: PublicKey,
+        seen: u32,
+        request: &mut DevicesRequest,
+        devices: &Devices,
+    ) -> Option<DeviceProblem> {
+        if way(request) != Way::Desk {
+            return Some(DeviceProblem::Passive);
+        }
+        if devices.is_fixed() {
+            return Some(DeviceProblem::NotReached);
+        }
+        let mut visits = self.visits.iter();
+        let visit = visits.find(|visit| visit.who == who)?;
+        let is_full = visit.open.as_ref().is_some_and(|open| open.is_full());
+        if is_full && id_of_request(request).is_some() {
+            return Some(DeviceProblem::Busy);
+        }
+        if let DevicesRequest::RemoveManager(key) = request
+            && (*key == who || Some(*key) == devices.me())
+        {
+            return Some(DeviceProblem::Passive);
+        }
+        let has_seen = |thing: Thing| {
+            let is_it = |one: &Describing| Thing::Device(one.device.0) == thing;
+            let mut others = self.describing.iter().filter(|one| one.who != Some(who));
+            visit.has_seen(thing, seen) && !others.any(is_it)
+        };
+        if !relies_on(request).into_iter().all(has_seen) {
+            match request {
+                DevicesRequest::Switch {
+                    device,
+                    function,
+                    agreed,
+                    ..
+                } if !devices.needs_consent(*device, function) => *agreed = false,
+                _ => return Some(DeviceProblem::ChangedMeanwhile),
+            }
+        }
+        devices.objection(request)
+    }
+
+    /// What became of the device that this manager paired. It gets the device first.
+    pub fn added(&mut self, who: PublicKey, device: PublicKey, answer: DevicesEvent) {
+        let mut visits = self.visits.iter_mut();
+        let visit = visits.find(|visit| visit.who == who);
+        if let Some(open) = visit.and_then(|visit| visit.open.as_mut()) {
+            open.add_answer(Some(Old::Device(device)), answer);
+        }
     }
 
     /// A message with the same form that cannot be read.
-    pub fn unreadable(&mut self, from: PublicKey, line: u32) {}
+    pub fn unreadable(&mut self, from: PublicKey, line: u32) {
+        let mut visits = self.visits.iter_mut();
+        if let Some(visit) = visits.find(|one| (one.who, one.line) == (from, line)) {
+            visit.has_ended |= visit.open.take().is_some();
+        }
+    }
 
     /// `ways`: every manager that hears the desk now, with the line to it. Without any, this
     /// computer does not keep the list. Comes after all messages of a step.
@@ -482,11 +793,34 @@ impl Desk {
         devices: &Devices,
         now: Duration,
     ) -> Vec<Step> {
-        Vec::new()
+        let mut steps = Vec::new();
+        self.visits.retain_mut(|visit| {
+            let is_there = ways.contains(&(visit.who, visit.line));
+            let is_over = !is_there && visit.open.is_some();
+            if core::mem::take(&mut visit.has_ended) || is_over {
+                steps.push(Step::Watch(visit.who, None));
+                steps.push(Step::Note("another computer shows the devices no more"));
+            }
+            is_there
+        });
+        for &(who, line) in ways {
+            if self.visits.iter().all(|visit| visit.who != who) {
+                self.visits.push(Visit::new(who, line));
+                steps.push(Step::Say(who, FromDesk::Here { form: FORM }));
+            }
+        }
+        for visit in &mut self.visits {
+            while let Some(message) = visit.next(devices, now) {
+                steps.push(Step::Say(visit.who, message));
+            }
+        }
+        steps
     }
 
     /// When [`Desk::go_on`] has something to do at the latest.
     pub fn deadline(&self) -> Option<Duration> {
-        None
+        let mut visits = self.visits.iter();
+        let is_due = visits.any(|visit| visit.has_ended || visit.has_news());
+        is_due.then_some(Duration::ZERO)
     }
 }

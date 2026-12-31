@@ -714,6 +714,15 @@ where
     all
 }
 
+/// One of each, for the tests of what becomes of them.
+pub(super) fn requests() -> Vec<DevicesRequest> {
+    DevicesRequest::all(&mut Fill { next: Some(0) })
+}
+
+pub(super) fn events() -> Vec<DevicesEvent> {
+    DevicesEvent::all(&mut Fill { next: Some(0) })
+}
+
 /// All bytes that can be on their way, each message with its content.
 fn travelling(mut fill: Fill) -> Vec<Vec<u8>> {
     let fill = &mut fill;

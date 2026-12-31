@@ -57,8 +57,12 @@ struct Coming {
 
 struct Move {
     network: WifiName,
-    /// A device was told, and EvolOS reached it there.
+    /// How often a person agreed, because one more yes can add devices.
+    yes: u32,
+    /// Since the last yes, a device was told, and EvolOS reached it there.
     is_proven: bool,
+    /// Those that were told, and then a person took care of them.
+    taken: BTreeSet<[u8; 32]>,
     end: Option<MoveEnd>,
     /// How many were there and how many there were, once the list belongs to somebody else.
     counted: Option<(u16, u16)>,
@@ -68,7 +72,9 @@ struct Turn {
     device: PublicKey,
     network: WifiName,
     stage: Stage,
-    /// The move was not proven when it began.
+    /// The last yes when `keys` was asked for it.
+    yes: u32,
+    /// The move was not proven then.
     is_first: bool,
     /// The move is over. What becomes of the device still counts for the device.
     is_stopped: bool,
@@ -111,13 +117,13 @@ impl Moves {
             let done = all.clone().filter(|device| device.is_in(&last.network));
             (done.count() as u16, all.count() as u16)
         });
-        let turn = self.turn.as_ref().filter(|turn| !turn.is_stopped);
         Some(Moving {
             network: last.network.clone(),
             done,
             all,
-            step: match (last.end, turn) {
+            step: match (last.end, &self.turn) {
                 (Some(end), _) => MoveStep::Over(end),
+                (None, Some(turn)) if turn.is_stopped => MoveStep::Before(turn.device),
                 (None, Some(turn)) => MoveStep::At(turn.device),
                 (None, None) => MoveStep::Waits,
             },
@@ -192,10 +198,18 @@ impl Devices {
                 }
             }
         }
-        if !is_running {
+        if is_running {
+            // What was proven can be long ago, and the password can be a new one.
+            if let Some(last) = &mut self.moves.last {
+                last.yes = last.yes.wrapping_add(1);
+                last.is_proven = false;
+            }
+        } else {
             self.moves.last = Some(Move {
                 network,
+                yes: 0,
                 is_proven: false,
+                taken: BTreeSet::new(),
                 end: None,
                 counted: None,
             });
@@ -265,21 +279,62 @@ impl Devices {
         moves
     }
 
-    /// A person gives this device a Wi-Fi in another way, over the cable or on its page. That
-    /// counts, whatever a move wants.
+    /// A person takes care of this device: gives it a Wi-Fi over the cable or on its page, or
+    /// removes it. That counts, whatever a move wants. If it was told, it is lost for the
+    /// move, because nobody has seen it in the new Wi-Fi.
     pub(crate) fn decide_wifi(&mut self, key: PublicKey) {
-        if self.moves.is_on(key) {
-            self.moves.turn = None;
-            self.moves.is_due = true;
-        }
+        let turn = self.moves.turn.take_if(|turn| turn.device == key);
+        self.moves.is_due |= turn.is_some();
         let Some(device) = self.find(key) else {
             return;
         };
-        device.stop_move();
-        device.wifi.is_on_turn = false;
-        if matches!(device.wifi.state, MoveState::Waits | MoveState::Tries) {
-            device.wifi.state = MoveState::Still;
+        let can_still_go = device.stop_move();
+        let wifi = &mut device.wifi;
+        wifi.is_on_turn = false;
+        let was_away = wifi.is_named && wifi.state == MoveState::Away;
+        if matches!(
+            wifi.state,
+            MoveState::Waits | MoveState::Tries | MoveState::Away
+        ) {
+            wifi.state = MoveState::Still;
         }
+        let was_told = |turn: &Turn| {
+            !turn.is_stopped && (can_still_go || matches!(turn.stage, Stage::Look(..)))
+        };
+        let turn = turn.filter(was_told);
+        if (was_away || turn.is_some())
+            && let Some(last) = &mut self.moves.last
+        {
+            last.taken.insert(key.0);
+        }
+        if let Some(turn) = turn {
+            self.is_lost(&turn);
+        }
+    }
+
+    /// Nobody reaches this device any more, or a person had to help it. This decides whether
+    /// others follow.
+    fn is_lost(&mut self, turn: &Turn) {
+        if turn.is_first {
+            self.end_move(MoveEnd::First(turn.device));
+        } else if self.count_lost() >= MOST_AWAY {
+            self.end_move(MoveEnd::Lost(turn.device));
+        }
+    }
+
+    fn count_lost(&self) -> usize {
+        let Some(last) = &self.moves.last else {
+            return 0;
+        };
+        let mut lost = last.taken.clone();
+        for device in &self.all {
+            if device.is_in(&last.network) {
+                lost.remove(&device.key.0);
+            } else if device.wifi.is_named && device.wifi.state == MoveState::Away {
+                lost.insert(device.key.0);
+            }
+        }
+        lost.len()
     }
 
     /// The answer of the cell `keys`. One to another question than the open one means
@@ -343,10 +398,16 @@ impl Devices {
             self.give_up_moving();
         }
         let (rules, folders) = (&self.wifi_rules, &self.folders);
+        let last = self.moves.last.as_ref();
         for device in &mut self.all {
             if !matches!(device.wifi.state, MoveState::Still | MoveState::Tries) {
                 let wanted = rules.wanted(folders, device);
                 device.settle_wifi(wanted);
+                if waits(device) && wanted != last.map(|last| &last.network) {
+                    // Another rule counts for it by now, so nobody would ever tell it.
+                    device.wifi.is_named = false;
+                    device.wifi.state = MoveState::Still;
+                }
             }
         }
         let mut outputs = Vec::new();
@@ -425,7 +486,7 @@ impl Devices {
         let Some(last) = self.moves.last.as_ref().filter(|last| last.end.is_none()) else {
             return;
         };
-        let is_first = !last.is_proven;
+        let (yes, is_first) = (last.yes, !last.is_proven);
         let order = |device: &&Device| {
             let wifi = &device.wifi;
             (
@@ -444,6 +505,7 @@ impl Devices {
             device,
             network: last.network.clone(),
             stage: Stage::Meet(now + MEET),
+            yes,
             is_first,
             is_stopped: false,
             tries: 1,
@@ -483,7 +545,7 @@ impl Devices {
     ) {
         while let Some(mut turn) = self.moves.turn.take() {
             let Some(device) = self.find(turn.device) else {
-                // A person removed it.
+                // It is not in the list any more.
                 return;
             };
             match turn.stage {
@@ -497,6 +559,9 @@ impl Devices {
                             let (number, name) = (*questions, turn.network.0.clone());
                             outputs.push(Output::Keys(DeviceWifiRequest::Give { number, name }));
                             turn.number = Some(number);
+                            if let Some(last) = &self.moves.last {
+                                (turn.yes, turn.is_first) = (last.yes, !last.is_proven);
+                            }
                             turn.stage = Stage::Ask(now + KEYS);
                         }
                         Ok(false) => {}
@@ -650,23 +715,18 @@ impl Devices {
         if turn.is_stopped {
             return self.wait_again(turn);
         }
-        let is_away =
-            |device: &&Device| device.wifi.is_named && device.wifi.state == MoveState::Away;
-        let end = match state {
+        match state {
             MoveState::Still => {
-                if let Some(last) = &mut self.moves.last {
+                let last = self.moves.last.as_mut();
+                if let Some(last) = last.filter(|last| last.yes == turn.yes) {
                     last.is_proven = true;
                 }
-                return;
             }
-            _ if turn.is_first => MoveEnd::First(key),
-            _ if is_wrong => MoveEnd::Password(key),
-            MoveState::Away if self.all.iter().filter(is_away).count() >= MOST_AWAY => {
-                MoveEnd::Lost(key)
-            }
-            _ => return,
-        };
-        self.end_move(end);
+            MoveState::Away => self.is_lost(turn),
+            _ if turn.is_first => self.end_move(MoveEnd::First(key)),
+            _ if is_wrong => self.end_move(MoveEnd::Password(key)),
+            _ => {}
+        }
     }
 
     /// A person agreed to a new move while this device still tried because of the last one.

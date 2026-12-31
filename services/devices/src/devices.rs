@@ -667,6 +667,7 @@ impl Devices {
                 let Some(index) = self.all.iter().position(|one| one.key == device) else {
                     return Vec::new();
                 };
+                self.decide_wifi(device);
                 let mut removed = self.all.remove(index);
                 let goodbye = removed.goodbye();
                 let mut outputs = told(removed.end());

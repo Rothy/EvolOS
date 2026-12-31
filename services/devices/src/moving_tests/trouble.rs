@@ -298,6 +298,8 @@ fn a_new_move_waits_for_the_last_device_of_the_old_one() {
     world.seconds(30);
     assert_eq!(world.state(first), MoveState::Tries);
     assert_eq!(world.told.len(), 1, "it is still on its way");
+    let step = MoveStep::Before(world.key(first));
+    assert_eq!(world.moving().map(|it| it.step), Some(step));
     assert_eq!(world.until_the_end(), MoveEnd::Done);
     assert_eq!((world.told.len(), world.counts()), (3, (2, 2)));
     assert!(world.is_in(0, "New") && world.is_in(1, "New"));
@@ -493,15 +495,186 @@ fn a_device_that_starts_again_is_told_twice() {
 
 #[test]
 fn a_device_that_is_removed_does_not_hold_up_the_others() {
-    let mut world = World::new(3);
+    let mut world = World::new(4);
     world.press_all();
-    world.until(|world| world.told.len() == 1);
-    let first = world.told[0];
-    let gone = world.key(first);
-    (world.radios[first].is_gone, world.radios[first].next) = (true, None);
-    world.home.chat(DevicesRequest::Remove { device: gone });
+    world.until(|world| world.told.len() == 2);
+    world.take(world.told[1], Hand::Removes);
     assert_eq!(world.until_the_end(), MoveEnd::Done);
-    assert_eq!((world.told.len(), world.counts()), (3, (2, 2)));
+    assert_eq!((world.told.len(), world.counts()), (4, (3, 3)));
+}
+
+/// How a person takes care of a device.
+#[derive(Clone, Copy, Debug)]
+enum Hand {
+    Cable,
+    Page,
+    Removes,
+}
+
+impl World {
+    fn take(&mut self, number: usize, hand: Hand) {
+        let device = self.key(number);
+        match hand {
+            Hand::Cable => self.home.center.at_cable(device),
+            Hand::Page => {
+                let access = Access {
+                    name: "Third".try_into().unwrap(),
+                    password: Password(SECRET.try_into().unwrap()),
+                };
+                let setup = DeviceSetup::Join(access);
+                let id = 1;
+                self.home.chat(DevicesRequest::Setup { id, device, setup });
+            }
+            Hand::Removes => {
+                (self.radios[number].is_gone, self.radios[number].next) = (true, None);
+                self.home.chat(DevicesRequest::Remove { device });
+            }
+        }
+    }
+
+    /// The last one that was told is in the new Wi-Fi, and nobody has judged it.
+    fn until_lost(&mut self, count: usize) -> usize {
+        self.until(|world| {
+            let last = world.told.last();
+            world.told.len() == count && last.is_some_and(|last| world.is_in(*last, "New"))
+        });
+        self.told[count - 1]
+    }
+}
+
+/// Nobody has proved the Wi-Fi then, so the next one would only get lost, too.
+#[test]
+fn a_person_who_takes_the_first_one_ends_the_move() {
+    for hand in [Hand::Cable, Hand::Page, Hand::Removes] {
+        let mut world = World::new(5);
+        world.hide("New");
+        world.press_all();
+        let first = world.until_lost(1);
+        let key = world.key(first);
+        world.take(first, hand);
+        world.assert_quiet();
+        assert_eq!(world.end(), Some(MoveEnd::First(key)), "{hand:?}");
+        assert_eq!(world.told, [first], "{hand:?}");
+    }
+}
+
+/// It came back to the cable, or is gone for good. Either way EvolOS lost it.
+#[test]
+fn a_device_that_a_person_takes_counts_as_away() {
+    for hand in [Hand::Cable, Hand::Page, Hand::Removes] {
+        for is_judged in [false, true] {
+            let mut world = World::new(5);
+            world.press_all();
+            world.until(|world| world.counts().0 == 1);
+            world.hide("New");
+            let one = world.until_lost(2);
+            if is_judged {
+                world.until(|world| world.state(one) == MoveState::Away);
+            }
+            world.take(one, hand);
+            let two = world.until_lost(3);
+            let key = world.key(two);
+            world.take(two, hand);
+            world.assert_quiet();
+            assert_eq!(world.end(), Some(MoveEnd::Lost(key)), "{hand:?}");
+            assert_eq!(world.told.len(), 3, "{hand:?}");
+        }
+    }
+}
+
+/// It got the new Wi-Fi at the cable, and EvolOS reaches it there.
+#[test]
+fn a_device_that_a_person_brings_there_is_not_away() {
+    let mut world = World::new(5);
+    world.press_all();
+    world.until(|world| world.counts().0 == 1);
+    world.hide("New");
+    for count in [2, 3] {
+        let one = world.until_lost(count);
+        world.take(one, Hand::Cable);
+        world.home.things[one].is_on = true;
+        world.until(|world| world.wifi_of(one).has == Some(wifi("New")));
+    }
+    world.networks.get_mut("New").unwrap().is_reached = true;
+    assert_eq!(world.until_the_end(), MoveEnd::Done);
+    assert_eq!(world.told.len(), 5);
+}
+
+/// What the first one showed was true for the first yes, maybe days ago.
+#[test]
+fn each_yes_needs_a_first_one_of_its_own() {
+    let begin = || {
+        let mut world = World::new(5);
+        world.home.pull_out(3);
+        let all = world.keys();
+        assert_eq!(world.press("New", &[all[0], all[3]]), None);
+        world.until(|world| world.moving().is_some_and(|it| it.step == MoveStep::Waits));
+        assert_eq!((&world.told[..], world.verdicts()), (&[0][..], vec![true]));
+        world.seconds(3600);
+        (world, [all[1], all[2], all[4]])
+    };
+    let (mut world, others) = begin();
+    world.hide("New");
+    assert_eq!(world.press("New", &others), None);
+    let end = world.until_the_end();
+    assert_eq!(world.told.len(), 2, "one got lost, and no other one");
+    assert_eq!(end, MoveEnd::First(world.key(world.told[1])));
+
+    let (mut world, others) = begin();
+    assert_eq!(world.press("New", &others), None);
+    world.until(|world| world.counts().0 == 4);
+    assert_eq!(world.verdicts(), [true, true], "`keys` saves what is new");
+
+    // Somebody mistyped it.
+    let (mut world, others) = begin();
+    world.networks.get_mut("New").unwrap().password = "what-it-is-now";
+    for number in [1, 2, 4] {
+        world.radios[number].trouble = Some(NetworkProblem::Password);
+    }
+    assert_eq!(world.press("New", &others), None);
+    let end = world.until_the_end();
+    assert_eq!(end, MoveEnd::First(world.key(world.told[1])));
+    assert_eq!(world.verdicts(), [true, false], "`keys` forgets it");
+}
+
+/// The one on its way had the first yes, so it says nothing about the second one.
+#[test]
+fn a_device_on_its_way_proves_nothing_for_a_later_yes() {
+    let mut world = World::new(4);
+    let all = world.keys();
+    assert_eq!(world.press("New", &all[..1]), None);
+    world.until(|world| world.told.len() == 1);
+    assert_eq!(world.press("New", &all[1..]), None);
+    world.until(|world| world.counts().0 == 1);
+    world.hide("New");
+    let end = world.until_the_end();
+    assert_eq!(
+        (end, world.told.len()),
+        (MoveEnd::First(world.key(world.told[1])), 2)
+    );
+}
+
+/// Nobody would ever move it there, so nobody waits for it.
+#[test]
+fn a_device_that_waits_is_left_out_as_soon_as_its_rule_goes() {
+    for change in [0, 1, 2] {
+        let mut world = World::without_rule(3);
+        for number in 0..3 {
+            world.tag(number, "Room: Garage");
+        }
+        world.rule("Room: Garage", Some("New"));
+        world.home.pull_out(2);
+        world.press_all();
+        world.until(|world| world.moving().is_some_and(|it| it.step == MoveStep::Waits));
+        match change {
+            0 => world.rule("Room: Garage", None),
+            1 => world.rule("Room: Garage", Some("Third")),
+            _ => world.tag(2, ""),
+        }
+        world.seconds(2);
+        assert_eq!(world.end(), Some(MoveEnd::Done));
+        assert_eq!((world.counts(), world.state(2)), ((2, 2), MoveState::Still));
+    }
 }
 
 /// What a person does at the device itself is newer than the press.

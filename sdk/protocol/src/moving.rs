@@ -61,6 +61,9 @@ pub enum MoveStep {
     Waits,
     /// No other device is told any more.
     Over(MoveEnd),
+    /// The turn of this device in a move that a person stopped. Nobody knows yet what
+    /// becomes of it, and the others wait for that.
+    Before(PublicKey),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]

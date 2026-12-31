@@ -12,6 +12,7 @@ mod question;
 mod state;
 #[cfg(test)]
 mod tests;
+mod usb;
 mod view;
 
 pub use helper::Spare;

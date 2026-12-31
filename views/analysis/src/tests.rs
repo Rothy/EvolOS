@@ -6,8 +6,8 @@ use evolos_protocol::{
 
 use crate::{Action, Analysis, Order};
 
-const SIZE: (i32, i32) = (1366, 768);
-pub(crate) const STEPS: [Step; 10] = [
+pub(crate) const SIZE: (i32, i32) = (1366, 768);
+pub(crate) const STEPS: [Step; 11] = [
     Step::Empty,
     Step::Thinking,
     Step::Photo,
@@ -18,9 +18,22 @@ pub(crate) const STEPS: [Step; 10] = [
     Step::Question,
     Step::Measure,
     Step::Listen,
+    Step::Usb,
 ];
 
-fn go_to(view: &mut Analysis, step: Step) {
+/// What the manager says about this PC, with these devices that wait for a driver.
+pub(crate) fn report(lines: &[&str]) -> String {
+    format!(
+        "EvolOS hardware report 1\n\nThis PC\nModel: Maker: Book 5\n\nNo driver yet\n\
+         Sound: Intel, 8086:a348, class 040300, revision 10, PCI 00:1f.3\n{}\n\
+         \nDisks\nStick: 32 GB, USB\n\
+         \nWith a driver\nUSB controller: Intel, 8086:a36d, driver usb\n\
+         Keyboard: Typing, 046d:c31c, class 030101, USB 1-1, used as keyboard\n",
+        lines.join("\n")
+    )
+}
+
+pub(crate) fn go_to(view: &mut Analysis, step: Step) {
     view.event(AnalysisEvent::State(AnalysisState {
         step,
         name: "Small gateway".into(),
@@ -77,12 +90,12 @@ fn add_photos(view: &mut Analysis, count: u8) {
     view.event(AnalysisEvent::AllPhotos(count));
 }
 
-fn actions(view: &mut Analysis) -> Vec<Action> {
+pub(crate) fn actions(view: &mut Analysis) -> Vec<Action> {
     view.view(&mut Fonts::new(), SIZE);
     view.stops.iter().map(|stop| stop.action).collect()
 }
 
-fn words(view: &mut Analysis, size: (i32, i32)) -> String {
+pub(crate) fn words(view: &mut Analysis, size: (i32, i32)) -> String {
     let items = view.view(&mut Fonts::new(), size);
     let texts = items.into_iter().filter_map(|item| match item.shape {
         Shape::Text { text, .. } => Some(text),
@@ -91,7 +104,7 @@ fn words(view: &mut Analysis, size: (i32, i32)) -> String {
     texts.collect::<Vec<_>>().join(" ")
 }
 
-fn told(view: &mut Analysis, action: Action) -> Vec<Order> {
+pub(crate) fn told(view: &mut Analysis, action: Action) -> Vec<Order> {
     view.act(action);
     view.take_orders()
 }
@@ -256,6 +269,9 @@ fn any_size_and_any_text_can_be_drawn() {
         let mut view = at(step);
         add_photos(&mut view, 24);
         view.act(Action::Details);
+        view.set_hardware("");
+        let line = format!("Other device: {long}, 0451:6141, class ff0000, USB 1-2");
+        view.set_hardware(&report(&[&line]));
         view.event(AnalysisEvent::Task(long.clone()));
         view.event(AnalysisEvent::Finding {
             index: 2,

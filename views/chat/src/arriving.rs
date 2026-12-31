@@ -569,8 +569,8 @@ impl App {
 impl App {
     /// Whether the card should be on the screen, if no other one is.
     pub(crate) fn waits_for_arrival(&mut self) -> bool {
-        if self.asks_for_helper() {
-            // What is connected now measures for the open page, and stays a helper.
+        if self.asks_for_usb() {
+            // What is connected now is for the open page.
             let ports = self.arriving.talks.iter().map(|talk| talk.met.port);
             let ports = ports.collect();
             self.arriving.done = ports;

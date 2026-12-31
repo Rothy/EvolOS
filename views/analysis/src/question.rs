@@ -42,7 +42,8 @@ mod tests {
             Some(Step::Failed) => Step::Question,
             Some(Step::Question) => Step::Measure,
             Some(Step::Measure) => Step::Listen,
-            Some(Step::Listen) => return None,
+            Some(Step::Listen) => Step::Usb,
+            Some(Step::Usb) => return None,
         })
     }
 

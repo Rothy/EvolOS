@@ -5,8 +5,8 @@ use evolos_chat::app::Effect;
 use evolos_device::Voltage;
 use evolos_protocol::{
     AnalysisEvent, AnalysisState, AnalysisStep, Board, BoardProblem, BoardStep, Cloud,
-    DevicesEvent, DevicesRequest, Effort, Finding, Plugged, PluggedState, ProbeProblem, Probed,
-    RemoteModel, Server, Way,
+    DevicesEvent, DevicesRequest, Effort, Finding, FromManager, Plugged, PluggedState,
+    ProbeProblem, Probed, RemoteModel, Server, Way,
 };
 
 use crate::{Pictures, SMALL, TINY, USUAL, WIDE};
@@ -104,6 +104,7 @@ pub fn show(all: &mut Pictures) {
     all.app.change_analysis(Action::Share);
     save(all, "share");
     all.app.act(evolos_chat::app::Action::Cancel);
+    connect(all);
     measure(all);
     say(all, "Your gateway works again, and it belongs to you.");
     go_to(all, AnalysisStep::End, "IKEA gateway for lamps");
@@ -113,6 +114,35 @@ pub fn show(all: &mut Pictures) {
     go_to(all, AnalysisStep::Failed, "IKEA gateway for lamps");
     save(all, "failed");
     all.app.change_analysis(Action::Close);
+}
+
+/// What the old device says about itself at USB.
+fn connect(all: &mut Pictures) {
+    say(
+        all,
+        "It has a socket for USB. Maybe it tells us more there.",
+    );
+    let task = "Connect the small socket on the back to this PC with a USB cable. Hold the button \
+                next to it while you plug it in.";
+    all.app.analysis(AnalysisEvent::Task(task.into()));
+    find(all, [true, true, false]);
+    note(all);
+    report(all, "");
+    go_to(all, AnalysisStep::Usb, "IKEA gateway for lamps");
+    save(all, "usb-wait");
+    report(
+        all,
+        "Other device: USB download gadget, 0525:a4a5, class ff0000, USB 1-3\n",
+    );
+    save(all, "usb");
+}
+
+fn report(all: &mut Pictures, device: &str) {
+    let text = format!(
+        "EvolOS hardware report 1\n\nThis PC\nModel: Book 5\n\nNo driver yet\n{device}\n\
+         With a driver\nKeyboard: Typing, 046d:c31c, class 030101, USB 1-1, used as keyboard\n"
+    );
+    all.app.manager(FromManager::Hardware { text, last: true });
 }
 
 /// The helper at USB measures and listens.

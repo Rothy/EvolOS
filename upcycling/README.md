@@ -14,6 +14,10 @@ A second life for old devices. Each folder says what is inside a device, what is
 | [Raumfeld Connector 2](raumfeld/connector-2/README.md) | EvolOS on it | Ready to try | A person starts it from the stick and says what the two lights do |
 <!-- end -->
 
+## How EvolOS gets onto a device
+
+From the least effort to the most: a way that the maker allows, an update from a page or a stick, starting from a stick, the loader in the chip, a serial port, or exchanging the memory. The AI checks them in this order, looks at the device over USB, and proposes the helper only if that is not enough. If the device is locked, an ESP32 inside or in front of it takes over. All ways with sources: [ADR 0068](../docs/adr/0068-upcycling.md#how-software-gets-onto-a-device).
+
 ## The helper
 
 An ESP32-C3 with EvolOS Embedded is our tool for finding out what the contacts of an old device do. It measures voltages and listens to serial ports. EvolOS makes it from a new board when an analysis needs it. How to connect it: [The helper for old devices](../embedded/README.md#the-helper-for-old-devices).

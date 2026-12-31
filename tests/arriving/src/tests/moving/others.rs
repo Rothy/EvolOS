@@ -51,6 +51,29 @@ fn a_second_manager_sees_the_rules_and_moves_nothing() {
     assert_joined(&home, 3, NAME, PASSWORD);
 }
 
+/// The devices go to the other computer in the middle of a move, and come back.
+#[test]
+fn a_move_that_a_handover_ended_can_begin_again() {
+    let mut home = with_kitchen(shed());
+    choose_for_shed(&mut home, NAME, None);
+    move_three(&mut home, NAME);
+    home.until_told(NAME);
+    for (from, to) in [(0, 1), (1, 0)] {
+        let next = home.pcs[to].own_key();
+        let request = DevicesRequest::ChangeActive(next);
+        home.pcs[from].devices.send(&request).unwrap();
+        home.pass(Duration::from_secs(120));
+    }
+    open_page(&mut home);
+    home.wait_for("1 of 3 is in it", 120);
+    home.wait_for("The move ended when another computer was chosen", 0);
+    home.never_says("manages your devices");
+    home.click("Move the other 2");
+    home.click("Move them");
+    assert_eq!(home.until_the_end(2 * TURN), MoveEnd::Done);
+    home.assert_all_in(&[0, 1, 2], NAME, PASSWORD);
+}
+
 impl crate::pc::Pc {
     fn own_key(&self) -> PublicKey {
         let mut heard = self.heard.iter().rev();

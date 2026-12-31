@@ -107,6 +107,20 @@ pub(super) fn not_heard(count: usize) -> String {
     }
 }
 
+/// Nobody reaches them, for example because the router is a new one.
+pub(super) fn never_heard(count: usize, names: &str) -> String {
+    match count {
+        1 => format!(
+            "EvolOS has not heard from {names} yet. Is it switched on? If its old Wi-Fi is gone, \
+             plug it in over USB, and say yes on the card that appears."
+        ),
+        _ => format!(
+            "EvolOS has not heard from these yet: {names}. Are they switched on? If their old \
+             Wi-Fi is gone, plug each one in over USB, and say yes on the card that appears."
+        ),
+    }
+}
+
 /// They were there when they said so last.
 pub(super) fn not_reached(count: usize, names: &str) -> String {
     match count {
@@ -126,6 +140,22 @@ pub(super) fn too_old(count: usize, names: &str) -> String {
         1 => format!("{names} stays where it is until it has newer firmware, see its page."),
         _ => format!(
             "These stay where they are until they have newer firmware, see their pages: {names}."
+        ),
+    }
+}
+
+/// Their firmware is too old as well, but nobody can install another one now.
+pub(super) fn is_stranded(count: usize, names: &str) -> String {
+    match count {
+        1 => format!(
+            "EvolOS does not reach {names} now. Is it switched on? If its old Wi-Fi is gone, plug \
+             it in over USB, and say yes on the card that appears. To move without a cable, it \
+             needs newer firmware."
+        ),
+        _ => format!(
+            "EvolOS does not reach these now: {names}. Are they switched on? If their old Wi-Fi \
+             is gone, plug each one in over USB, and say yes on the card that appears. To move \
+             without a cable, they need newer firmware."
         ),
     }
 }
@@ -162,8 +192,9 @@ pub(super) fn reason(name: &str, network: &str, state: &MoveState) -> String {
             "{name} could not join \"{network}\" and is in its old Wi-Fi again. Move it closer to \
              the router."
         ),
+        // Another rule can count for it since then.
         MoveState::Away => format!(
-            "EvolOS has not reached {name} since it got \"{network}\". If it does not come back, \
+            "EvolOS has not reached {name} since it got another Wi-Fi. If it does not come back, \
              plug it in over USB."
         ),
         MoveState::NotMoved(DeviceProblem::OldFirmware | DeviceProblem::Missing(_)) => {
@@ -196,10 +227,11 @@ pub(super) fn end(end: MoveEnd, network: &str, all: u16, name: &str) -> String {
              still on? If that is gone, plug it in over USB, and say yes on the card that appears."
                 .into()
         }
+        // Some can be there already, or somebody brings one there after this with the cable.
         MoveEnd::Unreachable => {
-            "EvolOS reached none of them, so none was moved. Are they switched on, and is their \
-             old Wi-Fi still on? If that is gone, plug them in one after the other, and say yes on \
-             the card that appears."
+            "EvolOS reached none of the missing ones, so none was moved. Are they switched on, and \
+             is their old Wi-Fi still on? If that is gone, plug them in one after the other, and \
+             say yes on the card that appears."
                 .into()
         }
         MoveEnd::First(_) => {
@@ -208,13 +240,16 @@ pub(super) fn end(end: MoveEnd, network: &str, all: u16, name: &str) -> String {
             )
         }
         MoveEnd::Password(_) => {
-            format!("The password was wrong for {name}, so no other device was moved.")
+            format!("The password was wrong for {name}, so no other device was moved after it.")
         }
         MoveEnd::Lost(_) => format!(
             "EvolOS does not reach {name} any more, and it is not the only one. So no other \
-             device was moved."
+             device was moved after it."
         ),
-        MoveEnd::Replaced => "Another computer manages your devices now, so the move ended.".into(),
+        // It is read here only if this computer manages them again, or still does.
+        MoveEnd::Replaced => "The move ended when another computer was chosen to manage your \
+                              devices. Start it again here."
+            .into(),
     }
 }
 
@@ -230,12 +265,17 @@ pub(super) fn are_there(done: u16, all: u16) -> String {
     }
 }
 
-pub(super) fn is_next(name: &str, tries: bool) -> String {
+pub(super) fn is_next(name: &str) -> String {
     let name = plain(name);
-    if tries {
-        format!("{name} changes its Wi-Fi now. This can take some minutes.")
-    } else {
-        format!("{name} is next.")
+    format!("{name} is next.")
+}
+
+/// Another sentence can say how long it takes.
+pub(super) fn changes_now(name: &str, has_time: bool) -> String {
+    let name = plain(name);
+    match has_time {
+        true => format!("{name} changes its Wi-Fi now."),
+        false => format!("{name} changes its Wi-Fi now. This can take some minutes."),
     }
 }
 
@@ -257,13 +297,14 @@ pub(super) fn can_still_go(name: &str) -> String {
     )
 }
 
-pub(super) fn time_left(left: Duration) -> String {
-    match left.as_secs() {
-        0..60 => "Less than a minute left.".into(),
-        seconds => {
-            let time = span(seconds);
-            format!("About {time} left.")
-        }
+/// `is_all`: no other device waits until EvolOS reaches it.
+pub(super) fn time_left(left: Duration, is_all: bool) -> String {
+    let time = span(left.as_secs());
+    match (left.as_secs(), is_all) {
+        (0..60, true) => "Less than a minute left.".into(),
+        (0..60, false) => "Less than a minute left for those that EvolOS reaches now.".into(),
+        (_, true) => format!("About {time} left."),
+        (_, false) => format!("About {time} left for those that EvolOS reaches now."),
     }
 }
 
@@ -301,12 +342,17 @@ pub(super) fn ask_use(place: Option<&str>, network: &str) -> String {
     }
 }
 
-pub(super) const NOBODY_MOVES: &str = "No device has to move now. Each new one gets this Wi-Fi with \
-                                       a single yes.";
+pub(super) const NOBODY_MOVES: &str = "No device has to move now.";
 
 /// The same if some of them would have to.
-pub(super) const NOBODY_CAN_MOVE: &str = "No device can move there yet. Each new one gets this \
-                                          Wi-Fi with a single yes.";
+pub(super) const NOBODY_CAN_MOVE: &str = "No device can move there yet.";
+
+/// Follows the two above if the rule is for all devices.
+pub(super) const NEW_ONES: &str = "Each new one gets this Wi-Fi with a single yes.";
+
+/// The same for a group. The card proposes the Wi-Fi for all.
+pub(super) const NEW_IN_GROUP: &str = "For a new device, select \"Another Wi-Fi\" on its card, and \
+                                       then this group.";
 
 pub(super) fn has_tag(count: usize, place: &str) -> String {
     let place = plain(place);
@@ -349,6 +395,13 @@ pub(super) fn are_there_already(count: usize) -> String {
     }
 }
 
+pub(super) fn are_moving_already(count: usize) -> String {
+    match count {
+        1 => "One other device is part of the move that goes on.".into(),
+        _ => format!("{count} other devices are part of the move that goes on."),
+    }
+}
+
 pub(super) fn were_there(count: usize) -> String {
     match count {
         1 => "One device was in it before, and EvolOS does not reach it now.".into(),
@@ -370,15 +423,51 @@ pub(super) fn ask_remove(place: Option<&str>) -> String {
     }
 }
 
-/// What counts then, for a group the rule for all.
-pub(super) fn after_removal(network: Option<&str>) -> String {
-    match network.map(plain) {
-        Some(network) => format!(
-            "These devices then belong to \"{network}\", like all others. None of them moves \
-             before you say so."
-        ),
-        None => "These devices stay in the Wi-Fi in which they are.".into(),
+/// Which rule counts then for so many devices with these names, or for all of them. No place
+/// means the rule for all.
+pub(super) fn belong_to(
+    names: Option<(usize, &str)>,
+    network: &str,
+    place: Option<&str>,
+) -> String {
+    let network = plain(network);
+    match (names, place.map(plain)) {
+        (None, None) => {
+            format!("These devices then belong to \"{network}\", like all others.")
+        }
+        (None, Some(place)) => {
+            format!("These devices then belong to \"{network}\", the Wi-Fi of {place}.")
+        }
+        (Some((1, name)), None) => {
+            format!("{name} then belongs to \"{network}\", the Wi-Fi of all devices.")
+        }
+        (Some((1, name)), Some(place)) => {
+            format!("{name} then belongs to \"{network}\", the Wi-Fi of {place}.")
+        }
+        (Some((_, names)), None) => {
+            format!("These then belong to \"{network}\", the Wi-Fi of all devices: {names}.")
+        }
+        (Some((_, names)), Some(place)) => {
+            format!("These then belong to \"{network}\", the Wi-Fi of {place}: {names}.")
+        }
     }
+}
+
+/// The same if no other rule counts for them.
+pub(super) fn stay(names: Option<(usize, &str)>) -> String {
+    match names {
+        None => "These devices stay in the Wi-Fi in which they are.".into(),
+        Some((1, name)) => format!("{name} stays in the Wi-Fi in which it is."),
+        Some((_, names)) => format!("These stay in the Wi-Fi in which they are: {names}."),
+    }
+}
+
+pub(super) const NOT_BY_THEMSELVES: &str = "None of them moves before you say so.";
+
+/// Follows a sentence which says that nobody moves.
+pub(super) fn still_goes(name: &str) -> String {
+    let name = plain(name);
+    format!("Only {name} still changes its Wi-Fi, because EvolOS told it already.")
 }
 
 pub(super) fn is_joining(name: &str) -> String {

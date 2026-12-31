@@ -11,6 +11,8 @@ mod flow;
 mod flow_tests;
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod truth_tests;
 mod view;
 mod words;
 
@@ -76,6 +78,9 @@ pub(crate) enum Stand {
     Unheard,
     /// Its firmware is too old to change the Wi-Fi over the network.
     Old,
+    /// The same, and EvolOS does not reach it now. So nobody can install newer firmware, and
+    /// the cable helps.
+    Stranded,
     /// EvolOS may not see where it is.
     Blind,
 }
@@ -202,7 +207,12 @@ impl Device {
         match self.network() {
             Some(has) if has == network && self.info.is_connected => Stand::There,
             Some(has) if has == network => Stand::Silent,
-            _ if !firmware.is_empty() && !can_change_wifi(firmware) => Stand::Old,
+            _ if !firmware.is_empty() && !can_change_wifi(firmware) => {
+                match self.info.is_connected {
+                    true => Stand::Old,
+                    false => Stand::Stranded,
+                }
+            }
             _ if !self.info.rights.has(Right::Observe) => Stand::Blind,
             Some(_) => Stand::Elsewhere,
             None => Stand::Unheard,
@@ -262,16 +272,27 @@ impl Devices {
         };
     }
 
-    /// How long the move still takes, if at least one device was moved while this view
-    /// looked. Nobody knows once the present one takes longer than the others.
-    fn time_left(&self) -> Option<Duration> {
-        let (moving, pace) = (self.wifi.runs()?, self.wifi.pace.as_ref()?);
+    /// How long the move still takes for the devices that EvolOS reaches now, and whether
+    /// these are all of them. At least one has to be moved while this view looked. Nobody
+    /// knows once the present one takes longer than the others.
+    fn time_left(&self) -> Option<(Duration, bool)> {
+        let MoveStep::At(present) = self.wifi.runs()?.step else {
+            return None;
+        };
+        let pace = self.wifi.pace.as_ref()?;
         let (at, done) = pace.last;
         let moved = u32::from(done.checked_sub(pace.first)?);
         let each = at.saturating_sub(pace.since).checked_div(moved)?;
-        let left = each.saturating_mul(moving.all.saturating_sub(done).into());
-        let present = self.now.saturating_sub(at);
-        (present <= each).then(|| left.saturating_sub(present))
+        let is_reached = |device: &&Device| {
+            // The present one has no line while it changes its Wi-Fi.
+            device.info.is_connected || device.info.key == present
+        };
+        let waiting = self.all.iter().filter(|device| device.is_moving());
+        let reached = waiting.clone().filter(is_reached).count();
+        let left = each.saturating_mul(reached as u32);
+        let passed = self.now.saturating_sub(at);
+        let is_all = reached == waiting.count();
+        (reached > 0 && passed <= each).then(|| (left.saturating_sub(passed), is_all))
     }
 
     /// A rule that is gone or names another network shows no devices any more.

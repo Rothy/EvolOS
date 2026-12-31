@@ -104,6 +104,50 @@ fn if_the_first_one_is_away_no_other_one_is_told() {
     home.assert_all_in(&[0, 1, 2], OTHER, TYPED);
 }
 
+/// One of them is lost, and the dialog names it again. The move does not wait for it, and the
+/// page still says what helps.
+#[test]
+fn a_lost_device_does_not_hold_up_the_next_move() {
+    let mut home = shed();
+    for sensor in &mut home.sensors {
+        sensor.apart_in = Some(OTHER);
+    }
+    choose_for_shed(&mut home, OTHER, Some(TYPED));
+    move_three(&mut home, OTHER);
+    let first = home.until_joined(OTHER);
+    assert!(matches!(home.until_the_end(AWAY), MoveEnd::First(_)));
+    for (at, sensor) in home.sensors.iter_mut().enumerate() {
+        sensor.apart_in = (at == first).then_some(OTHER);
+    }
+    home.click("Move them");
+    move_three(&mut home, OTHER);
+    assert_eq!(home.until_the_end(3 * TURN), MoveEnd::Done);
+    home.wait_for("2 of 3 are in it", 5);
+    home.wait_for("EvolOS has not reached", 0);
+    home.wait_for("If it does not come back, plug it in over USB.", 0);
+    home.assert_rest();
+}
+
+/// Nobody calls it back, and the person reads that before the rule goes.
+#[test]
+fn whoever_removes_the_rule_reads_that_one_device_still_goes() {
+    let mut home = shed();
+    choose_for_shed(&mut home, NAME, None);
+    move_three(&mut home, NAME);
+    let first = home.until_told(NAME);
+    home.pc().click("Remove");
+    home.settle();
+    home.wait_for(
+        "still changes its Wi-Fi, because EvolOS told it already.",
+        1,
+    );
+    home.click("Remove");
+    assert_eq!(home.until_the_end(TURN), MoveEnd::Done);
+    home.assert_rest();
+    assert_eq!(home.who_tried(NAME), [first]);
+    assert_joined(&home, first, NAME, PASSWORD);
+}
+
 /// Nobody repairs the access point. The person carries the device to this computer.
 #[test]
 fn the_cable_brings_back_a_device_that_nobody_reaches() {
@@ -162,7 +206,7 @@ fn a_second_one_that_is_away_stops_it() {
     assert!(matches!(end, MoveEnd::Lost(_)), "{end:?}");
     assert_eq!((home.who_tried(OTHER).len(), home.questions()), (3, 3));
     home.wait_for(
-        "and it is not the only one. So no other device was moved.",
+        "and it is not the only one. So no other device was moved after it.",
         5,
     );
     home.assert_rest();

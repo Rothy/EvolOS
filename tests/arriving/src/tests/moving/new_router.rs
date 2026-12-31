@@ -46,7 +46,7 @@ fn a_new_router_leaves_the_person_with_a_way_on() {
     home.wait_for("Leave the old Wi-Fi on until all are there.", 0);
     move_three(&mut home, NAME);
     assert_eq!(home.until_the_end(TURN), MoveEnd::Unreachable);
-    home.wait_for("EvolOS reached none of them, so none was moved.", 5);
+    home.wait_for("EvolOS reached none of the missing ones, so none was", 5);
     home.wait_for("is their old Wi-Fi still on?", 0);
     home.assert_rest();
 
@@ -103,6 +103,78 @@ fn a_new_password_at_the_router_is_seen_on_the_page() {
     home.wait_for("0 of 3 are in it", 300);
     home.wait_for("If the Wi-Fi has a new password, plug each one in", 0);
     home.assert_rest();
+    // The list shows all three, and no button for others.
+    home.click("Show");
+    home.wait_for("In \"Harbour\"", 5);
+    home.wait_for("Thermometer 3", 0);
+    home.never_says("not there");
+}
+
+/// Nobody turns the old one on again. The person brings one device after the other.
+#[test]
+fn a_new_router_needs_the_cable_once_for_each_device() {
+    let mut home = house(3);
+    home.around.retain(|one| *one != OLD);
+    for sensor in &mut home.sensors {
+        sensor.power(false);
+        sensor.power(true);
+    }
+    home.restart();
+    open_keys(&mut home);
+    home.pass(Duration::from_secs(120));
+    open_page(&mut home);
+    home.click("Choose a Wi-Fi");
+    choose(&mut home, NAME, None);
+    move_three(&mut home, NAME);
+    assert_eq!(home.until_the_end(TURN), MoveEnd::Unreachable);
+    home.sensors[0].power(false);
+    home.plug(0, 0);
+    home.wait_for("Give it \"Harbour\"", 120);
+    home.click("Give it");
+    home.wait_for("Thermometer is in your Wi-Fi again.", 90);
+    open_page(&mut home);
+    home.wait_for("1 of 3 is in it", 30);
+    home.never_says("reached none of them");
+    home.hang_up(0);
+
+    // Also after the next start, the page says who is missing and what helps.
+    home.restart();
+    open_keys(&mut home);
+    assert!(home.wait(180, |home| home.sensors[0].is_connected()));
+    open_page(&mut home);
+    home.wait_for("1 of 3 is in it", 30);
+    home.wait_for(
+        "has not heard from these yet: Thermometer 2, Thermometer 3.",
+        0,
+    );
+    home.wait_for("plug each one in over USB", 0);
+}
+
+/// The first one failed, and the person helped it with the cable. Then it goes back to its
+/// place.
+#[test]
+fn a_device_from_the_cable_is_not_blamed_when_it_is_pulled_out() {
+    let mut home = shed();
+    home.around.retain(|(name, _)| *name != NAME);
+    choose_for_shed(&mut home, NAME, None);
+    move_three(&mut home, NAME);
+    let end = home.until_the_end(2 * TURN);
+    let first = home.who_tried(NAME)[0];
+    assert_eq!(end, MoveEnd::First(home.key_of(first)));
+    home.wait_for("went first and did not get there", 5);
+    home.around.push((NAME, PASSWORD));
+    home.sensors[first].forget_network();
+    home.sensors[first].power(false);
+    home.plug(0, first);
+    home.wait_for("Give it \"Harbour\"", 120);
+    home.click("Give it");
+    home.wait_for("is in your Wi-Fi again.", 90);
+    open_page(&mut home);
+    home.wait_for("1 of 3 is in it", 30);
+    home.pull(first);
+    home.wait_for("0 of 3 are in it", 60);
+    home.wait_for("EvolOS does not reach Thermometer", 0);
+    home.never_says("did not get there");
 }
 
 /// The first one never gets back in time, and the new move has to wait for it.

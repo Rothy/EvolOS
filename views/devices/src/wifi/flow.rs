@@ -255,8 +255,11 @@ impl Devices {
         let network = wanted.network.as_ref().map(|network| &network.0);
         let networks = &self.wifi.networks;
         let choice = self.is_at(Step::Network).then_some(&networks.usable);
+        let removal = self
+            .is_at(Step::Remove)
+            .then(|| self.after_removal(wanted.place.as_ref()));
         evolos_setup::key_of(&(
-            (place, network, wanted.why, &wanted.plan, choice),
+            (place, network, wanted.why, &wanted.plan, choice, removal),
             (&self.draft.problem, networks.is_wrong),
             wanted.waits == Waits::No,
             self.why_not_now(),

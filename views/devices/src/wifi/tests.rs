@@ -118,20 +118,20 @@ pub(super) fn house() -> Devices {
     view
 }
 
-fn page(view: &mut Devices) -> String {
+pub(super) fn page(view: &mut Devices) -> String {
     view.act(Action::Wifi(Act::Open));
     texts(view)
 }
 
 #[track_caller]
-fn has(shown: &str, all: &[&str]) {
+pub(super) fn has(shown: &str, all: &[&str]) {
     for text in all {
         assert!(shown.contains(text), "{text:?} is not in: {shown}");
     }
 }
 
 #[track_caller]
-fn has_not(shown: &str, all: &[&str]) {
+pub(super) fn has_not(shown: &str, all: &[&str]) {
     for text in all {
         assert!(!shown.contains(text), "{text:?} is in: {shown}");
     }
@@ -283,7 +283,7 @@ fn a_move_that_reached_nobody_says_what_helps_and_begins_again() {
     has(
         &shown,
         &[
-            "EvolOS reached none of them, so none was moved.",
+            "EvolOS reached none of the missing ones, so none was moved.",
             "is their old Wi-Fi still on?",
             "plug them in one after the other",
         ],
@@ -360,6 +360,11 @@ fn what_cannot_move_is_named_with_what_helps() {
 #[test]
 fn a_move_shows_how_far_it_is_and_can_be_stopped() {
     let mut view = house();
+    let others = 5..=40;
+    for number in others.clone() {
+        add(&mut view, number, "", &[], "Old");
+        is_in(&mut view, number, "Old", MoveState::Waits);
+    }
     view.act(Action::Wifi(Act::Open));
     let start = Duration::from_secs(100);
     view.tick(start);
@@ -395,7 +400,10 @@ fn a_move_shows_how_far_it_is_and_can_be_stopped() {
     );
     view.act(Action::Wifi(Act::Stop));
     assert_eq!(view.take_effects(), [DevicesRequest::StopMoving]);
-    moving(&mut view, "Home", 3, 40, MoveStep::Over(MoveEnd::Stopped));
+    for number in others {
+        is_in(&mut view, number, "Home", MoveState::Still);
+    }
+    moving(&mut view, "Home", 39, 40, MoveStep::Over(MoveEnd::Stopped));
     is_in(&mut view, 3, "Old", MoveState::Still);
     let shown = texts(&mut view);
     has(&shown, &["You stopped the move.", "Move the other one"]);
@@ -406,6 +414,10 @@ fn a_move_shows_how_far_it_is_and_can_be_stopped() {
 #[test]
 fn the_time_that_is_left_is_enough_for_all_that_wait() {
     let mut view = house();
+    for number in [2, 5, 6, 7] {
+        add(&mut view, number, "", &[], "Old");
+        is_in(&mut view, number, "Old", MoveState::Waits);
+    }
     view.act(Action::Wifi(Act::Open));
     view.tick(Duration::from_secs(100));
     moving(&mut view, "Home", 0, 5, MoveStep::At(key(3)));
@@ -487,7 +499,7 @@ fn each_end_has_a_sentence_only_while_somebody_is_missing() {
         ),
         (
             MoveEnd::Replaced,
-            "Another computer manages your devices now",
+            "The move ended when another computer was chosen",
         ),
     ];
     for (end, text) in ends {
@@ -529,7 +541,7 @@ fn a_device_says_why_it_is_not_there() {
         ),
         (
             MoveState::Away,
-            "EvolOS has not reached Porch since it got \"Home\".",
+            "EvolOS has not reached Porch since it got another Wi-Fi.",
         ),
         (
             MoveState::NotMoved(DeviceProblem::Unconfirmed),

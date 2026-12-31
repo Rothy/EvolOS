@@ -245,10 +245,15 @@ impl Devices {
         };
         let mut texts = Vec::new();
         if moved.is_empty() {
-            let can_all = plan.old.is_empty() && plan.blind.is_empty();
-            let text = match can_all {
+            let stays = [&plan.old, &plan.stranded, &plan.blind];
+            let text = match stays.iter().all(|all| all.is_empty()) {
                 true => words::NOBODY_MOVES,
                 false => words::NOBODY_CAN_MOVE,
+            };
+            texts.push(text.into());
+            let text = match place {
+                Some(_) => words::NEW_IN_GROUP,
+                None => words::NEW_ONES,
             };
             texts.push(text.into());
         } else {
@@ -273,11 +278,18 @@ impl Devices {
         if plan.there > 0 {
             notes.push(words::are_there_already(plan.there));
         }
+        if plan.moving > 0 {
+            notes.push(words::are_moving_already(plan.moving));
+        }
         if plan.silent > 0 {
             notes.push(words::were_there(plan.silent));
         }
         if !plan.old.is_empty() {
             notes.push(words::too_old(plan.old.len(), &names(&plan.old)));
+        }
+        if !plan.stranded.is_empty() {
+            let count = plan.stranded.len();
+            notes.push(words::is_stranded(count, &names(&plan.stranded)));
         }
         if !plan.blind.is_empty() {
             notes.push(words::is_blind(plan.blind.len(), &names(&plan.blind)));
@@ -328,13 +340,14 @@ impl Devices {
         problem: &str,
     ) {
         let place = self.place_of(wanted);
-        let all = self.rule_of(None).filter(|_| place.is_some());
-        let text = words::after_removal(all.map(|rule| rule.network.0.as_str()));
+        let texts = self.after_removal(wanted.place.as_ref());
         let remove = (wanted.waits == Waits::No).then_some(Action::Agree);
         scene.dialog(&words::ask_remove(place.as_deref()), scroll, |scene, at| {
             let mut flow = Flow::new(at);
             flow.add(|at| scene.alert(at, Tone::Warning, "", problem));
-            flow.add(|at| scene.body(at, &text));
+            for text in &texts {
+                flow.add(|at| scene.body(at, text));
+            }
             flow.add(|at| {
                 let remove = Button::new(remove, "Remove", Look::Danger).icon(Icon::Trash);
                 scene.buttons(at, &[CANCEL, remove])

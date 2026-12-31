@@ -239,6 +239,9 @@ fn a_group_gets_a_wifi_from_the_file() {
             there.count()
         };
         assert_eq!(there(&home), done - 1);
+        let sees = home.pc().sees();
+        let is_slow = sees.contains("This can take some minutes.");
+        assert!(!is_slow || !sees.contains("minute left."), "{sees}");
         assert!(home.wait(TURN, |home| there(home) == done));
     }
     assert_eq!(home.until_the_end(TURN), MoveEnd::Done);

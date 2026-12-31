@@ -18,6 +18,7 @@ use evolos_protocol::{MAX_WIFI_RULES, MoveEnd, MoveState, MoveStep, Moving};
 use super::{Act, Row, Stand, words};
 use crate::{
     Action, Devices,
+    state::Device,
     view::{LIST, STRIP},
 };
 
@@ -46,7 +47,10 @@ impl Devices {
         let place = filter.place.as_ref();
         let label = place.and_then(|place| self.words.label_of(place));
         let row = self.row_of(label)?;
-        let (there, all) = (row.count(Stand::There), row.devices.len());
+        // As in the list, those that were there last count as there.
+        let is_there = |(device, _): &&(&Device, Stand)| device.network() == Some(&filter.network);
+        let there = row.devices.iter().filter(is_there).count();
+        let all = row.devices.len();
         let network = &filter.network.0;
         let is = words::in_filter(network, filter.is_there, self.hides_wifi);
         let others = if filter.is_there { all - there } else { there };
@@ -162,11 +166,15 @@ impl Devices {
         let mut lines = Vec::new();
         match moving.step {
             MoveStep::At(key) => {
+                let left = self.time_left();
                 if let Some(device) = self.device(key) {
-                    let tries = *device.move_state() == MoveState::Tries;
-                    lines.push(words::is_next(&device.info.name, tries));
+                    let name = &device.info.name;
+                    lines.push(match device.move_state() {
+                        MoveState::Tries => words::changes_now(name, left.is_some()),
+                        _ => words::is_next(name),
+                    });
                 }
-                lines.extend(self.time_left().map(words::time_left));
+                lines.extend(left.map(|(left, is_all)| words::time_left(left, is_all)));
             }
             MoveStep::Before(key) => {
                 let device = self.device(key);
@@ -228,15 +236,17 @@ impl Devices {
         let mut alerts = Vec::new();
         let is_missing = |stand: &Stand| matches!(stand, Stand::Elsewhere | Stand::Unheard);
         let is_missing = row.devices.iter().any(|(_, stand)| is_missing(stand));
-        if let Some((end, all)) = row.ended.filter(|_| is_missing) {
+        let ended = row.ended.filter(|_| is_missing);
+        if let Some((end, all)) = ended {
             let key = match end {
                 MoveEnd::First(key) | MoveEnd::Password(key) | MoveEnd::Lost(key) => Some(key),
                 _ => None,
             };
             let device = key.and_then(|key| self.device(key));
             let name = device.map_or("A device", |device| &device.info.name);
-            // It can have got there since, for example with the cable.
-            if device.is_none_or(|device| device.stand(&row.rule.network) != Stand::There) {
+            // It can have got there since, for example with the cable, and then lost its power.
+            let is_there = |device: &Device| device.network() == Some(&row.rule.network);
+            if !device.is_some_and(is_there) {
                 alerts.push(words::end(end, network, all, name));
             }
         }
@@ -251,15 +261,14 @@ impl Devices {
         alerts.extend(reasons.filter(|text| !text.is_empty()).take(REASONS));
         alerts.retain(|text| !text.is_empty());
 
-        let of = |wanted| {
-            let devices = row
-                .devices
-                .iter()
-                .filter(move |(_, stand)| *stand == wanted);
+        let named = |is_meant: &dyn Fn(&Device, Stand) -> bool| {
+            let devices = row.devices.iter();
+            let devices = devices.filter(|(device, stand)| is_meant(device, *stand));
             let mut names: Vec<&str> = devices.map(|(one, _)| one.info.name.as_str()).collect();
             names.sort_by_cached_key(|name| crate::words::in_order(name));
             (names.len(), words::names(names, NAMES))
         };
+        let of = |wanted| named(&|_, stand| stand == wanted);
         let mut notes = Vec::new();
         let (silent, names) = of(Stand::Silent);
         if silent > 0 {
@@ -272,20 +281,26 @@ impl Devices {
             let told = told.filter(|device| *device.move_state() == MoveState::Tries);
             notes.extend(told.map(|device| words::can_still_go(&device.info.name)));
         }
-        for (stand, say) in [
+        // The end of a move that reached nobody says already what helps.
+        let has_help = ended.is_some_and(|(end, _)| end == MoveEnd::Unreachable);
+        let will_say = |device: &Device| device.info.is_connected || has_help;
+        type Say = fn(usize, &str) -> String;
+        let all: [((usize, String), Say); 6] = [
+            (of(Stand::Elsewhere), |_, names| words::not_there(names)),
             (
-                Stand::Elsewhere,
-                (|_, names: &str| words::not_there(names)) as fn(_, &_) -> _,
+                named(&|device, stand| stand == Stand::Unheard && will_say(device)),
+                |count, _| words::not_heard(count),
             ),
-            (Stand::Unheard, |count, _| words::not_heard(count)),
-            (Stand::Old, words::too_old),
-            (Stand::Blind, words::is_blind),
-        ] {
-            let (count, names) = of(stand);
-            if count > 0 {
-                notes.push(say(count, &names));
-            }
-        }
+            (
+                named(&|device, stand| stand == Stand::Unheard && !will_say(device)),
+                words::never_heard,
+            ),
+            (of(Stand::Old), words::too_old),
+            (of(Stand::Stranded), words::is_stranded),
+            (of(Stand::Blind), words::is_blind),
+        ];
+        let said = all.iter().filter(|((count, _), _)| *count > 0);
+        notes.extend(said.map(|((count, names), say)| say(*count, names)));
         (alerts, notes)
     }
 

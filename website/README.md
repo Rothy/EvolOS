@@ -52,7 +52,7 @@ Without `--go`, it only says which pictures are new. With it, it sends them and 
 
 [`website.yml`](../.github/workflows/website.yml) builds and publishes the website after each change to `main` or to the wiki. A new version is there after a few minutes. If a link leads nowhere, the build stops and the website stays as it was.
 
-The files are in a storage account at Azure, behind Azure Front Door. The workflow logs in without a password and can change only these files. New small pictures have to be made and stored by the maintainer. Until then, the website shows the pictures as they are.
+The files are in a storage account at Azure, behind Azure Front Door. The workflow logs in without a password and can change only these files. It also makes the small versions of new pictures, with a key that only it and the maintainer can read. If that fails, the website shows the pictures as they are.
 
 At the end, [`notify.py`](notify.py) tells search engines through [IndexNow](https://www.indexnow.org) which pages changed. Google does not take part and reads the sitemap.
 

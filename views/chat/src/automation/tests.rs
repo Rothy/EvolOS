@@ -4,14 +4,14 @@ use crate::{
     devices::tests::info,
     drivers::tests::{self as drivers, plug},
 };
-use evolos_automation_view::Action as ThingChange;
+use evolos_automation_view::{Action as ThingChange, net::Step};
 use evolos_device::{Function, Kind};
 use evolos_elements::paint::Shape;
 use evolos_protocol::{
     AutomationRequest, DeviceInfo, DevicesState, End, FunctionInfo, Said, Thing, ThingId,
     ThingKind, WindowEvent, keys,
 };
-use evolos_setup::{Action as Change, Section};
+use evolos_setup::{Action as Change, Marked, Section};
 use std::{time::Duration, vec};
 
 pub(super) const HALL: PublicKey = PublicKey([3; 32]);
@@ -79,6 +79,18 @@ fn device(app: &mut App) {
     }
 }
 
+/// The view opens with the net. The page with everything that is there is behind it.
+pub(crate) fn to_things(app: &mut App) {
+    app.act(Action::OpenAutomation);
+    app.change_thing(ThingChange::Net(Step::Things));
+}
+
+/// The first Escape only leaves the page with all things.
+pub(super) fn from_things_to_net(app: &mut App) {
+    press(app, keys::ESCAPE);
+    assert_eq!(app.view, View::Automation);
+}
+
 /// The open list with a heater, which is number 1, and a pump, number 2.
 pub(super) fn at_home() -> App {
     let mut app = started();
@@ -88,7 +100,7 @@ pub(super) fn at_home() -> App {
     app.automation(AutomationEvent::Devices(DevicesState::Active));
     app.automation(AutomationEvent::Thing(thing("heater")));
     app.automation(AutomationEvent::Thing(thing("pump")));
-    app.act(Action::OpenAutomation);
+    to_things(&mut app);
     app.view();
     app.take_effects();
     app
@@ -400,6 +412,53 @@ fn the_menu_and_words_open_the_list_and_escape_leads_back() {
     }
 }
 
+/// From wherever the person writes them, also with the focus somewhere in the net.
+#[test]
+fn words_open_the_page_with_all_things() {
+    for words in [
+        "things",
+        "Show things.",
+        "my things",
+        "Show my things",
+        "show all my things",
+    ] {
+        for view in [Action::OpenChat, Action::OpenAutomation] {
+            let mut app = at_home();
+            app.act(Action::OpenChat);
+            app.act(view);
+            app.view();
+            if view == Action::OpenAutomation {
+                assert!(app.automation.shows_net());
+                app.automation.move_focus(true);
+                assert!(app.automation.focus().is_some());
+            }
+            app.focus = app.field();
+            enter(&mut app, words);
+            app.view();
+            assert_eq!(app.view, View::Automation, "{words}");
+            assert!(!app.automation.shows_net(), "{words}");
+            assert_eq!(app.automation.focus(), None, "{words}");
+            assert_eq!(app.take_effects(), [], "no model is asked");
+        }
+    }
+    // The words for Automation still open the net.
+    let mut app = at_home();
+    app.act(Action::OpenChat);
+    enter(&mut app, "show automation");
+    assert!(app.view == View::Automation && app.automation.shows_net());
+}
+
+/// Like a view with the name "Tasks".
+#[test]
+fn a_view_of_the_person_with_this_name_comes_first() {
+    let mut app = at_home();
+    app.act(Action::OpenChat);
+    let made = make(&mut app, "My things");
+    app.act(Action::OpenChat);
+    enter(&mut app, "my things");
+    assert_eq!(app.view, made);
+}
+
 #[test]
 fn the_list_leads_to_the_devices_and_back() {
     let mut app = at_home();
@@ -407,6 +466,7 @@ fn the_list_leads_to_the_devices_and_back() {
     assert_eq!(app.view, View::Devices);
     press(&mut app, keys::ESCAPE);
     assert_eq!(app.view, View::Automation);
+    from_things_to_net(&mut app);
     press(&mut app, keys::ESCAPE);
     assert_eq!(app.view, View::Chat);
 }
@@ -617,7 +677,7 @@ fn a_new_device_without_connections_is_not_told_to_accept_some() {
     });
     let page = texts(&mut app).join(" ");
     assert!(!page.contains("Use these functions"), "{page}");
-    app.act(Action::OpenAutomation);
+    to_things(&mut app);
     let list = texts(&mut app).join(" ");
     assert!(!list.contains("Use these functions"), "{list}");
 }

@@ -2,8 +2,26 @@
 //! words of the person. Whoever knows the things finds out which ones are meant, and the
 //! person sees the whole plan before it counts.
 
-use alloc::string::String;
-use evolos_protocol::{PlanDoes, Side};
+mod parts;
+mod plain;
+
+use alloc::{
+    format,
+    string::{String, ToString},
+};
+use evolos_protocol::{EVERY_DAY, PlanDoes, Side};
+use serde_json::Value;
+
+use crate::{Action, Arguments, Choice, Kind, Parameter, written};
+use parts::{days, is_about_the_sun, limit, minute, minute_of_end, seconds, state};
+pub use plain::{asks_for_answer, is_about_plans, wanted_plan};
+
+pub(crate) const MAKE_AUTOMATION: &str = "make_automation";
+pub(crate) const CHANGE_AUTOMATION: &str = "change_automation";
+pub(crate) const REMOVE_AUTOMATION: &str = "remove_automation";
+
+/// Bytes in the name of a thing, also with the device that it belongs to.
+const LONGEST_NAME: usize = 100;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum StartWish {
@@ -32,3 +50,243 @@ pub struct PlanWish {
     pub target: String,
     pub does: PlanDoes,
 }
+
+/// What is missing in a wish, or cannot be read.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum NoWish {
+    /// What starts it.
+    Start,
+    /// Sunrise and sunset, which are no start yet.
+    Sun,
+    /// How the contact or the value has to be.
+    State,
+    Days,
+    /// Days without a time of day.
+    DaysWithoutTime,
+    /// Something that goes only with a contact or a value.
+    OnlyWithoutTime,
+    /// From when to when it counts.
+    Between,
+    Target,
+    Does,
+    /// How long it stays on.
+    Long,
+    /// Only what goes on can go back after a while.
+    OnlyOnForAWhile,
+    /// A time of day is over at once.
+    WhileATime,
+}
+
+const DOES: &[Choice] = &[
+    Choice {
+        value: "on",
+        words: &["on", "turn on", "turns on", "an", "ein"],
+    },
+    Choice {
+        value: "off",
+        words: &["off", "turn off", "turns off", "aus"],
+    },
+    Choice {
+        value: "change",
+        words: &["change", "changes", "toggle"],
+    },
+    Choice {
+        value: "on_for",
+        words: &["on for", "turn on for"],
+    },
+    Choice {
+        value: "while",
+        words: &["while", "on while"],
+    },
+];
+
+const PLAN: &[Parameter] = &[
+    Parameter {
+        name: "when",
+        description: "What starts it: a time such as 22:00, or the name of a contact or value",
+        kind: Kind::Text,
+        required: true,
+    },
+    Parameter {
+        name: "is",
+        description: "Not with a time. on or off for a contact, above 25 or below 18.5 for a value",
+        kind: Kind::Loose,
+        required: false,
+    },
+    Parameter {
+        name: "days",
+        description: "Only with a time: every day, workdays, weekends, or such as Mon, Wed",
+        kind: Kind::Loose,
+        required: false,
+    },
+    Parameter {
+        name: "only_from",
+        description: "Not with a time. It counts only from this time of day",
+        kind: Kind::Text,
+        required: false,
+    },
+    Parameter {
+        name: "only_to",
+        description: "Until this time of day",
+        kind: Kind::Text,
+        required: false,
+    },
+    Parameter {
+        name: "what",
+        description: "The name of the output or group",
+        kind: Kind::Text,
+        required: true,
+    },
+    Parameter {
+        name: "does",
+        description: "on_for needs minutes. while: on as long as the contact or value is so",
+        kind: Kind::Choice(DOES),
+        required: true,
+    },
+    Parameter {
+        name: "minutes",
+        description: "How long it stays on",
+        kind: Kind::Loose,
+        required: false,
+    },
+];
+
+pub const AUTOMATION_ACTIONS: [Action; 3] = [
+    Action {
+        name: MAKE_AUTOMATION,
+        description: "Proposes an automation: something happens by itself at a time, or when \
+                      something else happens. The user sees it and saves it",
+        parameters: PLAN,
+    },
+    Action {
+        name: CHANGE_AUTOMATION,
+        description: "Proposes another version of the selected automation",
+        parameters: PLAN,
+    },
+    Action {
+        name: REMOVE_AUTOMATION,
+        description: "Asks the user whether the selected automation should go",
+        parameters: &[],
+    },
+];
+
+/// What a model has to know before a question about automations. The one that changes
+/// takes the same arguments, so that a small model does not read them twice.
+pub fn about_automation() -> String {
+    let [make, _, remove] = &AUTOMATION_ACTIONS;
+    format!(
+        "For automations you have these functions as well:\n{}\n{}\n{CHANGE_AUTOMATION} takes the \
+         same arguments as {MAKE_AUTOMATION} and proposes another version of the selected \
+         automation. Give all of them, also what stays as it is.\nUse only names that are there. \
+         If something is missing, ask one short question.\n",
+        make.describe(),
+        remove.describe(),
+    )
+}
+
+/// What a model wants to happen by itself. `None` if the answer is about something else.
+pub fn plan_wish(answer: &str) -> Option<Result<PlanWish, NoWish>> {
+    let written = written(answer)??;
+    let is_plan = [MAKE_AUTOMATION, CHANGE_AUTOMATION].contains(&written.name.as_str());
+    is_plan.then(|| read(&written.arguments))
+}
+
+fn read(all: &Arguments) -> Result<PlanWish, NoWish> {
+    let when = text(all, "when", NoWish::Start)?.ok_or(NoWish::Start)?;
+    let is = text(all, "is", NoWish::State)?;
+    let on_days = text(all, "days", NoWish::Days)?;
+    let from = text(all, "only_from", NoWish::Between)?;
+    let to = text(all, "only_to", NoWish::Between)?;
+
+    let time = minute(&when);
+    let start = if let Some(minute) = time {
+        if is.is_some() || from.is_some() || to.is_some() {
+            return Err(NoWish::OnlyWithoutTime);
+        }
+        let days = on_days.map_or(Some(EVERY_DAY), |text| days(&text));
+        StartWish::At {
+            minute,
+            days: days.ok_or(NoWish::Days)?,
+        }
+    } else if let Some(is) = is {
+        // Some models fill in every argument, and this one changes nothing.
+        if on_days.is_some_and(|text| days(&text) != Some(EVERY_DAY)) {
+            return Err(NoWish::DaysWithoutTime);
+        }
+        let name = name(&when).ok_or(NoWish::Start)?;
+        if let Some(on) = state(&is) {
+            StartWish::Contact { name, on }
+        } else {
+            let (side, at) = limit(&is).ok_or(NoWish::State)?;
+            StartWish::Value { name, side, at }
+        }
+    } else if is_about_the_sun(&when) {
+        return Err(NoWish::Sun);
+    } else if when.starts_with(|letter: char| letter.is_ascii_digit()) {
+        return Err(NoWish::Start);
+    } else {
+        return Err(NoWish::State);
+    };
+
+    let between = match (from, to) {
+        (None, None) => None,
+        (Some(from), Some(to)) => {
+            let both = minute(&from).zip(minute_of_end(&to));
+            let both = both.filter(|(from, to)| from != to);
+            Some(both.ok_or(NoWish::Between)?)
+        }
+        _ => return Err(NoWish::Between),
+    };
+
+    let target = text(all, "what", NoWish::Target)?;
+    let target = target.and_then(|text| name(&text)).ok_or(NoWish::Target)?;
+    let does = text(all, "does", NoWish::Does)?.ok_or(NoWish::Does)?;
+    let does = does.to_lowercase().replace(['_', '-'], " ");
+    let does = DOES.iter().find(|one| one.words.contains(&does.as_str()));
+    let long = text(all, "minutes", NoWish::Long)?.filter(|text| text != "0");
+    let does = match (does.ok_or(NoWish::Does)?.value, long) {
+        ("on" | "on_for", Some(long)) => PlanDoes::OnFor(seconds(&long).ok_or(NoWish::Long)?),
+        ("on_for", None) => return Err(NoWish::Long),
+        (_, Some(_)) => return Err(NoWish::OnlyOnForAWhile),
+        ("while", None) if time.is_some() => return Err(NoWish::WhileATime),
+        ("on", None) => PlanDoes::TurnsOn,
+        ("off", None) => PlanDoes::TurnsOff,
+        ("change", None) => PlanDoes::Turns,
+        (_, None) => PlanDoes::While,
+    };
+    Ok(PlanWish {
+        start,
+        between,
+        target,
+        does,
+    })
+}
+
+/// Models leave out an argument, or write an empty one or `null`.
+fn text(all: &Arguments, name: &str, problem: NoWish) -> Result<Option<String>, NoWish> {
+    let text = match all.get(name) {
+        None | Some(Value::Null) => return Ok(None),
+        Some(Value::String(text)) => text.trim().to_string(),
+        Some(Value::Number(number)) => number.to_string(),
+        Some(Value::Bool(is_on)) => if *is_on { "on" } else { "off" }.into(),
+        Some(Value::Array(all)) => {
+            let mut whole = String::new();
+            for one in all {
+                whole += one.as_str().ok_or(problem)?;
+                whole.push(' ');
+            }
+            whole.trim().to_string()
+        }
+        Some(Value::Object(_)) => return Err(problem),
+    };
+    Ok((!text.is_empty()).then_some(text))
+}
+
+fn name(text: &str) -> Option<String> {
+    let name = text.trim_matches(|letter: char| letter == '"' || letter.is_whitespace());
+    let is_good = !name.is_empty() && name.len() <= LONGEST_NAME;
+    (is_good && !name.contains(char::is_control)).then(|| name.into())
+}
+
+#[cfg(test)]
+mod tests;

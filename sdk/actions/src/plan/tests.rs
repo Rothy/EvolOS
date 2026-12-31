@@ -1,0 +1,580 @@
+use super::*;
+use crate::{ACTIONS, Answer, Call, Consent, may_be_call, read as read_answer};
+use evolos_protocol::{WEEKEND, WORKDAYS};
+use std::format;
+
+fn call(name: &str, arguments: &str) -> String {
+    format!(r#"{{"name": "{name}", "arguments": {arguments}}}"#)
+}
+
+fn wish(arguments: &str) -> Result<PlanWish, NoWish> {
+    plan_wish(&call(MAKE_AUTOMATION, arguments)).unwrap()
+}
+
+fn at(minute: u16, days: u8, target: &str, does: PlanDoes) -> PlanWish {
+    PlanWish {
+        start: StartWish::At { minute, days },
+        between: None,
+        target: target.into(),
+        does,
+    }
+}
+
+#[test]
+fn a_model_makes_an_automation() {
+    let light = |start, between, does| PlanWish {
+        start,
+        between,
+        target: "Hall light".into(),
+        does,
+    };
+    let door = |on| StartWish::Contact {
+        name: "Door".into(),
+        on,
+    };
+    for (arguments, expected) in [
+        (
+            r#"{"when": "22:00", "what": "Hall light", "does": "off"}"#,
+            at(1320, EVERY_DAY, "Hall light", PlanDoes::TurnsOff),
+        ),
+        (
+            r#"{"when": "7 pm", "is": "", "days": "Mon-Fri", "only_from": null, "what": "Hall light", "does": "On"}"#,
+            at(1140, WORKDAYS, "Hall light", PlanDoes::TurnsOn),
+        ),
+        (
+            r#"{"when": "6:30", "days": ["Sat", "Sun"], "what": "Pump", "does": "on_for", "minutes": 10}"#,
+            at(390, WEEKEND, "Pump", PlanDoes::OnFor(600)),
+        ),
+        (
+            r#"{"when": "6:30", "what": "Pump", "does": "on", "minutes": "10 minutes"}"#,
+            at(390, EVERY_DAY, "Pump", PlanDoes::OnFor(600)),
+        ),
+        (
+            r#"{"when": "Door", "is": "on", "only_from": "22:00", "only_to": "6 Uhr", "what": "Hall light", "does": "while"}"#,
+            light(door(true), Some((1320, 360)), PlanDoes::While),
+        ),
+        (
+            r#"{"when": "Door", "is": false, "only_from": "18:00", "only_to": "24:00", "days": "every day", "what": "Hall light", "does": "change", "minutes": 0}"#,
+            light(door(false), Some((1080, 0)), PlanDoes::Turns),
+        ),
+        (
+            r#"{"when": "Greenhouse", "is": "below 21.5 °C", "what": "Hall light", "does": "turn_on"}"#,
+            light(
+                StartWish::Value {
+                    name: "Greenhouse".into(),
+                    side: Side::Below,
+                    at: 21_500,
+                },
+                None,
+                PlanDoes::TurnsOn,
+            ),
+        ),
+    ] {
+        assert_eq!(wish(arguments), Ok(expected), "{arguments}");
+    }
+}
+
+#[test]
+fn what_is_wrong_is_named_and_never_invented() {
+    for (arguments, expected) in [
+        ("{}", NoWish::Start),
+        (r#"{"what": "Pump", "does": "on"}"#, NoWish::Start),
+        (
+            r#"{"when": "7", "what": "Pump", "does": "on"}"#,
+            NoWish::Start,
+        ),
+        (
+            r#"{"when": "25:00", "what": "Pump", "does": "on"}"#,
+            NoWish::Start,
+        ),
+        (
+            r#"{"when": {"at": "7:00"}, "what": "Pump", "does": "on"}"#,
+            NoWish::Start,
+        ),
+        (
+            r#"{"when": "sunset", "what": "Pump", "does": "on"}"#,
+            NoWish::Sun,
+        ),
+        (
+            r#"{"when": "Door", "what": "Pump", "does": "on"}"#,
+            NoWish::State,
+        ),
+        (
+            r#"{"when": "Door", "is": "open", "what": "Pump", "does": "on"}"#,
+            NoWish::State,
+        ),
+        (
+            r#"{"when": "Heat", "is": "above", "what": "Pump", "does": "on"}"#,
+            NoWish::State,
+        ),
+        (
+            r#"{"when": "Heat", "is": "above 70 °F", "what": "Pump", "does": "on"}"#,
+            NoWish::State,
+        ),
+        (
+            r#"{"when": "7:00", "days": "sometimes", "what": "Pump", "does": "on"}"#,
+            NoWish::Days,
+        ),
+        (
+            r#"{"when": "7:00", "days": [1, 2], "what": "Pump", "does": "on"}"#,
+            NoWish::Days,
+        ),
+        (
+            r#"{"when": "Door", "is": "on", "days": "Monday", "what": "Pump", "does": "on"}"#,
+            NoWish::DaysWithoutTime,
+        ),
+        (
+            r#"{"when": "7:00", "is": "on", "what": "Pump", "does": "on"}"#,
+            NoWish::OnlyWithoutTime,
+        ),
+        (
+            r#"{"when": "7:00", "only_to": "8:00", "what": "Pump", "does": "on"}"#,
+            NoWish::OnlyWithoutTime,
+        ),
+        (
+            r#"{"when": "Door", "is": "on", "only_from": "8:00", "what": "Pump", "does": "on"}"#,
+            NoWish::Between,
+        ),
+        (
+            r#"{"when": "Door", "is": "on", "only_from": "8:00", "only_to": "8 am", "what": "Pump", "does": "on"}"#,
+            NoWish::Between,
+        ),
+        (r#"{"when": "7:00", "does": "on"}"#, NoWish::Target),
+        (
+            r#"{"when": "7:00", "what": " ", "does": "on"}"#,
+            NoWish::Target,
+        ),
+        (
+            r#"{"when": "7:00", "what": "Pump\nLight", "does": "on"}"#,
+            NoWish::Target,
+        ),
+        (r#"{"when": "7:00", "what": "Pump"}"#, NoWish::Does),
+        (
+            r#"{"when": "7:00", "what": "Pump", "does": "dim"}"#,
+            NoWish::Does,
+        ),
+        (
+            r#"{"when": "7:00", "what": "Pump", "does": "on_for"}"#,
+            NoWish::Long,
+        ),
+        (
+            r#"{"when": "7:00", "what": "Pump", "does": "on_for", "minutes": 0}"#,
+            NoWish::Long,
+        ),
+        (
+            r#"{"when": "7:00", "what": "Pump", "does": "on_for", "minutes": 1441}"#,
+            NoWish::Long,
+        ),
+        (
+            r#"{"when": "7:00", "what": "Pump", "does": "on_for", "minutes": -5}"#,
+            NoWish::Long,
+        ),
+        (
+            r#"{"when": "7:00", "what": "Pump", "does": "off", "minutes": 5}"#,
+            NoWish::OnlyOnForAWhile,
+        ),
+        (
+            r#"{"when": "7:00", "what": "Pump", "does": "while"}"#,
+            NoWish::WhileATime,
+        ),
+    ] {
+        assert_eq!(wish(arguments), Err(expected), "{arguments}");
+    }
+    let long = format!(
+        r#"{{"when": "7:00", "what": "{}", "does": "on"}}"#,
+        "x".repeat(LONGEST_NAME + 1)
+    );
+    assert_eq!(wish(&long), Err(NoWish::Target));
+}
+
+#[test]
+fn a_call_is_one_also_if_something_is_missing() {
+    for (name, expected) in [
+        (MAKE_AUTOMATION, Call::MakeAutomation),
+        (CHANGE_AUTOMATION, Call::ChangeAutomation),
+        (REMOVE_AUTOMATION, Call::RemoveAutomation),
+    ] {
+        let answer = call(name, "{}");
+        assert_eq!(read_answer(&answer), Answer::Call(expected));
+        assert_eq!(plan_wish(&answer).is_some(), name != REMOVE_AUTOMATION);
+        assert!(may_be_call(&answer[..20]));
+        assert_eq!(expected.name(), name);
+        // The person agrees in the view, where they see what it is.
+        assert_eq!(expected.consent(), Consent::Never);
+        assert!(ACTIONS.iter().all(|other| other.name != name));
+    }
+    // Nobody may lose a part of what they wanted without a word.
+    let more = r#"{"when": "7:00", "what": "Pump", "does": "on", "only_if": "dark"}"#;
+    assert_eq!(read_answer(&call(MAKE_AUTOMATION, more)), Answer::Unusable);
+    let good = call(
+        MAKE_AUTOMATION,
+        r#"{"when": "7:00", "what": "Pump", "does": "on"}"#,
+    );
+    let inside = format!("You could write this: {good}");
+    assert_eq!(read_answer(&inside), Answer::Words);
+    assert_eq!(plan_wish(&inside), None);
+    assert_eq!(plan_wish(&call("restart", "{}")), None);
+    assert_eq!(plan_wish("At 7:00, the pump goes on."), None);
+}
+
+#[test]
+fn a_model_learns_how_to_call_them() {
+    let text = about_automation();
+    for action in &AUTOMATION_ACTIONS {
+        assert!(text.contains(action.name));
+        let schema: Value = serde_json::from_str(&action.describe()).unwrap();
+        let schema = &schema["function"]["parameters"];
+        let properties = schema["properties"].as_object().unwrap();
+        assert_eq!(properties.len(), action.parameters.len());
+        assert!(properties.values().all(|one| one["type"] == "string"));
+    }
+    // The small model has to read it with the question.
+    assert!(text.len() < 2300, "{} bytes", text.len());
+}
+
+#[test]
+fn times_are_read_as_people_write_them() {
+    for (text, expected) in [
+        ("22:00", 1320),
+        ("7:00", 420),
+        ("07:05:00", 425),
+        ("22.30", 1350),
+        ("7 pm", 1140),
+        ("7PM", 1140),
+        ("7:30 p.m.", 1170),
+        ("12 am", 0),
+        ("12 pm", 720),
+        ("00:30 AM", 30),
+        ("22:00 PM", 1320),
+        ("at 6:15", 375),
+        ("um 22 Uhr", 1320),
+        ("7 Uhr 30", 450),
+        ("7:30 Uhr", 450),
+        ("22", 1320),
+        ("noon", 720),
+        ("Mitternacht", 0),
+    ] {
+        assert_eq!(minute(text), Some(expected), "{text}");
+    }
+    for text in [
+        "",
+        "7",
+        "12",
+        "24:00",
+        "7:60",
+        "7:5",
+        "13 am",
+        "0 pm",
+        "7:00:30",
+        "7:00:00:00",
+        "-7:00",
+        "+7:00",
+        "7::00",
+        "half past seven",
+        "7 pm or 8 pm",
+        "Uhr",
+        "2200",
+        "7 Uhr abends",
+    ] {
+        assert_eq!(minute(text), None, "{text}");
+    }
+    assert_eq!(minute_of_end("24:00"), Some(0));
+}
+
+#[test]
+fn days_are_read_as_people_write_them() {
+    const MONDAY: u8 = 1;
+    const SUNDAY: u8 = 1 << 6;
+    for (text, expected) in [
+        ("every day", EVERY_DAY),
+        ("Täglich", EVERY_DAY),
+        ("jeden Tag", EVERY_DAY),
+        ("Mon-Fri", WORKDAYS),
+        ("Mo–Fr", WORKDAYS),
+        ("Monday to Friday", WORKDAYS),
+        ("von Montag bis Freitag", WORKDAYS),
+        ("workdays", WORKDAYS),
+        ("on weekdays", WORKDAYS),
+        ("am Wochenende", WEEKEND),
+        ("Sat, Sun", WEEKEND),
+        ("Sun-Mon", SUNDAY | MONDAY),
+        ("Sat - Mon", WEEKEND | MONDAY),
+        ("every Monday and Sunday", MONDAY | SUNDAY),
+        ("montags", MONDAY),
+        ("Mon.", MONDAY),
+    ] {
+        assert_eq!(days(text), Some(expected), "{text}");
+    }
+    for text in [
+        "",
+        "never",
+        "once",
+        "tomorrow",
+        "every other day",
+        "not Monday",
+        "all but Sunday",
+        "Mon-",
+        "1-5",
+        "and",
+        "every",
+    ] {
+        assert_eq!(days(text), None, "{text}");
+    }
+}
+
+#[test]
+fn limits_and_times_are_read_exactly() {
+    for (text, expected) in [
+        ("above 25", (Side::Above, 25_000)),
+        ("Over 21,5 °C", (Side::Above, 21_500)),
+        ("> 50 lx", (Side::Above, 50_000)),
+        ("below -3.25", (Side::Below, -3_250)),
+        ("unter −3", (Side::Below, -3_000)),
+        ("less than 20 %", (Side::Below, 20_000)),
+        ("above 0.125", (Side::Above, 125)),
+    ] {
+        assert_eq!(limit(text), Some(expected), "{text}");
+    }
+    for text in [
+        "",
+        "25",
+        "above",
+        "above x",
+        "above 1,000",
+        "above 1.2345",
+        "above 25 kW",
+        "above 25 °F",
+        "above 25 or below 10",
+        "about 25",
+        "above 9999999999",
+        "above --3",
+        "above 1.2.3",
+        "above .5",
+        "aboveground 5",
+    ] {
+        assert_eq!(limit(text), None, "{text}");
+    }
+    for (text, expected) in [
+        ("10", 600),
+        ("0.5", 30),
+        ("10 minutes", 600),
+        ("10min", 600),
+        ("90 s", 90),
+        ("1.5 hours", 5400),
+        ("1,5 Stunden", 5400),
+        ("an hour", 3600),
+        ("1 h 30 min", 5400),
+        ("1 hour and 30 minutes", 5400),
+        ("24 h", 86_400),
+    ] {
+        assert_eq!(seconds(text), Some(expected), "{text}");
+    }
+    for text in [
+        "",
+        "0",
+        "-5",
+        "minutes",
+        "10 days",
+        "25 h",
+        "24 h 1 s",
+        "10 20",
+        "and 5 min",
+        "0.0001 h",
+        "10 minutes later",
+        "99999999 h",
+    ] {
+        assert_eq!(seconds(text), None, "{text}");
+    }
+}
+
+#[test]
+fn plain_sentences_need_no_model() {
+    const TUESDAY: u8 = 1 << 1;
+    let (on, off) = (PlanDoes::TurnsOn, PlanDoes::TurnsOff);
+    for (text, minute, days, target, does) in [
+        (
+            "Turn the garden lights on at 22:00",
+            1320,
+            EVERY_DAY,
+            "garden lights",
+            on,
+        ),
+        (
+            "at 10 pm turn the Hall Light off",
+            1320,
+            EVERY_DAY,
+            "Hall Light",
+            off,
+        ),
+        (
+            "Please switch off light-2 at 7:30 am.",
+            450,
+            EVERY_DAY,
+            "light-2",
+            off,
+        ),
+        (
+            "Turn the light at the door on at 22:00",
+            1320,
+            EVERY_DAY,
+            "light at the door",
+            on,
+        ),
+        (
+            "Turn the pump on for 10 minutes every day at 6:30",
+            390,
+            EVERY_DAY,
+            "pump",
+            PlanDoes::OnFor(600),
+        ),
+        (
+            "At 6:30, turn on the pump for 1 hour and 30 minutes",
+            390,
+            EVERY_DAY,
+            "pump",
+            PlanDoes::OnFor(5400),
+        ),
+        (
+            "Turn the pump off on weekdays at 6:30",
+            390,
+            WORKDAYS,
+            "pump",
+            off,
+        ),
+        (
+            "Turn on the pump on weekends at 6:30!",
+            390,
+            WEEKEND,
+            "pump",
+            on,
+        ),
+        (
+            "Turn the pump on every Tuesday at noon",
+            720,
+            TUESDAY,
+            "pump",
+            on,
+        ),
+        (
+            "Turn the pump on from Monday to Friday at 6:30",
+            390,
+            WORKDAYS,
+            "pump",
+            on,
+        ),
+        (
+            "Schalte das Hoflicht um 22 Uhr aus",
+            1320,
+            EVERY_DAY,
+            "Hoflicht",
+            off,
+        ),
+        (
+            "Schalte um 22 Uhr das Hoflicht aus",
+            1320,
+            EVERY_DAY,
+            "Hoflicht",
+            off,
+        ),
+        (
+            "Um 22:30 Uhr mach bitte das Licht im Flur aus",
+            1350,
+            EVERY_DAY,
+            "Licht im Flur",
+            off,
+        ),
+        (
+            "Schalte die Pumpe täglich um 6:30 Uhr für 10 Minuten ein",
+            390,
+            EVERY_DAY,
+            "Pumpe",
+            PlanDoes::OnFor(600),
+        ),
+        (
+            "Schalte die Pumpe jeden Dienstag um 7 Uhr an",
+            420,
+            TUESDAY,
+            "Pumpe",
+            on,
+        ),
+    ] {
+        assert_eq!(
+            wanted_plan(text),
+            Some(at(minute, days, target, does)),
+            "{text}"
+        );
+        assert!(is_about_plans(text), "{text}");
+    }
+}
+
+#[test]
+fn everything_else_is_for_a_model() {
+    for text in [
+        "",
+        "at 22:00",
+        "Turn on the garden light",
+        "Turn on at 22:00",
+        "The garden light turns on at 22:00",
+        "Do not turn the light on at 22:00",
+        "Why does the light turn on at 22:00",
+        "Turn the light on at 22:00?",
+        "Turn the light on at 7",
+        "Turn the light on at 22:00 if it is dark",
+        "Turn the light on at 22:00 and off at 23:00",
+        "Turn the light and the pump on at 22:00",
+        "Turn the light, the pump on at 22:00",
+        "Turn the light on at 22:00 and 23:00",
+        "Turn the light on at 22:00 tomorrow",
+        "Tomorrow turn the light on at 22:00",
+        "Turn the light off on Monday at 22:00",
+        "Turn the light on every other day at 22:00",
+        "Turn the light on at 22:00 until 23:00",
+        "Turn the light off for 10 minutes at 22:00",
+        "Turn the light on for a while at 22:00",
+        "Turn the light on at 22:00. Then lock the door",
+        "Turn the light on at sunset",
+        "Schalte das Licht um 22 Uhr nicht aus",
+        "Schalte das Licht am Montag um 22 Uhr aus",
+        "Schalte das Licht morgen um 22 Uhr aus",
+        "Schalte das Licht um 7 Uhr abends an",
+        "Write a poem at 22:00",
+        "ß İ at 22:00 \u{202e} on",
+    ] {
+        assert_eq!(wanted_plan(text), None, "{text}");
+    }
+    let long = "turn the light on at 22:00 ".repeat(10_000);
+    assert_eq!(wanted_plan(&long), None);
+    assert!(!is_about_plans(&long));
+}
+
+#[test]
+fn it_knows_what_shall_happen_by_itself() {
+    for text in [
+        "Turn the light on when the door opens",
+        "Can you turn the light off at 10 pm?",
+        "The pump should go on every morning by itself",
+        "Make an automation for the hall",
+        "Mach das Licht an, wenn die Tür aufgeht",
+        "Wenn es dunkel ist, soll das Licht angehen",
+        "Ich brauche eine Automatisierung für das Licht",
+    ] {
+        assert!(is_about_plans(text), "{text}");
+    }
+    for text in [
+        "",
+        "Turn on the garden light",
+        "What is automation?",
+        "Why do cats turn on their back when they sleep?",
+        "How do I turn off my phone at 10 pm?",
+        "I go to bed at 22:00",
+        "Build me a tool that turns a light on when I press it",
+        "Tell me a joke every day",
+        "Was macht das Licht an, wenn es dunkel ist?",
+    ] {
+        assert!(!is_about_plans(text), "{text}");
+    }
+    assert!(asks_for_answer("Why is this on?") && asks_for_answer("Warum ist das an?"));
+    assert!(!asks_for_answer("Ten minutes later"));
+    assert!(!crate::is_wish_for_view("Make an automation for the hall"));
+    assert!(!crate::is_wish_for_view("Ich brauche eine Automatisierung"));
+}

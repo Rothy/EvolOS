@@ -4,18 +4,21 @@
 
 use super::{screens::SIZE, *};
 use crate::{
-    app::{Question, View},
+    app::{Action, Question, View},
     automation::alert_tests::freezer,
+    music::tests::play_music,
     unlock::Unlock,
 };
 use evolos_actions::Layout;
+use evolos_automation_view::{Action as ThingChange, net::Step};
 use evolos_elements::paint::{Rect, Shape};
+use evolos_player_view::Action as Change;
 use evolos_protocol::{
     AutomationEvent, Choice, Contact, DevicesEvent, DevicesState, KeysEvent, KeysRequest,
     KeysState, Plugged, PluggedState, RemoteChoice, RemoteQuestion, RemoteWish, Safety, Watched,
     WifiEvent, WifiNetwork, WifiRequest, WifiState,
 };
-use evolos_setup::Effect as Request;
+use evolos_setup::{Effect as Request, Marked};
 
 const OPERATE: &str = "remote: Operate was accepted";
 const FIRST: &str = "The EvolOS that started the unit";
@@ -265,7 +268,48 @@ fn a_click_and_letters_do_there_what_they_do_here() {
 /// The button goes down at one place and up at another one, and longer than anybody waits
 /// for a sign of life.
 #[test]
-fn a_drag_moves_the_picture_there() {
+fn a_drag_moves_a_slider_there() {
+    let mut home = Home::operated(2);
+    let kitchen = &mut home.all[1].app;
+    play_music(kitchen);
+    kitchen.act(Action::OpenMusic);
+    kitchen.view();
+    let hits = kitchen.player.hits().iter();
+    let mut sliders = hits.filter(|(_, action)| *action == Change::Volume);
+    let slider = sliders.next().expect("a slider").0;
+    let y = (slider.y + slider.height / 2) as u32;
+    let x = |percent: i32| (slider.x + slider.width * percent / 100) as u32;
+    home.pass(1);
+    let volume = |home: &Home| {
+        home.all[1]
+            .app
+            .setup
+            .loudness()
+            .map(|(_, volume, _)| volume)
+    };
+
+    home.hold(0, (x(20), y));
+    home.pass(3);
+    let first = volume(&home);
+    assert!(first < Some(50), "{first:?}");
+    let mut last = first;
+    for percent in [40, 60, 80] {
+        let place = home.in_view(0, (x(percent), y));
+        home.point(0, place, true);
+        home.pass(3);
+        let now = volume(&home);
+        assert!(now > last, "{now:?} after {last:?}");
+        last = now;
+    }
+    home.release(0, (x(80), y));
+    home.pass(1);
+    assert_eq!(volume(&home), last, "the end of it chooses nothing");
+    assert_eq!(home.all[1].app.view, View::Music);
+}
+
+/// It moves what is below the pointer there.
+#[test]
+fn the_wheel_moves_a_list_there() {
     let mut home = Home::operated(2);
     let kitchen = &mut home.all[1].app;
     kitchen.automation_connected();
@@ -279,32 +323,22 @@ fn a_drag_moves_the_picture_there() {
         kitchen.automation(AutomationEvent::Sensor(sensor));
     }
     home.write(0, "show automation\n");
-    let net = home.place_of(1, "Show the net");
-    home.click_there(0, net);
-    let (x, y) = (SIZE.0 / 2 + 100, SIZE.1 / 2 + 100);
+    // The page with everything that is there, room by room.
+    let things = ThingChange::Net(Step::Things);
+    home.all[1].app.change_thing(things);
+    home.pass(1);
     let picture = |home: &mut Home| {
         home.draw(1);
         home.picture(1).pixels.clone()
     };
-    let whole = picture(&mut home);
-    // The wheel makes it larger at the place of the pointer.
-    home.release(0, (x, y));
+    let before = picture(&mut home);
+    home.release(0, (SIZE.0 / 2, SIZE.1 / 2));
+    home.wheel(0, -5);
+    home.pass(1);
+    assert!(picture(&mut home) != before);
     home.wheel(0, 5);
     home.pass(1);
-    let before = picture(&mut home);
-    assert!(before != whole);
-    home.hold(0, (x, y));
-    let pull = |home: &mut Home, by: u32| {
-        let place = home.in_view(0, (x - by, y - by));
-        home.point(0, place, true);
-        home.pass(3);
-    };
-    [20, 60, 90].into_iter().for_each(|by| pull(&mut home, by));
-    let moved = picture(&mut home);
-    assert!(moved != before);
-    home.release(0, (x - 90, y - 90));
-    home.pass(1);
-    assert!(picture(&mut home) == moved, "the end of it chooses nothing");
+    assert!(picture(&mut home) == before, "and back");
 }
 
 /// Each person gets what is printed on their own keys.

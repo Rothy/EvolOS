@@ -52,6 +52,9 @@ impl Setup {
             | Call::Restart
             | Call::UseView
             | Call::ChangeView
+            | Call::MakeAutomation
+            | Call::ChangeAutomation
+            | Call::RemoveAutomation
             | Call::ShutDown => {}
         }
     }

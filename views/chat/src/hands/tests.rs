@@ -322,7 +322,15 @@ fn no_question_of_a_view_is_answered_by_what_was_there_before() {
             },
             |app| app.change(SetupChange::RemoveDriver(DeviceIds::default())),
         ),
-        ("automation", || at(Action::OpenAutomation), new_sensor),
+        (
+            "automation",
+            || {
+                let mut app = at(Action::OpenAutomation);
+                crate::automation::tests::to_things(&mut app);
+                app
+            },
+            new_sensor,
+        ),
         ("workshop", in_workshop, |app| {
             drivers::go_to(app, Step::Question, &drivers::device(1, 1));
         }),
@@ -737,7 +745,10 @@ fn a_switch_that_turned_wants_only_one_more_key() {
     operates(&mut app, "us", None);
     let switch = |on| Some(ThingChange::Switch(1, on));
     let mut scene = seen(&mut app);
+    let mut presses = 0;
     while app.automation.focus() != switch(true) {
+        presses += 1;
+        assert!(presses < 50, "Tab never comes to the switch");
         assert_eq!(press_far(&mut app, scene, keys::TAB), None);
         scene = seen(&mut app);
     }
@@ -787,7 +798,10 @@ fn only_somebody_here_lets_others_in_or_allows_more() {
             assert_eq!(click_far(&mut app, Action::Agree), None);
         } else {
             let scene = seen(&mut app);
+            let mut presses = 0;
             while app.focus != Some(Action::Agree) {
+                presses += 1;
+                assert!(presses < 50, "Tab never comes to the button");
                 assert_eq!(press_far(&mut app, scene, keys::TAB), None);
             }
             let scene = seen(&mut app);

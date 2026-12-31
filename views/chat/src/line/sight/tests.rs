@@ -82,10 +82,7 @@ fn it_reads_the_views_of_evolos_too() {
     for (view, text) in [
         (View::Setup, "The setup of EvolOS is open."),
         (View::Devices, "The view with my devices is open."),
-        (
-            View::Automation,
-            "The list with the outputs and contacts of my devices is open.",
-        ),
+        (View::Automation, "The view with my automations is open."),
         (View::Tasks, "The list with the tasks is open."),
         (View::Workshop, "The workshop for drivers is open."),
         (View::Analysis, "The view for old devices is open."),

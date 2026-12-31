@@ -150,7 +150,7 @@ fn only_what_nobody_here_wanted_asks() {
 fn a_sensor_that_comes_by_itself_asks() {
     let mut app = connected();
     app.automation_connected();
-    app.show(View::Automation);
+    crate::automation::tests::to_things(&mut app);
     let before = number(&mut app);
     assert!(!asks_now(&mut app));
     app.automation(AutomationEvent::Sensor(Sensor {

@@ -113,6 +113,7 @@ const NO_VIEWS: &[&str] = &[
     "number reim rhyme riddle rätsel zahl zufallszahl",
     "class code dockerfile formel formula function funktion html logo image bild photo picture \
      password passwort query regex script skript video website webseite",
+    "automation automatisierung",
     "computer connection driver keyboard layout model modell neustart restart treiber verbindung",
     "electrician elektriker klempner plumber",
     "apartment appointment arzt auto beer bier break cake car change chance coffee decision \

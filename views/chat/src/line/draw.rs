@@ -1,5 +1,6 @@
 //! Draws the line and the conversation above it.
 
+use alloc::string::String;
 use evolos_elements::{
     flow::{At, Stop},
     font::Face,
@@ -15,6 +16,7 @@ use evolos_elements::{
 use super::Places;
 use crate::{
     app::{Action, App, View},
+    automation::SAY_MORE,
     made::Origin,
     view::{COLUMN, Scene},
 };
@@ -98,8 +100,11 @@ impl App {
             rows * BODY.1,
         );
         let is_camera = matches!(self.view, View::Made(Origin::Camera | Origin::Remote(_)));
+        let of_net = self.words_that_fit(scene, text_width);
         let placeholder = if changes {
             "What should change?"
+        } else if let Some(words) = &of_net {
+            words
         } else if self.is_analysis_asking() {
             "Write your answer"
         } else if self.view == View::Analysis {
@@ -128,9 +133,10 @@ impl App {
             // Where the words go, or what became of them.
             let inner = width - 2 * INSET;
             let height = scene.measure(|scene| small(scene, (0, 0), inner)) + 2 * NEAR;
-            // The buttons of the analysis stay free.
+            // The buttons at the lower edge of these views stay free.
             let foot = match self.view {
                 View::Analysis => self.analysis.foot,
+                View::Automation => self.automation.foot(),
                 _ => 0,
             };
             let y = (mine.y - foot - NEAR - height).max(places.view.y);
@@ -142,6 +148,14 @@ impl App {
         }
     }
 
+    /// In the view of Automation, the empty line says what can be done with the net.
+    fn words_that_fit(&self, scene: &mut Scene, width: i32) -> Option<String> {
+        let is_there = self.view == View::Automation;
+        let mut words = is_there.then(|| self.words_for_net())?;
+        let style = BODY.style(Face::Regular);
+        words.find(|words| scene.fonts.width(style, words) <= width as f32)
+    }
+
     fn draw_conversation(&mut self, scene: &mut Scene, area: Rect) {
         if !self.messages.is_empty() {
             return self.draw_messages(scene, area);
@@ -150,6 +164,8 @@ impl App {
             "The AI does not see the picture of the camera."
         } else if self.is_afar() {
             "The AI does not see the screen of another computer."
+        } else if self.view == View::Automation {
+            SAY_MORE
         } else if let View::Made(_) = self.view {
             "Ask about this view, or press Change and say what should be different."
         } else {

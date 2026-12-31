@@ -203,7 +203,7 @@ impl Setup {
         }
     }
 
-    pub(crate) fn look_for_wifi(&mut self) {
+    pub fn look_for_wifi(&mut self) {
         if self.wifi.has_card() && !self.wifi.is_looking {
             self.effects.push(Effect::Wifi(WifiRequest::Look));
         }

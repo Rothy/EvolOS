@@ -4,7 +4,7 @@
 use alloc::{format, string::String, vec::Vec};
 use serde_json::Value as Json;
 
-use crate::{has_one_of, words};
+use crate::{Choice, has_one_of, tree::may_be_order, words};
 
 pub const CHANGE_SETTING: &str = "change_setting";
 pub const UNDO: &str = "undo";
@@ -13,6 +13,7 @@ pub const UNDO: &str = "undo";
 pub enum SettingId {
     Volume,
     Mute,
+    Updates,
 }
 
 #[derive(Debug)]
@@ -36,12 +37,16 @@ pub enum Range {
         step: u8,
     },
     Switch,
+    /// One of these.
+    Choice(&'static [Choice]),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Value {
     Percent(u8),
     On(bool),
+    /// The place among the choices.
+    Choice(u8),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -53,7 +58,31 @@ pub enum Change {
     Flip,
 }
 
-pub static SETTINGS: [Setting; 2] = [
+const UPDATES: &[Choice] = &[
+    Choice {
+        value: "off",
+        words: &[
+            "off", "never", "no", "without", "stop", "aus", "nie", "keine", "ohne",
+        ],
+    },
+    Choice {
+        value: "manual",
+        words: &["manual", "ask", "myself", "manuell", "frag"],
+    },
+    Choice {
+        value: "automatic",
+        words: &[
+            "automatic",
+            "auto",
+            "yourself",
+            "own",
+            "automatisch",
+            "allein",
+        ],
+    },
+];
+
+pub static SETTINGS: [Setting; 3] = [
     Setting {
         id: SettingId::Volume,
         name: "volume",
@@ -84,6 +113,15 @@ pub static SETTINGS: [Setting; 2] = [
             "mute", "muted", "unmute", "silen", "sound", "stumm", "ton", "ruhe", "lautlos",
         ],
     },
+    Setting {
+        id: SettingId::Updates,
+        name: "updates",
+        path: &["Updates", "New versions"],
+        description: "off never looks for new versions of EvolOS, manual when the user wants it, \
+                      automatic installs them every day",
+        range: Range::Choice(UPDATES),
+        words: &["update", "version", "aktualisier"],
+    },
 ];
 
 impl SettingId {
@@ -105,7 +143,8 @@ impl Range {
         match (self, value) {
             (Range::Percent { .. }, Value::Percent(percent)) => percent <= 100,
             (Range::Switch, Value::On(_)) => true,
-            (Range::Percent { .. }, Value::On(_)) | (Range::Switch, Value::Percent(_)) => false,
+            (Range::Choice(all), Value::Choice(place)) => usize::from(place) < all.len(),
+            (Range::Percent { .. } | Range::Switch | Range::Choice(_), _) => false,
         }
     }
 }
@@ -133,9 +172,21 @@ impl Change {
     pub fn is_written_in(self, id: SettingId, text: &str) -> bool {
         let words = words(text);
         let is_number = |percent: u8| words.iter().any(|word| number(word) == Some(percent));
-        has_one_of(&words, id.setting().words)
+        let is_named = |place: u8| match id.setting().range {
+            Range::Choice(all) => {
+                let is_this = |at: usize| at == usize::from(place);
+                let named = (0..all.len()).filter(|&at| all[at].is_in(&words));
+                // Two of them can mean anything.
+                named.map(is_this).eq([true])
+            }
+            Range::Percent { .. } | Range::Switch => false,
+        };
+        // "Why is it so loud here?" wants an answer.
+        may_be_order(text)
+            && has_one_of(&words, id.setting().words)
             && match self {
                 Change::To(Value::Percent(percent)) => is_number(percent),
+                Change::To(Value::Choice(place)) => is_named(place),
                 Change::To(Value::On(_)) | Change::More | Change::Less | Change::Flip => true,
             }
     }
@@ -174,8 +225,24 @@ pub(crate) fn called(name: &str, value: Option<&Json>) -> Option<(SettingId, Cha
         (Range::Switch, "on" | "true" | "yes") => Change::To(Value::On(true)),
         (Range::Switch, "off" | "false" | "no") => Change::To(Value::On(false)),
         (Range::Switch, _) => return None,
+        (Range::Choice(all), text) => {
+            let place = all.iter().position(|one| one.value == text)?;
+            Change::To(Value::Choice(place as u8))
+        }
     };
     Some((setting.id, change))
+}
+
+impl Setting {
+    /// What a call names this value, if it is one of a few.
+    pub fn choice(&self, value: Value) -> Option<&'static str> {
+        match (self.range, value) {
+            (Range::Choice(all), Value::Choice(place)) => {
+                all.get(usize::from(place)).map(|one| one.value)
+            }
+            _ => None,
+        }
+    }
 }
 
 /// What somebody can write without a model.
@@ -202,6 +269,11 @@ pub fn setting_wish(text: &str) -> Option<SettingWish> {
         Some(SettingWish::Change(SettingId::Mute, change))
     };
     let is_sound = |word: &str| matches!(word, "sound" | "music" | "ton" | "musik" | "audio");
+    let updates = |place| {
+        let change = Change::To(Value::Choice(place));
+        Some(SettingWish::Change(SettingId::Updates, change))
+    };
+    let is_updates = |word: &str| matches!(word, "update" | "updates" | "aktualisierungen");
     let is_volume = |word: &str| matches!(word, "volume" | "lautstärke");
     match rest[..] {
         ["louder" | "lauter"] => volume(Change::More),
@@ -222,6 +294,25 @@ pub fn setting_wish(text: &str) -> Option<SettingWish> {
         ["unmute"] | ["stumm", "aus"] | ["mute", "off"] => mute(false),
         ["unmute", what] | [what, "on" | "an" | "ein"] | ["on", what] if is_sound(what) => {
             mute(false)
+        }
+        [what, "off" | "aus"]
+        | ["off", what]
+        | ["no" | "keine", what]
+        | ["no", "automatic", what]
+            if is_updates(what) =>
+        {
+            updates(0)
+        }
+        [what, "manual" | "manually" | "manuell"] | ["manual" | "manuelle", what]
+            if is_updates(what) =>
+        {
+            updates(1)
+        }
+        [what, "automatic" | "automatically" | "automatisch"]
+        | ["automatic" | "automatische", what]
+            if is_updates(what) =>
+        {
+            updates(2)
         }
         ["undo"] | ["undo", "that"] | ["rückgängig"] | ["rückgängig", "machen"] => {
             Some(SettingWish::Undo)
@@ -281,6 +372,13 @@ mod tests {
                 Some((SettingId::Mute, Change::To(Value::On(false)))),
             ),
             ("mute", "50", None),
+            (
+                "updates",
+                "\"Automatic\"",
+                Some((SettingId::Updates, Change::To(Value::Choice(2)))),
+            ),
+            ("updates", "\"weekly\"", None),
+            ("updates", "true", None),
             ("brightness", "50", None),
         ] {
             let arguments = format!(r#"{{"setting": "{setting}", "value": {value}}}"#);
@@ -305,6 +403,14 @@ mod tests {
         assert_eq!(mute(Change::Flip), Some(Value::On(true)));
         assert_eq!(mute(Change::More), None);
         assert_eq!(after(Change::Flip), None);
+        let updates = |change: Change| change.from(SettingId::Updates, Value::Choice(0));
+        assert_eq!(
+            updates(Change::To(Value::Choice(2))),
+            Some(Value::Choice(2))
+        );
+        for change in [Change::To(Value::Choice(3)), Change::More, Change::Flip] {
+            assert_eq!(updates(change), None);
+        }
     }
 
     #[test]
@@ -315,6 +421,14 @@ mod tests {
         assert!(!is_written(volume(30), "Give me 30 ideas"));
         assert!(is_written(Change::More, "Kannst du es lauter machen?"));
         assert!(!is_written(Change::More, "Tell me a story"));
+        assert!(!is_written(Change::More, "Warum sind Flugzeuge so laut?"));
+        let updates =
+            |place, text| Change::To(Value::Choice(place)).is_written_in(SettingId::Updates, text);
+        assert!(updates(0, "Never look for updates again"));
+        assert!(updates(2, "Installier Updates bitte automatisch"));
+        assert!(!updates(2, "Never look for updates again"));
+        assert!(!updates(0, "I am bored of these updates"));
+        assert!(!updates(2, "No automatic updates"), "it names two of them");
     }
 
     #[test]
@@ -366,12 +480,21 @@ mod tests {
                 change(SettingId::Mute, Change::To(Value::On(false))),
             ),
             (
+                &["Turn off updates", "Updates aus", "no updates, please"],
+                change(SettingId::Updates, Change::To(Value::Choice(0))),
+            ),
+            (
+                &["automatic updates", "Stell Updates auf automatisch"],
+                change(SettingId::Updates, Change::To(Value::Choice(2))),
+            ),
+            (
                 &["Undo", "undo that", "Mach das rückgängig"],
                 Some(SettingWish::Undo),
             ),
             (
                 &[
                     "volume",
+                    "updates",
                     "sound",
                     "volume 300",
                     "What is the volume of a ball?",

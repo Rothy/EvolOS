@@ -9,6 +9,7 @@ mod disks;
 mod drivers;
 pub mod hardware;
 mod install;
+mod jobs;
 pub mod keyboard;
 mod keys;
 mod library;
@@ -30,6 +31,7 @@ mod view;
 mod wifi;
 
 pub use drivers::{DriverState, KeptDriver, Origin, listed::Search};
+pub use jobs::section_of;
 pub use marks::{Mark, Marked};
 pub use question::key_of;
 pub use sections::LOSES_NETWORK;

@@ -1,0 +1,358 @@
+//! What EvolOS does once, without anything else to say about it. A new one comes into
+//! [`JOBS`], and buttons, sentences and models know it.
+
+use alloc::{format, string::String, vec::Vec};
+
+use crate::{Consent, has_one_of, ordered, says, words};
+
+pub const DO: &str = "do";
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum JobId {
+    PlayMusic,
+    PauseMusic,
+    NextSong,
+    PreviousSong,
+    TestSound,
+    CheckClock,
+    FindUpdate,
+    InstallUpdate,
+    StopUpdate,
+    LeaveWifi,
+    GetModel,
+    StopModel,
+    OnlyThisPc,
+    NewChat,
+}
+
+#[derive(Debug)]
+pub struct Job {
+    pub id: JobId,
+    /// In a call.
+    pub name: &'static str,
+    /// For a model.
+    pub description: &'static str,
+    pub consent: Consent,
+    /// What is left of "Please play the next song" without the small words.
+    phrases: &'static [&'static str],
+    /// Who writes about it uses one of these words, or a longer one that begins with it.
+    words: &'static [&'static str],
+}
+
+const MUSIC: &[&str] = &[
+    "music", "song", "track", "musik", "lied", "stück", "play", "spiel",
+];
+const UPDATE: &[&str] = &[
+    "update",
+    "version",
+    "aktualisier",
+    "up-to-date",
+    "newest",
+    "neueste",
+];
+
+pub static JOBS: [Job; 14] = [
+    Job {
+        id: JobId::PlayMusic,
+        name: "play_music",
+        description: "goes on with the paused song",
+        consent: Consent::ForOthers,
+        phrases: &[
+            "continue music",
+            "musik weiter",
+            "spiel weiter",
+            "musik fortsetzen",
+        ],
+        words: MUSIC,
+    },
+    Job {
+        id: JobId::PauseMusic,
+        name: "pause_music",
+        description: "stops the song until it goes on",
+        consent: Consent::ForOthers,
+        phrases: &[
+            "stop music",
+            "pause music",
+            "stopp musik",
+            "stoppe musik",
+            "musik stopp",
+            "musik stoppen",
+            "musik pause",
+            "musik pausieren",
+            "pausiere musik",
+            "halt musik an",
+        ],
+        words: MUSIC,
+    },
+    Job {
+        id: JobId::NextSong,
+        name: "next_song",
+        description: "plays the next song",
+        consent: Consent::ForOthers,
+        phrases: &[
+            "skip song",
+            "skip track",
+            "nächstes lied",
+            "nächster song",
+            "nächste lied",
+        ],
+        words: MUSIC,
+    },
+    Job {
+        id: JobId::PreviousSong,
+        name: "previous_song",
+        description: "plays the song before",
+        consent: Consent::ForOthers,
+        phrases: &[
+            "voriges lied",
+            "vorheriges lied",
+            "letztes lied",
+            "vorheriger song",
+        ],
+        words: MUSIC,
+    },
+    Job {
+        id: JobId::TestSound,
+        name: "test_sound",
+        description: "plays a short melody to test the speakers",
+        consent: Consent::ForOthers,
+        phrases: &[
+            "test sound",
+            "test speakers",
+            "play melody",
+            "teste ton",
+            "ton testen",
+            "teste lautsprecher",
+            "lautsprecher testen",
+        ],
+        words: &[
+            "sound",
+            "speaker",
+            "melody",
+            "hear",
+            "ton",
+            "lautsprecher",
+            "melodie",
+            "test",
+        ],
+    },
+    Job {
+        id: JobId::CheckClock,
+        name: "check_clock",
+        description: "gets the right time from the internet",
+        consent: Consent::Never,
+        phrases: &[
+            "check time",
+            "check clock",
+            "uhr stellen",
+            "stell uhr",
+            "stelle uhr",
+        ],
+        words: &["time", "clock", "uhr", "zeit"],
+    },
+    Job {
+        id: JobId::FindUpdate,
+        name: "find_update",
+        description: "looks for a new version of EvolOS",
+        consent: Consent::ForOthers,
+        phrases: &[
+            "check updates",
+            "check for updates",
+            "look for updates",
+            "look for new version",
+            "find updates",
+            "suche updates",
+            "suche nach updates",
+            "nach updates suchen",
+        ],
+        words: UPDATE,
+    },
+    Job {
+        id: JobId::InstallUpdate,
+        name: "install_update",
+        description: "installs the new version of EvolOS",
+        consent: Consent::Always,
+        phrases: &[
+            "install update",
+            "install updates",
+            "install new version",
+            "update evolos",
+            "update yourself",
+            "update installieren",
+            "installiere update",
+            "installiere updates",
+            "aktualisiere evolos",
+            "aktualisiere dich",
+        ],
+        words: UPDATE,
+    },
+    Job {
+        id: JobId::StopUpdate,
+        name: "stop_update",
+        description: "stops loading the new version of EvolOS",
+        consent: Consent::ForOthers,
+        phrases: &[
+            "stop update",
+            "cancel update",
+            "update stoppen",
+            "update abbrechen",
+        ],
+        words: UPDATE,
+    },
+    Job {
+        id: JobId::LeaveWifi,
+        name: "leave_wifi",
+        description: "disconnects from the Wi-Fi",
+        consent: Consent::Always,
+        phrases: &[
+            "leave wifi",
+            "leave wi fi",
+            "disconnect wifi",
+            "disconnect wi fi",
+            "disconnect from wifi",
+            "disconnect from wi fi",
+            "trenne wlan",
+            "wlan trennen",
+            "verlasse wlan",
+        ],
+        words: &["wifi", "wi", "wlan", "wireless"],
+    },
+    Job {
+        id: JobId::GetModel,
+        name: "get_model",
+        description: "downloads the AI model that fits this computer best, after the user agreed",
+        // Its page asks and says how much has to be loaded.
+        consent: Consent::Never,
+        phrases: &[
+            "get better model",
+            "load better model",
+            "download better model",
+            "lade besseres modell",
+            "hol besseres modell",
+        ],
+        words: &["model", "modell"],
+    },
+    Job {
+        id: JobId::StopModel,
+        name: "stop_model",
+        description: "stops the download of an AI model",
+        consent: Consent::ForOthers,
+        phrases: &[
+            "stop download",
+            "cancel download",
+            "download stoppen",
+            "download abbrechen",
+        ],
+        words: &["model", "modell", "download"],
+    },
+    Job {
+        id: JobId::OnlyThisPc,
+        name: "only_this_computer",
+        description: "lets only the AI model on this computer answer, no other one",
+        consent: Consent::ForOthers,
+        phrases: &["use only pc", "use only computer", "nur dieser pc"],
+        words: &["model", "modell", "ai", "ki"],
+    },
+    Job {
+        id: JobId::NewChat,
+        name: "new_chat",
+        description: "forgets this conversation and starts a new one, after the user agreed",
+        // It asks by itself if there is something to forget.
+        consent: Consent::Never,
+        phrases: &[
+            "new chat",
+            "start new chat",
+            "neuer chat",
+            "neuen chat",
+            "neues gespräch",
+        ],
+        words: &["chat", "conversation", "gespräch", "unterhaltung"],
+    },
+];
+
+impl JobId {
+    pub fn job(self) -> &'static Job {
+        let mut all = JOBS.iter();
+        all.find(|one| one.id == self).unwrap_or(&JOBS[0])
+    }
+
+    /// Whether the text can be about it. Models sometimes choose something far off.
+    pub fn is_meant_in(self, text: &str) -> bool {
+        has_one_of(&words(text), self.job().words)
+    }
+}
+
+/// For the enumeration of a tool.
+pub(crate) fn names() -> String {
+    let names = JOBS.iter().map(|one| format!("\"{}\"", one.name));
+    names.collect::<Vec<_>>().join(", ")
+}
+
+pub(crate) fn descriptions() -> String {
+    let all = JOBS.iter();
+    let all = all.map(|one| format!("{}: {}", one.name, one.description));
+    all.collect::<Vec<_>>().join(". ")
+}
+
+pub(crate) fn called(name: &str) -> Option<JobId> {
+    let mut all = JOBS.iter();
+    Some(all.find(|one| one.name == name)?.id)
+}
+
+/// Understands "Please install the update", but no other text about updates.
+pub fn job_wish(text: &str) -> Option<JobId> {
+    let wanted = ordered(text);
+    let mut all = JOBS.iter();
+    Some(all.find(|one| says(&wanted, one.phrases))?.id)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{Answer, Call, page_wish, read};
+
+    #[test]
+    fn every_job_has_its_own_name_and_phrases() {
+        for job in &JOBS {
+            assert_eq!(job.id.job().name, job.name);
+            let answer = format!(
+                r#"{{"name": "{DO}", "arguments": {{"what": "{}"}}}}"#,
+                job.name
+            );
+            assert_eq!(read(&answer), Answer::Call(Call::Do(job.id)));
+            assert_eq!(Call::Do(job.id).consent(), job.consent);
+            for phrase in job.phrases {
+                assert_eq!(job_wish(phrase), Some(job.id), "{phrase}");
+                assert_eq!(page_wish(phrase), None, "{phrase}");
+                let names_it = job.id != JobId::OnlyThisPc;
+                assert_eq!(job.id.is_meant_in(phrase), names_it, "{phrase}");
+            }
+        }
+        let answer = r#"{"name": "do", "arguments": {"what": "the_dishes"}}"#;
+        assert_eq!(read(answer), Answer::Unusable);
+    }
+
+    #[test]
+    fn simple_sentences_need_no_model() {
+        for (text, job) in [
+            ("Nächstes Lied, bitte!", JobId::NextSong),
+            ("Halt die Musik an", JobId::PauseMusic),
+            ("Install the update now", JobId::InstallUpdate),
+            ("Aktualisiere dich bitte", JobId::InstallUpdate),
+            ("Check for updates", JobId::FindUpdate),
+            ("Disconnect from the Wi-Fi", JobId::LeaveWifi),
+            ("Test the speakers", JobId::TestSound),
+        ] {
+            assert_eq!(job_wish(text), Some(job), "{text}");
+        }
+        for text in [
+            "",
+            "Do not install the update",
+            "How do I install updates?",
+            "What does an update do?",
+            "Write about the next song of my band",
+        ] {
+            assert_eq!(job_wish(text), None, "{text}");
+        }
+    }
+}

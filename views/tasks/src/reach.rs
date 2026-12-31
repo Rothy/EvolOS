@@ -6,5 +6,6 @@ use crate::Action;
 
 buttons!(Action {
     Reach::Picture => Close;
-    Reach::Missing => Set(..), ShowCells;
+    Reach::Action("open_page") => ShowCells;
+    Reach::Missing => Set(..);
 });

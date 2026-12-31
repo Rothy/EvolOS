@@ -12,18 +12,23 @@ mod about;
 mod camera;
 mod computer;
 mod devices;
+mod job;
+mod page;
 mod plan;
 mod reach;
 mod setting;
+pub mod tree;
 mod view;
 mod wish;
 
-pub use about::{about, about_orders, about_talking};
+pub use about::{about, about_briefly, about_orders, about_talking};
 pub use camera::{CAMERA_ACTIONS, about_camera, names_camera, wanted_camera};
 pub use computer::RemoteComputer;
 pub use devices::{
     DEVICE_ACTIONS, DeviceFunction, FunctionName, about_devices, is_written_in, wanted_state,
 };
+pub use job::{JOBS, Job, JobId, job_wish};
+pub use page::{PAGES, Page, PageId, page_wish};
 pub use plan::{
     AUTOMATION_ACTIONS, NoWish, PlanWish, StartWish, about_automation, asks_for_answer,
     is_about_plans, is_only_once, may_be_later, may_be_plan, names_state, plan_wish, wanted_plan,
@@ -40,6 +45,8 @@ use camera::SHOW_CAMERA;
 use core::net::Ipv4Addr;
 use evolos_protocol::{Address, Addressing};
 use evolos_zones::{Zone, named};
+use job::DO;
+use page::OPEN_PAGE;
 use plan::{CHANGE_AUTOMATION, MAKE_AUTOMATION, REMOVE_AUTOMATION};
 use serde::{Deserialize, Deserializer, de::Error};
 use serde_json::Value;
@@ -79,6 +86,10 @@ pub enum Kind {
     Steps,
     /// The name of one of the [`SETTINGS`].
     Setting,
+    /// The name of one of the [`PAGES`].
+    Page,
+    /// The name of one of the [`JOBS`].
+    Job,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -103,7 +114,7 @@ const LAYOUTS: &[Choice] = &[
 
 const OPEN_VIEW: &str = "open_view";
 
-pub static ACTIONS: [Action; 14] = [
+pub static ACTIONS: [Action; 16] = [
     Action {
         name: "set_keyboard",
         description: "Switches the keyboard layout of this computer, also if letters are mixed up \
@@ -203,6 +214,26 @@ pub static ACTIONS: [Action; 14] = [
         }],
     },
     Action {
+        name: OPEN_PAGE,
+        description: "Shows a page of EvolOS",
+        parameters: &[Parameter {
+            name: "page",
+            description: "",
+            kind: Kind::Page,
+            required: true,
+        }],
+    },
+    Action {
+        name: DO,
+        description: "Does one of these things on this computer",
+        parameters: &[Parameter {
+            name: "what",
+            description: "",
+            kind: Kind::Job,
+            required: true,
+        }],
+    },
+    Action {
         name: CHANGE_SETTING,
         description: "Changes a setting of this computer",
         parameters: &[
@@ -263,10 +294,14 @@ impl Parameter {
             }
             Kind::Steps => ("array", format!(", {STEPS}")),
             Kind::Setting => ("string", format!(", \"enum\": [{}]", setting::names())),
+            Kind::Page => ("string", format!(", \"enum\": [{}]", page::names())),
+            Kind::Job => ("string", format!(", \"enum\": [{}]", job::names())),
             _ => ("string", String::new()),
         };
         let description = match self.kind {
             Kind::Setting => setting::descriptions(),
+            Kind::Page => page::descriptions(),
+            Kind::Job => job::descriptions(),
             _ => self.description.into(),
         };
         format!(
@@ -337,6 +372,28 @@ fn words(text: &str) -> Vec<String> {
         .map(|word| word.trim_matches('.').to_lowercase())
         .filter(|word| !word.is_empty())
         .collect()
+}
+
+/// What somebody wants in few words: without those that every order can have, such as in "Open
+/// the tasks, please".
+fn ordered(text: &str) -> Vec<String> {
+    const SMALL: [&str; 43] = [
+        "please", "ok", "okay", "now", "hey", "open", "show", "go", "to", "the", "this", "my",
+        "me", "all", "a", "page", "section", "settings", "bitte", "jetzt", "mal", "öffne",
+        "öffnen", "zeig", "zeige", "zeigen", "geh", "zu", "zur", "zum", "mir", "mein", "meine",
+        "meinen", "meinem", "der", "die", "das", "den", "dem", "alle", "ein", "eine",
+    ];
+    let mut words = words(&text.replace('-', " "));
+    // "Settings" alone means something.
+    if words.len() > 1 {
+        words.retain(|word| !SMALL.contains(&word.as_str()));
+    }
+    words
+}
+
+fn says(words: &[String], phrases: &[&str]) -> bool {
+    let is_said = |phrase: &&str| phrase.split(' ').eq(words.iter().map(String::as_str));
+    !words.is_empty() && phrases.iter().any(is_said)
 }
 
 /// A longer word may have an ending, such as "deutsches".
@@ -418,6 +475,8 @@ pub enum Call {
     ReadDevice(DeviceFunction),
     SwitchDevice(DeviceFunction, bool),
     ShowCamera,
+    OpenPage(PageId),
+    Do(JobId),
     Set(SettingId, Change),
     /// Takes the last change of a setting back.
     Undo,
@@ -457,6 +516,8 @@ impl Call {
             Call::ReadDevice(_) => "read_device",
             Call::SwitchDevice(..) => "switch_device",
             Call::ShowCamera => SHOW_CAMERA,
+            Call::OpenPage(_) => OPEN_PAGE,
+            Call::Do(_) => DO,
             Call::Set(..) => CHANGE_SETTING,
             Call::Undo => UNDO,
             Call::Restart => "restart",
@@ -472,6 +533,7 @@ impl Call {
             | Call::ShowHardware
             | Call::MakeTool
             | Call::OpenView
+            | Call::OpenPage(_)
             // What happens in a view stays in it.
             | Call::UseView
             | Call::ChangeView
@@ -489,6 +551,7 @@ impl Call {
             | Call::ShowCamera
             | Call::Set(..)
             | Call::Undo => Consent::ForOthers,
+            Call::Do(id) => id.job().consent,
             Call::SetAddress(_) | Call::Restart | Call::ShutDown => Consent::Always,
         }
     }
@@ -663,6 +726,8 @@ impl Written {
                 _ => None,
             },
             SHOW_CAMERA => Some(Call::ShowCamera),
+            OPEN_PAGE => page::called(self.argument("page")?).map(Call::OpenPage),
+            DO => job::called(self.argument("what")?).map(Call::Do),
             CHANGE_SETTING => {
                 let (id, change) =
                     setting::called(self.argument("setting")?, self.arguments.get("value"))?;
@@ -754,6 +819,14 @@ mod tests {
             (r#"{"what": "Pizza"}"#, Answer::Call(Call::MakeTool)),
             (r#"{"name": "Amazon"}"#, Answer::Call(Call::OpenView)),
             (
+                r#"{"page": "tasks"}"#,
+                Answer::Call(Call::OpenPage(PageId::Tasks)),
+            ),
+            (
+                r#"{"what": "next_song"}"#,
+                Answer::Call(Call::Do(JobId::NextSong)),
+            ),
+            (
                 r#"{"setting": "volume", "value": "louder"}"#,
                 Answer::Call(Call::Set(SettingId::Volume, Change::More)),
             ),
@@ -803,7 +876,7 @@ mod tests {
             for parameter in action.parameters {
                 let property = &properties[parameter.name];
                 assert_eq!(property["type"], "string");
-                if parameter.kind != Kind::Setting {
+                if !matches!(parameter.kind, Kind::Setting | Kind::Page | Kind::Job) {
                     assert_eq!(property["description"], parameter.description);
                 }
                 let is_required = required.contains(&parameter.name.into());

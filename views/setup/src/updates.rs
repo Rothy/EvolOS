@@ -1,7 +1,7 @@
 //! New versions of EvolOS: what the user wants, and how far it is.
 
 use alloc::{format, string::String};
-use evolos_actions::Call;
+use evolos_actions::{Call, JobId};
 use evolos_elements::{
     content::Tone,
     flow::Flow,
@@ -10,7 +10,7 @@ use evolos_elements::{
 };
 use evolos_protocol::{UpdateMode, UpdateProblem, UpdateRequest, UpdateState};
 
-use crate::{Action, Effect, Setup, size};
+use crate::{Action, Effect, Setup, size, values::Before};
 
 pub(crate) const MODES: [(UpdateMode, &str, &str); 3] = [
     (UpdateMode::Off, "Off", "off"),
@@ -216,6 +216,48 @@ impl Setup {
         self.ask_updates(UpdateRequest::Mode(mode));
         if is_by_hand {
             self.effects.extend(self.settings.updates(mode));
+        }
+    }
+
+    pub(crate) fn choose_update_mode(&mut self, mode: UpdateMode) {
+        self.before = Some(Before::Updates(self.updates.mode));
+        self.set_update_mode(mode, true);
+    }
+
+    /// Whether there is a new version that only has to be loaded.
+    fn has_update(&self) -> bool {
+        matches!(self.updates.state, Some(UpdateState::Available { .. }))
+    }
+
+    /// What happens if somebody wants the new version, or why nothing can.
+    fn on_the_way_to_update(&self) -> Result<JobId, String> {
+        if self.has_update() {
+            return Ok(JobId::InstallUpdate);
+        }
+        if self.updates.can_look() {
+            return Ok(JobId::FindUpdate);
+        }
+        if self.updates.is_possible() && self.updates.mode == UpdateMode::Off {
+            return Err("Updates are off. Write \"manual updates\" first.".into());
+        }
+        let news = self.updates.state.as_ref().and_then(news);
+        Err(news.map_or("Updates are not ready yet.".into(), |news| {
+            format!("{}.", news.title)
+        }))
+    }
+
+    pub(crate) fn update_job(&self, id: JobId) -> Result<JobId, String> {
+        match id {
+            JobId::StopUpdate => match self.updates.state {
+                Some(UpdateState::Loading { .. }) => Ok(id),
+                _ => Err("No update is loading.".into()),
+            },
+            JobId::FindUpdate if self.updates.can_look() => Ok(id),
+            JobId::FindUpdate if self.has_update() => {
+                let version = self.updates.summary();
+                Err(format!("EvolOS {version}. Write \"install the update\"."))
+            }
+            _ => self.on_the_way_to_update(),
         }
     }
 

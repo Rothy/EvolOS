@@ -1,13 +1,14 @@
 //! What the model learns with a question, and what its answer may cause.
 
 use alloc::{format, string::String, vec::Vec};
-use evolos_actions::{self as actions, Answer, Call, Layout};
+use evolos_actions::{self as actions, Answer, Call, Consent, Layout};
 use evolos_handbook as handbook;
 use evolos_protocol::{Addressing, NetworkState};
 use evolos_setup::{Setup, layout_name, models, network};
 
 use crate::{
     devices::{quoted, state},
+    orders::texts_of,
     settings,
 };
 
@@ -130,6 +131,7 @@ pub fn is_named(call: Call, question: &str) -> bool {
         Call::SetKeyboard(_) => is_about(&KEYBOARD),
         Call::SetTimeZone(Some(zone)) => is_about(&CLOCK) && zone.is_in(question),
         Call::Set(id, change) => change.is_written_in(id, question),
+        Call::Do(id) => id.is_meant_in(question),
         Call::Undo => is_about(&["undo", "take", "back", "rückgängig", "zurück"]),
         _ => false,
     }
@@ -168,6 +170,9 @@ pub fn sentence(call: Call, is_named: bool) -> String {
         }
         Call::SwitchDevice(function, on) => format!("Switch {} {}?", quoted(&function), state(on)),
         Call::ShowCamera => "Open the camera?".into(),
+        Call::OpenPage(page) => format!("Opened: {}.", page.page().title),
+        Call::Do(id) if is_named || id.job().consent == Consent::Never => texts_of(id).done.into(),
+        Call::Do(id) => texts_of(id).question.into(),
         Call::Set(id, change) => settings::told(id, change, is_named),
         Call::Undo if is_named => "The last change is taken back.".into(),
         Call::Undo => "Take the last change back?".into(),

@@ -7,7 +7,7 @@ use evolos_protocol::{End, ModelEvent, ModelRequest, Speed, parts};
 use evolos_views::{Choice, Form, Guide, INSTRUCTIONS, NOTHING, Offers, Rules};
 use nr_token::flush_utf8;
 
-use crate::engine::{BATCH, Engine};
+use crate::engine::{BATCH, Climbed, Engine};
 
 /// An answer needs at least this much room to begin.
 const SHORTEST_ANSWER: usize = 32;
@@ -42,8 +42,15 @@ enum Work {
 /// What comes after reading.
 enum Then {
     Write,
-    /// If it is no order, it reads this and answers in words.
-    ActOrRead(Vec<u32>),
+    /// If it is no order, it reads the words and answers them.
+    ActOrRead {
+        order: String,
+        words: Vec<u32>,
+    },
+    /// The same, one short question after the other.
+    Climb {
+        words: Vec<u32>,
+    },
 }
 
 /// The description of a view does not stay in the conversation. It would fill
@@ -255,7 +262,13 @@ impl<E: Engine> Session<E> {
                         false => self.engine.turn_to_orders(&question),
                     };
                     match order {
-                        Some(order) => self.read(order, 0, Then::ActOrRead(tokens)),
+                        Some(order) => {
+                            let then = Then::ActOrRead {
+                                order: question,
+                                words: tokens,
+                            };
+                            self.read(order, 0, then);
+                        }
                         None => self.read(tokens, 0, Then::Write),
                     }
                 }
@@ -397,11 +410,17 @@ impl<E: Engine> Session<E> {
                     self.tell_reading();
                 } else {
                     let mut acts = false;
-                    if let Then::ActOrRead(words) = mem::replace(then, Then::Write) {
-                        acts = self.engine.acts();
-                        if !acts {
-                            self.engine.turn_to_conversation();
-                            return self.read(words, 0, Then::Write);
+                    match mem::replace(then, Then::Write) {
+                        Then::Write => {}
+                        Then::Climb { words } => return self.climb(words),
+                        Then::ActOrRead { order, words } => {
+                            acts = self.engine.acts();
+                            if !acts {
+                                return match self.engine.turn_to_tree(&order) {
+                                    Some(tokens) => self.read(tokens, 0, Then::Climb { words }),
+                                    None => self.answer(words),
+                                };
+                            }
                         }
                     }
                     let room = self.engine.room();
@@ -459,6 +478,23 @@ impl<E: Engine> Session<E> {
         }
     }
 
+    fn climb(&mut self, words: Vec<u32>) {
+        match self.engine.climb() {
+            Climbed::Read(tokens) => self.read(tokens, 0, Then::Climb { words }),
+            Climbed::Call(call) => {
+                self.add(call);
+                self.finish(End::Finished);
+            }
+            Climbed::Nothing => self.answer(words),
+        }
+    }
+
+    /// It was no order.
+    fn answer(&mut self, words: Vec<u32>) {
+        self.engine.turn_to_conversation();
+        self.read(words, 0, Then::Write);
+    }
+
     fn finish(&mut self, end: End) {
         let speed = match mem::replace(&mut self.work, Work::Waiting) {
             Work::Writing { tokens, began, .. } => Speed {
@@ -496,6 +532,8 @@ mod tests {
         read: usize,
         /// Whether everything or nothing is an order, if it knows any.
         acts: Option<bool>,
+        /// What it finds with one short question after the other, if it asks any.
+        climbs: Option<VecDeque<Climbed>>,
         /// How much of the conversation is used, while it is at the orders.
         conversation: Option<usize>,
         answer: VecDeque<&'static [u8]>,
@@ -525,6 +563,19 @@ mod tests {
             assert_eq!(self.conversation.replace(self.used), None);
             self.used = 0;
             Some(self.question(text))
+        }
+
+        fn turn_to_tree(&mut self, text: &str) -> Option<Vec<u32>> {
+            self.climbs.as_ref()?;
+            assert!(self.conversation.is_some() && !self.acts());
+            self.used = 0;
+            Some(self.question(text))
+        }
+
+        fn climb(&mut self) -> Climbed {
+            self.used = 0;
+            let next = self.climbs.as_mut().and_then(VecDeque::pop_front);
+            next.unwrap_or(Climbed::Nothing)
         }
 
         fn turn_to_conversation(&mut self) {
@@ -578,6 +629,7 @@ mod tests {
             used: 0,
             read: 0,
             acts: None,
+            climbs: None,
             conversation: None,
             answer: answer.iter().copied().collect(),
         };
@@ -684,6 +736,44 @@ mod tests {
             assert_eq!((engine.read, engine.used), (read, used), "{question}");
             assert!(!session.wants_words);
         }
+    }
+
+    #[test]
+    fn short_questions_find_what_the_list_does_not_have() {
+        let call = r#"{"name": "restart"}"#;
+        let more = || Climbed::Read(vec![1, 2, 3]);
+        for (climbs, answer, read) in [
+            (vec![more(), Climbed::Call(call.into())], call, 5 + 5 + 3),
+            (vec![more(), Climbed::Nothing], "onetwo", 5 + 5 + 3 + 5),
+            (vec![Climbed::Nothing], "onetwo", 5 + 5 + 5),
+        ] {
+            let mut session = session(&[b"one", b"two"]);
+            session.engine.acts = Some(false);
+            session.engine.climbs = Some(climbs.into());
+            say(&mut session, "do it");
+            let events = work(&mut session);
+            assert_eq!((&*text(&events), end(&events).0), (answer, End::Finished));
+            let engine = &session.engine;
+            assert_eq!((engine.read, engine.conversation), (read, None));
+            // Orders are no part of the conversation.
+            let is_call = answer == call;
+            assert_eq!(engine.used, if is_call { 0 } else { 5 + 2 });
+        }
+    }
+
+    #[test]
+    fn a_climb_can_be_stopped() {
+        let mut session = session(&[b"one"]);
+        session.engine.acts = Some(false);
+        session.engine.climbs = Some(vec![Climbed::Read(vec![1])].into());
+        say(&mut session, "do it");
+        session.step();
+        session.step();
+        session.request(ModelRequest::Stop);
+        assert_eq!(
+            (session.engine.conversation, session.engine.used),
+            (None, 0)
+        );
     }
 
     #[test]

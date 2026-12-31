@@ -5,7 +5,7 @@ use alloc::{format, string::String};
 use evolos_actions::{Call, Change, SettingId, SettingWish, setting_wish};
 use evolos_setup::shown;
 
-use crate::{app::App, wish::sentence};
+use crate::app::App;
 
 const NOTHING_TO_UNDO: &str = "There is no change to take back.";
 
@@ -47,27 +47,18 @@ impl App {
                 Ok(Call::Set(id, Change::To(value)))
             }
             Call::Undo if !self.setup.can_undo() => Err(NOTHING_TO_UNDO.into()),
+            Call::Do(id) => self.can_do(id).map(Call::Do),
             _ => Ok(call),
         }
     }
+}
 
-    /// Whether the text was about a setting.
-    pub(crate) fn follow_setting(&mut self, text: &str) -> bool {
-        let call = match setting_wish(text) {
-            None => return false,
-            Some(SettingWish::Change(id, change)) => Call::Set(id, change),
-            Some(SettingWish::Undo) => Call::Undo,
-        };
-        self.editor.clear();
-        self.hint = Some(match self.with_value(call) {
-            Ok(call) => {
-                self.request(call, true);
-                (sentence(call, true), false)
-            }
-            Err(problem) => (problem, true),
-        });
-        true
-    }
+/// What the text wants from a setting.
+pub(crate) fn setting_call(text: &str) -> Option<Call> {
+    Some(match setting_wish(text)? {
+        SettingWish::Change(id, change) => Call::Set(id, change),
+        SettingWish::Undo => Call::Undo,
+    })
 }
 
 #[cfg(test)]

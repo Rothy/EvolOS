@@ -12,10 +12,10 @@ buttons!(Action {
     Reach::Picture => Close, Search;
     Reach::Action("switch_device") => Switch(..);
     Reach::Action("show_devices") => ShowDevices;
+    Reach::Action("open_page") => ShowCells;
     // The person holds the sensor, or answers whether to delete.
     Reach::Person => Prove(_), Forget;
-    Reach::Missing => SwitchGroup(..), Choose(..), End(_), Quiet(..), Change(_), ShowCells,
-        RunHere, AskToForget(_);
+    Reach::Missing => SwitchGroup(..), Choose(..), End(_), Quiet(..), Change(_), RunHere, AskToForget(_);
 });
 
 buttons!(GroupStep {
@@ -32,7 +32,8 @@ buttons!(Step {
     Reach::Action("change_automation") => Change;
     Reach::Action("remove_automation") => AskToRemove(_);
     Reach::Person => Remove;
-    Reach::Missing => Things, Notice, Net(_), NewNet, Devices, Try, Runs(_);
+    Reach::Action("open_page") => Things;
+    Reach::Missing => Notice, Net(_), NewNet, Devices, Try, Runs(_);
 });
 
 buttons!(DraftStep {

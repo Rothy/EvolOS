@@ -20,6 +20,7 @@ use evolos_setup::network;
 use super::{Scene, draw_fact};
 use crate::{
     app::{Action, App, Question},
+    orders::texts_of,
     settings::agreed_to,
     web::Asked,
 };
@@ -138,6 +139,12 @@ impl App {
                         (Action::Run(call), "Look", Look::Strong),
                     ),
                     Call::CheckNetwork => ("Check the network?", "", use_it),
+                    Call::OpenPage(page) => ("Open this page?", page.page().title, use_it),
+                    Call::Do(id) => {
+                        let texts = texts_of(id);
+                        let button = (Action::Run(call), texts.button, Look::Strong);
+                        (texts.question, texts.note, button)
+                    }
                     Call::Set(..) => ("Change this setting?", value.as_str(), use_it),
                     Call::Undo => ("Take the last change back?", "", use_it),
                     Call::MakeTool => ("Make a tool?", "", use_it),

@@ -1,7 +1,11 @@
 //! Turns text into tokens, reads them and writes the answer.
 
-use alloc::vec::Vec;
-use evolos_actions::{END_MARK, MARK, about, about_orders, about_talking};
+mod climb;
+
+use alloc::{string::String, vec::Vec};
+use climb::Climb;
+pub use climb::Climbed;
+use evolos_actions::{END_MARK, MARK, about_briefly, about_orders, about_talking};
 use nr_model::{
     format::{Model, ParseError},
     infer::{InferCtx, MAX_BATCH},
@@ -53,6 +57,11 @@ pub trait Engine {
     /// Turns to the place for orders. Returns what has to be read there, or
     /// `None` if this cannot be an order.
     fn turn_to_orders(&mut self, text: &str) -> Option<Vec<u32>>;
+    /// Turns to the short questions about what somebody wants, see `evolos_actions::tree`.
+    /// Returns what has to be read there, or `None` if this cannot be an order.
+    fn turn_to_tree(&mut self, text: &str) -> Option<Vec<u32>>;
+    /// Uses what was read there.
+    fn climb(&mut self) -> Climbed;
     fn turn_to_conversation(&mut self);
     /// Whether what was read is an order. Then the call is written next.
     fn acts(&mut self) -> bool;
@@ -73,10 +82,11 @@ pub trait Engine {
 }
 
 pub struct LanguageModel<'m> {
-    /// The place it has turned to, and the other one.
-    context: InferCtx<'m>,
-    other: InferCtx<'m>,
-    is_at_orders: bool,
+    /// The conversation, the orders, and the two of the tree if there is memory for them.
+    places: Vec<InferCtx<'m>>,
+    /// The one it has turned to.
+    at: usize,
+    climb: Climb,
     /// What it reads once at the place for orders.
     actions: Vec<u32>,
     tokenizer: Tokenizer<'m>,
@@ -89,6 +99,9 @@ pub struct LanguageModel<'m> {
     /// Where the conversation begins, after the instructions.
     start: usize,
 }
+
+const CONVERSATION: usize = 0;
+const ORDER: usize = 1;
 
 enum Writing {
     Words,
@@ -105,12 +118,20 @@ pub enum Unusable {
     Tensors,
 }
 
+/// How many tokens fit into each place.
+fn sizes(tokens: usize, has_tree: bool) -> impl Iterator<Item = usize> {
+    let tree = climb::SIZES.into_iter().filter(move |_| has_tree);
+    [tokens, ORDERS].into_iter().chain(tree)
+}
+
 impl<'m> LanguageModel<'m> {
-    /// `memory` has to be zeroed and as large as [`Self::memory_needed`].
+    /// `memory` has to be zeroed and as large as [`Self::memory_needed`]. Without `has_tree`,
+    /// it understands fewer orders.
     /// `progress` hears how many percent are done.
     pub fn new(
         model: &'m Model<'m>,
         tokens: usize,
+        has_tree: bool,
         memory: &'static mut [u8],
         seed: u64,
         mut progress: impl FnMut(u8),
@@ -127,12 +148,12 @@ impl<'m> LanguageModel<'m> {
             rest = after;
             part.as_mut_ptr()
         };
-        let context = InferCtx::new(model, tokens, &mut take).map_err(|_| Unusable::Tensors)?;
-        let other = InferCtx::new(model, ORDERS, &mut take).map_err(|_| Unusable::Tensors)?;
+        let places = sizes(tokens, has_tree).map(|tokens| InferCtx::new(model, tokens, &mut take));
+        let places: Result<Vec<_>, _> = places.collect();
         let mut new = LanguageModel {
-            context,
-            other,
-            is_at_orders: false,
+            places: places.map_err(|_| Unusable::Tensors)?,
+            at: CONVERSATION,
+            climb: Climb::default(),
             actions: Vec::new(),
             no_thoughts: find(&tokenizer, NO_THOUGHTS).map_or_else(Vec::new, Vec::from),
             marks: find(&tokenizer, [MARK, END_MARK]),
@@ -146,11 +167,14 @@ impl<'m> LanguageModel<'m> {
         if new.actions.len() + LONGEST_ORDER + LONGEST_CALL > ORDERS {
             new.marks = None;
         }
+        if has_tree && new.marks.is_some() {
+            new.climb = Climb::new(&new);
+        }
         // Without the marks, a model can still write a call as text.
         let mut in_one_place = None;
         if new.marks.is_none() {
             new.actions = Vec::new();
-            in_one_place = Some(new.instructions(&about()));
+            in_one_place = Some(new.instructions(&about_briefly()));
         }
         let fits = |instructions: &Vec<u32>| instructions.len() <= tokens / 2;
         let instructions = in_one_place
@@ -159,14 +183,17 @@ impl<'m> LanguageModel<'m> {
             .ok_or(Unusable::Tokenizer)?;
         for part in instructions.chunks(BATCH) {
             new.read(part);
-            progress((new.context.pos * 100 / instructions.len()) as u8);
+            progress((new.places[CONVERSATION].pos * 100 / instructions.len()) as u8);
         }
-        new.start = new.context.pos;
+        new.start = new.places[CONVERSATION].pos;
         Ok(new)
     }
 
-    pub fn memory_needed(model: &Model, tokens: usize) -> usize {
-        InferCtx::required_bytes(model, tokens) + InferCtx::required_bytes(model, ORDERS)
+    pub fn memory_needed(model: &Model, tokens: usize, has_tree: bool) -> usize {
+        let sizes = sizes(tokens, has_tree);
+        sizes
+            .map(|size| InferCtx::required_bytes(model, size))
+            .sum()
     }
 
     fn instructions(&self, about: &str) -> Vec<u32> {
@@ -212,15 +239,8 @@ impl<'m> LanguageModel<'m> {
         tokens.extend(&self.no_thoughts);
     }
 
-    fn turn(&mut self, to_orders: bool) {
-        if self.is_at_orders != to_orders {
-            core::mem::swap(&mut self.context, &mut self.other);
-            self.is_at_orders = to_orders;
-        }
-    }
-
     fn next_token(&mut self) -> u32 {
-        let logits = self.context.logits();
+        let logits = self.places[self.at].logits();
         let is_mark = |token| self.marks.is_some_and(|marks| marks.contains(&token));
         match (&self.writing, self.marks) {
             (Writing::Action, Some([call, _])) => call,
@@ -259,12 +279,12 @@ impl Engine for LanguageModel<'_> {
     }
 
     fn reset(&mut self) {
-        self.context.pos = self.start;
+        self.places[self.at].pos = self.start;
     }
 
     fn question(&self, text: &str) -> Vec<u32> {
         let mut tokens = Vec::new();
-        if self.context.pos > self.start {
+        if self.places[self.at].pos > self.start {
             tokens.push(self.tokenizer.specials.eot);
             self.tokenizer.encode_text("\n", &mut tokens);
         }
@@ -279,36 +299,49 @@ impl Engine for LanguageModel<'_> {
         if question.len() > LONGEST_ORDER {
             return None;
         }
-        self.turn(true);
+        self.at = ORDER;
         // The last order is forgotten, the instructions stay.
-        self.context.pos = self.context.pos.min(self.actions.len());
-        Some([&self.actions[self.context.pos..], &question].concat())
+        self.places[self.at].pos = self.places[self.at].pos.min(self.actions.len());
+        Some([&self.actions[self.places[self.at].pos..], &question].concat())
     }
 
     fn turn_to_conversation(&mut self) {
-        self.turn(false);
+        self.at = CONVERSATION;
         self.writing = Writing::Words;
     }
 
+    fn turn_to_tree(&mut self, text: &str) -> Option<Vec<u32>> {
+        self.begin_climb(text)
+    }
+
+    fn climb(&mut self) -> Climbed {
+        self.go_on_climbing()
+    }
+
     fn prepare(&mut self) -> bool {
-        self.turn(true);
-        let rest = self.actions.get(self.context.pos..).unwrap_or_default();
+        self.at = ORDER;
+        let rest = self
+            .actions
+            .get(self.places[self.at].pos..)
+            .unwrap_or_default();
         let next = &rest[..rest.len().min(BATCH)];
         let has_more = !next.is_empty();
         if has_more {
-            self.context.prefill_chunk(next);
+            self.places[self.at].prefill_chunk(next);
         }
-        self.turn(false);
+        let has_more = has_more || self.prepare_climb();
+        self.at = CONVERSATION;
         has_more
     }
 
     fn read(&mut self, tokens: &[u32]) {
-        self.context.prefill_chunk(tokens);
+        self.places[self.at].prefill_chunk(tokens);
+        self.remember_climb(tokens);
         self.writing = Writing::Words;
     }
 
     fn acts(&mut self) -> bool {
-        let logits = self.context.logits();
+        let logits = self.places[self.at].logits();
         let acts = self
             .marks
             .is_some_and(|[call, _]| probability(logits, call) >= LIKELY_CALL);
@@ -328,7 +361,7 @@ impl Engine for LanguageModel<'_> {
         if self.tokenizer.is_stop(token) {
             return None;
         }
-        self.context.forward(token);
+        self.places[self.at].forward(token);
         self.writing = match (&self.writing, self.marks) {
             (Writing::Call, Some([_, end])) if token == end => Writing::Called,
             (Writing::Action | Writing::Call, _) => Writing::Call,
@@ -343,27 +376,27 @@ impl Engine for LanguageModel<'_> {
 
     fn write_allowed(&mut self, allows: &mut dyn FnMut(&[u8]) -> bool) -> Option<&[u8]> {
         let tokenizer = &self.tokenizer;
-        let token = most_likely(self.context.logits(), |token| {
+        let token = most_likely(self.places[self.at].logits(), |token| {
             let bytes = tokenizer.token_bytes(token);
             !bytes.is_empty()
                 && !tokenizer.is_control(token)
                 && !tokenizer.is_stop(token)
                 && allows(bytes)
         })?;
-        self.context.forward(token);
+        self.places[self.at].forward(token);
         Some(self.tokenizer.token_bytes(token))
     }
 
     fn room(&self) -> usize {
-        self.context.remaining()
+        self.places[self.at].remaining()
     }
 
     fn go_to(&mut self, room: usize) {
-        self.context.pos = self.context.dims.ctx - room;
+        self.places[self.at].pos = self.places[self.at].dims.ctx - room;
     }
 
     fn size(&self) -> usize {
-        self.context.dims.ctx - self.start
+        self.places[self.at].dims.ctx - self.start
     }
 }
 
@@ -928,8 +961,8 @@ mod tests {
             memory(std::fs::read(file).expect("run tools/model.py first"))
         });
         let model = Box::leak(Box::new(Model::parse(&BLOB).unwrap()));
-        let memory = memory(vec![0; LanguageModel::memory_needed(model, 2048)]);
-        let mut model = LanguageModel::new(model, 2048, memory, 1, |_| {}).unwrap();
+        let memory = memory(vec![0; LanguageModel::memory_needed(model, 2048, true)]);
+        let mut model = LanguageModel::new(model, 2048, true, memory, 1, |_| {}).unwrap();
         model.sampler.temperature = 0.0;
         model
     }

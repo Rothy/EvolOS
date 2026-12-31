@@ -72,7 +72,7 @@ enum Side {
 /// Why a device cannot be introduced to another one now.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Obstacle {
-    /// It does not know this EvolOS any more.
+    /// It does not know EvolOS any more.
     Stranger,
     Right,
     Unseen,
@@ -89,7 +89,7 @@ impl Obstacle {
     /// For a row in a list.
     const fn short(self) -> &'static str {
         match self {
-            Obstacle::Stranger => "Does not accept this EvolOS",
+            Obstacle::Stranger => "Does not accept EvolOS any more",
             Obstacle::Right => "Turn on \"Change the setup\" on its page",
             Obstacle::Unseen => "Accept its functions on its page first",
             Obstacle::Away => "Not connected",
@@ -103,7 +103,7 @@ impl Obstacle {
     fn advice(self, name: &str) -> String {
         match self {
             Obstacle::Stranger => {
-                format!("{name} does not accept this EvolOS any more. Pair it again by USB.")
+                format!("{name} does not accept EvolOS any more. Pair it again by USB.")
             }
             Obstacle::Right => format!("Turn on \"Change the setup\" for {name} first."),
             Obstacle::Unseen => {
@@ -198,8 +198,7 @@ fn why_not(name: Option<&str>, problem: &DeviceProblem) -> String {
             format!("{name} does not have this output any more.")
         }
         DeviceProblem::Refused(Refusal::NotAllowed(_)) => format!(
-            "{name} itself does not let this EvolOS change its setup. Only its cable can change \
-             that."
+            "{name} itself does not let EvolOS change its setup. Only its cable can change that."
         ),
         DeviceProblem::Refused(Refusal::NotSaved) => format!("{name} could not save this."),
         DeviceProblem::Refused(Refusal::NotLeading { .. }) => {
@@ -409,8 +408,9 @@ impl Devices {
 /// What a person does.
 impl Devices {
     pub(crate) fn ask_use(&mut self) {
-        let device = self.current().filter(|_| !self.is_passive());
-        let ready = device.filter(|device| self.obstacle(device, Side::Asks, None).is_none());
+        let ready = self
+            .current()
+            .filter(|device| self.obstacle(device, Side::Asks, None).is_none());
         let Some(asks) = ready.map(|device| device.info.key) else {
             return;
         };
@@ -454,6 +454,8 @@ impl Devices {
             return;
         }
         let (name, function) = (self.suggested(asks, acts, function), function.into());
+        self.note_asked(acts.info.key, place);
+        self.draft.problem.clear();
         self.draft.name.set(&name);
         self.draft.uses.function = Some(function);
         self.dialog = Scroll::default();
@@ -469,6 +471,7 @@ impl Devices {
         }
         self.draft.problem.clear();
         if let Some(function) = uses.function.take() {
+            self.asked = None;
             self.dialog = Scroll::default();
             let device = uses.acts.and_then(|key| self.device(key));
             let place = device.and_then(|device| device.place_of(&function));
@@ -484,7 +487,7 @@ impl Devices {
         let Some(info) = self.introductions.get(&number) else {
             return;
         };
-        if info.state != IntroductionState::Lost || self.is_passive() {
+        if info.state != IntroductionState::Lost {
             return;
         }
         let introduction = info.introduction.clone();
@@ -566,7 +569,7 @@ impl Devices {
 
     pub(crate) fn ask_end_use(&mut self, number: u32) {
         let info = self.introductions.get(&number);
-        let info = info.filter(|one| can_end(one.state) && !self.is_passive());
+        let info = info.filter(|one| can_end(one.state));
         if let Some(introduction) = info.map(|one| one.introduction.clone()) {
             self.draft = Draft::default();
             self.draft.uses.ends = Some(introduction);

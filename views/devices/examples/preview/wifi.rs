@@ -6,11 +6,11 @@ use std::time::Duration;
 use evolos_device::{NetworkProblem, PublicKey, Rights};
 use evolos_devices_view::{Action, Devices, Field, Networks, WifiAct};
 use evolos_protocol::{
-    DeviceInfo, DeviceWifi, DevicesEvent, KeysState, MoveEnd, MoveState, MoveStep, Moving, Tag,
-    WifiName, WifiRule, read_tags,
+    DeskState, DeviceInfo, DeviceWifi, DevicesEvent, KeysState, MoveEnd, MoveState, MoveStep,
+    Moving, Tag, WifiName, WifiRule, read_tags,
 };
 
-use crate::{device, info, save, unit};
+use crate::{at_the_second, device, info, save};
 
 const SIZES: [(&str, (i32, i32)); 3] = [
     ("1920", (1920, 1080)),
@@ -192,6 +192,21 @@ pub fn save_all(folder: &Path) {
     }
     in_all_sizes(&mut view, folder, "nobody-reached");
 
-    view.event(unit(true));
-    in_all_sizes(&mut view, folder, "passive");
+    at_the_second(&mut view);
+    for number in 1..=43 {
+        let has = match number {
+            3 => "Old router",
+            41.. => "Garage",
+            _ => "Home",
+        };
+        is_in(&mut view, number, has, MoveState::Still);
+    }
+    in_all_sizes(&mut view, folder, "second");
+    act(&mut view, WifiAct::Change(None));
+    in_all_sizes(&mut view, folder, "second-choose");
+    act(&mut view, WifiAct::Choose(2));
+    in_all_sizes(&mut view, folder, "second-agree");
+    view.act(Action::Cancel);
+    view.event(DevicesEvent::Desk(DeskState::Away));
+    in_all_sizes(&mut view, folder, "second-away");
 }

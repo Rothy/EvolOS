@@ -18,13 +18,15 @@ use evolos_elements::{
 };
 use evolos_fake_device::{FakeDevice, LIGHT_SENSOR, SCREEN};
 use evolos_protocol::{
-    ChangeProblem, Changing, Choice, Contact, DeviceDetails, DeviceInfo, DeviceKind, DeviceProblem,
-    DevicesEvent, DevicesRequest, FunctionInfo, Harm, Introduction, IntroductionInfo,
-    IntroductionState, JoinProblem, Joining, ManagerInfo, Offers, PartInfo, PcOrder, PcSays,
-    PcState, Plugged, PluggedState, RemoteChoice, RemoteRefusal, Said, UnitInfo, Update,
-    UpdateState, UpdateWait, Updates, What, read_tags,
+    ChangeProblem, Changing, Choice, Contact, DeskState, DeviceDetails, DeviceInfo, DeviceKind,
+    DeviceProblem, DevicesEvent, DevicesRequest, FunctionInfo, Harm, Introduction,
+    IntroductionInfo, IntroductionState, JoinProblem, Joining, ManagerInfo, Offers, PartInfo,
+    PcOrder, PcSays, PcState, Plugged, PluggedState, RemoteChoice, RemoteRefusal, Said, UnitInfo,
+    Update, UpdateState, UpdateWait, Updates, What, read_tags,
 };
 
+#[path = "preview/managers.rs"]
+mod managers;
 #[path = "preview/wifi.rs"]
 mod wifi;
 
@@ -331,19 +333,19 @@ fn equip(view: &mut Devices) {
     }
 }
 
-/// Three managers. This EvolOS is the active one or the first passive one.
-fn unit(is_passive: bool) -> DevicesEvent {
+/// Three computers. This one keeps the list, or it is the second one.
+fn unit(is_second: bool) -> DevicesEvent {
     let manager = |number: u8, name: &str, contact| ManagerInfo {
         key: PublicKey([number; 32]),
         name: name.into(),
         is_active: number == 1,
-        is_me: number == 1 + u8::from(is_passive),
+        is_me: number == 1 + u8::from(is_second),
         contact,
         has_all: true,
         cannot_save: false,
         known: Some(4 - u16::from(number)),
         runs_automation: number == 1,
-        can_run_automation: !is_passive && number == 2,
+        can_run_automation: !is_second && number == 2,
     };
     let managers = Vec::from([
         manager(1, "", Contact::Connected),
@@ -355,15 +357,21 @@ fn unit(is_passive: bool) -> DevicesEvent {
 }
 
 /// Automation runs on the second one.
-fn apart(is_passive: bool) -> DevicesEvent {
-    let mut unit = unit(is_passive);
+fn apart(is_second: bool) -> DevicesEvent {
+    let mut unit = unit(is_second);
     if let DevicesEvent::Unit(Some(unit)) = &mut unit {
         for (one, runs) in unit.managers.iter_mut().zip([false, true, false]) {
             one.runs_automation = runs;
-            one.can_run_automation = !is_passive && one.is_me;
+            one.can_run_automation = !is_second && one.is_me;
         }
     }
     unit
+}
+
+/// Another computer keeps the list and answers.
+fn at_the_second(view: &mut Devices) {
+    view.event(unit(true));
+    view.event(DevicesEvent::Desk(DeskState::Open));
 }
 
 /// Automation runs on another EvolOS than the one with the devices.
@@ -403,8 +411,9 @@ fn save_apart(folder: &Path) {
     save(&mut view, folder, "72-unit-apart", usual);
     let mut view = home();
     view.event(apart(true));
+    view.event(DevicesEvent::Desk(DeskState::Open));
     view.act(Action::AskUnit);
-    save(&mut view, folder, "73-unit-apart-passive", usual);
+    save(&mut view, folder, "73-unit-apart-second", usual);
 }
 
 fn save_joining(folder: &Path) {
@@ -431,10 +440,10 @@ fn save_joining(folder: &Path) {
     view.act(Action::AskAllow);
     save(&mut view, folder, "36-allow", usual);
     let mut view = home();
-    view.event(unit(true));
-    save(&mut view, folder, "37-passive-list", usual);
+    at_the_second(&mut view);
+    save(&mut view, folder, "37-second-list", usual);
     view.act(Action::AskUnit);
-    save(&mut view, folder, "38-passive-unit", usual);
+    save(&mut view, folder, "38-second-unit", usual);
     view.act(Action::AskTakeOver);
     save(&mut view, folder, "40-take-over", usual);
     let mut gone = unit(true);
@@ -453,7 +462,7 @@ fn save_joining(folder: &Path) {
     save(&mut view, folder, "44-overruled", usual);
     view.act(Action::Cancel);
     view.act(Action::Open(PublicKey([1; 32])));
-    save(&mut view, folder, "39-passive-device", usual);
+    save(&mut view, folder, "39-second-device", usual);
     let mut view = home();
     view.event(unit(false));
     view.act(Action::AskManager(PublicKey([2; 32])));
@@ -618,8 +627,9 @@ fn save_together(folder: &Path) {
     let one = info(1, "Workshop", Some(4), true, rights);
     device(&mut view, one, at_the_workshop());
     both(&mut view, "62-together-no-right", PAGE);
-    view.event(unit(true));
-    both(&mut view, "63-together-passive", usual);
+    at_the_second(&mut view);
+    view.event(DevicesEvent::Desk(DeskState::Away));
+    both(&mut view, "63-together-away", usual);
 
     let mut view = neighbors();
     for number in 1..60 {
@@ -651,7 +661,7 @@ fn save_computers(folder: &Path) {
         was_asked,
         can_save,
     };
-    for (name, is_passive, can_save) in [
+    for (name, is_second, can_save) in [
         ("74-access-joined", true, true),
         ("75-access-not-saved", false, false),
     ] {
@@ -661,7 +671,7 @@ fn save_computers(folder: &Path) {
             view.write(&mut Fonts::new(), letter);
         }
         view.act(Action::Save);
-        view.event(unit(is_passive));
+        view.event(unit(is_second));
         view.event(remote(RemoteChoice::default(), false, can_save));
         view.event(DevicesEvent::Joining(Joining::Joined));
         both(&mut view, name);
@@ -740,7 +750,7 @@ fn save_computers(folder: &Path) {
     both(&mut view, "87-computer-old");
 
     let mut view = home();
-    view.event(unit(true));
+    at_the_second(&mut view);
     let first = PublicKey([1; 32]);
     view.act(Action::AskManager(first));
     both(&mut view, "88-first-computer-asked");
@@ -773,6 +783,7 @@ fn main() {
     save_joining(&folder);
     save_apart(&folder);
     save_computers(&folder);
+    managers::save_all(&folder);
     wifi::save_all(&folder);
     let mut first = Devices::default();
     plug(&mut first);

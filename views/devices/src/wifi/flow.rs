@@ -254,7 +254,7 @@ impl Devices {
         let place = wanted.place.as_ref();
         let network = wanted.network.as_ref().map(|network| &network.0);
         let networks = &self.wifi.networks;
-        let choice = self.is_at(Step::Network).then_some(&networks.usable);
+        let choice = self.is_at(Step::Network).then(|| self.choices());
         let removal = self
             .is_at(Step::Remove)
             .then(|| self.after_removal(wanted.place.as_ref()));
@@ -297,6 +297,8 @@ impl Devices {
         let networks = &self.wifi.networks;
         let has_none = networks.usable.is_empty();
         let step = match (&wanted.network, networks.keys) {
+            // Without a password, there is only the choice and the yes.
+            (None, _) if !self.keeps_list() => Step::Network,
             (None, KeysState::Locked) if has_none => Step::Unlock,
             (None, KeysState::Unknown) => Step::Network,
             (None, _) if has_none => Step::Type,
@@ -401,7 +403,7 @@ impl Devices {
     /// A person gave these devices other tags. If they are in a group with a Wi-Fi of its
     /// own now, one question decides whether they move. The tag alone moves nothing.
     pub(crate) fn ask_after_tags(&mut self, tagged: Vec<(PublicKey, Vec<Tag>)>) {
-        if self.question.is_some() || self.is_passive() {
+        if self.question.is_some() || !self.keeps_list() {
             return;
         }
         let folders = self.folder_names();
@@ -430,11 +432,29 @@ impl Devices {
         }
     }
 
+    /// The networks to choose from. The computer that keeps the list needs a password for
+    /// each. Another one only says which, so it also offers those that the unit uses.
+    pub(super) fn choices(&self) -> Vec<String> {
+        let networks = &self.wifi.networks;
+        let mut all = networks.usable.clone();
+        if self.keeps_list() {
+            return all;
+        }
+        let rules = self.wifi.rules().iter().map(|rule| &rule.network);
+        for one in rules.chain(self.all.iter().filter_map(|device| device.network())) {
+            let is_new = !all.contains(&one.0) && !networks.only_wpa3.contains(&one.0);
+            if is_new && one.is_possible() {
+                all.push(one.0.clone());
+            }
+        }
+        all
+    }
+
     pub(super) fn choose_network(&mut self, place: usize) {
         if !self.is_at(Step::Network) {
             return;
         }
-        let chosen = self.wifi.networks.usable.get(place).cloned();
+        let chosen = self.choices().get(place).cloned();
         if let Some(name) = chosen.filter(|name| !self.is_present_network(name)) {
             self.use_network(name, false);
         }

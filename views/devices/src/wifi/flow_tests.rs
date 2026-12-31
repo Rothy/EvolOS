@@ -3,15 +3,15 @@
 use evolos_actions::Layout;
 use evolos_elements::font::Fonts;
 use evolos_protocol::{
-    DeviceProblem, DevicesEvent, DevicesRequest, Key, KeysState, MAX_DEVICES, MOVED_PER_MESSAGE,
-    MoveState, MoveStep, WifiName, keys,
+    DeskState, DeviceProblem, DevicesEvent, DevicesRequest, Key, KeysState, MAX_DEVICES,
+    MOVED_PER_MESSAGE, MoveState, MoveStep, WifiName, keys,
 };
 use std::time::Duration;
 
 use super::{
     Act, KeysWish, Networks,
     flow::Step,
-    tests::{add, house, info, is_in, key, label, moving, rules, tag},
+    tests::{add, has, has_not, house, house_at, info, is_in, key, label, moving, rules, tag},
 };
 use crate::{
     Action, Devices, Field,
@@ -641,7 +641,96 @@ fn the_first_rule_of_a_unit_warns_about_old_computers() {
     let mut managers = [manager(1, ""), manager(2, "Kitchen")];
     (managers[0].is_active, managers[1].is_active) = (false, true);
     view.event(with_managers("Home", managers.into()));
-    assert_eq!(view.question, None, "a passive one moves nobody");
+    assert_eq!(view.question, None, "it asked for the password of this one");
+    // The rule can be made here again as soon as the other one listens.
+    view.event(DevicesEvent::Desk(DeskState::Open));
+    act(&mut view, Act::Change(None));
+    act(&mut view, Act::Choose(0));
+    assert!(texts(&mut view).contains(text));
+}
+
+/// Its keys are not asked, and the devices stay until somebody moves them where the lines
+/// to them are.
+#[test]
+fn another_computer_only_sets_the_rule() {
+    for (keeper, sentence) in [
+        (
+            "Kitchen",
+            "Porch stays where it is until somebody moves it on Kitchen.",
+        ),
+        (
+            "",
+            "Porch stays where it is until somebody moves it on the computer that keeps your list.",
+        ),
+    ] {
+        for keys in [
+            KeysState::Open,
+            KeysState::Locked,
+            KeysState::NoFile,
+            KeysState::Unknown,
+        ] {
+            let mut view = house_at(keeper, DeskState::Open);
+            for number in [1, 2] {
+                is_in(&mut view, number, "Harbour", MoveState::Still);
+            }
+            with_keys(&mut view, keys, &["Harbour"]);
+            act(&mut view, Act::Change(None));
+            assert_eq!(step(&view), Some(Step::Network), "{keys:?}");
+            let shown = texts(&mut view);
+            // Also those that only the rules and the devices have.
+            has(
+                &shown,
+                &["Harbour", "Garage", "Old", "For a Wi-Fi that is not here"],
+            );
+            for one in [Act::Type, Act::Unlock] {
+                assert!(!actions(&mut view, SIZE).contains(&Action::Wifi(one)));
+                act(&mut view, one);
+                assert_eq!(step(&view), Some(Step::Network), "{one:?}");
+            }
+            act(&mut view, Act::Choose(0));
+            assert_eq!(step(&view), Some(Step::Agree), "{keys:?}");
+            let shown = texts(&mut view);
+            let title = "Use \"Harbour\" for all devices?";
+            has(&shown, &[title, "No device moves now.", sentence]);
+            has_not(&shown, &["password", "Move it"]);
+            view.act(Action::Agree);
+            assert_eq!(view.take_keys_wish(), None, "nobody lets anything out");
+            let (ids, moved) = told(&mut view);
+            assert_eq!((ids.len(), moved.len()), (1, 0));
+            view.event(DevicesEvent::Done { id: ids[0] });
+            assert_eq!(view.question, None);
+        }
+    }
+}
+
+#[test]
+fn a_new_tag_on_another_computer_asks_nothing() {
+    let mut view = house_at("Kitchen", DeskState::Open);
+    view.act(Action::Open(key(3)));
+    view.act(Action::EditTags);
+    write(&mut view, Field::Tags, "Room: Garage");
+    view.act(Action::SaveTags);
+    assert_eq!(view.question, None);
+    assert_eq!(view.take_effects().len(), 1);
+}
+
+#[test]
+fn a_dialog_about_a_wifi_survives_a_unit_and_a_short_silence() {
+    let mut view = house_at("Kitchen", DeskState::Open);
+    act(&mut view, Act::Change(None));
+    act(&mut view, Act::Choose(2));
+    let mut managers = [
+        manager(1, "Kitchen"),
+        manager(2, "Study"),
+        manager(3, "Attic"),
+    ];
+    (managers[0].is_me, managers[1].is_me) = (false, true);
+    view.event(with_managers("Home", managers.into()));
+    view.event(DevicesEvent::Desk(DeskState::Asking));
+    view.event(DevicesEvent::Desk(DeskState::Open));
+    assert_eq!(step(&view), Some(Step::Agree));
+    view.event(DevicesEvent::Desk(DeskState::Away));
+    assert_eq!(view.question, None);
 }
 
 #[test]

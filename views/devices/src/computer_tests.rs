@@ -3,8 +3,9 @@ use core::time::Duration;
 use evolos_device::PublicKey;
 use evolos_elements::{font::Fonts, paint::Shape};
 use evolos_protocol::{
-    Choice, Contact, DevicesEvent, DevicesRequest, LEVEL_OF_HANDS, LEVEL_OF_SCREEN, ManagerInfo,
-    PcOrder, PcSays, PcState, RemoteChoice, RemoteRefusal, UnitInfo, UpdateProblem, UpdateState,
+    Choice, Contact, DeskState, DevicesEvent, DevicesRequest, LEVEL_OF_HANDS, LEVEL_OF_SCREEN,
+    ManagerInfo, PcOrder, PcSays, PcState, RemoteChoice, RemoteRefusal, UnitInfo, UpdateProblem,
+    UpdateState,
 };
 
 use crate::{Action, Devices, state::Question};
@@ -119,6 +120,9 @@ fn every_manager_sees_how_every_other_one_is() {
         let mut view = Devices::default();
         view.set_shown(true);
         view.event(unit(me));
+        if me != FIRST {
+            view.event(DevicesEvent::Desk(DeskState::Open));
+        }
         view.act(Action::AskUnit);
         assert!(!has(&mut view, Action::AskManager(me)));
         view.act(Action::AskManager(me));
@@ -138,7 +142,8 @@ fn every_manager_sees_how_every_other_one_is() {
             ] {
                 assert!(text.contains(part), "{text}");
             }
-            assert_eq!(has(&mut view, Action::AskRemoveManager(key)), me == FIRST);
+            // Whoever keeps the list has to give it away first.
+            assert_eq!(has(&mut view, Action::AskRemoveManager(key)), key != FIRST);
             view.event(unit(me));
             assert_eq!(view.question, Some(Question::Manager(key)), "it stays");
             for (action, order) in [(INSTALL, PcOrder::Install), (RESTART, PcOrder::Restart)] {
@@ -161,13 +166,13 @@ fn every_manager_sees_how_every_other_one_is() {
     }
 }
 
-/// What only the active manager can do.
+/// What only the computer with the list can do.
 #[test]
-fn a_page_on_a_passive_manager_changes_no_device() {
+fn a_page_on_another_computer_does_not_move_the_list() {
     let mut view = at(STUDY, says(KITCHEN, Choice::Always, None));
     view.act(Action::ChangeActive);
     assert_eq!(view.take_effects(), []);
-    assert!(!text(&mut view).contains("active"));
+    assert!(!text(&mut view).contains("the list"));
 }
 
 #[test]

@@ -625,6 +625,7 @@ impl App {
         self.devices.tick(now);
         self.devices.set_clock(self.setup.clock);
         self.automation.tick(now);
+        self.automation.set_clock(self.setup.clock.on_the_wall());
         self.end_old_groups();
         self.restart_in_time();
         self.follow_arrival();

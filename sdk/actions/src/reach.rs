@@ -1,13 +1,14 @@
 //! How the AI gets to what a button does. Each view says it for each kind of button, or
 //! EvolOS does not build. So nobody adds a button and forgets the AI.
 
-use crate::SettingId;
+use crate::{JobId, SettingId};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Reach {
     /// The action with this name does the same.
     Action(&'static str),
     Setting(SettingId),
+    Job(JobId),
     /// Another list says it for what is inside.
     Inside,
     /// Changes only what the person sees or types, such as a page, a list or the cursor.

@@ -72,6 +72,7 @@ impl<'a> Around<'a> {
     ) -> Vec<&'a Kept> {
         let ids: BTreeSet<&ThingId> = match target {
             Target::Output(id) => return self.find_output(id).into_iter().collect(),
+            Target::You(_) => return Vec::new(),
             Target::Group(number) => {
                 let members = group(*number).into_iter().flat_map(|group| &group.members);
                 // The same one can come twice, as itself and with its device.
@@ -117,7 +118,8 @@ impl<'a> Around<'a> {
                 was_there || is_there && self.is_in(net, id)
             }
         };
-        let had_target = old.is_some_and(|old| old.target == plan.target);
+        let is_you = matches!(plan.target, Target::You(_));
+        let had_target = is_you || old.is_some_and(|old| old.target == plan.target);
         let targets = self.targets(&plan.target, |number| all.groups.get(&number));
         let mut targets = targets.into_iter();
         plan.check().is_ok()
@@ -155,7 +157,8 @@ impl<'a> Around<'a> {
         }
         let group = |number| self.watching.groups.get(number);
         let targets = self.targets(&plan.target, group);
-        if targets.is_empty() && self.is_complete {
+        let is_you = matches!(plan.target, Target::You(_));
+        if targets.is_empty() && !is_you && self.is_complete {
             return PlanState::TargetGone;
         }
         let net = self.watching.nets.net(plan.net);
@@ -179,7 +182,7 @@ impl<'a> Around<'a> {
             PlanState::NoTime
         } else if !is_start_known {
             PlanState::StartAway
-        } else if !has_targets || any(|kept| !kept.thing.is_reached) {
+        } else if !has_targets && !is_you || any(|kept| !kept.thing.is_reached) {
             PlanState::TargetAway
         } else if running.is_running(number) {
             PlanState::Running

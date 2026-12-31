@@ -1,6 +1,6 @@
 //! How the AI gets to what the buttons do. The views say it for theirs.
 
-use evolos_actions::{Reach, buttons};
+use evolos_actions::{JobId, Reach, buttons};
 
 use crate::{app::Action, arriving::Act, unlock};
 
@@ -18,9 +18,11 @@ buttons!(Action {
     // They answer an open question, give something away, or give a page more rights.
     Reach::Person => ForgetChat, Agree, ShareView(_), ChooseOffer(_), ChoosePart(..), Share,
         AskForFiles, ToggleScripts, ToggleCookies;
-    Reach::Missing => NewChat, ToggleCells, EndCell(_), Open(_), OpenModels, OpenKeys, Crash,
-        TryAgain, BuildAnyway, OpenAutomation, OpenThings, ShowAlert, SeeAlert, OpenTasks,
-        OpenMusic, OpenUpcycling, ShowViews, OpenAgain, FollowMove, PreviousPage, AskHere, AllowNothing;
+    Reach::Action("open_page") => Open(_), OpenModels, OpenKeys, OpenAutomation, OpenThings,
+        OpenTasks, OpenMusic, OpenUpcycling, ShowViews, ToggleCells;
+    Reach::Job(JobId::NewChat) => NewChat;
+    Reach::Missing => EndCell(_), Crash, TryAgain, BuildAnyway, ShowAlert, SeeAlert, OpenAgain,
+        FollowMove, PreviousPage, AskHere, AllowNothing;
 });
 
 buttons!(Act {
@@ -71,7 +73,7 @@ mod tests {
     /// AI cannot reach needs a good reason, see ADR 0079.
     /// The last one that was added installs and removes a part of EvolOS. The AI gets it with
     /// step 2 of ADR 0080.
-    const MISSING: usize = 154;
+    const MISSING: usize = 126;
 
     #[test]
     fn the_ai_loses_no_ability() {

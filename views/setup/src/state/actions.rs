@@ -41,12 +41,14 @@ impl Setup {
             }
             Call::Set(id, change) => self.set(id, change),
             Call::Undo => self.undo(),
+            Call::Do(id) => self.do_job(id),
             Call::SetTimeZone(None)
             | Call::FindModels(_)
             | Call::OpenSettings
             | Call::ShowHardware
             | Call::MakeTool
             | Call::OpenView
+            | Call::OpenPage(_)
             | Call::ShowDevices
             | Call::ReadDevice(_)
             | Call::SwitchDevice(..)
@@ -192,7 +194,7 @@ impl Setup {
                 self.consents.set(part, consent);
                 self.effects.extend(self.settings.share(part, consent));
             }
-            Action::Update(mode) => self.set_update_mode(mode, true),
+            Action::Update(mode) => self.choose_update_mode(mode),
             Action::FindUpdate => self.ask_updates(UpdateRequest::Check),
             Action::InstallUpdate => self.ask_updates(UpdateRequest::Install),
             Action::TrySound => self.effects.push(Effect::Sound(MixerRequest::Try)),

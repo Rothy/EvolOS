@@ -12,10 +12,10 @@ buttons!(Action {
     Reach::Picture => Close, Search;
     Reach::Action("switch_device") => Switch(..);
     Reach::Action("show_devices") => ShowDevices;
+    Reach::Action("open_page") => ShowCells;
     // The person holds the sensor, or answers whether to delete.
     Reach::Person => Prove(_), Forget;
-    Reach::Missing => SwitchGroup(..), Choose(..), End(_), Quiet(..), Change(_), ShowCells,
-        RunHere, AskToForget(_);
+    Reach::Missing => SwitchGroup(..), Choose(..), End(_), Quiet(..), Change(_), RunHere, AskToForget(_);
 });
 
 buttons!(GroupStep {
@@ -32,14 +32,15 @@ buttons!(Step {
     Reach::Action("change_automation") => Change;
     Reach::Action("remove_automation") => AskToRemove(_);
     Reach::Person => Remove;
-    Reach::Missing => Things, Notice, Net(_), NewNet, Devices, Try, Runs(_);
+    Reach::Action("open_page") => Things;
+    Reach::Missing => Notice, Net(_), NewNet, Devices, Try, Runs(_);
 });
 
 buttons!(DraftStep {
     Reach::Picture => Open(_), Dial(_), Done, Search, Cancel;
     Reach::Action("make_automation") => Begins(_), Contact(_), Value(_), Output(_), Group(_),
-        On(_), Above(_), Does(_), Turn(..), Day(_), Days(_), Once, Sun(_), Clock, Long(_),
-        AnyTime;
+        On(_), Above(_), Does(_), Turn(..), Day(_), Days(_), Once, Sun(_), Clock, Long(_), You,
+        AnyTime, Words;
     // Nothing runs before a person agreed to it here.
     Reach::Person => Save;
 });

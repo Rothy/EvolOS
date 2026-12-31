@@ -35,6 +35,7 @@ use crate::{
     settings::{Setting, Settings},
     sound::Sound,
     updates::Updates,
+    values::Before,
     wifi::Wifi,
 };
 
@@ -94,6 +95,7 @@ pub struct Setup {
     pub(crate) updates: Updates,
     pub(crate) sound: Sound,
     pub(crate) parts: Parts,
+    pub(crate) before: Option<Before>,
     /// The user was done with Setup, now or before an earlier start.
     pub is_finished: bool,
     /// What was chosen is not saved.
@@ -172,6 +174,7 @@ impl Default for Setup {
             updates: Updates::default(),
             sound: Sound::default(),
             parts: Parts::default(),
+            before: None,
             is_finished: false,
             cannot_save: false,
             section: Section::Keyboard,

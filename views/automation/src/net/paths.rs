@@ -115,7 +115,7 @@ impl Automation {
         let of_plan = |known: &&KnownPlan| {
             let id = match &known.plan.target {
                 Target::Output(id) => Some(id),
-                Target::Group(_) => None,
+                Target::Group(_) | Target::You(_) => None,
             };
             id.and_then(|id| self.things.find(id)?.1.room())
         };
@@ -281,6 +281,7 @@ impl Automation {
                     Vec::from([room]),
                 )
             }
+            Some(Target::You(_)) => (sensors::you(), Vec::new()),
             Some(Target::Group(number)) => {
                 let known = self.groups.get(*number);
                 let name = known.map_or(words::GROUPS, |known| &known.group.name);
@@ -343,6 +344,10 @@ impl Automation {
                 (Some(name), self.limit_of(sensor, *at))
             }
         };
+        let words = match target {
+            Some(Target::You(words)) => words.clone(),
+            _ => String::new(),
+        };
         // "EvolOS turns Garden light on": it is written as a name, as it stands in the net.
         let target = target.map(|target| self.effect(names, Some(target)).0.name);
         Said {
@@ -354,6 +359,7 @@ impl Automation {
             sun,
             value,
             target: target.map(|name| words::capital(&name)),
+            words,
             does,
             between,
         }

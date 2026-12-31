@@ -261,6 +261,24 @@ pub(super) fn draw_long(scene: &mut Scene, at: At, draft: &mut Draft) -> i32 {
     flow.height()
 }
 
+/// What EvolOS tells the person.
+pub(super) fn draw_words(scene: &mut Scene, at: At, draft: &mut Draft) -> i32 {
+    let mut flow = Flow::new(at);
+    flow.add(|at| {
+        let field = Field {
+            label: words::YOUR_WORDS,
+            ..Field::default()
+        };
+        let write = Some(act(DraftStep::Words));
+        scene.field(at, &field, &mut draft.words, write)
+    });
+    flow.add(|at| {
+        let done = Button::new(Some(act(DraftStep::Done)), words::DONE, Look::Outlined);
+        centered_buttons(scene, at, &[done])
+    });
+    flow.height()
+}
+
 pub(super) fn draw_between(scene: &mut Scene, at: At, draft: &Draft) -> i32 {
     let Some((from, to)) = draft.between else {
         return 0;

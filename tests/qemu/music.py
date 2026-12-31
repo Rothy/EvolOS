@@ -5,6 +5,7 @@ import math
 import re
 import time
 import wave
+from collections.abc import Sequence
 from pathlib import Path
 
 from fat32 import write_image
@@ -73,14 +74,18 @@ def tones(left: array.array) -> list[int]:
     return heard
 
 
-def wait_for_tones(card: SoundCard, start: int, wanted: list[int], timeout: float) -> int:
-    """Returns how much was recorded by then."""
+def wait_for_tones(
+    card: SoundCard, start: int, wanted: list[int], timeout: float, then: Sequence[int] = ()
+) -> int:
+    """Returns how much was recorded by then. If this PC is busy, some of the tones
+    that come `then` can be there already."""
+    known = [*wanted, *then]
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
         left, _ = card.heard()
         heard = tones(left[start:])
-        assert heard == wanted[: len(heard)], f"{heard} instead of {wanted}"
-        if heard == wanted:
+        assert heard == known[: len(heard)], f"{heard} instead of {known}"
+        if len(heard) >= len(wanted):
             return len(left)
         time.sleep(1)
     raise AssertionError(f"only {heard} of {wanted}")
@@ -132,7 +137,8 @@ def play_music(guest: Guest, person, card: MusicStick) -> None:
     log = len(guest.output)
     guest.type("go on\n")
     guest.expect(": Plays", REPLY_TIMEOUT, log)
-    wait_for_tones(card, before, [*TONES[6:], *TONES[:2]], SECONDS + REPLY_TIMEOUT)
+    end_and_next = [*TONES[6:], *TONES[:2]]
+    wait_for_tones(card, before, end_and_next, SECONDS + REPLY_TIMEOUT, TONES[2:])
 
     log = len(guest.output)
     guest.do("device_del second")

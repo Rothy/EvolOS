@@ -1,6 +1,6 @@
 # ADR 0076: EvolOS gives devices their Wi-Fi from the file of keys
 
-- **Status:** Proposed. What the maintainer decided on 2026-12-29 and 2026-12-30 is marked, everything else is a proposal
+- **Status:** Accepted by the maintainer on 2026-12-31. What they decided before, on 2026-12-29 and 2026-12-30, is marked
 - **Date:** 2026-12-30
 
 ## Context
@@ -23,13 +23,13 @@ From this and from [issue 101](https://github.com/Rothy/EvolOS/issues/101), thes
 **Decided by the maintainer on 2026-12-30,** with "ja" to two questions:
 
 - The cell `devices` may see the password of a Wi-Fi [for a moment](#the-cell-devices-sees-the-password-for-a-moment).
-- The firmware of devices is to remember two Wi-Fi networks, and to go back to the old one by itself if the new one does not work or EvolOS does not confirm it. This is not built yet.
+- The firmware of devices is to remember two Wi-Fi networks, and to go back to the old one by itself if the new one does not work or EvolOS does not confirm it. [ADR 0081](0081-two-networks-on-a-device.md) describes it.
 
 This decision is about the first part, a device at the cable. [ADR 0077](0077-another-wi-fi-for-a-group.md) is about groups and about moving devices over the network.
 
 ## Decision
 
-Except for what is marked above, all of this is proposed.
+The maintainer accepted all of this on 2026-12-31. What they decided themselves before is marked above.
 
 ### EvolOS asks the device before it asks the person
 
@@ -122,7 +122,7 @@ How a group gets another Wi-Fi, and how devices move there over the network, is 
 
 ## Not built
 
-- Firmware that remembers two networks. The maintainer decided it as a goal.
+- Using the two networks that [newer firmware](0081-two-networks-on-a-device.md) remembers. The maintainer decided it as a goal.
 
 ## Alternatives
 

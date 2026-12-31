@@ -11,7 +11,7 @@ mod tests;
 
 use alloc::{collections::VecDeque, vec::Vec};
 use core::mem::take;
-use evolos_actions::{Call, Layout};
+use evolos_actions::{Call, JobId, Layout};
 use evolos_devices_view::Action as DeviceAction;
 use evolos_protocol::{Hand, Key, Missed, What, WindowEvent, WindowRequest, keys};
 use evolos_setup::{LOSES_NETWORK, Mark};
@@ -23,6 +23,9 @@ const STAYS_OFF: &str = "After it is shut down, nobody can reach this computer f
                          somebody switches it on again.";
 const STAYS_AWAY: &str = "This computer uses Wi-Fi. After a restart, nobody can reach it from \
                           elsewhere until somebody here connects it again.";
+
+const LEAVES: &str = "Without a cable, nobody can reach this computer from elsewhere until somebody \
+                      here connects it again.";
 
 /// Keys on the way to a view in its cell. One that does not answer hears no more of
 /// them after a while.
@@ -158,10 +161,12 @@ impl App {
             Question::Call(Call::SetAddress(_)) => (false, false, true),
             _ => (false, false, false),
         };
+        let leaves = question == Question::Call(Call::Do(JobId::LeaveWifi));
         let all = [
             (shuts_down, STAYS_OFF),
             (restarts && !self.comes_back(), STAYS_AWAY),
             (moves, LOSES_NETWORK),
+            (leaves, LEAVES),
         ];
         let all = all.into_iter().filter(|_| self.is_operated());
         all.filter_map(|(is_so, text)| is_so.then_some(text))

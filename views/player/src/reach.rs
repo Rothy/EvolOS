@@ -1,11 +1,13 @@
 //! How the AI gets to what the buttons here do.
 
-use evolos_actions::{Reach, SettingId, buttons};
+use evolos_actions::{JobId, Reach, SettingId, buttons};
 
 use crate::Action;
 
 buttons!(Action {
     Reach::Picture => Close, Search;
     Reach::Setting(SettingId::Volume) => Volume;
-    Reach::Missing => Open(_), Toggle, Position, ShowCells;
+    Reach::Action("open_page") => ShowCells;
+    Reach::Job(JobId::PauseMusic) => Toggle;
+    Reach::Missing => Open(_), Position;
 });

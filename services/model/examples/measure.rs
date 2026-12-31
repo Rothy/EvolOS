@@ -61,7 +61,7 @@ fn main() {
     println!("{}: read in {:.2?}", model.meta.name_str(), start.elapsed());
     println!("heap: {} KiB", (MOST.load(Relaxed) - before) >> 10);
     for tokens in [1024, 2048, TOKENS] {
-        let mib = LanguageModel::memory_needed(model, tokens) >> 20;
+        let mib = LanguageModel::memory_needed(model, tokens, true) >> 20;
         println!("{tokens} tokens need {mib} MiB");
     }
 
@@ -73,9 +73,9 @@ fn main() {
     }
     POOL.activate(threads - 1);
 
-    let memory = pages(LanguageModel::memory_needed(model, TOKENS));
+    let memory = pages(LanguageModel::memory_needed(model, TOKENS, true));
     let start = Instant::now();
-    let mut model = LanguageModel::new(model, TOKENS, memory, 1, |_| {}).unwrap();
+    let mut model = LanguageModel::new(model, TOKENS, true, memory, 1, |_| {}).unwrap();
     println!("ready after {:.2?}", start.elapsed());
 
     for question in QUESTIONS {

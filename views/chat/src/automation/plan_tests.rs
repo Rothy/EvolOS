@@ -739,6 +739,63 @@ fn a_single_time_is_read_without_a_model() {
     );
 }
 
+/// From the sentence to "Got it", with another view open.
+#[test]
+fn a_reminder_is_told_above_every_view_and_goes_then() {
+    let mut app = at_net();
+    let started = 1_800_000_000_000;
+    let source = evolos_protocol::TimeSource::Network;
+    let time = evolos_protocol::TimeEvent::Time { started, source };
+    app.setup.clock.event(time);
+    app.show(View::Chat);
+    enter(&mut app, "Remind me in 1 minute to look at the oven");
+    assert_eq!(app.hint.clone().unwrap().0, HERE);
+    app.change_thing(ThingChange::Net(Step::Draft(DraftStep::Save)));
+    let effects = does(&mut app);
+    let [Effect::Automation(AutomationRequest::SavePlan { id, plan, .. })] = &effects[..] else {
+        panic!("{effects:?}");
+    };
+    let known = |last| {
+        AutomationEvent::Plan(KnownPlan {
+            number: 9,
+            plan: plan.clone(),
+            state: PlanState::Ready,
+            last,
+        })
+    };
+    app.automation(known(None));
+    app.automation(AutomationEvent::Chosen { id: *id });
+    app.act(Action::OpenChat);
+    app.view();
+    assert_eq!(app.alert_to_show(), None);
+    app.tick(app.now + core::time::Duration::from_secs(120));
+    app.automation(known(Some(evolos_protocol::LastRun {
+        at: app.now,
+        result: Some(Ok(())),
+    })));
+    app.view();
+    let has = |app: &App, action| app.hits.iter().any(|(_, one)| *one == action);
+    assert!(texts(&mut app).contains(&"Look at the oven".into()));
+    let alert = app.alert_to_show();
+    assert!(has(&app, Action::SeeAlert), "{alert:?}");
+    assert!(!has(&app, Action::ShowAlert), "{alert:?}");
+    app.take_effects();
+    app.act(Action::SeeAlert);
+    let gone = does(&mut app);
+    assert!(
+        matches!(
+            gone[..],
+            [Effect::Automation(AutomationRequest::RemovePlan {
+                number: 9,
+                ..
+            })]
+        ),
+        "{gone:?}"
+    );
+    app.view();
+    assert!(!has(&app, Action::SeeAlert));
+}
+
 #[test]
 fn sunset_is_read_without_a_model_once_the_place_is_known() {
     let mut app = at_net();

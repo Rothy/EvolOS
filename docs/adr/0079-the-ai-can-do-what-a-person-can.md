@@ -56,7 +56,18 @@ With Qwen3 1.7B on 2026-12-31, 40 entries in 12 areas, and sentences in German a
 - **The area is mostly right, the check is too strict.** "Please boot again" fails there.
 - **Two more actions in the fixed list switched all of them off,** because its place was full. A test now finds this without the model.
 
-The measurement can be repeated: [`tree_tests.rs`](../../services/model/src/engine/tree_tests.rs). It costs about 110 tokens for each message that has not been read in advance. Most messages are no orders and end after the first check, with about half of that.
+Later on the same day, EvolOS had more actions, and list and tree worked together as they are built in. The unseen 60 again:
+
+| | Orders right | Missed | Wrong | No orders right | Each order | Each other text |
+|---|---|---|---|---|---|---|
+| List alone | 9 | 30 | 3 | 18 | 21 tokens | 4.8 s |
+| List, then tree | 21 | 12 | 9 | 18 | 132 tokens, 13.5 s | 52 tokens, 4.6 s |
+
+- **The set was no longer fully unseen.** A text that begins like a question for a reason or a wish for a text, such as "Why" or "Write", skips the tree. This rule came after one false alarm in this set.
+- **The seconds are rough,** because the PC built other things at the same time.
+- **The tree took questions for orders** in another test with 89 texts, many of them about the network. Only 78 were right, and 90 % are needed. Now a question whose facts EvolOS already knows skips the tree, and the time zone changes only if the text is about a clock or a zone. That gave 84, with 5 wrong calls and none that needs a card every time. The 60 sentences were not measured again after this change.
+
+The measurement can be repeated: [`tree_tests.rs`](../../services/model/src/engine/tree_tests.rs). Most messages are no orders and end after the first check.
 
 ## Alternatives
 
@@ -68,8 +79,8 @@ The measurement can be repeated: [`tree_tests.rs`](../../services/model/src/engi
 ## Order
 
 1. Every button names its way. The sound becomes the first setting with one value for Setup, the music, a sentence and the AI.
-2. Measure the tree with the small model. Done, see above. It comes into EvolOS together with the first abilities that need it.
-3. Updates and Wi-Fi, then one view after the other, until nothing is missing.
+2. Measure the tree with the small model, and build it in. Done, see above.
+3. Pages, music, updates and leaving the Wi-Fi. Done. Then one view after the other, until nothing is missing.
 4. Several steps for strong models.
 5. Devices, drivers, views somebody built and programs outside bring their own.
 

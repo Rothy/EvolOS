@@ -9,7 +9,7 @@ use evolos_elements::{
 };
 use evolos_protocol::{MixerRequest, MixerState};
 
-use crate::{Action, Effect, Setup};
+use crate::{Action, Effect, Setup, values::Before};
 
 #[derive(Default)]
 pub struct Sound {
@@ -19,8 +19,6 @@ pub struct Sound {
     chosen: Option<Loudness>,
     /// Before a person began to move the volume, until they let go.
     moved_from: Option<Loudness>,
-    /// Before the last change, for whoever wants it back.
-    before: Option<Loudness>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -100,7 +98,7 @@ impl Setup {
 
     pub(crate) fn set_loudness(&mut self, loudness: Loudness) {
         let now = self.sound.loudness();
-        self.sound.before = self.sound.moved_from.take().or(now);
+        self.before = self.sound.moved_from.take().or(now).map(Before::Sound);
         self.restore_loudness(loudness);
         self.effects.extend(self.settings.sound(loudness));
     }
@@ -113,7 +111,7 @@ impl Setup {
         match id {
             _ if !has_output => Err("EvolOS has nothing to play on in this PC."),
             SettingId::Volume => Ok(SettingValue::Percent(volume)),
-            SettingId::Mute => Ok(SettingValue::On(is_muted)),
+            _ => Ok(SettingValue::On(is_muted)),
         }
     }
 
@@ -128,19 +126,8 @@ impl Setup {
                 is_muted: false,
             },
             SettingValue::On(is_muted) => Loudness { is_muted, ..now },
+            SettingValue::Choice(_) => return,
         });
-    }
-
-    pub(crate) fn can_restore_sound(&self) -> bool {
-        self.sound.before.is_some()
-    }
-
-    pub(crate) fn undo_sound(&mut self) {
-        if let Some(before) = self.sound.before.take() {
-            self.set_loudness(before);
-            // Taking it back is no change that somebody wants to take back.
-            self.sound.before = None;
-        }
     }
 
     pub(crate) fn draw_sound(&self, scene: &mut Scene<Action>, flow: &mut Flow) {

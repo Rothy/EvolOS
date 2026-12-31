@@ -4,4 +4,4 @@
 >
 > Covers: Parts
 
-EvolOS starts small. **Install** in Setup shows which parts you can add, how large they are and which are here. Write `show parts` to open it. Until now, this is only Music, the player. **Install** adds a part and starts it, and **Remove** takes it away again. EvolOS asks first. What you saved stays. Only you can do this, not the AI. To put EvolOS itself on a disk, write `install evolos` instead.
+EvolOS starts small. **Install** in Setup shows which parts you can add, how large they are and which are here. Write `show parts` to open it. Until now, this is only Music, the player. **Install** adds a part and starts it, and **Remove** takes it away again. EvolOS asks first. What you saved stays. If you ask for music without the player, EvolOS offers to install it. Only you say yes, and only you remove a part. To put EvolOS itself on a disk, write `install evolos` instead.

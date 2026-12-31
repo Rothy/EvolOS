@@ -26,12 +26,14 @@ impl App {
 }
 
 pub(super) fn draw_alert(scene: &mut Scene, whole: Rect, view: Option<Rect>, alert: &Alert) {
-    let texts = (Tone::Danger, &alert.title[..], &alert.text[..]);
-    let buttons = [
-        Button::new(Some(Action::ShowAlert), "Show", Look::Strong),
-        Button::new(Some(Action::SeeAlert), "Got it", Look::Outlined),
-    ];
-    draw_above(scene, whole, view, texts, &buttons);
+    let texts = (alert.tone, &alert.title[..], &alert.text[..]);
+    let show = Button::new(Some(Action::ShowAlert), "Show", Look::Strong);
+    let seen = Button::new(Some(Action::SeeAlert), "Got it", Look::Outlined);
+    if alert.can_show {
+        draw_above(scene, whole, view, texts, &[show, seen]);
+    } else {
+        draw_above(scene, whole, view, texts, &[seen]);
+    }
 }
 
 /// At the lower edge of a view, or else below the buttons at the top, so that all of

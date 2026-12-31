@@ -26,8 +26,9 @@ use nr_tensor::parallel::{POOL, Sleep};
 
 evolos_cell::main!(main, heap: 16 << 20);
 
-/// Tokens of a conversation. The largest that fits into memory wins.
-const SIZES: [usize; 3] = [4096, 2048, 1024];
+/// Tokens of a conversation, and whether there is room to understand more orders. The first
+/// that fits into memory wins.
+const WAYS: [(usize, bool); 4] = [(4096, true), (4096, false), (2048, false), (1024, false)];
 
 /// Stays free, so that other cells can still start again.
 const SPARE: u64 = 128 << 20;
@@ -120,11 +121,11 @@ fn load(server: &mut Server, file: &File) -> Result<LanguageModel<'static>, Refu
         return Err(unreadable(DAMAGED));
     }
     start_threads(file.cores);
-    let (tokens, memory) = SIZES
+    let ((tokens, has_tree), memory) = WAYS
         .into_iter()
-        .find_map(|tokens| {
-            let bytes = LanguageModel::memory_needed(model, tokens);
-            Some((tokens, zeroed(bytes).ok()?))
+        .find_map(|(tokens, has_tree)| {
+            let bytes = LanguageModel::memory_needed(model, tokens, has_tree);
+            Some(((tokens, has_tree), zeroed(bytes).ok()?))
         })
         .ok_or_else(too_large)?;
     let seed = now().as_nanos() as u64;
@@ -133,8 +134,10 @@ fn load(server: &mut Server, file: &File) -> Result<LanguageModel<'static>, Refu
         let percent = read + usize::from(percent) * (100 - read) / 100;
         server.tell(&ModelEvent::Loading(percent as u8));
     };
-    let model = LanguageModel::new(model, tokens, memory, seed, progress).map_err(damaged)?;
-    log!("model ready, {tokens} tokens");
+    let model =
+        LanguageModel::new(model, tokens, has_tree, memory, seed, progress).map_err(damaged)?;
+    let orders = if has_tree { "" } else { ", few orders" };
+    log!("model ready, {tokens} tokens{orders}");
     Ok(model)
 }
 

@@ -13,6 +13,7 @@ use super::{
     parts::{days, minute, minute_of_end, seconds},
     single::{from_now, minute_in, take_day},
     sun::{BySun, take_sun},
+    tells::{self, Lead, asks_to_tell, words_to_tell},
     when::{Start, take_clause},
 };
 use crate::{QUESTIONS, starts_with_one_of};
@@ -209,15 +210,25 @@ pub fn wanted_plan(text: &str) -> Option<PlanWish> {
     });
     let soon = take(&mut words, "in", 5, from_now);
     let days = take_days(&mut words);
-    let is_again = days.is_some() || words.iter().any(|word| has(AGAIN, &word.text));
-    let one = if is_again { None } else { take_day(&mut words) };
+    let tells = asks_to_tell(&words);
+    // "Remind me tomorrow to call": this "to" is not the one of "Monday to Friday".
+    let is_again = |word: &Word| has(AGAIN, &word.text) && (tells.is_none() || word.text != "to");
+    let is_again = days.is_some() || words.iter().any(is_again);
+    let one = match is_again {
+        true => None,
+        false => take_day(&mut words, tells.is_some()),
+    };
     let part = one.and_then(|(_, part)| part);
     let time = take(&mut words, "at um", 3, |text| minute_in(text, part));
     let mut sun = take_sun(&mut words);
     let mut lasts = false;
     let mut happens = None;
     if soon.is_none() && time.is_none() && sun.is_none() {
-        let clause = take_clause(text, &mut words, VERBS)?;
+        let verbs = match tells {
+            Some(_) => tells::VERBS,
+            None => VERBS,
+        };
+        let clause = take_clause(text, &mut words, verbs)?;
         match clause.start {
             // It rises and sets at a moment.
             Start::Sun(_) if clause.lasts => return None,
@@ -257,6 +268,17 @@ pub fn wanted_plan(text: &str) -> Option<PlanWish> {
             (None, _) => happens?,
         },
     };
+    if tells.is_some() {
+        let (lead, said) = words_to_tell(text, &words)?;
+        // "Tell me when the sun sets" is a question.
+        let is_question = is_time && said.is_empty() && lead == Lead::Tell;
+        return (!is_question && !lasts).then_some(PlanWish {
+            start,
+            between,
+            target: said,
+            does: PlanDoes::Tells,
+        });
+    }
     // After the clause, because "when the window is open for 10 minutes" is something else.
     let long = take(&mut words, "for für", 5, |text| {
         let has_unit = text.ends_with(|letter: char| !letter.is_ascii_digit());
@@ -325,6 +347,8 @@ const SWITCHED: &str = "on off an aus ein anschalten einschalten ausschalten anm
 const TRIGGERS: &str = "when whenever if while wenn sobald falls solange every each daily täglich \
     jeden während workdays weekdays weekends werktags";
 
+const EVENTS: &str = "when whenever if once wenn sobald falls";
+
 /// These do something as well, but only while a person uses them.
 const VIEWS: &str = "view app tool button timer ansicht werkzeug knopf";
 
@@ -332,16 +356,16 @@ const VIEWS: &str = "view app tool button timer ansicht werkzeug knopf";
 /// says no.
 pub fn is_about_plans(text: &str) -> bool {
     let text = text.trim();
+    // "Tell me when the door opens" is no question, although most with "tell me" are.
+    if wanted_plan(text).is_some() {
+        return true;
+    }
     if text.chars().count() > 2 * LONGEST || asks_for_answer(text) {
         return false;
     }
     let all = crate::words(text);
     let is_in = |some: &str| all.iter().any(|word| has(some, word));
     let whole = all.join(" ");
-    // A "button" is a part of a view as well as a contact.
-    if wanted_plan(text).is_some() {
-        return true;
-    }
     if is_in(BY_ITSELF) || BY_ITSELF_TOO.iter().any(|part| whole.contains(part)) {
         return true;
     }
@@ -351,6 +375,9 @@ pub fn is_about_plans(text: &str) -> bool {
         || ["as soon as", "as long as"]
             .iter()
             .any(|part| whole.contains(part));
+    if asks_to_tell(&words(text)) == Some(Lead::Remind) {
+        return true;
+    }
     let acts = is_in(SWITCHES) && is_in(SWITCHED);
     acts && !is_in(VIEWS) && (has_time || is_in(TRIGGERS))
 }
@@ -366,7 +393,10 @@ pub fn names_state(text: &str) -> bool {
 pub fn may_be_plan(text: &str) -> bool {
     let is_view = crate::words(text).iter().any(|word| has(VIEWS, word));
     let is_order = names_state(text) && !is_view && !asks_for_answer(text);
-    is_about_plans(text) || is_order && may_be_later(text)
+    // "Tell me a joke tomorrow" is something else.
+    let happens = |word: &String| has(EVENTS, word);
+    let is_told = asks_to_tell(&words(text)).is_some() && crate::words(text).iter().any(happens);
+    is_about_plans(text) || (is_order || is_told) && may_be_later(text)
 }
 
 /// Whether a text is a question, such as "Why is this on?".

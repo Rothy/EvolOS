@@ -4,7 +4,7 @@
 use alloc::{format, string::String, vec::Vec};
 use evolos_actions::{OneDay, PlanWish, StartWish};
 use evolos_elements::names::small;
-use evolos_protocol::{PlanStart, Target, ThingKind};
+use evolos_protocol::{PlanDoes, PlanStart, Target, ThingKind};
 
 use super::{
     draft::{Draft, DraftStep, next_day},
@@ -279,6 +279,7 @@ impl Automation {
                 number.is_some_and(|number| self.is_harmless(number))
             }
             Target::Group(number) => self.is_group_harmless(*number),
+            Target::You(_) => true,
         };
         is_good
             .then_some(target)
@@ -310,7 +311,14 @@ impl Automation {
         // The names are those of the net with the automation.
         self.nets.choose(net.ok_or(NoPlan::Gone)?.net);
         let found = self.start_of(&wish.start).and_then(|start| {
-            let target = self.target_of(&wish.target)?;
+            let target = match wish.does {
+                // Whoever only wants to be reminded at a time can still write why.
+                PlanDoes::Tells if start.is_time() && wish.target.is_empty() => {
+                    Target::You(words::REMINDER.into())
+                }
+                PlanDoes::Tells => Target::You(wish.target.clone()),
+                _ => self.target_of(&wish.target)?,
+            };
             Ok((start, target))
         });
         let (start, target) = match found {

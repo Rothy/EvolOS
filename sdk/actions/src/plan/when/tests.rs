@@ -249,7 +249,6 @@ fn what_is_not_clear_is_for_a_model() {
         "When the bedroom goes above 80 °F, turn the fan on",
         "When the bedroom goes above, turn the fan on",
         "When the door opens, the window closes, turn the light on",
-        "When the door opens, tell me",
         "When the door opens, turn the light on?",
         "Turn the light on at 22:00 between 22:00 and 6:00",
         "Wenn die Tür aufgeht und es dunkel ist, mach das Licht an",

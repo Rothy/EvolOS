@@ -10,11 +10,10 @@ from typing import TYPE_CHECKING
 
 from automation import allow_control, choose_switch, leave_things, press_switch, show_things
 from devices import start_paired
-from fake_device import ADDRESS, LIGHT, FakeDevice
-from fake_network import ARP, IPV4, FakeNetwork
-from frames import packed
+from fake_device import LIGHT, FakeDevice
+from fake_network import FakeNetwork
 from qemu import Guest
-from units import finish_first_start, let_in, neighbor, second_stick, start_unit, to_the_chat
+from units import MOVED, check_packets, join, neighbor, second_stick, to_the_chat
 
 if TYPE_CHECKING:
     from boot_test import Person
@@ -30,7 +29,6 @@ IS_USED = "[devices] automation: another EvolOS uses the devices here"
 NOT_HERE = "[automate] things: 1, used by another EvolOS"
 READY = "[automate] things: 1, ready"
 SAVED = "[storage] saved the state of automation"
-MOVED = "changing the active manager"
 QUESTION = "[devices] automation: the chat gets a question"
 
 
@@ -90,19 +88,6 @@ def use_other_devices(
     assert MOVED not in guest.output, "the devices never moved"
     check_packets(network, device)
     person.shut_down()
-
-
-def join(person: Person, other: Person) -> None:
-    """The second one has never been used before."""
-    finish_first_start(other)
-    person.guest.expect("[network] Online", REPLY_TIMEOUT)
-    person.look()
-    start_unit(person)
-    person.press("esc")
-    person.look()
-    person.ask("show unit")
-    let_in(person, other)
-    to_the_chat(other)
 
 
 def move_there(person: Person, other: Person) -> None:
@@ -180,16 +165,3 @@ def take_back(person: Person, device: FakeDevice) -> None:
     person.look()
     leave_things(person)
     person.look()
-
-
-def check_packets(network: FakeNetwork, device: FakeDevice) -> None:
-    """The names travel only encrypted, and only one computer talks to the device."""
-    sent = b"".join(network.passed + network.neighbor.passed)
-    assert b"home" in sent, "the name of the unit is known to all"
-    for name in (LIGHT.encode(), b"Balcony", b"kitchen"):
-        assert name not in sent, name
-    for frame in network.neighbor.passed:
-        kind = int.from_bytes(frame[12:14])
-        # Where the packet goes, or whom it looks for.
-        target = {IPV4: frame[30:34], ARP: frame[38:42]}.get(kind)
-        assert target != packed(ADDRESS) and frame[:6] != device.mac, frame.hex()

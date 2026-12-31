@@ -2,8 +2,8 @@
 
 - **Status:** Proposed. The points marked with a date were decided by the maintainer.
 - **Date:** 2026-12-27
-- **Changed on 2026-12-31:** a person can change devices at every managing PC, also at the same time as somebody else. This is decided and not built yet, see [how it works](#what-two-managers-say-to-each-other-about-this).
-- **Changed on 2026-12-29:** several managers work at the same time, and computers can belong to a unit without managing it. This is decided, and [the first part is built](#every-manager-can-change-everything).
+- **Changed on 2026-12-31:** a person can change devices at every managing PC, also at the same time as somebody else. This is [built, with limits](#what-is-built-of-this), and nobody has tried it on two real PCs yet.
+- **Changed on 2026-12-29:** several managers work at the same time, and computers can belong to a unit without managing it. This is decided. The first half is built, and [the second one is not](#every-manager-can-change-everything).
 
 ## Context
 
@@ -82,7 +82,7 @@ The maintainer decided on 2026-12-29 (translated): "Activating the management on
 
 **A computer that is only operated** gets the name of the unit and the keys of its managers, and nothing else: no list of devices and no key for them. It can have devices of its own. A unit has room for 250.
 
-**Only the first part of this is built.** Every manager sees how another computer of the unit is, updates it, restarts it and operates it, see [ADR 0073](0073-operate-another-evolos.md). The devices are still changed only by the active manager, and whoever joins becomes a passive manager.
+**What is built of this:** every manager sees how another computer of the unit is, updates it, restarts it and operates it, see [ADR 0073](0073-operate-another-evolos.md). A person can [change the devices at each of them](#what-is-built-of-this). A computer that is only operated is not built, so whoever joins becomes a manager.
 
 **The maintainer decided on 2026-12-31** that a person can change devices at every managing PC, also at the same time as somebody else. From this follows:
 
@@ -91,13 +91,11 @@ The maintainer decided on 2026-12-29 (translated): "Activating the management on
 - If two people change the same thing, the last one counts. But a change that was made without having seen the newest one is not done, and the person reads that. Otherwise a right that somebody has just taken away would come back.
 - **Nothing waits for a connection, and nothing is done later.** A wish leaves at once, or the person hears that nothing was changed. If the connection ends before the answer, they hear that nobody knows. The only exception is a device that was just paired: it belongs to the unit already, so its place in the list is asked for again.
 - **No password travels.** So moving devices to another Wi-Fi over the network stays at the active manager, see [ADR 0077](0077-another-wi-fi-for-a-group.md).
-- What a device allows only one of the managers does not count for what this one asks the active one to do. EvolOS gives all managers the same rights, and only the tool for developers can do it differently.
+- A right that a device gives to a single manager does not count for what this one asks the active one to do. EvolOS gives all managers the same rights, and only the tool for developers can do it differently.
 
 ### What two managers say to each other about this
 
-Of this, only the messages, both tables and the test of the bytes are built. No EvolOS sends any of it yet, and no page shows it.
-
-[`services/devices/src/desk.rs`](../../services/devices/src/desk.rs) has every message. They use the connection that the managers have already, beside the list and what Automation says.
+[`services/devices/src/desk.rs`](../../services/devices/src/desk.rs) has every message and the side of the active manager, and [`front.rs`](../../services/devices/src/front.rs) the side of the others. The messages use the connection that the managers have already, beside the list and what Automation says.
 
 - **The active manager begins,** as soon as the other one has the newest list: `Here`, with the number of the form. Before that, the other one says nothing. An EvolOS before 0.8.0 would end the connection at a word that it does not know, and gets none.
 - **The form is one number for all bytes** that can be inside. Two managers with different numbers do not try to understand each other, and the page says which computer needs the update. A test keeps the bytes of every message and every value in it. It fails when one of them changes, and then the number goes up.
@@ -105,6 +103,40 @@ Of this, only the messages, both tables and the test of the bytes are built. No 
 - **From it** come `Event`, the first word to each wish as `Took`, and `Complete` once everything that is there was named.
 - **Events are states and no list of messages.** At most 16 are on their way. For everything else, the active manager remembers only that it is old. So a slow computer holds up nobody and gets the newest state.
 - **One table says for each request where it is done, another one for each event who gets it.** Both sides look there. An event that would restart a computer, show a question or install something never leaves its own one, and is dropped if it arrives.
+
+### What is built of this
+
+**On each manager, also while somebody else does it on another one,** a person can:
+
+- see all devices with their state, values, screen, firmware and Wi-Fi
+- switch, read, name, tag, sort into folders and remove them, give rights, and add and accept functions
+- let two devices work together, and end it
+- install new firmware, from the stick of the active manager
+- say which Wi-Fi all devices or a group should use, and stop a move
+- plug in a new device and add it, or give a known one its Wi-Fi over the cable. The password comes from the file of keys of the PC with the cable
+- give the unit another name, and remove another manager, but not the active one
+
+The pages do not say "active" and "passive" any more. They say which computer "keeps the list".
+
+**Without the active manager,** the others go on showing what was there last for ten seconds. Then they show their own copy, say why nothing can be changed, and offer only what works. The connection itself counts as lost after 25 seconds of silence. A known device still gets its Wi-Fi at the cable of each PC.
+
+**What still needs the active manager itself:**
+
+- moving devices to another Wi-Fi over the network, and another Wi-Fi for one device on its page, because both need a password. The others lead to its page, where a person can operate it
+- letting another EvolOS join
+- choosing where [Automation](0056-automation-beside-devices.md#active-and-passive-once-for-all) runs. Its list switches something only where Automation runs. The page of a device and an order in the chat work everywhere
+
+**Limits:**
+
+- **If the active manager is off, nobody changes anything** until it is back or a person takes over.
+- **If the network was cut and two managers were both active, the changes at the one that loses are lost.** This can now also hit a person at a third PC, for up to about 65 seconds after the network is back. That time is calculated, not measured.
+- An open page keeps one of the six connections to devices busy. With a page open on each of four managers, two are left for all others, and those are visited about three times less often. This too is calculated, not measured.
+- A device that got its Wi-Fi at the cable of a manager without a connection to the active one is not known there as such. A move that runs can take it along again.
+- If a device was just paired and the active manager does not answer for two minutes, the device belongs to the unit, but it is in no list. Plugging it in again adds it with one click.
+- If a manager is removed, a switch that it wanted before and that waits for its device is still done, for at most eight seconds.
+- Tags that somebody typed replace what somebody else saved in the meantime, if the new ones had already reached that screen. The page shows them beside the field.
+
+**Tested with unit tests on a PC:** both sides alone, both together, and [two whole computers with a cable](../../tests/arriving/src/tests/together.rs), with the code of a real device. They cut the connection at every step while a device is paired, let two people add devices at the same time, and play many random orders of messages. Written, but not run yet, is a [scene in QEMU](../../tests/qemu/units.py): `tests/qemu/boot_test.py "changes a device from another computer"`. Two real PCs have not been tested.
 
 ### Two ways to change
 
@@ -138,7 +170,7 @@ The state has a version made of the number of the active manager and a counter. 
 
 **A passive manager shows whether it is ready:** how old its copy is, how many devices know it already, and what is missing, such as a key. "Ready: 41 of 43 devices know this PC." Nobody should find that out in an emergency.
 
-It shows all devices, but changes nothing yet. [Later](#what-two-managers-say-to-each-other-about-this), it passes requests on to the active one.
+It shows all devices, and what a person changes there [goes to the active one](#what-two-managers-say-to-each-other-about-this).
 
 ### Finding and joining
 
@@ -167,10 +199,7 @@ This is also how two computers with EvolOS get to know each other in general, se
 | 5 | Change the active manager, planned and in an emergency | EvolOS |
 | 6 | All managers work at the same time | EvolOS |
 
-**Steps 1 to 5 are built,** except for these parts:
-
-- There is no way to enter an address. In a network that does not pass on multicast, a unit is not found.
-- A passive manager shows the devices, but not their state. It would have to ask the active one.
+**Steps 1 to 5 are built,** but there is no way to enter an address. In a network that does not pass on multicast, a unit is not found. **Of step 6,** changing devices at every manager is [built with limits](#what-is-built-of-this). Still missing are computers that are only operated, joining at every manager, and going on without the active one.
 
 How it works in the code:
 

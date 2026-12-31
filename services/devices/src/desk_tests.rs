@@ -356,7 +356,10 @@ fn a_description_waits_until_the_device_has_the_one_of_somebody_else() {
     // Nobody has said what it is, so it needs a yes, and the page may be old.
     assert_eq!(desk.own_problem(&mut switch, &devices), meanwhile);
 
-    desk.take_answer(DevicesEvent::Described { id: number });
+    desk.take_answer(DevicesEvent::Described {
+        id: number,
+        cautions: vec![],
+    });
     assert_eq!(problem(&desk, one), None);
     // Whoever wrote the first one here knows of it.
     desk.asked(None, &describe(3, one), &devices);

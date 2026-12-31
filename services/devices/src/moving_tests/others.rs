@@ -52,7 +52,8 @@ impl Home {
                 panic!("no answer");
             };
             if !matches!(status.link, Link::Connected { .. }) {
-                thing.node.network_connected(&address_of(number), -50);
+                let turn = thing.node.network().0;
+                thing.node.network_connected(turn, &address_of(number), -50);
             }
         }
     }

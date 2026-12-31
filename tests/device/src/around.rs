@@ -76,13 +76,13 @@ impl Around {
         if turn != self.joined && !self.is_stuck {
             // It is asked again and again, as often as a real one tries.
             match self.all.iter().find(|wifi| wifi.is(&access)) {
-                None => device.node.network_failed(NetworkProblem::NotFound),
+                None => device.node.network_failed(turn, NetworkProblem::NotFound),
                 Some(wifi) if !wifi.takes(&access) => {
-                    device.node.network_failed(NetworkProblem::Password);
+                    device.node.network_failed(turn, NetworkProblem::Password);
                 }
                 Some(wifi) => {
                     let addresses = wifi.addresses.iter().copied().collect();
-                    device.node.network_connected(&addresses, -50);
+                    device.node.network_connected(turn, &addresses, -50);
                     self.joined = turn;
                 }
             }

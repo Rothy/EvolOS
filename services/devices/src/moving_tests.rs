@@ -87,7 +87,10 @@ fn join_old(device: &mut FakeDevice, number: usize) {
         name: "Old".try_into().unwrap(),
         password: Password("not-the-new-one".try_into().unwrap()),
     }));
-    device.node.network_connected(&addresses(1, number), -50);
+    let turn = device.node.network().0;
+    device
+        .node
+        .network_connected(turn, &addresses(1, number), -50);
 }
 
 impl World {
@@ -256,6 +259,7 @@ impl World {
 
     fn try_to_join(&mut self, number: usize) {
         let now = self.home.now;
+        let turn = self.radios[number].turn;
         let access = self.home.things[number].device.node.network().1.unwrap();
         let trouble = self.trouble(number, &access);
         let thing = &mut self.home.things[number];
@@ -270,11 +274,11 @@ impl World {
             let all = addresses(net, number);
             thing.address = places(&all)[1];
             thing.is_on = network.is_reached;
-            thing.device.node.network_connected(&all, -50);
+            thing.device.node.network_connected(turn, &all, -50);
             self.radios[number].next = None;
             return;
         };
-        thing.device.node.network_failed(problem);
+        thing.device.node.network_failed(turn, problem);
         let (turn, access) = thing.device.node.network();
         let takes = self.takes(number, &access.unwrap());
         let radio = &mut self.radios[number];

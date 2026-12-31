@@ -115,9 +115,9 @@ impl Sensor {
             password: Password(password.try_into().unwrap()),
         }));
         // It keeps only a network in which it was.
-        self.device
-            .node
-            .network_connected(&self.addresses(name), -50);
+        let turn = self.device.node.network().0;
+        let own = self.addresses(name);
+        self.device.node.network_connected(turn, &own, -50);
         self
     }
 
@@ -199,13 +199,13 @@ impl Sensor {
             .iter()
             .find(|(name, _)| *name == access.name.as_str());
         match found {
-            None => node.network_failed(NetworkProblem::NotFound),
+            None => node.network_failed(turn, NetworkProblem::NotFound),
             Some((_, password)) if *password != access.password.0.as_str() => {
-                node.network_failed(NetworkProblem::Password);
+                node.network_failed(turn, NetworkProblem::Password);
             }
             Some(_) => {
                 let own = self.addresses(access.name.as_str());
-                self.device.node.network_connected(&own, -50);
+                self.device.node.network_connected(turn, &own, -50);
                 self.joined = Some(turn);
             }
         }

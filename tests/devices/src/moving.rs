@@ -37,7 +37,8 @@ impl Machine {
     fn join(&mut self) {
         let own = [PLACE.parse::<SocketAddr>().unwrap().ip()];
         let own = own.into_iter().collect();
-        self.device.node.network_connected(&own, -50);
+        let turn = self.device.node.network().0;
+        self.device.node.network_connected(turn, &own, -50);
     }
 
     fn move_light(&mut self) {

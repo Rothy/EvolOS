@@ -252,7 +252,10 @@ fn only_a_wrong_password_is_told_to_the_keys() {
         // The device tries more than once before it gives up.
         for _ in 0..10 {
             if desk.result.is_none() {
-                desk.cable.device.node.network_failed(problem);
+                desk.cable
+                    .device
+                    .node
+                    .network_failed(desk.cable.device.node.network().0, problem);
                 desk.pass(10);
             }
         }
@@ -491,7 +494,10 @@ fn a_device_that_starts_again_has_not_joined() {
     desk.cable.device.start();
     let own: [IpAddr; 1] = ["fe80::1".parse().unwrap()];
     let own = Addresses::from_slice(&own).unwrap();
-    desk.cable.device.node.network_connected(&own, -50);
+    desk.cable
+        .device
+        .node
+        .network_connected(desk.cable.device.node.network().0, &own, -50);
     desk.pass(3);
     assert_eq!(desk.problem(), Some(PairingProblem::NoNetwork));
     assert_eq!(desk.keys, [with_name(GIVE)]);

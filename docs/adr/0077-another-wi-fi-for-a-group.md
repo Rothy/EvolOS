@@ -96,7 +96,7 @@ The page names the others, and they hold up nobody.
 ## Limits
 
 - **Firmware 0.9.x keeps a Wi-Fi in which EvolOS does not reach it,** for example one for guests. Then only the cable helps. Because one device goes first, this happens to one device, and later to two at most. The dialog says so.
-- **Older firmware cannot move.** It needs [new firmware](0055-firmware-from-evolos.md) or the cable first. On 2026-12-30, 0.9.1 is not on `main` yet, so no real device can be moved until then.
+- **Older firmware cannot move.** It needs [new firmware](0055-firmware-from-evolos.md) or the cable first.
 - **An older manager cannot read version 7 of the list.** While there is a rule, it gets no new copy of the list. A new version of EvolOS there helps, or removing all rules.
 - **A name does not say which device it is.** Whoever can change the list on another manager can put the key of their own board under a name that a person knows. The dialog shows this name, and one press sends the password to that board. Reading does not help against it. Before there were moves, such a board had to be at the cable. EvolOS could remember on each computer which keys it paired itself and name the others apart, but it does not do that yet. Until then, only let computers into a unit that you trust with your Wi-Fi.
 - **Letters of different alphabets can look the same.** So a rule from another manager can still look like a known one. If EvolOS asks for a password that it should know, something is wrong.

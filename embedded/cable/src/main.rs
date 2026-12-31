@@ -135,7 +135,7 @@ const KEY: Duration = Duration::from_secs(5);
 /// Longer than a device waits before it goes back, and starts twice.
 const TRIAL: Duration = Duration::from_secs(6 * 60);
 /// Longer than a device tries another network.
-const JOIN: Duration = Duration::from_secs(120);
+const JOIN: Duration = Duration::from_secs(200);
 
 fn main() -> ExitCode {
     let mut arguments: Vec<String> = std::env::args().skip(1).collect();
@@ -263,7 +263,15 @@ fn run(port: Option<String>, device: Option<String>, arguments: &[&str]) -> Resu
         && Instant::now() < end
     {
         sleep(Duration::from_millis(500));
-        reply = device.ask(&Request::Network)?;
+        match device.ask(&Request::Network) {
+            Ok(next) => reply = next,
+            // The device has left the network that carried this connection.
+            Err(_) => {
+                if let Ok(new) = open() {
+                    device = new;
+                }
+            }
+        }
     }
     if let (Request::Join(_), Reply::Network(status)) = (&request, &reply)
         && matches!(status.change, Change::Failed(..))

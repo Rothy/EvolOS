@@ -10,8 +10,8 @@ use evolos_automation_view::Action as ThingChange;
 use evolos_device::{Change, NetworkStatus};
 use evolos_devices_view::access;
 use evolos_protocol::{
-    AutomationEvent, Contact, DevicesRequest, DevicesState, KeyFileFault, KeysRequest, ManagerInfo,
-    Measured, Plugged, PluggedState, Safety, Sensor, ThingId, Watched, WifiEvent, keys,
+    AutomationEvent, DevicesRequest, DevicesState, KeyFileFault, KeysRequest, Measured, Plugged,
+    PluggedState, Safety, Sensor, ThingId, Watched, WifiEvent, keys,
 };
 use evolos_setup::{Effect as Request, Section};
 use std::{boxed::Box, format, vec};
@@ -189,7 +189,7 @@ pub(crate) fn is_paired(app: &mut App, id: u32, name: &str) {
     settle(app);
 }
 
-fn fails(app: &mut App, id: u32, problem: PairingProblem) {
+pub(crate) fn fails(app: &mut App, id: u32, problem: PairingProblem) {
     app.device(DevicesEvent::NotPaired { id, problem });
     settle(app);
 }
@@ -712,39 +712,6 @@ fn a_known_device_in_its_wifi_needs_no_card() {
     assert_eq!(app.hint, hint);
     app.device(plugged());
     assert_eq!(app.hint, hint, "the port says something again");
-}
-
-#[test]
-fn another_manager_pairs_the_device() {
-    let mut app = ready_for(&["Home"], KeysState::Open);
-    let manager = |number: u8, name: &str, is_active, is_me| ManagerInfo {
-        key: PublicKey([number; 32]),
-        name: name.into(),
-        is_active,
-        is_me,
-        contact: Contact::Connected,
-        has_all: true,
-        cannot_save: false,
-        known: None,
-        runs_automation: is_active,
-        can_run_automation: false,
-    };
-    app.device(DevicesEvent::Unit(Some(UnitInfo {
-        name: "Home".into(),
-        managers: vec![
-            manager(1, "Kitchen", true, false),
-            manager(2, "Study", false, true),
-        ],
-    })));
-    meets(&mut app, thermometer(1));
-    assert_says(
-        &mut app,
-        "The computer Kitchen manages the devices. Plug it in there.",
-    );
-    assert!(!is_shown(&mut app, AGREE));
-    press(&mut app, keys::ENTER);
-    settle(&mut app);
-    assert_eq!((app.question, sent(&mut app)), (None, vec![]));
 }
 
 #[test]

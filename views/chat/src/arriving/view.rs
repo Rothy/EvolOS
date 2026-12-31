@@ -48,13 +48,13 @@ impl App {
         let buttons: Vec<Button<Action>> = words
             .buttons
             .iter()
-            .map(|&(action, label, kind)| {
+            .map(|(action, label, kind)| {
                 let look = match kind {
                     Kind::First => Look::Strong,
                     Kind::Other => Look::Outlined,
                     Kind::Quiet => Look::Quiet,
                 };
-                Button::new(action, label, look)
+                Button::new(*action, label, look)
             })
             .collect();
         let is_opening = self.setup.keys.is_opening;

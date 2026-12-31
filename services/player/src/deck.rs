@@ -8,7 +8,7 @@ use crate::{
 };
 use evolos_cell::Memory;
 use evolos_protocol::{
-    MAX_TITLE, PlayerProblem, PlayerRequest, PlayerState, Playing, SOUND_FRAMES, SOUND_RATE,
+    MAX_TITLE, PROGRAM_FRAMES, PlayerProblem, PlayerRequest, PlayerState, Playing, SOUND_RATE,
     SoundEvent, SoundRequest,
 };
 use std::collections::VecDeque;
@@ -237,14 +237,14 @@ impl<M: Memory> Deck<M> {
         let Some(memory) = &self.memory else {
             return;
         };
-        let room = (self.taken + SOUND_FRAMES as u64 - self.written) as usize;
+        let room = (self.taken + PROGRAM_FRAMES as u64 - self.written) as usize;
         let count = room.min(self.rest.len());
         for frame in self.rest.drain(..count) {
             let [left, right] = frame.map(|side| {
                 let value = (side * LOUDEST).clamp(-LOUDEST, LOUDEST);
                 u32::from(value.round() as i16 as u16)
             });
-            let place = self.written as usize % SOUND_FRAMES * FRAME;
+            let place = self.written as usize % PROGRAM_FRAMES * FRAME;
             memory.write(place, right << 16 | left);
             self.written += 1;
         }

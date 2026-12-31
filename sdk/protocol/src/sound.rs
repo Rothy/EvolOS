@@ -8,8 +8,13 @@ use serde::{Deserialize, Serialize};
 /// one first.
 pub const SOUND_RATE: u32 = 48_000;
 
-/// Frames in the shared memory. The first one follows the last one.
+/// Frames in the shared memory of a driver. The first one follows the last one.
 pub const SOUND_FRAMES: usize = 8192;
+
+/// The same for a program that plays, about 0.7 seconds. The mixer takes 0.12 seconds
+/// at once when the sound begins or goes on, and the rest is the time that a program
+/// has for more, also while a model keeps the PC busy. A pause still works at once.
+pub const PROGRAM_FRAMES: usize = 32_768;
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum SpeakerRequest {
@@ -37,13 +42,13 @@ pub enum SpeakerEvent {
 /// What a program that plays tells the cell `sound`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum SoundRequest {
-    /// Comes once with the handle of [`SOUND_FRAMES`] frames of memory.
+    /// Comes once with the handle of [`PROGRAM_FRAMES`] frames of memory.
     Share,
     /// Forgets everything that was not heard yet. All frames are counted from
     /// here on, and [`SoundEvent::Played`] repeats this number.
     Begin(u32),
     /// The memory has all frames before this one. The program may write a frame
-    /// again as soon as the one [`SOUND_FRAMES`] later is due.
+    /// again as soon as the one [`PROGRAM_FRAMES`] later is due.
     Filled { frames: u64, goes_on: bool },
     /// Rests at once, or goes on where it was.
     Pause(bool),

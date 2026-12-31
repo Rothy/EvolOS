@@ -52,7 +52,7 @@ fn lead_of(words: &[Word]) -> Option<(Lead, usize)> {
             .get(..count)
             .is_some_and(|some| joined(some) == **lead)
     };
-    let find = |all: &[&'static str]| all.iter().copied().find(|lead| is_it(&lead));
+    let find = |all: &[&'static str]| all.iter().copied().find(|lead| is_it(lead));
     let tell = find(&TELL).map(|lead| (Lead::Tell, lead));
     let lead = tell.or_else(|| find(&REMIND).map(|lead| (Lead::Remind, lead)));
     lead.map(|(kind, lead)| (kind, lead.split(' ').count()))

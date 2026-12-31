@@ -46,7 +46,7 @@ python website/pictures.py --go
 python website/build.py
 ```
 
-Without `--go`, it only says which pictures are new. With it, it sends them and needs the key in the environment variables `APIZONE_KEY_ID` and `APIZONE_SECRET`. The versions stay in `target/website/pictures`, so each picture is sent only once.
+Without `--go`, it only says which pictures are new. With it, it sends them and needs the key in the environment variables `APIZONE_KEY_ID` and `APIZONE_SECRET`. The versions stay in `target/website/pictures`, so each picture is sent only once. If more than ten are new, it sends none until a person has looked and allows more with `--most`.
 
 ## How it gets online
 

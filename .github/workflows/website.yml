@@ -58,6 +58,7 @@ jobs:
       # Each new picture is sent once. Without small versions the website works too.
       - name: Make small versions of new pictures
         continue-on-error: true
+        timeout-minutes: 5
         run: |
           python3 website/pictures.py > target/website/new-pictures
           cat target/website/new-pictures
@@ -69,7 +70,8 @@ jobs:
           echo "::add-mask::$APIZONE_SECRET"
           export APIZONE_KEY_ID APIZONE_SECRET
           result=0
-          python3 website/pictures.py --go || result=$?
+          # Ends before the step does, so that what is ready is still stored.
+          timeout 200 python3 website/pictures.py --go || result=$?
           # What is ready is kept, also if a later picture failed.
           rm -rf target/website/pictures/*.half
           az storage blob upload-batch --destination pictures --source target/website/pictures --overwrite --only-show-errors --output none

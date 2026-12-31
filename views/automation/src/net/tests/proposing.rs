@@ -1,7 +1,7 @@
 //! What a model may do with the net: it looks, and it proposes. It never saves anything.
 
 use super::*;
-use crate::{Meant, NoPlan};
+use crate::{Meant, NoPlan, Return, Runs};
 use evolos_actions::{OneDay, PlanWish, StartWish};
 use evolos_protocol::{Side, Tells};
 
@@ -299,6 +299,20 @@ fn only_the_plan_that_was_meant_is_changed() {
     view.event(AutomationEvent::PlanGone(2));
     assert!(!says(&mut view, "Remove this automation?"));
     view.event(AutomationEvent::Devices(DevicesState::Passive));
+    assert_eq!(
+        view.propose(&wish(daily(), "lamp"), Meant::New),
+        Err(NoPlan::Elsewhere(None))
+    );
+    view.set_runs(Runs::Elsewhere {
+        on: "Kitchen".into(),
+        back: Return::Now,
+    });
+    assert_eq!(
+        view.propose(&wish(daily(), "lamp"), Meant::New),
+        Err(NoPlan::Elsewhere(Some("Kitchen".into())))
+    );
+    view.set_runs(Runs::Here);
+    view.event(AutomationEvent::Devices(DevicesState::Missing));
     assert_eq!(
         view.propose(&wish(daily(), "lamp"), Meant::New),
         Err(NoPlan::NotNow)

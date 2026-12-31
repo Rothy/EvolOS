@@ -4,6 +4,7 @@ use alloc::{
     format,
     string::{String, ToString},
 };
+use core::mem::take;
 use evolos_device::{MAX_NAME, PublicKey};
 use evolos_elements::{
     editor::Editor,
@@ -27,6 +28,10 @@ use crate::{
 type Scene<'a> = AnyScene<'a, Action>;
 
 const NAMELESS: &str = "New device";
+
+/// For [`PairingProblem::Away`] after a [`DevicesEvent::Pairing`] with the same number.
+pub const READY_WITHOUT_LIST: &str = "The device is ready, but the computer that keeps your list \
+                                      does not answer. Plug it in again later. It keeps its Wi-Fi.";
 
 /// What a person does and what the service says about it.
 impl Devices {
@@ -112,8 +117,11 @@ impl Devices {
             }
             DevicesEvent::NotPaired { problem, .. } => {
                 self.draft.saving = None;
-                self.draft.step = "";
-                self.draft.problem = not_paired(&problem);
+                let had_step = !take(&mut self.draft.step).is_empty();
+                self.draft.problem = match problem {
+                    PairingProblem::Away if had_step => READY_WITHOUT_LIST.into(),
+                    problem => not_paired(&problem),
+                };
             }
             _ => {}
         }
@@ -169,7 +177,8 @@ const fn step_text(step: PairingStep) -> &'static str {
     }
 }
 
-/// Why a device at the cable did not get into the list or into its Wi-Fi.
+/// Why a device at the cable did not get into the list or into its Wi-Fi. See also
+/// [`READY_WITHOUT_LIST`].
 pub fn not_paired(problem: &PairingProblem) -> String {
     match problem {
         PairingProblem::Unplugged => "The device is not connected any more.".into(),
@@ -214,8 +223,8 @@ pub fn not_paired(problem: &PairingProblem) -> String {
                 .into()
         }
         PairingProblem::Away => {
-            "The device is ready, but the computer that keeps your list does not answer. Plug it in \
-             again later. It keeps its Wi-Fi."
+            "The computer that keeps the list of your devices does not answer. Switch it on, or \
+             plug the device in there."
                 .into()
         }
     }

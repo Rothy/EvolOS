@@ -95,6 +95,8 @@ The maintainer decided on 2026-12-29 (translated): "Activating the management on
 
 ### What two managers say to each other about this
 
+Of this, only the messages, both tables and the test of the bytes are built. No EvolOS sends any of it yet, and no page shows it.
+
 [`services/devices/src/desk.rs`](../../services/devices/src/desk.rs) has every message. They use the connection that the managers have already, beside the list and what Automation says.
 
 - **The active manager begins,** as soon as the other one has the newest list: `Here`, with the number of the form. Before that, the other one says nothing. An EvolOS before 0.8.0 would end the connection at a word that it does not know, and gets none.

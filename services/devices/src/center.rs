@@ -323,8 +323,11 @@ impl Center {
         Ok(Added::Here(effects, paired.key))
     }
 
-    /// The same for a device that another manager paired. `from`: which one, `None` if this
-    /// computer keeps the list only since then. Nobody pairs like this yet.
+    /// The same for a device that another manager paired. `from`: which one. `None` if it was
+    /// paired here while another computer kept the list. Then it is only added if this one is
+    /// the active manager of a unit by now. Otherwise the answer is
+    /// [`PairingProblem::Away`]: the device obeys a unit that this computer has left. The
+    /// chat here hears an answer only with a [`PairedHere::id`]. Nobody pairs like this yet.
     fn add(&mut self, _from: Option<PublicKey>, _new: PairedHere, _now: Duration) -> Vec<Effect> {
         Vec::new()
     }

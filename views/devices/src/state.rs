@@ -11,7 +11,7 @@ use evolos_elements::{
     paint::Rect,
 };
 use evolos_protocol::{
-    Changing, Choice, DeviceDetails, DeviceInfo, DeviceKind, DeviceWifi, DevicesEvent,
+    Changing, Choice, DeskState, DeviceDetails, DeviceInfo, DeviceKind, DeviceWifi, DevicesEvent,
     DevicesRequest, FunctionInfo, Harm, IntroductionInfo, Joining, Key, MAX_TAG, MAX_TAGS,
     PartInfo, PcOrder, Plugged, Said, Tag, UnitInfo, Updates, What, add_tag, keys, read_tags,
     tags_text,
@@ -272,6 +272,7 @@ pub struct Devices {
     pub(crate) introductions: BTreeMap<u32, IntroductionInfo>,
     pub(crate) next_introduction: u32,
     pub(crate) unit: Option<UnitInfo>,
+    pub(crate) desk: DeskState,
     /// Units in the network, with their numbers.
     pub(crate) units: Vec<([u8; 16], String)>,
     pub(crate) finds_units: bool,
@@ -345,6 +346,7 @@ impl Default for Devices {
             introductions: BTreeMap::new(),
             next_introduction: 0,
             unit: None,
+            desk: DeskState::Here,
             units: Vec::new(),
             finds_units: false,
             joining: None,
@@ -415,6 +417,7 @@ impl Devices {
         self.all.clear();
         self.introductions.clear();
         self.unit = None;
+        self.desk = DeskState::Here;
         self.units.clear();
         self.finds_units = false;
         self.plugged.clear();
@@ -595,8 +598,10 @@ impl Devices {
             DevicesEvent::Met(_) => {}
             // The chat shows a hint.
             DevicesEvent::KeepsWifi(_) => {}
-            // Not sent yet: each computer still changes only its own list.
-            DevicesEvent::Desk(_) | DevicesEvent::NotTaken { .. } => {}
+            // Not sent yet, and no page shows it: each computer still changes only its own
+            // list.
+            DevicesEvent::Desk(desk) => self.desk = desk,
+            DevicesEvent::NotTaken { .. } => {}
             event @ (DevicesEvent::WifiRules { .. }
             | DevicesEvent::DeviceWifi(_)
             | DevicesEvent::Moving(_)) => self.wifi_event(event),

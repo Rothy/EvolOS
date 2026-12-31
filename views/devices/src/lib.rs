@@ -46,7 +46,7 @@ mod wifi;
 mod wifi_tests;
 mod words;
 
-pub use plugged::not_paired;
+pub use plugged::{READY_WITHOUT_LIST, not_paired};
 pub use setup::{Choose, Sort, access};
 pub use state::{Action, Devices, Field, Known, Show};
 pub use unit::manager_name;

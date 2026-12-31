@@ -28,7 +28,7 @@ mod bytes_tests;
 pub const FORM: u16 = 1;
 /// These bytes, as `bytes_tests` writes them.
 #[cfg(test)]
-const HASH: u64 = 0xc078_3dfc_e810_31b4;
+const HASH: u64 = 0xe7c5_4370_fc1c_dd7c;
 /// More events are not on their way at once, so a slow network piles up nothing.
 pub const ON_WAY: u8 = 16;
 /// Requests without a [`FromDesk::Took`].

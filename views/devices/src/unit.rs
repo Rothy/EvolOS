@@ -16,7 +16,7 @@ use evolos_elements::{
     scene::{Button, Look, Scene as AnyScene},
 };
 use evolos_protocol::{
-    Contact, DevicesRequest, MAX_MANAGERS, ManagerInfo, Standing, UnitInfo, unit_name,
+    Contact, DeskState, DevicesRequest, MAX_MANAGERS, ManagerInfo, Standing, UnitInfo, unit_name,
 };
 
 use crate::{
@@ -45,6 +45,28 @@ impl Devices {
     /// Whether this EvolOS only keeps a copy for the active manager.
     pub(crate) fn is_passive(&self) -> bool {
         self.unit.as_ref().is_some_and(UnitInfo::is_passive)
+    }
+
+    /// Which computer changes the devices for a person here.
+    pub fn desk(&self) -> DeskState {
+        self.desk
+    }
+
+    /// Whether a person can change devices here now. While the other computer says its state
+    /// again, the page stays as it is.
+    pub fn can_change(&self) -> bool {
+        match self.desk {
+            // Also if the service has not said more than the unit yet.
+            DeskState::Here => self.keeps_list(),
+            DeskState::Asking | DeskState::Open => true,
+            DeskState::Away | DeskState::Older | DeskState::Newer => false,
+        }
+    }
+
+    /// Whether this computer keeps the list. Only for handing over, taking over, ending and
+    /// leaving.
+    pub fn keeps_list(&self) -> bool {
+        !self.is_passive()
     }
 
     pub(crate) fn save_unit(&mut self) -> Result<(), String> {

@@ -12,7 +12,7 @@ use core::{net::SocketAddr, time::Duration};
 use evolos_device::{Function, PublicKey};
 use evolos_protocol::{DeskState, DevicesEvent, DevicesRequest};
 
-use crate::desk::{FromDesk, ToDesk};
+use crate::desk::{Carry, FromDesk, ToDesk, carry};
 
 /// What the chat of this computer hears about the devices, and from whom.
 #[derive(Default)]
@@ -36,7 +36,10 @@ pub struct Turn {
 /// The content of [`ToDesk::Paired`] without `stream`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PairedHere {
-    pub id: u32,
+    /// `None`: the chat that asked is gone. A new one counts its numbers from the beginning,
+    /// so it must not hear this one. For [`ToDesk::Paired`], the front then takes a number
+    /// from [`evolos_protocol::FROM_ANOTHER_PC`] on, which no chat can have.
+    pub id: Option<u32>,
     pub device: PublicKey,
     pub name: String,
     pub is_typed: bool,
@@ -49,6 +52,13 @@ pub struct PairedHere {
 pub struct There {
     pub key: PublicKey,
     pub line: Option<u32>,
+}
+
+/// Whether this says how the list or a device is, so that two computers could contradict each
+/// other. Everything else is only known here: the unit, a question of Automation, and the
+/// answer to what was done or refused here. Somebody waits for these.
+pub(crate) fn is_of_copy(event: &DevicesEvent) -> bool {
+    matches!(carry(event), Carry::State | Carry::Page)
 }
 
 impl Front {
@@ -67,8 +77,14 @@ impl Front {
     /// Without a stream, this is lost. Then a move that runs can take the device along.
     pub fn at_cable(&mut self, device: PublicKey) {}
 
-    /// Whether the chat hears this event of the own copy. Not while the other one speaks.
+    /// Whether the chat hears this event of the computer here. While the other one speaks,
+    /// only the own copy is silent, see [`is_of_copy`].
     pub fn lets_through(&self, event: &DevicesEvent) -> bool {
+        !is_of_copy(event) || self.is_copy_shown()
+    }
+
+    /// Not while the other one speaks.
+    fn is_copy_shown(&self) -> bool {
         true
     }
 
@@ -91,7 +107,8 @@ impl Front {
 
     pub fn chat_lost(&mut self) {}
 
-    /// `there`: `None` if this computer keeps the list or has no unit. `Center` calls it
+    /// `there`: `None` if this computer keeps the list or has no unit. For
+    /// [`Turn::add_here`], `Center::add` looks which of both it is. `Center` calls this
     /// after all messages of a step.
     pub fn go_on(&mut self, there: Option<There>, now: Duration) -> Turn {
         Turn::default()

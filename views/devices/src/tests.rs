@@ -568,6 +568,30 @@ fn a_device_at_usb_is_paired_and_opened() {
     assert!(actions(&mut view, SIZE).contains(&Action::AskPair(3)));
 }
 
+/// Before the first step, nothing happened to the device.
+#[test]
+fn without_the_list_a_person_reads_whether_the_device_is_ready() {
+    for has_begun in [false, true] {
+        let mut view = Devices::default();
+        view.event(plugged(embedded("Balcony")));
+        view.act(Action::AskPair(3));
+        view.act(Action::Save);
+        let effects = view.take_effects();
+        let [DevicesRequest::Pair { id, .. }] = effects[..] else {
+            panic!("{effects:?}");
+        };
+        if has_begun {
+            let step = PairingStep::Exchanging;
+            view.event(DevicesEvent::Pairing { id, step });
+        }
+        let problem = PairingProblem::Away;
+        view.event(DevicesEvent::NotPaired { id, problem });
+        let text = &view.draft.problem;
+        assert_eq!(text.contains("The device is ready"), has_begun, "{text}");
+        assert_eq!(text.contains("Switch it on"), !has_begun, "{text}");
+    }
+}
+
 #[test]
 fn whoever_cancels_ends_the_pairing() {
     let mut view = Devices::default();

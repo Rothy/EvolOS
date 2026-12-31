@@ -322,7 +322,7 @@ samples! {
         },
         DevicesRequest::Tag { device: fill.key(), tags: tags(fill) },
         DevicesRequest::Folders(folders(fill)),
-        DevicesRequest::Allow { device: fill.key(), rights: RIGHTS },
+        DevicesRequest::Allow { device: fill.key(), rights: rights(fill) },
         DevicesRequest::Rename { device: fill.key(), name: fill.text(MAX_NAME) },
         DevicesRequest::Say {
             device: fill.key(),
@@ -403,10 +403,11 @@ samples! {
         DevicesEvent::Device(DeviceInfo {
             key: fill.key(),
             kind: longest(fill),
-            offers: Offers { functions: true },
+            // Not the same byte as `kind` each time.
+            offers: Offers { functions: fill.flag() },
             name: fill.text(MAX_NAME),
             tags: tags(fill),
-            rights: RIGHTS,
+            rights: rights(fill),
             is_connected: true,
             is_refused: false,
             address: Some(address(fill)),
@@ -585,11 +586,15 @@ samples! {
     ];
 }
 
-const RIGHTS: Rights = Rights {
-    observe: true,
-    control: false,
-    develop: true,
-};
+/// Each two of them differ in one of the two fills.
+fn rights(fill: &Fill) -> Rights {
+    let is_longest = fill.next.is_none();
+    Rights {
+        observe: true,
+        control: !is_longest,
+        develop: is_longest,
+    }
+}
 
 fn name(fill: &mut Fill) -> evolos_device::Name {
     fill.text(MAX_NAME).as_str().try_into().unwrap()

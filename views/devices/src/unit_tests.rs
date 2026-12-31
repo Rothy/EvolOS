@@ -2,8 +2,8 @@ use core::time::Duration;
 use evolos_device::PublicKey;
 use evolos_elements::font::Fonts;
 use evolos_protocol::{
-    ChangeProblem, Changing, Contact, DevicesEvent, DevicesRequest, JoinProblem, Joining,
-    ManagerInfo, UnitInfo,
+    ChangeProblem, Changing, Contact, DeskState, DevicesEvent, DevicesRequest, JoinProblem,
+    Joining, ManagerInfo, UnitInfo,
 };
 
 use crate::{Action, Devices, Field};
@@ -43,6 +43,29 @@ fn passive() -> DevicesEvent {
 fn actions(view: &mut Devices) -> Vec<Action> {
     view.view(&mut Fonts::new(), (1366, 768));
     view.stops.iter().map(|stop| stop.action).collect()
+}
+
+#[test]
+fn whether_devices_can_be_changed_is_not_who_keeps_the_list() {
+    let mut view = Devices::default();
+    let now = |view: &Devices| (view.desk(), view.can_change(), view.keeps_list());
+    assert_eq!(now(&view), (DeskState::Here, true, true));
+    view.event(named("Home"));
+    assert_eq!(now(&view), (DeskState::Here, true, true));
+    view.event(passive());
+    assert_eq!(now(&view), (DeskState::Here, false, false));
+    for (desk, can_change) in [
+        (DeskState::Asking, true),
+        (DeskState::Open, true),
+        (DeskState::Away, false),
+        (DeskState::Older, false),
+        (DeskState::Newer, false),
+    ] {
+        view.event(DevicesEvent::Desk(desk));
+        assert_eq!(now(&view), (desk, can_change, false));
+    }
+    view.lost();
+    assert_eq!(now(&view), (DeskState::Here, true, true));
 }
 
 #[test]

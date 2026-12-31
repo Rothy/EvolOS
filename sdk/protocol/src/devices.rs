@@ -640,8 +640,9 @@ pub enum PairingProblem {
     /// The device is in another Wi-Fi, and its firmware is older than 0.9.1. It could
     /// keep a new one that does not work, so it gets none.
     OldFirmware,
-    /// The computer that keeps the list is not reached. If the device has its new list
-    /// already, it belongs to the unit, but it is in no list yet.
+    /// The computer that keeps the list is not reached. Without a [`DevicesEvent::Pairing`]
+    /// before it, nothing happened to the device. After one, the device is in the Wi-Fi and
+    /// belongs to the unit, but it is in no list yet.
     Away,
 }
 

@@ -177,6 +177,21 @@ pub fn save_all(folder: &Path) {
     moving(&mut view, 7, MoveStep::Over(first));
     in_all_sizes(&mut view, folder, "failed");
 
+    is_in(&mut view, 3, "Old router", MoveState::Still);
+    moving(&mut view, 7, MoveStep::Over(MoveEnd::Unreachable));
+    for number in [1, 2] {
+        let one = info(
+            number,
+            NAMES[usize::from(number) - 1],
+            Some(4),
+            false,
+            Rights::ALL,
+        );
+        device(&mut view, one, Vec::new());
+        is_in(&mut view, number, "Home", MoveState::Still);
+    }
+    in_all_sizes(&mut view, folder, "nobody-reached");
+
     view.event(unit(true));
     in_all_sizes(&mut view, folder, "passive");
 }

@@ -11,7 +11,7 @@ use std::time::Duration;
 use super::{
     Act, KeysWish, Networks,
     flow::Step,
-    tests::{add, house, is_in, key, label, moving, rules, tag},
+    tests::{add, house, info, is_in, key, label, moving, rules, tag},
 };
 use crate::{
     Action, Devices, Field,
@@ -101,6 +101,7 @@ fn a_new_wifi_for_all_needs_a_choice_and_a_yes() {
         "Desk lamp, Hall light, Porch",
         "One goes first.",
         "you have to plug it in over USB once.",
+        "Leave the old Wi-Fi on until all are there.",
         "This computer is in \"Home\".",
         "One device keeps the Wi-Fi of its other group.",
     ] {
@@ -255,7 +256,7 @@ fn a_group_gets_a_wifi_of_its_own_and_loses_it_again() {
     view.act(Action::Cancel);
 
     let garage = label(&mut view, "Room: Garage");
-    act(&mut view, Act::Remove(garage));
+    act(&mut view, Act::Remove(Some(garage)));
     let shown = texts(&mut view);
     assert!(
         shown.contains("Remove the Wi-Fi of Room: Garage?"),
@@ -271,6 +272,35 @@ fn a_group_gets_a_wifi_of_its_own_and_loses_it_again() {
         panic!("nobody moves: {effects:?}");
     };
     assert_eq!(view.take_keys_wish(), None);
+}
+
+/// Without any rule, an older EvolOS can read the list of devices again.
+#[test]
+fn the_wifi_for_all_devices_can_go_as_well() {
+    let mut view = house();
+    act(&mut view, Act::Open);
+    let remove = Action::Wifi(Act::Remove(None));
+    assert!(actions(&mut view, SIZE).contains(&remove));
+    view.act(remove);
+    let shown = texts(&mut view);
+    for text in [
+        "Remove the Wi-Fi of all devices?",
+        "These devices stay in the Wi-Fi in which they are.",
+    ] {
+        assert!(shown.contains(text), "{text}: {shown}");
+    }
+    view.act(Action::Agree);
+    let effects = view.take_effects();
+    let [
+        DevicesRequest::SetWifi {
+            place: None,
+            network: None,
+            ..
+        },
+    ] = &effects[..]
+    else {
+        panic!("nobody moves: {effects:?}");
+    };
 }
 
 #[test]
@@ -392,6 +422,44 @@ fn a_network_that_devices_cannot_join_is_refused() {
         let shown = texts(&mut view);
         assert!(shown.contains(text), "{shown}");
     }
+}
+
+/// It could be the name that another manager sees in place of the real one.
+#[test]
+fn a_name_that_cannot_be_seen_is_refused() {
+    let mut view = house();
+    let hidden = "Harbour\u{200b}";
+    with_keys(&mut view, KeysState::Open, &["Home", hidden]);
+    act(&mut view, Act::Change(None));
+    act(&mut view, Act::Choose(1));
+    let shown = texts(&mut view);
+    assert!(shown.contains("which nobody can see."), "{shown}");
+    assert!(!actions(&mut view, SIZE).contains(&Action::Agree));
+}
+
+/// As long as no firmware can do it, that is what everybody sees.
+#[test]
+fn devices_that_would_have_to_move_and_cannot_are_not_forgotten() {
+    let mut view = Devices::default();
+    for (number, name) in [(1, "Pump"), (2, "Fan")] {
+        let mut old = info(number, name, &[]);
+        old.firmware = "0.9.0".into();
+        view.event(DevicesEvent::Device(old));
+        is_in(&mut view, number, "Meadow", MoveState::Still);
+    }
+    rules(&mut view, &[]);
+    with_keys(&mut view, KeysState::Open, &["Home"]);
+    act(&mut view, Act::Change(None));
+    act(&mut view, Act::Choose(0));
+    let shown = texts(&mut view);
+    for text in [
+        "Use \"Home\" for all devices?",
+        "No device can move there yet.",
+        "These stay where they are until they have newer firmware, see their pages: Fan, Pump.",
+    ] {
+        assert!(shown.contains(text), "{text}: {shown}");
+    }
+    assert!(!shown.contains("has to move"), "{shown}");
 }
 
 #[test]
@@ -597,7 +665,7 @@ fn every_dialog_fits_and_can_be_left() {
             Act::AskGroup,
             Act::Change(None),
             Act::Move(None),
-            Act::Remove(garage),
+            Act::Remove(Some(garage)),
         ] {
             act(&mut view, open);
             view.view(&mut fonts, size);

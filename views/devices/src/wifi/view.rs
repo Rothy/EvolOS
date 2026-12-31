@@ -168,6 +168,10 @@ impl Devices {
                 }
                 lines.extend(self.time_left().map(words::time_left));
             }
+            MoveStep::Before(key) => {
+                let device = self.device(key);
+                lines.extend(device.map(|device| words::is_before(&device.info.name)));
+            }
             MoveStep::Waits => lines.push(words::OTHERS_AWAY.into()),
             MoveStep::Over(_) => {}
         }
@@ -191,6 +195,7 @@ impl Devices {
         scene.card(at, &title, |scene, at| {
             let mut flow = Flow::new(at);
             let (there, all) = (row.count(Stand::There), row.devices.len());
+            let has_any = there + row.count(Stand::Silent) > 0;
             if all == 0 {
                 flow.add(|at| scene.body(at, words::NO_ONE));
             } else {
@@ -199,7 +204,7 @@ impl Devices {
                     title: &count,
                     trailing: "Show",
                     // Nobody searches for an empty list.
-                    action: does(Act::Filter(row.label, there > 0)),
+                    action: does(Act::Filter(row.label, has_any)),
                     ..Entry::default()
                 };
                 let outside = |at: At| At::new(at.x - INSET, at.y, at.width + 2 * INSET);
@@ -217,28 +222,23 @@ impl Devices {
         })
     }
 
-    /// The last move, if it was about this rule and devices are still missing.
-    fn ended(&self, row: &Row) -> Option<(MoveEnd, u16)> {
-        let moving = self.wifi.moving.as_ref()?;
-        let MoveStep::Over(end) = moving.step else {
-            return None;
-        };
-        let is_about = moving.network == row.rule.network && !row.missing().is_empty();
-        is_about.then_some((end, moving.all))
-    }
-
     /// What went wrong, and what a person should know.
     fn about_row(&self, row: &Row) -> (Vec<String>, Vec<String>) {
         let network = &row.rule.network.0;
         let mut alerts = Vec::new();
-        if let Some((end, all)) = self.ended(row) {
+        let is_missing = |stand: &Stand| matches!(stand, Stand::Elsewhere | Stand::Unheard);
+        let is_missing = row.devices.iter().any(|(_, stand)| is_missing(stand));
+        if let Some((end, all)) = row.ended.filter(|_| is_missing) {
             let key = match end {
                 MoveEnd::First(key) | MoveEnd::Password(key) | MoveEnd::Lost(key) => Some(key),
                 _ => None,
             };
             let device = key.and_then(|key| self.device(key));
             let name = device.map_or("A device", |device| &device.info.name);
-            alerts.push(words::end(end, network, all, name));
+            // It can have got there since, for example with the cable.
+            if device.is_none_or(|device| device.stand(&row.rule.network) != Stand::There) {
+                alerts.push(words::end(end, network, all, name));
+            }
         }
         let missing = row
             .devices
@@ -261,6 +261,17 @@ impl Devices {
             (names.len(), words::names(names, NAMES))
         };
         let mut notes = Vec::new();
+        let (silent, names) = of(Stand::Silent);
+        if silent > 0 {
+            let has_others = row.count(Stand::There) > 0;
+            let texts = if has_others { &mut notes } else { &mut alerts };
+            texts.push(words::not_reached(silent, &names));
+        }
+        if self.wifi.runs().is_none() {
+            let told = row.devices.iter().map(|(device, _)| device);
+            let told = told.filter(|device| *device.move_state() == MoveState::Tries);
+            notes.extend(told.map(|device| words::can_still_go(&device.info.name)));
+        }
         for (stand, say) in [
             (
                 Stand::Elsewhere,
@@ -286,7 +297,8 @@ impl Devices {
             let wrong = MoveState::Failed(NetworkProblem::Password);
             *device.move_state() == wrong
         });
-        let is_wrong = is_wrong || matches!(self.ended(row), Some((MoveEnd::Password(_), _)));
+        let has_ended = matches!(row.ended, Some((MoveEnd::Password(_), _)));
+        let is_wrong = is_wrong || has_ended && !missing.is_empty();
         // The same password again would only fail again.
         let is_next = is_next && self.wifi.runs().is_none();
         let look = |is_strong| match is_strong && is_next {
@@ -305,13 +317,8 @@ impl Devices {
         }
         let change = does(Act::Change(row.label));
         buttons.push(Button::new(change, "Change", Look::Outlined));
-        if let Some(label) = row.label {
-            buttons.push(Button::new(
-                does(Act::Remove(label)),
-                "Remove",
-                Look::Outlined,
-            ));
-        }
+        let remove = does(Act::Remove(row.label));
+        buttons.push(Button::new(remove, "Remove", Look::Outlined));
         scene.buttons(at, &buttons)
     }
 }

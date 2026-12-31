@@ -18,8 +18,8 @@ use alloc::{string::String, vec::Vec};
 use core::{mem::take, time::Duration};
 use evolos_device::{PublicKey, Right};
 use evolos_protocol::{
-    DeviceKind, DevicesEvent, DevicesRequest, MAX_TAGS, MAX_WIFI_RULES, MoveState, MoveStep,
-    Moving, Tag, WifiName, WifiRule, add_tag, can_change_wifi, wifi_for,
+    DeviceKind, DevicesEvent, DevicesRequest, MAX_TAGS, MAX_WIFI_RULES, MoveEnd, MoveState,
+    MoveStep, Moving, Tag, WifiName, WifiRule, add_tag, can_change_wifi, wifi_for,
 };
 use evolos_setup::key_of;
 
@@ -44,8 +44,8 @@ pub enum Act {
     Group(Label),
     /// Asks for another Wi-Fi.
     Change(Option<Label>),
-    /// Asks whether a group should no longer have a Wi-Fi of its own.
-    Remove(Label),
+    /// Asks whether this rule should go.
+    Remove(Option<Label>),
     /// Asks whether the devices that are not in their Wi-Fi should move there.
     Move(Option<Label>),
     /// The same, with a password that the person types again.
@@ -68,6 +68,8 @@ pub enum Act {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Stand {
     There,
+    /// It was there when it said so last, and EvolOS does not reach it now.
+    Silent,
     /// It is in another one, and can move.
     Elsewhere,
     /// Nobody knows yet where it is.
@@ -83,6 +85,9 @@ pub(crate) struct Row<'a> {
     pub rule: &'a WifiRule,
     pub label: Option<Label>,
     pub devices: Vec<(&'a Device, Stand)>,
+    /// How the last move to this network ended, and how many devices it had. `None` if
+    /// each device had its turn.
+    pub ended: Option<(MoveEnd, u16)>,
 }
 
 impl<'a> Row<'a> {
@@ -91,15 +96,16 @@ impl<'a> Row<'a> {
         stands.filter(|(_, stand)| *stand == wanted).count()
     }
 
-    /// Those that a move would name. As long as nobody is known to be elsewhere, there is
-    /// nothing to do: right after the start, nobody has heard from anyone.
+    /// Those that a move would name. As long as nobody is known to be elsewhere and no move
+    /// ended early, there is nothing to do: right after the start, nobody has heard from
+    /// anyone.
     pub fn missing(&self) -> Vec<&'a Device> {
         let is_missing = |(device, stand): &&(&Device, Stand)| {
             matches!(stand, Stand::Elsewhere | Stand::Unheard) && !device.is_moving()
         };
         let has_elsewhere =
             |(device, stand): &(&Device, Stand)| *stand == Stand::Elsewhere && !device.is_moving();
-        if !self.devices.iter().any(has_elsewhere) {
+        if self.ended.is_none() && !self.devices.iter().any(has_elsewhere) {
             return Vec::new();
         }
         let missing = self.devices.iter().filter(is_missing);
@@ -194,7 +200,8 @@ impl Device {
     fn stand(&self, network: &WifiName) -> Stand {
         let firmware = &self.info.firmware;
         match self.network() {
-            Some(has) if has == network => Stand::There,
+            Some(has) if has == network && self.info.is_connected => Stand::There,
+            Some(has) if has == network => Stand::Silent,
             _ if !firmware.is_empty() && !can_change_wifi(firmware) => Stand::Old,
             _ if !self.info.rights.has(Right::Observe) => Stand::Blind,
             Some(_) => Stand::Elsewhere,
@@ -256,14 +263,15 @@ impl Devices {
     }
 
     /// How long the move still takes, if at least one device was moved while this view
-    /// looked.
+    /// looked. Nobody knows once the present one takes longer than the others.
     fn time_left(&self) -> Option<Duration> {
         let (moving, pace) = (self.wifi.runs()?, self.wifi.pace.as_ref()?);
         let (at, done) = pace.last;
         let moved = u32::from(done.checked_sub(pace.first)?);
         let each = at.saturating_sub(pace.since).checked_div(moved)?;
         let left = each.saturating_mul(moving.all.saturating_sub(done).into());
-        Some(left.saturating_sub(self.now.saturating_sub(at)))
+        let present = self.now.saturating_sub(at);
+        (present <= each).then(|| left.saturating_sub(present))
     }
 
     /// A rule that is gone or names another network shows no devices any more.
@@ -297,6 +305,11 @@ impl Devices {
         Some(&rule.network.0)
     }
 
+    /// The Wi-Fi that counts for each device without a group of its own.
+    pub fn wifi_of_all(&self) -> Option<&str> {
+        self.rule_of(None).map(|rule| rule.network.0.as_str())
+    }
+
     /// The groups that have a Wi-Fi of their own, for whoever gives a new device its first
     /// tag.
     pub fn wifi_of_groups(&self) -> impl Iterator<Item = (&Tag, &str)> {
@@ -322,12 +335,21 @@ impl Devices {
             let label = rule.place.as_ref();
             label.and_then(|place| self.words.label_of(place))
         };
+        let ended = |rule: &WifiRule| match self.wifi.moving.as_ref()? {
+            moving if moving.network != rule.network => None,
+            moving => match moving.step {
+                MoveStep::Over(MoveEnd::Done) => None,
+                MoveStep::Over(end) => Some((end, moving.all)),
+                _ => None,
+            },
+        };
         let mut rows: Vec<Row> = rules
             .iter()
             .map(|rule| Row {
                 rule,
                 label: row(rule),
                 devices: Vec::new(),
+                ended: ended(rule),
             })
             .collect();
         for device in self.all.iter().filter(|device| device.has_rule()) {
@@ -389,7 +411,7 @@ impl Devices {
                 let missing: Vec<PublicKey> = missing.iter().map(|one| one.info.key).collect();
                 key_of(&(label.map(text), network, missing))
             }
-            Act::Remove(label) => key_of(&text(label)),
+            Act::Remove(label) => key_of(&label.map(text)),
             Act::Filter(label, _) => key_of(&label.map(text)),
             Act::Stop => key_of(&self.wifi.runs().map(|moving| &moving.network.0)),
             Act::Open | Act::AskGroup | Act::EndFilter | Act::Type | Act::Unlock => 0,

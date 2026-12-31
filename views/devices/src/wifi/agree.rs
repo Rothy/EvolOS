@@ -18,6 +18,8 @@ pub(crate) struct Plan {
     pub moves: Vec<(PublicKey, String)>,
     /// They are in it already, or on their way.
     pub there: usize,
+    /// They were in it when they said so last, and EvolOS does not reach them now.
+    pub silent: usize,
     /// These stay, because of their firmware.
     pub old: Vec<String>,
     /// These stay, because EvolOS may not see where they are.
@@ -75,6 +77,7 @@ impl Devices {
             let name = plain(&device.info.name);
             match device.stand(&rule.network) {
                 Stand::There => plan.there += 1,
+                Stand::Silent => plan.silent += 1,
                 Stand::Old => plan.old.push(name),
                 Stand::Blind => plan.blind.push(name),
                 // The move that goes on has it already.

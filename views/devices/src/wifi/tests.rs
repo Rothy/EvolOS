@@ -163,7 +163,7 @@ fn the_page_says_which_wifi_counts_and_who_is_in_it() {
         Act::Change(None),
         Act::Move(None),
         Act::Change(Some(garage)),
-        Act::Remove(garage),
+        Act::Remove(Some(garage)),
         Act::AskGroup,
     ] {
         assert!(shown.contains(&Action::Wifi(act)), "{act:?}");
@@ -263,6 +263,74 @@ fn nobody_is_asked_to_move_devices_that_were_not_heard_from() {
     );
 }
 
+/// The router is a new one, and EvolOS was off since. So nobody was heard from.
+#[test]
+fn a_move_that_reached_nobody_says_what_helps_and_begins_again() {
+    let mut view = Devices::default();
+    for number in 1..=3 {
+        add(&mut view, number, "", &[], "");
+    }
+    rules(&mut view, &[("", "Harbour")]);
+    moving(
+        &mut view,
+        "Harbour",
+        0,
+        3,
+        MoveStep::Over(MoveEnd::Unreachable),
+    );
+    let shown = page(&mut view);
+    has(
+        &shown,
+        &[
+            "EvolOS reached none of them, so none was moved.",
+            "is their old Wi-Fi still on?",
+            "plug them in one after the other",
+        ],
+    );
+    let again = Action::Wifi(Act::Move(None));
+    assert!(actions(&mut view, SIZE).contains(&again));
+    view.act(again);
+    has(&texts(&mut view), &["Move 3 devices to \"Harbour\"?"]);
+}
+
+#[test]
+fn a_device_that_is_not_reached_does_not_count_as_there() {
+    let mut view = house();
+    let away = |view: &mut Devices, number, name| {
+        let mut info = info(number, name, &[]);
+        info.is_connected = false;
+        view.event(DevicesEvent::Device(info));
+    };
+    away(&mut view, 2, "Hall light");
+    let shown = page(&mut view);
+    has(
+        &shown,
+        &[
+            "1 of 3 is in it",
+            "Not there yet: Porch.",
+            "EvolOS does not reach Hall light now.",
+        ],
+    );
+    // The router has another password. Nobody can move them, but somebody can help them.
+    is_in(&mut view, 3, "Home", MoveState::Still);
+    away(&mut view, 1, "Desk lamp");
+    away(&mut view, 3, "Porch");
+    let shown = texts(&mut view);
+    has(
+        &shown,
+        &[
+            "0 of 3 are in it",
+            "EvolOS does not reach these now: Desk lamp, Hall light, Porch.",
+            "If the Wi-Fi has a new password, plug each one in over USB once",
+        ],
+    );
+    has_not(&shown, &["Move"]);
+    // They were there, so the list shows them there.
+    assert!(actions(&mut view, SIZE).contains(&Action::Wifi(Act::Filter(None, true))));
+    view.act(Action::Wifi(Act::Filter(None, true)));
+    has(&texts(&mut view), &["Desk lamp", "Hall light", "Porch"]);
+}
+
 #[test]
 fn what_cannot_move_is_named_with_what_helps() {
     let mut view = Devices::default();
@@ -312,12 +380,17 @@ fn a_move_shows_how_far_it_is_and_can_be_stopped() {
     view.tick(start + Duration::from_secs(60));
     moving(&mut view, "Home", 3, 40, MoveStep::At(key(2)));
     has(&texts(&mut view), &["About 37 minutes left."]);
-    view.tick(start + Duration::from_secs(120));
+    view.tick(start + Duration::from_secs(119));
     has(&texts(&mut view), &["About 36 minutes left."]);
+    // This one takes longer than the others, so nobody knows.
+    for seconds in [121, 600, 3600] {
+        view.tick(start + Duration::from_secs(seconds));
+        has_not(&texts(&mut view), &["left."]);
+    }
     moving(&mut view, "Home", 3, 40, MoveStep::Waits);
     has(
         &texts(&mut view),
-        &["EvolOS does not reach the others now."],
+        &["Each of the others moves once EvolOS reaches it and no device gets new firmware."],
     );
     view.act(Action::Wifi(Act::Stop));
     assert_eq!(view.take_effects(), [DevicesRequest::StopMoving]);
@@ -328,6 +401,64 @@ fn a_move_shows_how_far_it_is_and_can_be_stopped() {
     has_not(&shown, &["Moving to", "Leave the old"]);
 }
 
+/// Several devices still wait, so it cannot be over in a moment.
+#[test]
+fn the_time_that_is_left_is_enough_for_all_that_wait() {
+    let mut view = house();
+    view.act(Action::Wifi(Act::Open));
+    view.tick(Duration::from_secs(100));
+    moving(&mut view, "Home", 0, 5, MoveStep::At(key(3)));
+    view.tick(Duration::from_secs(120));
+    moving(&mut view, "Home", 1, 5, MoveStep::At(key(2)));
+    for seconds in 120..900 {
+        view.tick(Duration::from_secs(seconds));
+        let is_said = texts(&mut view).contains("left.");
+        assert_eq!(is_said, seconds <= 140, "{seconds}");
+    }
+}
+
+#[test]
+fn after_a_stop_the_page_says_who_can_still_go() {
+    let mut view = Devices::default();
+    add(&mut view, 3, "Porch", &[], "Old");
+    rules(&mut view, &[("", "Home")]);
+    view.act(Action::Wifi(Act::Open));
+    is_in(&mut view, 3, "Old", MoveState::Tries);
+    moving(&mut view, "Home", 0, 1, MoveStep::Over(MoveEnd::Stopped));
+    let still = "Porch was told before you stopped, so it can still change its Wi-Fi.";
+    let shown = texts(&mut view);
+    has(&shown, &["You stopped the move.", still]);
+    has_not(&shown, &["The others"]);
+    is_in(&mut view, 3, "Old", MoveState::Still);
+    has_not(&texts(&mut view), &[still]);
+
+    // A new move waits for it.
+    add(&mut view, 4, "Gate", &[], "Old");
+    is_in(&mut view, 3, "Old", MoveState::Tries);
+    is_in(&mut view, 4, "Old", MoveState::Waits);
+    moving(&mut view, "Home", 0, 2, MoveStep::Before(key(3)));
+    let shown = texts(&mut view);
+    let waits = "First, EvolOS waits for Porch, which it told before you stopped. This can take \
+                 up to 8 minutes.";
+    has(&shown, &[waits]);
+    has_not(&shown, &["once EvolOS reaches it", still]);
+}
+
+/// A person took care of the first one, for example with the cable.
+#[test]
+fn nobody_reads_that_a_device_is_missing_which_is_there() {
+    let mut view = house();
+    page(&mut view);
+    moving(
+        &mut view,
+        "Home",
+        2,
+        3,
+        MoveStep::Over(MoveEnd::First(key(1))),
+    );
+    has_not(&texts(&mut view), &["did not get there"]);
+}
+
 #[test]
 fn each_end_has_a_sentence_only_while_somebody_is_missing() {
     let ends = [
@@ -336,7 +467,7 @@ fn each_end_has_a_sentence_only_while_somebody_is_missing() {
             MoveEnd::NoPassword,
             "EvolOS had no password for \"Home\" any more",
         ),
-        (MoveEnd::Unreachable, "Are they switched on?"),
+        (MoveEnd::Unreachable, "Are they switched on, and"),
         (
             MoveEnd::First(key(3)),
             "Porch went first and did not get there",
@@ -513,7 +644,7 @@ fn a_passive_manager_only_shows_the_rules() {
         Act::Change(None),
         Act::Move(None),
         Act::AskGroup,
-        Act::Remove(garage),
+        Act::Remove(Some(garage)),
     ] {
         view.act(Action::Wifi(act));
         assert_eq!((view.question, view.take_effects()), (None, vec![]));

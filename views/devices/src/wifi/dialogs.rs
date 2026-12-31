@@ -245,7 +245,12 @@ impl Devices {
         };
         let mut texts = Vec::new();
         if moved.is_empty() {
-            texts.push(words::NOBODY_MOVES.into());
+            let can_all = plan.old.is_empty() && plan.blind.is_empty();
+            let text = match can_all {
+                true => words::NOBODY_MOVES,
+                false => words::NOBODY_CAN_MOVE,
+            };
+            texts.push(text.into());
         } else {
             if wanted.why == Why::Tagged {
                 texts.extend(place.map(|place| words::has_tag(moved.len(), &place)));
@@ -257,13 +262,19 @@ impl Devices {
             texts.push(words::may_need_cable(moved.len()).into());
         }
         let names = |all: &[String]| words::names(all.iter().map(String::as_str), 12);
-        let mut notes = Vec::new();
+        let mut notes: Vec<String> = Vec::new();
+        if !moved.is_empty() {
+            notes.push(words::KEEP_OLD_ON.into());
+        }
         let mine = self.wifi.networks.mine.as_deref();
         if let Some(mine) = mine.filter(|mine| *mine != network && !moved.is_empty()) {
             notes.push(words::is_elsewhere(mine, network));
         }
         if plan.there > 0 {
             notes.push(words::are_there_already(plan.there));
+        }
+        if plan.silent > 0 {
+            notes.push(words::were_there(plan.silent));
         }
         if !plan.old.is_empty() {
             notes.push(words::too_old(plan.old.len(), &names(&plan.old)));
@@ -316,11 +327,11 @@ impl Devices {
         wanted: &Wanted,
         problem: &str,
     ) {
-        let place = self.place_of(wanted).unwrap_or_default();
-        let all = self.rule_of(None).map(|rule| rule.network.0.as_str());
-        let text = words::after_removal(all);
+        let place = self.place_of(wanted);
+        let all = self.rule_of(None).filter(|_| place.is_some());
+        let text = words::after_removal(all.map(|rule| rule.network.0.as_str()));
         let remove = (wanted.waits == Waits::No).then_some(Action::Agree);
-        scene.dialog(&words::ask_remove(&place), scroll, |scene, at| {
+        scene.dialog(&words::ask_remove(place.as_deref()), scroll, |scene, at| {
             let mut flow = Flow::new(at);
             flow.add(|at| scene.alert(at, Tone::Warning, "", problem));
             flow.add(|at| scene.body(at, &text));

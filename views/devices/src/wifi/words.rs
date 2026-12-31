@@ -23,8 +23,10 @@ pub(super) const NEW_PASSWORD: &str = "A new password for the same Wi-Fi cannot 
                                        the network. Plug each device in once, and say yes on the \
                                        card that appears.";
 pub(super) const KEEP_OLD_ON: &str = "Leave the old Wi-Fi on until all are there.";
-pub(super) const OTHERS_AWAY: &str = "EvolOS does not reach the others now. Each one moves when it \
-                                      is back.";
+pub(super) const OTHERS_AWAY: &str = "Each of the others moves once EvolOS reaches it and no device \
+                                      gets new firmware.";
+pub(super) const HIDDEN_LETTERS: &str = "This name has a letter or a space which nobody can see. \
+                                         EvolOS does not use it for all devices or a group.";
 
 pub(super) const KEYS_ARE_SILENT: &str = "EvolOS got no answer about the password. Try again in a \
                                           moment.";
@@ -105,10 +107,26 @@ pub(super) fn not_heard(count: usize) -> String {
     }
 }
 
+/// They were there when they said so last.
+pub(super) fn not_reached(count: usize, names: &str) -> String {
+    match count {
+        1 => format!(
+            "EvolOS does not reach {names} now. Is it switched on? If the Wi-Fi has a new \
+             password, plug it in over USB once, or give the router the old password."
+        ),
+        _ => format!(
+            "EvolOS does not reach these now: {names}. Are they switched on? If the Wi-Fi has a \
+             new password, plug each one in over USB once, or give the router the old password."
+        ),
+    }
+}
+
 pub(super) fn too_old(count: usize, names: &str) -> String {
     match count {
         1 => format!("{names} stays where it is until it has newer firmware, see its page."),
-        _ => format!("These stay where they are until they have newer firmware: {names}."),
+        _ => format!(
+            "These stay where they are until they have newer firmware, see their pages: {names}."
+        ),
     }
 }
 
@@ -167,16 +185,27 @@ pub(super) fn end(end: MoveEnd, network: &str, all: u16, name: &str) -> String {
     match end {
         MoveEnd::Done => String::new(),
         MoveEnd::First(_) if all <= 1 => String::new(),
+        MoveEnd::Stopped if all <= 1 => "You stopped the move.".into(),
         MoveEnd::Stopped => "You stopped the move. The others stay where they are.".into(),
         MoveEnd::NoPassword => format!(
             "EvolOS had no password for \"{network}\" any more, so the move ended. Start it again \
              here."
         ),
+        MoveEnd::Unreachable if all <= 1 => {
+            "EvolOS did not reach it, so it was not moved. Is it switched on, and is its old Wi-Fi \
+             still on? If that is gone, plug it in over USB, and say yes on the card that appears."
+                .into()
+        }
         MoveEnd::Unreachable => {
-            "EvolOS reached none of them, so nothing changed. Are they switched on?".into()
+            "EvolOS reached none of them, so none was moved. Are they switched on, and is their \
+             old Wi-Fi still on? If that is gone, plug them in one after the other, and say yes on \
+             the card that appears."
+                .into()
         }
         MoveEnd::First(_) => {
-            format!("{name} went first and did not get there, so no other device was moved.")
+            format!(
+                "{name} went first and did not get there, so no other device was moved after it."
+            )
         }
         MoveEnd::Password(_) => {
             format!("The password was wrong for {name}, so no other device was moved.")
@@ -208,6 +237,24 @@ pub(super) fn is_next(name: &str, tries: bool) -> String {
     } else {
         format!("{name} is next.")
     }
+}
+
+/// While a new move waits for a device of the last one.
+pub(super) fn is_before(name: &str) -> String {
+    let name = plain(name);
+    format!(
+        "First, EvolOS waits for {name}, which it told before you stopped. This can take up to 8 \
+         minutes."
+    )
+}
+
+/// After a stop.
+pub(super) fn can_still_go(name: &str) -> String {
+    let name = plain(name);
+    format!(
+        "{name} was told before you stopped, so it can still change its Wi-Fi. This can take up to \
+         8 minutes."
+    )
 }
 
 pub(super) fn time_left(left: Duration) -> String {
@@ -257,6 +304,10 @@ pub(super) fn ask_use(place: Option<&str>, network: &str) -> String {
 pub(super) const NOBODY_MOVES: &str = "No device has to move now. Each new one gets this Wi-Fi with \
                                        a single yes.";
 
+/// The same if some of them would have to.
+pub(super) const NOBODY_CAN_MOVE: &str = "No device can move there yet. Each new one gets this \
+                                          Wi-Fi with a single yes.";
+
 pub(super) fn has_tag(count: usize, place: &str) -> String {
     let place = plain(place);
     match count {
@@ -298,6 +349,13 @@ pub(super) fn are_there_already(count: usize) -> String {
     }
 }
 
+pub(super) fn were_there(count: usize) -> String {
+    match count {
+        1 => "One device was in it before, and EvolOS does not reach it now.".into(),
+        _ => format!("{count} devices were in it before, and EvolOS does not reach them now."),
+    }
+}
+
 pub(super) fn keep_their_own(count: usize) -> String {
     match count {
         1 => "One device keeps the Wi-Fi of its other group.".into(),
@@ -305,12 +363,14 @@ pub(super) fn keep_their_own(count: usize) -> String {
     }
 }
 
-pub(super) fn ask_remove(place: &str) -> String {
-    let place = plain(place);
-    format!("Remove the Wi-Fi of {place}?")
+pub(super) fn ask_remove(place: Option<&str>) -> String {
+    match place.map(plain) {
+        Some(place) => format!("Remove the Wi-Fi of {place}?"),
+        None => "Remove the Wi-Fi of all devices?".into(),
+    }
 }
 
-/// What counts for a group without a rule of its own.
+/// What counts then, for a group the rule for all.
 pub(super) fn after_removal(network: Option<&str>) -> String {
     match network.map(plain) {
         Some(network) => format!(

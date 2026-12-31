@@ -112,7 +112,10 @@ impl Networks {
 
     /// Why no device may join this name now.
     fn doubt(&self, name: &str) -> Option<String> {
-        if self.only_wpa3.iter().any(|one| one == name) {
+        if !WifiName(name.into()).is_possible() {
+            // The service would refuse it.
+            Some(words::HIDDEN_LETTERS.into())
+        } else if self.only_wpa3.iter().any(|one| one == name) {
             Some(words::only_wpa3(name))
         } else if self.joining.as_deref() == Some(name) {
             Some(words::is_joining(name))
@@ -384,10 +387,10 @@ impl Devices {
         }
     }
 
-    pub(super) fn ask_remove_rule(&mut self, label: Label) {
-        let place = self.words.tag(label);
-        if self.rule_of(Some(&place)).is_some() {
-            self.begin(Wanted::new(Some(place), Why::Rule, None));
+    pub(super) fn ask_remove_rule(&mut self, label: Option<Label>) {
+        let place = label.map(|label| self.words.tag(label));
+        if self.rule_of(place.as_ref()).is_some() {
+            self.begin(Wanted::new(place, Why::Rule, None));
             self.go_to(Step::Remove);
         }
     }

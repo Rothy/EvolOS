@@ -4,9 +4,9 @@
 mod small;
 
 use std::{
+    cell::Cell,
     collections::{BTreeMap, BTreeSet, VecDeque},
     net::SocketAddr,
-    sync::atomic::{AtomicU64, Ordering},
     time::Duration,
 };
 
@@ -127,6 +127,18 @@ impl Stick {
 
 pub(crate) type Lie = fn(&mut Vec<u8>);
 
+/// How the bytes get from one manager to another.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) enum Wire {
+    /// Each message at once, in two pieces.
+    #[default]
+    Cut,
+    /// All that one step leads to, in one piece.
+    Joined,
+    /// Only [`Home::deliver`] brings them there.
+    ByHand,
+}
+
 pub(crate) struct Home {
     pub pcs: Vec<Pc>,
     pub now: Duration,
@@ -141,6 +153,11 @@ pub(crate) struct Home {
     pub breaks: Option<(usize, usize)>,
     /// The managers do not reach each other, but the devices.
     pub is_split: bool,
+    pub wire: Wire,
+    /// What this PC sends does not arrive for now, and its lines stay.
+    pub stands: Option<usize>,
+    /// Where bytes are on their way to: the PC, and the number that the line has there.
+    pub on_way: BTreeMap<(usize, u32), Vec<u8>>,
     pub things: Vec<(FakeDevice, SocketAddr)>,
     /// Firmware on the stick of every PC, by the kind of chip.
     pub files: BTreeMap<String, Vec<u8>>,
@@ -150,13 +167,18 @@ pub(crate) struct Home {
     sockets: BTreeMap<(usize, u32), (usize, Place)>,
 }
 
-/// Not random, but not the same twice. All tests share the count, so the four bytes
+/// Not random, but not the same twice, and the same in each run of a test. The four bytes
 /// of a stamp have to be mixed well: two managers with the same one would never agree.
 fn random(bytes: &mut [u8]) -> bool {
-    static COUNT: AtomicU64 = AtomicU64::new(7);
+    thread_local! {
+        // Clippy overlooks the `const` where the source of `std` is installed.
+        #[allow(clippy::missing_const_for_thread_local)]
+        static COUNT: Cell<u64> = const { Cell::new(7) };
+    }
     for byte in bytes {
         // SplitMix64
-        let count = COUNT.fetch_add(1, Ordering::Relaxed);
+        let count = COUNT.get();
+        COUNT.set(count + 1);
         let mixed = count.wrapping_mul(0x9E37_79B9_7F4A_7C15);
         let mixed = (mixed ^ (mixed >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
         let mixed = (mixed ^ (mixed >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
@@ -215,6 +237,9 @@ impl Home {
             lies: None,
             breaks: None,
             is_split: false,
+            wire: Wire::Cut,
+            stands: None,
+            on_way: BTreeMap::new(),
             things: Vec::new(),
             files: BTreeMap::new(),
             woken: BTreeSet::new(),
@@ -285,6 +310,11 @@ impl Home {
             if let Some(effect) = self.waiting.pop_front() {
                 return Some(effect);
             }
+            let is_by_hand = self.wire == Wire::ByHand;
+            if !is_by_hand && let Some(&(to, line)) = self.arriving().first() {
+                self.deliver(to, line, usize::MAX);
+                continue;
+            }
             for pc in self.pcs.iter_mut().filter(|pc| pc.is_on && pc.reads) {
                 let shown = core::iter::from_fn(|| pc.center.next_shown());
                 pc.events.extend(shown);
@@ -293,6 +323,33 @@ impl Home {
             let (at, what) = all.find_map(|(at, pc)| Some((at, pc.center.next_remote()?)))?;
             self.for_remote(at, what);
         }
+    }
+
+    /// Where bytes are on their way to that can arrive now.
+    pub fn arriving(&self) -> Vec<(usize, u32)> {
+        let can_arrive = |(to, line): &(usize, u32)| {
+            let from = self.pcs[*to].lines.get(line).map(|(from, _)| *from);
+            from.is_some() && from != self.stands
+        };
+        self.on_way.keys().copied().filter(can_arrive).collect()
+    }
+
+    /// At most so many bytes arrive there, in one piece.
+    pub fn deliver(&mut self, to: usize, line: u32, most: usize) {
+        let mut data = self.on_way.remove(&(to, line)).unwrap_or_default();
+        let rest = data.split_off(most.min(data.len()));
+        if !rest.is_empty() {
+            self.on_way.insert((to, line), rest);
+        }
+        self.line(to, ConnectionEvent::Data { id: line, data });
+    }
+
+    /// The chat of a PC that does not read by itself takes the next events that another
+    /// manager shows it.
+    pub fn take(&mut self, at: usize, most: usize) {
+        let pc = &mut self.pcs[at];
+        let shown = core::iter::from_fn(|| pc.center.next_shown());
+        pc.events.extend(shown.take(most));
     }
 
     pub fn connect_things(&mut self, at: usize) {
@@ -495,6 +552,12 @@ impl Home {
                 }
                 self.sent.push(data.clone());
                 if let Some(&(other, there)) = self.pcs[at].lines.get(&id) {
+                    let place = (other, there);
+                    let has_others = self.on_way.contains_key(&place);
+                    if self.wire != Wire::Cut || self.stands == Some(at) || has_others {
+                        self.on_way.entry(place).or_default().extend(data);
+                        return;
+                    }
                     // Networks cut messages wherever they like.
                     let half = data.split_off(data.len() / 2);
                     for data in [data, half] {
@@ -506,6 +569,12 @@ impl Home {
                 self.pcs[at].small.forget(id);
                 if let Some((other, there)) = self.pcs[at].lines.remove(&id) {
                     self.pcs[other].lines.remove(&there);
+                    self.on_way.remove(&(at, id));
+                    // What was said before still arrives, unless the way there stands still.
+                    let data = self.on_way.remove(&(other, there));
+                    if let Some(data) = data.filter(|_| self.stands != Some(at)) {
+                        self.line(other, ConnectionEvent::Data { id: there, data });
+                    }
                     self.line(other, ConnectionEvent::Closed { id: there });
                 }
             }
@@ -530,6 +599,8 @@ impl Home {
     pub fn cut(&mut self, at: usize, id: u32) {
         if let Some((other, there)) = self.pcs[at].lines.remove(&id) {
             self.pcs[other].lines.remove(&there);
+            self.on_way.remove(&(at, id));
+            self.on_way.remove(&(other, there));
             self.line(other, ConnectionEvent::Closed { id: there });
             self.line(at, ConnectionEvent::Closed { id });
         }
@@ -541,14 +612,19 @@ impl Home {
             self.now += STEP;
             for at in 0..self.pcs.len() {
                 if self.pcs[at].is_on {
-                    let now = self.now_of(at);
-                    let effects = self.pcs[at].center.go_on(now);
-                    self.follow(at, effects);
-                    self.read_files(at);
+                    self.wake(at);
                 }
             }
             self.go_on_desks();
         }
+    }
+
+    /// The cell of this PC wakes up once.
+    pub fn wake(&mut self, at: usize) {
+        let now = self.now_of(at);
+        let effects = self.pcs[at].center.go_on(now);
+        self.follow(at, effects);
+        self.read_files(at);
     }
 
     /// A cell does not sleep while its desk has something to do.
@@ -625,6 +701,8 @@ impl Home {
         for id in self.pcs[at].lines.keys().copied().collect::<Vec<u32>>() {
             if let Some((other, there)) = self.pcs[at].lines.remove(&id) {
                 self.pcs[other].lines.remove(&there);
+                self.on_way.remove(&(at, id));
+                self.on_way.remove(&(other, there));
                 self.line(other, ConnectionEvent::Closed { id: there });
             }
         }

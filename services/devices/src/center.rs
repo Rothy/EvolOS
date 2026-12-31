@@ -60,7 +60,7 @@ pub struct Center {
     /// For the people at other managers, while this one keeps the list.
     pub(crate) desk: Desk,
     /// For the person here, while another one does.
-    front: Front,
+    pub(crate) front: Front,
     /// What managers want at this computer.
     here: Here,
     /// What a person here wants from other computers.
@@ -640,6 +640,8 @@ impl Center {
         self.lose_views(now);
         self.here.chat_lost(now);
         self.front.chat_lost();
+        self.desk.chat_lost();
+        self.devices.chat_lost();
     }
 
     fn lose_views(&mut self, now: Duration) {
@@ -766,7 +768,11 @@ impl Center {
 
     pub(crate) fn act(&mut self, acts: Vec<Act<Vec<Output>>>, now: Duration) -> Vec<Effect> {
         let mut effects = Vec::new();
-        for act in acts {
+        // These are encrypted already. An answer to a message that came with them is
+        // encrypted only below, so it has to leave behind them, or its line ends.
+        let is_network = |act: &Act<_>| matches!(act, Act::Network(_));
+        let (network, others): (Vec<_>, Vec<_>) = acts.into_iter().partition(is_network);
+        for act in network.into_iter().chain(others) {
             match act {
                 Act::Network(request) => effects.push(Effect::Units(request)),
                 Act::News(news) => {
@@ -893,6 +899,11 @@ impl Center {
         if self.devices.is_passive() {
             let answers = self.front.ask(request);
             return answers.into_iter().map(Effect::Chat).collect();
+        }
+        // It changes nothing, and nobody asks again if the list stays here after all.
+        if let DevicesRequest::Watch(device) = request {
+            let outputs = self.devices.watch(Watcher::Here, device, now);
+            return self.follow_all(outputs, now);
         }
         let problem = match self.devices.is_fixed() {
             // The list is changing hands.

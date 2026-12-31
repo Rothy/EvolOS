@@ -81,6 +81,9 @@ pub(super) struct Open {
     answers: VecDeque<(Option<Old>, DevicesEvent)>,
     keeps_wifi: VecDeque<String>,
     watches: Option<PublicKey>,
+    /// Devices that left the list while their page was open there. The page has to close,
+    /// also if the device is back before the manager hears of it.
+    closes: BTreeSet<[u8; 32]>,
 }
 
 impl Visit {
@@ -165,7 +168,10 @@ impl Visit {
                     None
                 }
                 Next::Old(Old::Device(key)) => {
-                    open.ready.extend(device(key, devices));
+                    let closes = open.closes.remove(&key.0);
+                    let closes = closes.then_some(DevicesEvent::Removed(key));
+                    open.ready
+                        .extend(closes.into_iter().chain(device(key, devices)));
                     Some(Thing::Device(key.0))
                 }
                 Next::Old(Old::Introduction(what)) => {
@@ -215,6 +221,7 @@ impl Open {
             answers: VecDeque::new(),
             keeps_wifi: VecDeque::new(),
             watches: None,
+            closes: BTreeSet::new(),
         }
     }
 
@@ -255,6 +262,7 @@ impl Open {
             DevicesEvent::Removed(device) => {
                 if self.watches == Some(*device) {
                     self.watch(None);
+                    self.closes.insert(device.0);
                 }
                 return self.mark_old(Old::Device(*device));
             }

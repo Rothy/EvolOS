@@ -775,6 +775,12 @@ impl Devices {
         self.with(key, |device| device.watch(true, now))
     }
 
+    /// The chat here is gone, and what it wanted goes on.
+    pub fn chat_lost(&mut self) {
+        self.all.iter_mut().for_each(Device::chat_lost);
+        self.introducing.chat_lost();
+    }
+
     fn wish(&mut self, id: u32, key: PublicKey, wish: Wish, now: Duration) -> Vec<Output> {
         if self.all.iter().all(|device| device.key != key) {
             wish.forget();

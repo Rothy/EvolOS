@@ -1,5 +1,5 @@
-"""EvolOS makes a helper from a new board and measures with it, while it leads a
-person through an old device."""
+"""EvolOS leads a person through an old device: it makes a helper from a new board
+and measures with it, and it sees what the old device says at USB."""
 
 from __future__ import annotations
 
@@ -9,6 +9,7 @@ import zlib
 from pathlib import Path
 from typing import TYPE_CHECKING
 
+from arriving import has_button
 from devices import BOOT_TIMEOUT, FAILED, REPLY_TIMEOUT
 from fake_network import FakeNetwork
 from fat32 import read_saved, write_image
@@ -39,6 +40,13 @@ ANALYSIS = {
     "notes": "",
     "history": [],
 }
+AT_USB = ANALYSIS | {
+    "step": "Usb",
+    "said": "It has a socket for USB. Maybe it tells us more there.",
+    "task": "Connect the small socket on the back to this PC with a USB cable.",
+}
+# From the middle of the screen. The buttons of the page are at its bottom.
+PAGE = (380, 500)
 
 
 def make_helper(guest: Guest, person: Person, network: FakeNetwork) -> None:
@@ -53,18 +61,20 @@ def make_helper(guest: Guest, person: Person, network: FakeNetwork) -> None:
 
     image, saved = folder / "stick.img", folder / "kept" / "SAVED"
     assert read_saved(image, saved)
-    begin_in_the_middle(saved)
-    write_image(folder / "stick", image, saved)
-    guest = Guest(image, folder, devices=network.devices(), keeps=True)
-    try:
-        measure(guest, type(person)(guest, folder), device)
-    except Exception:
-        print(guest.output[-6000:])
-        if guest.is_running():
-            guest.screenshot(FAILED)
-        raise
-    finally:
-        guest.stop()
+    own = choose_model(saved)
+    for analysis, go_on in ((ANALYSIS, measure), (AT_USB, connect)):
+        begin_in_the_middle(saved, own, analysis)
+        write_image(folder / "stick", image, saved)
+        guest = Guest(image, folder, devices=network.devices(), keeps=True)
+        try:
+            go_on(guest, type(person)(guest, folder), device)
+        except Exception:
+            print(guest.output[-6000:])
+            if guest.is_running():
+                guest.screenshot(FAILED)
+            raise
+        finally:
+            guest.stop()
 
 
 def measure(guest: Guest, person: Person, device) -> None:
@@ -95,6 +105,31 @@ def measure(guest: Guest, person: Person, device) -> None:
     person.shut_down()
 
 
+def connect(guest: Guest, person: Person, _device) -> None:
+    """The helper is there from the start, so it is nothing new."""
+    guest.expect("waits for a person", BOOT_TIMEOUT)
+    person.wait_for_chat()
+    chat = person.look()
+    person.ask("upcycle")
+    person.wait("the old device", lambda now: now != chat)
+    assert not has_button(person.look(), PAGE), "nothing has appeared yet"
+    log = len(guest.output)
+    guest.do("device_add usb-mouse,id=old")
+    seen = person.wait("what appeared", lambda now: has_button(now, PAGE))
+    person.look()
+    save(guest, "usb")
+    assert "[analysis] Thinking" not in guest.output[log:], "nobody agreed yet"
+    press_first(person)  # Show it to the AI
+    log = guest.expect("[analysis] Thinking", REPLY_TIMEOUT, log)
+    # Its key is not there, so nobody answers.
+    guest.expect("[analysis] Failed", REPLY_TIMEOUT, log)
+    person.wait("the next page", lambda now: now != seen)
+    failed = person.look()
+    guest.key("esc")
+    person.wait("the chat", lambda now: now != failed)
+    person.shut_down()
+
+
 def press_first(person: Person) -> None:
     """The first button is the one that EvolOS recommends."""
     person.press("tab")
@@ -105,7 +140,8 @@ def save(guest: Guest, name: str) -> None:
     guest.screenshot(FAILED.with_name(f"helper-{name}.png"))
 
 
-def begin_in_the_middle(saved: Path) -> None:
+def choose_model(saved: Path) -> bytes:
+    """Returns the number of the stick, which each record carries."""
     settings = saved / "SETTINGS.DAT"
     data = bytearray(settings.read_bytes())
     halves = [read_record(data[start:]) for start in (0, HALF_OF_SETTINGS)]
@@ -114,10 +150,13 @@ def begin_in_the_middle(saved: Path) -> None:
     text += b"model.1 claude claude-sonnet-5-6\n"
     put(data, 0, record(own, counter + 1, text))
     settings.write_bytes(data)
+    return own
 
+
+def begin_in_the_middle(saved: Path, own: bytes, analysis: dict[str, object]) -> None:
     views = saved / "VIEWS.DAT"
     data = bytearray(views.read_bytes())
-    put(data, 0, record(own, 1, b"evolos analysis 1\n\n" + json.dumps(ANALYSIS).encode()))
+    put(data, 0, record(own, 1, b"evolos analysis 1\n\n" + json.dumps(analysis).encode()))
     views.write_bytes(data)
 
 

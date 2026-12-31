@@ -119,6 +119,7 @@ impl Analysis {
     /// shows what is there.
     pub fn open(&mut self, device: &str) {
         self.leave_page();
+        self.usb.open();
         self.wish = cut(device.trim()).into();
     }
 
@@ -177,7 +178,7 @@ impl Analysis {
                 if state.step != self.state.step {
                     self.leave_page();
                     self.helper.forget();
-                    self.usb.begin();
+                    self.usb.begin(self.state.step == Step::Empty);
                 }
                 if state.step != Step::Thinking {
                     self.shown = None;

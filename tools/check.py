@@ -17,6 +17,8 @@ from embedded import CHIPS, cargo as firmware, has_compiler  # noqa: E402
 HOST = ("actions", "cell", "handbook", "protocol", "random", "release", "saved", "search", "zones", "setup", "kernel", "api", "elements", "views", "script", "view-parts", "driver-files", "made", "catalog", "device", "devices-view", "automation-view", "tasks-view", "player-view", "workshop-view", "analysis-view", "secure", "unit", "embedded", "parts", "recognize", "cable", "fake-device", "ti", "devices-cell", "arriving-cells", "session-cells", INTERPRETER, "remote-sdk", *CAMERA, *REMOTE, *CELLS)
 VENDORED = ("nr-tensor", "nr-token", "nr-model")
 BOOT = "qemu/boot_test.py"
+# What GitHub runs at the same time, with the scenes of the boot test.
+PARTS = {"boot-1": ["1/2"], "boot-2": ["2/2"], "boot": []}
 SCRIPTS = ("turn_test.py", "website_test.py", "upcycling_test.py", "connector2_test.py", "blitz_test.py", "shared_test.py", "release_test.py", "drivers_test.py", "fat32/files_test.py", "qemu/probe_test.py", BOOT, "qemu/update_test.py")
 
 
@@ -36,13 +38,14 @@ def clippy(target: str, *arguments: str) -> None:
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--model", action="store_true", help="also test the real model, which takes about an hour")
-    parser.add_argument("--part", choices=("boot", "rest"), help="only the boot test, or everything else")
+    parser.add_argument("--part", choices=(*PARTS, "rest"), help="only the boot test or one half of it, or everything else")
     arguments = parser.parse_args()
-    if arguments.part != "boot":
+    if arguments.part not in PARTS:
         check_code(arguments.model)
     for script in SCRIPTS:
-        if arguments.part is None or (arguments.part == "boot") == (script == BOOT):
-            subprocess.run([sys.executable, str(ROOT / "tests" / script)], check=True)
+        if arguments.part is None or (arguments.part in PARTS) == (script == BOOT):
+            scenes = PARTS.get(arguments.part, []) if script == BOOT else []
+            subprocess.run([sys.executable, str(ROOT / "tests" / script), *scenes], check=True)
 
 
 def check_code(with_model: bool) -> None:

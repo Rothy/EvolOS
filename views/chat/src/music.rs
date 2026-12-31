@@ -64,7 +64,11 @@ impl App {
 
     /// What the sentence means, if it is about music that is here.
     pub(crate) fn music_wish(&self, text: &str) -> Option<Wish> {
+        // Without the player, there is nothing to pause or to go on with.
+        let has_player = self.has_part_for(Action::OpenMusic);
         wish(text, self.player.is_open()).filter(|wish| match wish {
+            Wish::Show => true,
+            _ if !has_player => false,
             Wish::Play(name) => self.player.has(name),
             _ => true,
         })
@@ -72,7 +76,8 @@ impl App {
 
     pub(crate) fn follow_music(&mut self, wish: &Wish) {
         if *wish == Wish::Show {
-            self.open_music();
+            // Offers the player first if it is not installed.
+            return self.act(Action::OpenMusic);
         }
         self.hint = self.player.follow(wish).err().map(|it| (it.into(), true));
     }

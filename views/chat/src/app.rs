@@ -14,8 +14,8 @@ use evolos_analysis_view::Analysis;
 use evolos_protocol::{
     AnalysisRequest, AutomationRequest, CellInfo, CellState, DevicesRequest, End, FetchEvent,
     FetchRequest, FromManager, InstallEvent, LibraryEvent, ModelRequest, OwnFilesRequest,
-    PlayerRequest, Server, SettingsEvent, SharingRequest, Speed, TasksRequest, ToManager,
-    UsbDevice, ViewsRequest, WebRequest, WorkshopRequest,
+    PlayerRequest, Server, SettingsEvent, SharingRequest, Speed, SystemPart, TasksRequest,
+    ToManager, UsbDevice, ViewsRequest, WebRequest, WorkshopRequest,
 };
 
 use evolos_automation_view::{Action as ThingChange, Automation};
@@ -219,6 +219,8 @@ pub enum Question {
     Stopped,
     /// Whether to use a device that was plugged in.
     Device,
+    /// Whether to install this part of EvolOS, because a person wants what it does.
+    Part(SystemPart),
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -387,6 +389,8 @@ pub struct App {
     /// The cell with its details, while the cells are shown beside the chat.
     pub(crate) shown: Option<usize>,
     pub(crate) question: Option<Question>,
+    /// What a person wanted that needs a part of EvolOS which is not installed.
+    pub(crate) wanted_part: Option<Action>,
     /// The model wants what the open question is about, and not the person.
     pub(crate) model_wants: bool,
     /// Of a card that opened by itself.
@@ -512,6 +516,7 @@ impl App {
             in_words: false,
             shown: None,
             question: None,
+            wanted_part: None,
             model_wants: false,
             card_seen: Seen::No,
             hint: None,
@@ -561,6 +566,11 @@ impl App {
         let of_setup = self.setup.take_effects();
         if of_setup.iter().any(|it| matches!(it, Request::Fetch(_))) {
             self.shelf.displaced();
+        }
+        for effect in &of_setup {
+            if let Request::Part(part, false) = effect {
+                self.leave_part(*part);
+            }
         }
         effects.extend(of_setup.into_iter().map(Effect::Setup));
         self.devices.set_shown(self.view == View::Devices);
@@ -777,6 +787,7 @@ impl App {
                 self.look_by_itself();
             }
             FromManager::Driver(news) => self.driver_news(news),
+            FromManager::PartSize { part, bytes } => self.setup.part_size(part, bytes),
             FromManager::MayReplace { chat } => self.may_replace = Some(chat),
             _ => {}
         }
@@ -860,6 +871,11 @@ impl App {
     }
 
     pub(crate) fn show(&mut self, view: View) {
+        // Something can still lead back to it.
+        let view = match self.is_view_missing(view) {
+            true => View::Chat,
+            false => view,
+        };
         // Nothing leads back to a camera or another screen, which only a person opens.
         let before = match self.view {
             View::Made(Origin::Camera) => View::Chat,

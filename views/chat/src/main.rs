@@ -838,6 +838,10 @@ impl Chat {
                     let install = ToManager::Install(disk);
                     self.manager.send(&install).expect("the manager is gone");
                 }
+                Effect::Setup(Request::Part(part, is_here)) => {
+                    let part = ToManager::Part { part, is_here };
+                    self.manager.send(&part).expect("the manager is gone");
+                }
                 Effect::Sharing(request) => {
                     let sent = self.sharing.as_mut().map(|sharing| sharing.send(&request));
                     if !matches!(sent, Some(Ok(()))) {

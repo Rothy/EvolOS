@@ -2,10 +2,10 @@
 //! settings, so a new one needs none here.
 
 use alloc::{format, string::String};
-use evolos_actions::{Call, Change, SettingId, SettingWish, setting_wish};
+use evolos_actions::{Call, Change, JobId, PageId, SettingId, SettingWish, setting_wish};
 use evolos_setup::shown;
 
-use crate::app::App;
+use crate::app::{Action, App};
 
 const NOTHING_TO_UNDO: &str = "There is no change to take back.";
 
@@ -47,6 +47,10 @@ impl App {
                 Ok(Call::Set(id, Change::To(value)))
             }
             Call::Undo if !self.setup.can_undo() => Err(NOTHING_TO_UNDO.into()),
+            // The music opens as soon as somebody has agreed to install it.
+            Call::Do(JobId::PlayMusic) if !self.has_part_for(Action::OpenMusic) => {
+                Ok(Call::OpenPage(PageId::Music))
+            }
             Call::Do(id) => self.can_do(id).map(Call::Do),
             _ => Ok(call),
         }

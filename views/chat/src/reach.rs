@@ -71,7 +71,9 @@ mod tests {
 
     /// What the AI cannot do yet. Lower the number when something works. A new button that the
     /// AI cannot reach needs a good reason, see ADR 0079.
-    const MISSING: usize = 125;
+    /// The last one that was added installs and removes a part of EvolOS. The AI gets it with
+    /// step 2 of ADR 0080.
+    const MISSING: usize = 126;
 
     #[test]
     fn the_ai_loses_no_ability() {

@@ -6,8 +6,8 @@ use crate::{
 };
 use evolos_actions::{JOBS, PAGES};
 use evolos_protocol::{
-    End, MixerRequest, PlayerRequest, UpdateMode, UpdateRequest, UpdateState, WifiRequest,
-    WifiState,
+    End, MixerRequest, PlayerRequest, SettingsEvent, SystemPart, UpdateMode, UpdateRequest,
+    UpdateState, WifiRequest, WifiState,
 };
 use evolos_setup::Effect as Request;
 
@@ -209,4 +209,44 @@ fn every_job_says_what_happens() {
         assert!(texts.done.ends_with('.') && texts.question.ends_with('?'));
         assert!(!texts.button.is_empty(), "{}", job.name);
     }
+}
+
+/// EvolOS never says that it cannot play music, only that it can add the player.
+#[test]
+fn a_wish_for_music_without_the_player_offers_it() {
+    let fresh = || {
+        let mut app = started();
+        app.settings(SettingsEvent::AllSent);
+        app.show(View::Chat);
+        app.take_effects();
+        app
+    };
+    let offer = Some(Question::Part(SystemPart::Music));
+    for text in ["Open the music, please", "Zeig mir meine Musik"] {
+        let mut app = fresh();
+        enter(&mut app, text);
+        assert_eq!((app.view, app.question), (View::Chat, offer), "{text}");
+    }
+    for (name, argument) in [
+        ("open_page", r#"{"page": "music"}"#.to_string()),
+        (
+            "do",
+            format!(r#"{{"what": "{}"}}"#, JobId::PlayMusic.job().name),
+        ),
+    ] {
+        let mut app = fresh();
+        called(&mut app, "Something for my ears", name, &argument);
+        assert_eq!((app.view, app.question), (View::Chat, offer), "{name}");
+        let text = &app.messages[1].text;
+        assert_eq!(text, "Music is not on this PC yet. EvolOS can add it.");
+        click(&mut app, Action::Agree);
+        assert_eq!((app.view, app.question), (View::Music, None), "{name}");
+    }
+    let mut app = fresh();
+    for id in [JobId::PauseMusic, JobId::NextSong, JobId::PreviousSong] {
+        let problem = app.can_do(id).unwrap_err();
+        assert!(problem.contains("add it"), "{problem}");
+    }
+    enter(&mut app, "Next song, please");
+    assert_eq!(app.question, None);
 }

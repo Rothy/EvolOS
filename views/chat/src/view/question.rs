@@ -1,6 +1,7 @@
 //! The card that asks before something happens.
 
 use alloc::{
+    format,
     string::{String, ToString},
     vec,
     vec::Vec,
@@ -15,7 +16,8 @@ use evolos_elements::{
     style::{BODY, BUTTON, HEADING, LINE, MARGIN, MUTED, RAISED, TEXT, VEIL},
 };
 use evolos_protocol::Addressing;
-use evolos_setup::network;
+use evolos_setup::{install_text, install_title, network};
+use evolos_system_parts::about;
 
 use super::{Scene, draw_fact};
 use crate::{
@@ -24,6 +26,8 @@ use crate::{
     settings::agreed_to,
     web::Asked,
 };
+
+const REMOVABLE: &str = "You can remove it again in Setup, under Install.";
 
 impl App {
     pub(super) fn draw_question(&mut self, scene: &mut Scene, whole: Rect, question: Question) {
@@ -71,16 +75,21 @@ impl App {
             }
             _ => vec![],
         };
-        let (of_sites, about_sites) = match (question, &self.web.asked) {
+        // Texts of any length.
+        let (long_title, long_text) = match (question, &self.web.asked) {
             (Question::Sites, Some(asked)) => asked.words(),
+            (Question::Part(part), _) => {
+                let text = about(part).choice.as_ref().map_or("", install_text);
+                (install_title(part), format!("{text} {REMOVABLE}"))
+            }
             _ => (String::new(), String::new()),
         };
         let is_for_files = self.web.asked.as_ref().is_some_and(Asked::is_for_files);
         let is_to_send = self.web.asked.as_ref().is_some_and(Asked::is_to_send);
-        let height = if question == Question::Sites {
+        let height = if !long_text.is_empty() {
             let text = scene.measure(|scene| {
                 let place = (0, 0);
-                scene.paragraph(place, BODY, Face::Regular, MUTED, &about_sites, width - 48)
+                scene.paragraph(place, BODY, Face::Regular, MUTED, &long_text, width - 48)
             });
             62 + text + 24 + BUTTON + 24
         } else if facts.is_empty() {
@@ -190,7 +199,11 @@ impl App {
                     _ => "Open",
                 };
                 let agree = (Action::Agree, label, Look::Strong);
-                (&of_sites[..], &about_sites[..], vec![agree, cancel])
+                (&long_title[..], &long_text[..], vec![agree, cancel])
+            }
+            Question::Part(_) => {
+                let agree = (Action::Agree, "Install", Look::Strong);
+                (&long_title[..], &long_text[..], vec![agree, cancel])
             }
             Question::Share
             | Question::SignIn

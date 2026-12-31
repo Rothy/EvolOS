@@ -1,0 +1,10 @@
+[package]
+name = "evolos-system-parts"
+version = "0.2.0"
+edition = "2024"
+license = "Apache-2.0"
+publish = false
+description = "Which parts EvolOS consists of beyond its base"
+
+[dependencies]
+evolos-protocol = { path = "../protocol" }

@@ -16,8 +16,8 @@ use evolos_protocol::{
     Addressing, AnalysisEvent, AnalysisState, AnalysisStep, AutomationEvent, AutomationRequest,
     Choice, DeviceIds, DevicesEvent, DevicesRequest, End, ForDevices, FromView, Joining, KeysEvent,
     KeysState, NetworkCard, PcOrder, RemoteAnswer, RemoteChoice, RemoteEnd, RemoteQuestion,
-    RemoteSession, RemoteWish, Safety, Sensor, Step, ThingId, ToManager, Watched, WifiEvent,
-    WifiState,
+    RemoteSession, RemoteWish, Safety, Sensor, SettingsEvent, Step, SystemPart, ThingId, ToManager,
+    Watched, WifiEvent, WifiState,
 };
 use evolos_setup::{Action as SetupChange, Marked, Section};
 use std::{string::String, time::Duration, vec, vec::Vec};
@@ -177,7 +177,8 @@ fn after(question: Option<Question>) -> Option<Question> {
         Some(Question::Group) => Question::Remote,
         Some(Question::Remote) => Question::Stopped,
         Some(Question::Stopped) => Question::Device,
-        Some(Question::Device) => return None,
+        Some(Question::Device) => Question::Part(SystemPart::Music),
+        Some(Question::Part(_)) => return None,
     })
 }
 
@@ -247,6 +248,13 @@ fn way_to(question: Question) -> (App, Change) {
                 app.device(DevicesEvent::Met(Box::new(met)));
                 app.tick(app.now);
             })
+        }
+        Question::Part(_) => {
+            let mut app = operated();
+            app.settings(SettingsEvent::AllSent);
+            app.take_effects();
+            app.show(View::Chat);
+            (app, |app| app.act(Action::OpenMusic))
         }
         Question::Group => (at_a_group(), |app| {
             app.change_thing(ThingChange::SwitchGroup(group_tests::GARDEN, true));

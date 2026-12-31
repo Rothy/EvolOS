@@ -18,6 +18,7 @@ mod marks;
 pub mod models;
 pub mod network;
 mod other_keys;
+mod parts;
 mod question;
 mod reach;
 mod sections;
@@ -33,6 +34,7 @@ mod wifi;
 pub use drivers::{DriverState, KeptDriver, Origin, listed::Search};
 pub use jobs::section_of;
 pub use marks::{Mark, Marked};
+pub use parts::{install_text, install_title};
 pub use question::key_of;
 pub use sections::LOSES_NETWORK;
 pub use sharing::{Consent, Consents, Part};
@@ -44,7 +46,8 @@ use alloc::{format, string::String};
 use evolos_actions::Call;
 use evolos_protocol::{
     ChosenDisk, DeviceIds, FetchRequest, KeysRequest, LibraryRequest, MixerRequest, ModelsRequest,
-    NetworkRequest, SettingsRequest, TimeRequest, UpdateMode, UpdateRequest, WifiRequest,
+    NetworkRequest, SettingsRequest, SystemPart, TimeRequest, UpdateMode, UpdateRequest,
+    WifiRequest,
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -57,6 +60,8 @@ pub enum Section {
     Sound,
     /// What may be given away of what EvolOS builds.
     Sharing,
+    /// Which parts of EvolOS are here.
+    Parts,
     /// Where EvolOS runs.
     Place,
     /// New versions of EvolOS.
@@ -65,7 +70,7 @@ pub enum Section {
 }
 
 impl Section {
-    pub const ALL: [Section; 10] = [
+    pub const ALL: [Section; 11] = [
         Section::Keyboard,
         Section::Zone,
         Section::Model,
@@ -73,6 +78,7 @@ impl Section {
         Section::Hardware,
         Section::Sound,
         Section::Sharing,
+        Section::Parts,
         Section::Place,
         Section::Updates,
         Section::Power,
@@ -136,6 +142,8 @@ pub enum Action {
     InstallUpdate,
     StopUpdate,
     TrySound,
+    /// Opens the question whether to install or remove this part of EvolOS.
+    Part(SystemPart),
     /// Opens the question whether to erase the disk with this number.
     Install(u32),
     /// Opens the question whether to copy the keys of a stick.
@@ -182,6 +190,8 @@ pub enum Effect {
     Sound(MixerRequest),
     /// A person agreed to erase this disk.
     Install(ChosenDisk),
+    /// Whether this part of EvolOS is here from now on.
+    Part(SystemPart, bool),
 }
 
 /// As on the packaging of disks, such as "2.5 GB".

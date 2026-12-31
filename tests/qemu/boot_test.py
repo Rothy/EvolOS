@@ -98,7 +98,7 @@ SCREEN = (1920, 1080)
 BACK = (230, 28)
 EVOLOS = (78, 28)
 # Behind the click on EvolOS, next to the chat.
-FIRST_VIEW = (187, 285)
+FIRST_VIEW = (78, 285)
 # On the table of the card game.
 STOCK = (548, 215)
 WASTE = (700, 270)
@@ -160,7 +160,8 @@ READY_MADE = [
 ENDLESS = ["Again", " and again,", " and on,"]
 
 # In the order of the panel. The manager does not show itself.
-CELLS = [name for name in ALL_CELLS if name != "manager"]
+# A new stick starts without the player, and the panel does not show it.
+CELLS = [name for name in ALL_CELLS if name not in ("manager", "player")]
 # These have no program of their own. The cells of views are only there while one is open.
 CELLS.insert(CELLS.index("wifi"), "web")
 at = CELLS.index("install") + 1
@@ -1192,13 +1193,13 @@ def ask_for_passphrase(guest: Guest, person: Person, image: Path) -> None:
     guest.expect("[keys] the keys are Open", REPLY_TIMEOUT, log)
     # Now everything comes that would have been there without keys.
     person.finish_setup()
-    guest.expect("[storage] saved 2 settings", REPLY_TIMEOUT, log)
+    guest.expect("[storage] saved 3 settings", REPLY_TIMEOUT, log)
     assert "horse" not in guest.output, "a secret is in the log"
     guest.stop()
 
 
 def ask_at_every_start(guest: Guest, person: Person, image: Path) -> None:
-    log = guest.expect("[storage] found 2 settings", BOOT_TIMEOUT)
+    log = guest.expect("[storage] found 3 settings", BOOT_TIMEOUT)
     person.wait("the question for the passphrase", Picture.shows_lock)
     type_passphrase(person)
     guest.expect("[keys] the keys are Open", REPLY_TIMEOUT, log)
@@ -1207,7 +1208,7 @@ def ask_at_every_start(guest: Guest, person: Person, image: Path) -> None:
 
 
 def start_without_keys(guest: Guest, person: Person, image: Path) -> None:
-    guest.expect("[storage] found 2 settings", BOOT_TIMEOUT)
+    guest.expect("[storage] found 3 settings", BOOT_TIMEOUT)
     person.wait("the question for the passphrase", Picture.shows_lock)
     person.type("forgotten")
     person.press("tab")  # To the button that tries it.
@@ -1492,7 +1493,7 @@ def install(guest: Guest, person: Person, disks: LargeDisks) -> None:
     person.look()
     log = len(guest.output)
     person.ask("switch keyboard to german")
-    guest.expect("[storage] saved 2 settings", REPLY_TIMEOUT, log)
+    guest.expect("[storage] saved 3 settings", REPLY_TIMEOUT, log)
     ask_to_install(person)
     person.press("ret")
     person.look()
@@ -1501,7 +1502,7 @@ def install(guest: Guest, person: Person, disks: LargeDisks) -> None:
     assert "a person chose" not in guest.output
 
     guest.cut_power(has_stick=True)
-    guest.expect("[storage] found 2 settings", BOOT_TIMEOUT)
+    guest.expect("[storage] found 3 settings", BOOT_TIMEOUT)
     person.continue_without_keys()
     wait_without_setup(person)
     agree_to_install(guest, person)
@@ -1512,7 +1513,7 @@ def install(guest: Guest, person: Person, disks: LargeDisks) -> None:
     assert disks.is_empty(1), "half an installation would start"
 
     guest.cut_power(has_stick=True)
-    guest.expect("[storage] found 2 settings", BOOT_TIMEOUT)
+    guest.expect("[storage] found 3 settings", BOOT_TIMEOUT)
     person.continue_without_keys()
     wait_without_setup(person)
     log = agree_to_install(guest, person)
@@ -1536,10 +1537,10 @@ def install(guest: Guest, person: Person, disks: LargeDisks) -> None:
     before = stick.read_bytes()
     guest.cut_power(has_stick=False)
     log = guest.expect("is open for what you save", BOOT_TIMEOUT)
-    log = guest.expect("[storage] found 2 settings", REPLY_TIMEOUT, log)
+    log = guest.expect("[storage] found 3 settings", REPLY_TIMEOUT, log)
     person.continue_without_keys()
     switch_to_us(person)
-    guest.expect("[storage] saved 2 settings", REPLY_TIMEOUT, log)
+    guest.expect("[storage] saved 3 settings", REPLY_TIMEOUT, log)
     guest.stop()
     disks.copy_system(1, copy)
     assert "keyboard us" in read_settings(copy).splitlines()
@@ -1627,11 +1628,13 @@ def set_settings(guest: Guest, person: Person, image: Path) -> None:
     guest.expect("[devices] found 0 devices", REPLY_TIMEOUT)
     person.finish_setup()
     guest.expect("[storage] saved 1 settings", REPLY_TIMEOUT)
+    # EvolOS notes that this stick began without the parts that nobody has installed.
+    guest.expect("[storage] saved 2 settings", REPLY_TIMEOUT)
     person.wait("a warning", Picture.has_warning)
     person.switch_keyboard()
     log = len(guest.output)
     person.ask("switch keyboard to german")
-    guest.expect("[storage] saved 2 settings", REPLY_TIMEOUT, log)
+    guest.expect("[storage] saved 3 settings", REPLY_TIMEOUT, log)
     guest.expect("[storage] saved the hardware report", REPLY_TIMEOUT)
     guest.stop()
     report = read_report(image)
@@ -1641,9 +1644,9 @@ def set_settings(guest: Guest, person: Person, image: Path) -> None:
 
 
 def keep_settings(guest: Guest, person: Person, image: Path) -> None:
-    log = guest.expect("[storage] found 2 settings", BOOT_TIMEOUT)
+    log = guest.expect("[storage] found 3 settings", BOOT_TIMEOUT)
     switch_to_us(person)
-    guest.expect("[storage] saved 2 settings", REPLY_TIMEOUT, log)
+    guest.expect("[storage] saved 3 settings", REPLY_TIMEOUT, log)
     guest.stop()
 
     new, old = image.read_bytes(), image.with_suffix(".old").read_bytes()
@@ -1657,13 +1660,13 @@ def keep_settings(guest: Guest, person: Person, image: Path) -> None:
 
 
 def survive_faults(guest: Guest, person: Person, image: Path) -> None:
-    log = guest.expect("[storage] found 2 settings", BOOT_TIMEOUT)
+    log = guest.expect("[storage] found 3 settings", BOOT_TIMEOUT)
     wait_without_setup(person)
     guest.pull_stick()
     log = guest.expect(": gone", REPLY_TIMEOUT, log)
     switch_to_us(person)
     guest.plug_stick(image)
-    guest.expect("[storage] saved 2 settings", REPLY_TIMEOUT, log)
+    guest.expect("[storage] saved 3 settings", REPLY_TIMEOUT, log)
     guest.stop()
     assert b"keyboard us" in image.read_bytes()
 
@@ -1921,7 +1924,7 @@ SCENES = [
         SoundCard,
     ),
     (
-        "plays music of each format from a stick, jumps in it, and survives a damaged file",
+        "installs the player, plays each format from a stick, survives a damaged file, and removes it",
         play_music,
         None,
         MusicStick,

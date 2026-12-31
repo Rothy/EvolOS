@@ -15,7 +15,7 @@ pub fn state_color(state: CellState) -> u32 {
     match state {
         CellState::Running => LIVING,
         CellState::Restarting | CellState::Failed => AMBER,
-        CellState::NotNeeded => MUTED,
+        CellState::NotNeeded | CellState::NotInstalled => MUTED,
     }
 }
 
@@ -44,12 +44,14 @@ fn places(cells: &[CellInfo]) -> Vec<Option<(i32, i32)>> {
         .collect();
     let mut done = 0;
     // These cells are there only with a driver of the person, an open view, an open
-    // camera, or somebody who sees this screen from another computer.
+    // camera, or somebody who sees this screen from another computer. Parts of EvolOS
+    // that nobody installed are not there at all.
     let is_empty = |cell: &CellInfo| {
         let comes_and_goes = DRIVER_CELLS.contains(&&*cell.name)
             || VIEW_CELLS.contains(&&*cell.name)
             || ["camera", "remote"].contains(&&*cell.name);
-        comes_and_goes && cell.state == CellState::NotNeeded
+        cell.state == CellState::NotInstalled
+            || comes_and_goes && cell.state == CellState::NotNeeded
     };
     while let Some(&(index, column)) = found.get(done) {
         for next in neighbours(cells, &cells[index]) {

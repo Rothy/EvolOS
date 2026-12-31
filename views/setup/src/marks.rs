@@ -96,6 +96,7 @@ impl Marked for Setup {
             | Action::LookForDriver(place)
             | Action::LoadDriver(place) => key_of(&self.without_driver(place)),
             Action::Install(number) => key_of(&self.installable(number)),
+            Action::Part(part) => key_of(&self.part_is_here(part)),
             Action::CopyKeys => key_of(&self.copyable()),
             Action::InstallUpdate => key_of(&match &self.updates.state {
                 Some(UpdateState::Available { version, .. }) => version.as_str(),

@@ -242,6 +242,15 @@ impl Player {
         });
     }
 
+    /// The player is no part of this EvolOS any more. If it comes back, it starts anew.
+    pub fn removed(&mut self) {
+        *self = Player {
+            is_there: self.is_there,
+            sound: self.sound.take(),
+            ..Player::default()
+        };
+    }
+
     /// Whether it plays or will play in a moment.
     pub fn plays(&self) -> bool {
         self.open.as_ref().is_some_and(Open::plays)

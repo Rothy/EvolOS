@@ -9,8 +9,8 @@ use evolos_protocol::{
     DeviceThing, DevicesEvent, DevicesRequest, DevicesState, FIRST_ACCEPTED, FromManager, Hand,
     Harm, Key, MAX_TEXT, Missed, PassedEvent, PassedRequest, PcOrder, Question, RemoteAnswer,
     RemoteAway, RemoteChoice, RemoteEnd, RemoteSecret, RemoteSession, RemoteSide, Scene, Seed,
-    Service, SessionEvent, SessionRequest, SessionStart, ShowEvent, ShowRequest, Thing, ThingId,
-    ThingKind, ToManager, UnitConnectionRequest, VERSION, What, WifiName, WindowEvent,
+    Service, SessionEvent, SessionRequest, SessionStart, ShowEvent, ShowRequest, SystemPart, Thing,
+    ThingId, ThingKind, ToManager, UnitConnectionRequest, VERSION, What, WifiName, WindowEvent,
     WindowRequest, keys,
 };
 use serde::Serialize;
@@ -109,6 +109,10 @@ pub fn foreign() -> Vec<Vec<u8>> {
         encode(&ToManager::Restart),
         encode(&ToManager::RestartFromAfar),
         encode(&ToManager::WifiKept),
+        encode(&ToManager::Part {
+            part: SystemPart::Music,
+            is_here: false,
+        }),
         encode(&DevicesRequest::AllowRemote(always)),
         encode(&DevicesRequest::OrderPc {
             to: device,

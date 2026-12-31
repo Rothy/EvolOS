@@ -20,8 +20,8 @@ use alloc::{string::String, vec::Vec};
 use core::{mem::take, time::Duration};
 use evolos_device::{PublicKey, Right};
 use evolos_protocol::{
-    DeviceKind, DevicesEvent, DevicesRequest, MAX_TAGS, MAX_WIFI_RULES, MoveEnd, MoveState,
-    MoveStep, Moving, Tag, WifiName, WifiRule, add_tag, can_change_wifi, wifi_for,
+    DeskState, DeviceKind, DevicesEvent, DevicesRequest, MAX_TAGS, MAX_WIFI_RULES, MoveEnd,
+    MoveState, MoveStep, Moving, Tag, WifiName, WifiRule, add_tag, can_change_wifi, wifi_for,
 };
 use evolos_setup::key_of;
 
@@ -141,6 +141,8 @@ pub(crate) struct Wifi {
     /// The parts that arrived, until all are there.
     coming: Vec<WifiRule>,
     pub moving: Option<Moving>,
+    /// It still ran when the computer that said so was lost.
+    is_move_old: bool,
     pace: Option<Pace>,
     pub is_open: bool,
     pub filter: Option<Filter>,
@@ -169,6 +171,17 @@ impl Wifi {
     /// Nobody says any more how far a move is, or where the devices are.
     pub fn forget_moves(&mut self) {
         (self.moving, self.pace, self.filter) = (None, None, None);
+    }
+
+    /// Whoever has the devices next says how far a move is, but not that there is none.
+    pub fn check_move(&mut self, state: DeskState) {
+        match state {
+            DeskState::Asking => self.is_move_old = self.runs().is_some(),
+            _ if self.is_move_old || (state == DeskState::Here && self.runs().is_some()) => {
+                (self.moving, self.pace, self.is_move_old) = (None, None, false);
+            }
+            _ => {}
+        }
     }
 
     /// The move that goes on now.
@@ -253,6 +266,7 @@ impl Devices {
             DevicesEvent::Moving(moving) => {
                 self.note_pace(&moving);
                 self.wifi.moving = Some(moving);
+                self.wifi.is_move_old = false;
             }
             _ => {}
         }

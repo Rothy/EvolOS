@@ -4,7 +4,7 @@
 use evolos_device::{PublicKey, Right, Rights};
 use evolos_protocol::{
     Contact, DeskState, DeviceProblem, DeviceWifi, DevicesEvent, DevicesRequest, Harm, KeysState,
-    MoveState, WifiName, WifiRule,
+    MoveEnd, MoveState, MoveStep, Moving, WifiName, WifiRule,
 };
 use std::time::Duration;
 
@@ -421,15 +421,72 @@ fn whoever_waits_reads_it_after_a_second_and_nothing_moves() {
             wait(&mut view, Duration::from_secs(9));
             let (is_said, places) = shown(&mut view);
             assert!(!is_said, "{place}");
+            assert_eq!(view.rest(), None);
             desk(&mut view, DeskState::Asking);
             wait(&mut view, Duration::from_millis(900));
             assert_eq!(shown(&mut view), (false, places.clone()), "{place}");
-            wait(&mut view, Duration::from_millis(200));
+            // The program around it has to draw then.
+            let rest = view.rest().expect("the words come by themselves");
+            assert_eq!(rest, Duration::from_millis(100));
+            wait(&mut view, rest);
             assert_eq!(shown(&mut view), (true, places.clone()), "{place}");
+            assert_eq!(view.rest(), None);
             desk(&mut view, DeskState::Open);
             assert_eq!(shown(&mut view), (false, places), "{place}");
         }
     }
+}
+
+/// Nobody says that there is no move. So one that ran at a computer that is gone would run on
+/// the screen for ever.
+#[test]
+fn a_move_goes_with_the_computer_that_said_so() {
+    let moving = |step| {
+        DevicesEvent::Moving(Moving {
+            network: WifiName("Home".into()),
+            done: 0,
+            all: 2,
+            step,
+        })
+    };
+    let words = "Moving to";
+    let running = || {
+        let mut view = at("Cellar", DeskState::Open);
+        view.event(moving(MoveStep::At(OTHER)));
+        view.act(Action::Wifi(WifiAct::Open));
+        says(&mut view, words);
+        view
+    };
+    // Another one has the devices.
+    let mut view = running();
+    desk(&mut view, DeskState::Asking);
+    says(&mut view, words);
+    desk(&mut view, DeskState::Open);
+    never_says(&mut view, words);
+    // The same one is back and says it again.
+    let mut view = running();
+    desk(&mut view, DeskState::Asking);
+    view.event(moving(MoveStep::Waits));
+    desk(&mut view, DeskState::Open);
+    says(&mut view, words);
+    // This computer has them now.
+    let keeps_list = |view: &mut Devices| {
+        view.event(with_managers("Home", vec![manager(1, "Study")]));
+        desk(view, DeskState::Here);
+    };
+    keeps_list(&mut view);
+    never_says(&mut view, words);
+    // How it ended stays.
+    let mut view = at("Cellar", DeskState::Open);
+    let end = MoveStep::Over(MoveEnd::Replaced);
+    view.event(moving(end));
+    let ended = |view: &Devices| view.wifi.moving.as_ref().map(|moving| moving.step);
+    for state in [DeskState::Asking, DeskState::Open] {
+        desk(&mut view, state);
+        assert_eq!(ended(&view), Some(end), "{state:?}");
+    }
+    keeps_list(&mut view);
+    assert_eq!(ended(&view), Some(end));
 }
 
 /// The computer that started the unit has no name. The page has a button only if it helps.

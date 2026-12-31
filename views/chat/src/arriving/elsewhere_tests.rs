@@ -109,6 +109,21 @@ fn a_typed_password_is_still_mentioned_at_the_end() {
     );
 }
 
+/// Nothing else happens in this second, so the chat has to wake up by itself.
+#[test]
+fn the_list_says_after_a_moment_that_it_asks() {
+    let mut app = in_study("Kitchen", DeskState::Open);
+    enter(&mut app, "show devices");
+    pass(&mut app, 5000);
+    let asking = "Asking for the state of your devices.";
+    becomes(&mut app, DeskState::Asking);
+    assert_silent(&mut app, asking);
+    let rest = app.rest().expect("a moment");
+    assert!(rest <= core::time::Duration::from_secs(1), "{rest:?}");
+    pass(&mut app, 1000);
+    assert_says(&mut app, asking);
+}
+
 #[test]
 fn the_card_waits_for_the_other_computer_and_follows_it() {
     let mut app = in_study("Kitchen", DeskState::Asking);

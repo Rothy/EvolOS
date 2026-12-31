@@ -302,6 +302,7 @@ impl Devices {
         if self.desk.state != state {
             self.desk.state = state;
             self.desk.since = self.now;
+            self.wifi.check_move(state);
         }
         self.check_desk();
     }
@@ -398,6 +399,13 @@ impl Devices {
         let is_asked = matches!(self.desk.state, DeskState::Here | DeskState::Asking);
         let is_long = self.now.saturating_sub(self.desk.since) >= SHORT;
         is_asked && is_long && !self.keeps_list()
+    }
+
+    /// Until the page says by itself that another computer is asked.
+    pub fn rest(&self) -> Option<Duration> {
+        let is_asked = matches!(self.desk.state, DeskState::Here | DeskState::Asking);
+        let left = SHORT.saturating_sub(self.now.saturating_sub(self.desk.since));
+        Some(left).filter(|left| is_asked && !self.keeps_list() && !left.is_zero())
     }
 
     /// Why nobody can change devices here now, with the button that helps.

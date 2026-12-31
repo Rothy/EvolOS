@@ -626,7 +626,8 @@ impl App {
     /// Until something changes by itself.
     pub fn rest(&self) -> Option<Duration> {
         // The lists say how long ago something was.
-        let has_times = matches!(self.view, View::Devices | View::Automation);
+        let is_list = self.view == View::Devices;
+        let has_times = is_list || self.view == View::Automation;
         // A wish without an answer ends after a while, also behind another view.
         let has_times = has_times || self.automation.is_waiting() || self.automation.may_alert();
         let of_devices = has_times.then_some(Duration::from_secs(30));
@@ -641,6 +642,7 @@ impl App {
             self.rest_of_groups(),
             self.rest_of_screens(),
             self.rest_of_arrival(),
+            is_list.then(|| self.devices.rest()).flatten(),
             of_devices,
         ];
         rests.into_iter().flatten().min()

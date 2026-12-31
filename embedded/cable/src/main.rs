@@ -19,13 +19,13 @@ use std::{
 
 use evolos_cable::{
     about, description, events, health, heard, key, list, listed, looked, managers, measuring_pin,
-    network, owners, part, permits, picture, publishers, refusal, rights, rule, rules, speed,
-    status, targets, task, voltage,
+    network, networks, owners, part, permits, picture, publishers, refusal, rights, rule, rules,
+    speed, status, targets, task, voltage,
 };
 use evolos_device::{
     Access, Change, Functions, Kind, LastUpdate, Link, Managers, Name, NetworkStatus, Owner, PART,
-    Password, Permit, PublicKey, Publisher, Refusal, Reply, Request, Rights, Rule, Target, VERSION,
-    Values,
+    Password, Permit, PublicKey, Publisher, Refusal, Reply, Request, Rights, Rule, Target, Used,
+    VERSION, Values,
     frame::{self, Frame, MAX_FRAME, Receiver},
 };
 use evolos_recognize::{Adapter, Look, adapter};
@@ -80,7 +80,16 @@ cable [--port PORT | --device NAME] COMMAND
   listen end          let go of the wire
   wifi                how the device is connected
   wifi join NETWORK   try another network, and keep it if it works
-  wifi leave          forget the network and its password
+  wifi leave          forget all networks and their passwords
+  wifi networks       the two networks that the device knows, and which it uses
+  wifi prepare NETWORK
+                      keep a second network for when the first does not work. It
+                      can have the same name and a new password
+  wifi move NETWORK   go to another network, and come back unless somebody
+                      confirms it there within two minutes
+  wifi confirm first|second|trial [keep]
+                      stay in this network and forget the other one, or keep it
+                      as the second. Only with --device
   name NAME           give the device a name
   owners              the key of the device, and who may use it
   update FILE         sign a firmware, send it and see whether it works
@@ -184,6 +193,20 @@ fn run(port: Option<String>, device: Option<String>, arguments: &[&str]) -> Resu
         ["wifi"] => Request::Network,
         ["wifi", "leave"] => Request::Leave,
         ["wifi", "join", name] => Request::Join(access(name)?),
+        ["wifi", "networks"] => Request::Networks,
+        ["wifi", "prepare", name] => Request::Prepare(access(name)?),
+        ["wifi", "move", name] => Request::Move(access(name)?),
+        ["wifi", "confirm", which, rest @ ..] if matches!(rest, [] | ["keep"]) => {
+            Request::Confirm {
+                which: match *which {
+                    "first" => Used::First,
+                    "second" => Used::Second,
+                    "trial" => Used::Trial,
+                    _ => return Err(HELP.into()),
+                },
+                keep_other: !rest.is_empty(),
+            }
+        }
         ["name", name] => Request::Rename(named(name)?),
         ["state", name] => Request::Status(named(name)?),
         ["rules"] => Request::Rules,
@@ -258,10 +281,7 @@ fn run(port: Option<String>, device: Option<String>, arguments: &[&str]) -> Resu
     }
     let mut reply = device.ask(&request)?;
     let end = Instant::now() + JOIN;
-    while let Reply::Network(status) = &reply
-        && matches!(status.change, Change::Trying(_))
-        && Instant::now() < end
-    {
+    while is_trying(&request, &reply) && Instant::now() < end {
         sleep(Duration::from_millis(500));
         match device.ask(&Request::Network) {
             Ok(next) => reply = next,
@@ -273,7 +293,7 @@ fn run(port: Option<String>, device: Option<String>, arguments: &[&str]) -> Resu
             }
         }
     }
-    if let (Request::Join(_), Reply::Network(status)) = (&request, &reply)
+    if let (Request::Join(_) | Request::Move(_), Reply::Network(status)) = (&request, &reply)
         && matches!(status.change, Change::Failed(..))
     {
         return Err(network(status));
@@ -347,6 +367,18 @@ fn named(name: &str) -> Result<Name, String> {
 
 /// Asks for the password, so that it is neither on the screen nor in the
 /// history of the terminal.
+/// Whether the device is still on its way into another network.
+fn is_trying(request: &Request, reply: &Reply) -> bool {
+    match reply {
+        Reply::Networks(_) => matches!(request, Request::Move(_)),
+        Reply::Network(status) => {
+            matches!(status.change, Change::Trying(_))
+                && !matches!(status.link, Link::Connected { .. })
+        }
+        _ => false,
+    }
+}
+
 fn access(name: &str) -> Result<Access, String> {
     let short = name
         .try_into()
@@ -370,6 +402,7 @@ fn answer(request: &Request, reply: &Reply) -> Result<String, String> {
     Ok(match reply {
         Reply::About(facts) => about(facts),
         Reply::Functions(functions) => listed(functions),
+        Reply::Networks(all) => networks(all),
         Reply::Described(cautions) => {
             let mut text = String::from("Saved. All outputs are in their safe state.");
             for caution in cautions {

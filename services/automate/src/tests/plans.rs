@@ -429,6 +429,29 @@ fn a_single_time_goes_once_it_has_worked() {
     });
 }
 
+/// It needs no device, so nothing about one stands in its way.
+#[test]
+fn what_a_person_wants_to_hear_stays_until_they_remove_it() {
+    quiet_and_busy(|| {
+        let mut home = Home::with_door(None);
+        home.set_clock(MONDAY);
+        let oven = Plan {
+            target: Target::You("Look at the oven".into()),
+            ..once(6 * 60 + 30, PlanDoes::Tells)
+        };
+        home.make_plan(&oven);
+        assert_eq!(home.state_of(1), PlanState::Ready);
+        assert_eq!(home.pass(3600), []);
+        assert_eq!(home.state_of(1), PlanState::Ready);
+        assert!(home.plans[&1].last.is_some());
+        let kept = home.kept.last().unwrap().clone();
+        let mut home = Home::with_door(Some(&kept));
+        home.set_clock(MONDAY + 7200);
+        assert_eq!(home.state_of(1), PlanState::Missed);
+        assert_eq!(home.plans[&1].plan, oven);
+    });
+}
+
 #[test]
 fn what_is_on_goes_off_after_a_restart() {
     quiet_and_busy(|| {

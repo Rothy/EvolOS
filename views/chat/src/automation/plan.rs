@@ -77,6 +77,7 @@ pub(super) fn missing(what: NoWish) -> &'static str {
         NoWish::OnlyOnForAWhile => {
             "Only something that turns on can go back by itself. Should it turn on for this time?"
         }
+        NoWish::Words => "What should EvolOS say? Up to 80 letters are possible.",
         NoWish::WhileATime => "A time of day is over at once. For how long should it stay on?",
     }
 }
@@ -183,7 +184,7 @@ impl App {
             self.automation.look_away();
         }
         self.tell_zone();
-        // It hears of the time only while it is open.
+        // Somebody can have set the clock since the last tick.
         self.automation.set_clock(self.setup.clock.on_the_wall());
         self.automation.propose(wish, about)
     }

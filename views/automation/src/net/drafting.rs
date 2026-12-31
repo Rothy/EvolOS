@@ -69,6 +69,7 @@ impl Automation {
             _ => None,
         };
         let has_focus = self.focus.is_some();
+        let is_you = matches!(key, Key::You);
         let Some(draft) = &mut self.net.draft else {
             return false;
         };
@@ -78,7 +79,11 @@ impl Automation {
                 draft.missing()
             }
             (_, Some(target)) => {
-                draft.target = Some(target);
+                draft.switch(target);
+                draft.missing()
+            }
+            _ if is_you => {
+                draft.tell_you();
                 draft.missing()
             }
             // The list says why this one does not switch by itself.
@@ -184,12 +189,13 @@ impl Automation {
             Some(Key::Output(id)) => {
                 let number = self.things.number_of(&id);
                 if number.is_some_and(|number| self.is_harmless(number)) {
-                    draft.target = Some(Target::Output(id));
+                    draft.switch(Target::Output(id));
                 }
             }
             Some(Key::Group(number)) if self.is_group_harmless(number) => {
-                draft.target = Some(Target::Group(number));
+                draft.switch(Target::Group(number));
             }
+            Some(Key::You) => draft.tell_you(),
             _ => {}
         }
         let part = draft.missing();
@@ -319,10 +325,15 @@ impl Automation {
                 draft.show(part);
             }
             DraftStep::Output(_) | DraftStep::Group(_) => {
-                if target.is_none() {
+                let Some(target) = target else {
                     return;
-                }
-                draft.target = target;
+                };
+                draft.switch(target);
+                let part = draft.missing();
+                draft.show(part);
+            }
+            DraftStep::You => {
+                draft.tell_you();
                 let part = draft.missing();
                 draft.show(part);
             }
@@ -339,7 +350,8 @@ impl Automation {
             }
             DraftStep::Does(does) => {
                 let is_time = draft.start.as_ref().is_some_and(PlanStart::is_time);
-                if does == PlanDoes::While && is_time {
+                let is_told = draft.does == PlanDoes::Tells;
+                if does == PlanDoes::While && is_time || is_told {
                     return;
                 }
                 draft.does = match does {
@@ -411,7 +423,7 @@ impl Automation {
                 next = part.and_then(|part| draft.go_on(part));
             }
             DraftStep::Dial(_) => next = Some(step(did)),
-            DraftStep::Search => next = Some(step(did)),
+            DraftStep::Search | DraftStep::Words => next = Some(step(did)),
             DraftStep::Save | DraftStep::Cancel => {}
         }
         // Whoever opens it wants to say from when to when.
@@ -419,9 +431,18 @@ impl Automation {
             draft.suggest_between(EVENING);
         }
         let part = draft.open;
+        // There is nothing else to do there.
+        let begins_words = part == Some(Part::Words) && did != DraftStep::Words;
+        if begins_words {
+            next = Some(step(DraftStep::Words));
+        }
         self.net.changed();
         // A person who writes needs the focus, whatever they used before.
-        let writes = matches!(did, DraftStep::Dial(_) | DraftStep::Search);
+        let writes = begins_words
+            || matches!(
+                did,
+                DraftStep::Dial(_) | DraftStep::Search | DraftStep::Words
+            );
         if writes || has_focus && next.is_some() {
             return self.go(next);
         }
@@ -431,6 +452,7 @@ impl Automation {
                 | DraftStep::Value(_)
                 | DraftStep::Output(_)
                 | DraftStep::Group(_)
+                | DraftStep::You
         );
         if has_focus && (changes_part || matches!(did, DraftStep::Does(_))) {
             self.go(Some(match part {
@@ -468,6 +490,7 @@ impl Automation {
             Ok(()) if self.day_and_minute().is_some_and(is_over) => Some(words::IS_OVER),
             Ok(()) => None,
             Err(Senseless::NoDay) => Some(words::NO_DAY),
+            Err(Senseless::Words) => Some(words::NO_WORDS),
             Err(Senseless::Between) => Some(words::SAME_TIME),
             Err(_) => Some(words::SENSELESS),
         }

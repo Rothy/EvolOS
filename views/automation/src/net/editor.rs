@@ -20,7 +20,7 @@ use evolos_protocol::{PlanDoes, PlanStart, Side};
 
 use super::{
     choices::{Row, why_not},
-    dials::{Known, draw_between, draw_long, draw_other_start, draw_time},
+    dials::{Known, draw_between, draw_long, draw_other_start, draw_time, draw_words},
     draft::{Dial, Draft, DraftStep},
     kind::Kind,
     paths::Names,
@@ -266,6 +266,7 @@ impl Automation {
                 scene.radio(at, words::WHAT_DOES, &choices, selected)
             }
             Part::For => draw_long(scene, narrow, draft),
+            Part::Words => draw_words(scene, narrow, draft),
             Part::Between => draw_between(scene, narrow, draft),
         }
     }
@@ -415,6 +416,13 @@ impl Automation {
         let is_target = draft.open == Some(Part::Target);
         let (step, name, about, no, is_chosen) = match row {
             Row::Title(_) => return false,
+            Row::You => (
+                DraftStep::You,
+                words::TELL_ME.into(),
+                words::TELL_ME_WHERE.into(),
+                None,
+                matches!(draft.target, Some(Target::You(_))),
+            ),
             Row::Group(number) => {
                 let name = self.groups.get(*number).map(|known| &known.group.name);
                 let no = (!self.is_group_harmless(*number)).then_some(words::GROUP_MAY_HARM);
@@ -589,6 +597,9 @@ impl Automation {
         let note = match (why_not, &draft.start) {
             _ if is_saving => words::SAVING,
             (Some(why), _) => why,
+            (None, Some(PlanStart::Once { .. })) if draft.does == PlanDoes::Tells => {
+                words::TELLS_ONCE
+            }
             (None, Some(PlanStart::Once { .. })) => words::ONCE_ON,
             (None, Some(PlanStart::At { .. } | PlanStart::Sun { .. })) => words::WHILE_ON,
             (None, _) => words::WHILE_ON_SLOW,

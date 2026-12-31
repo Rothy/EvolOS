@@ -1,7 +1,7 @@
 //! An automation that a person makes or changes, until it is saved. Each part of its
 //! sentence opens a few choices.
 
-use alloc::vec::Vec;
+use alloc::{string::String, vec::Vec};
 use evolos_elements::{
     editor::{Edit, Editor},
     field::{Limits, number_text},
@@ -9,7 +9,7 @@ use evolos_elements::{
     font::Fonts,
 };
 use evolos_protocol::{
-    KnownPlan, LONGEST, MINUTES_OF_DAY, MOST_FROM_SUN, Plan, PlanDoes, PlanStart, Target,
+    KnownPlan, LONGEST, MAX_TOLD, MINUTES_OF_DAY, MOST_FROM_SUN, Plan, PlanDoes, PlanStart, Target,
 };
 
 use super::{choices::Row, kind::Kind, sentence::Part, state::Step, words};
@@ -17,6 +17,8 @@ use crate::state::Action;
 
 /// Letters in the search and in a number.
 const MOST_LETTERS: usize = 40;
+/// Letters that EvolOS tells. Four bytes are the longest letter.
+const MOST_TOLD: usize = MAX_TOLD / 4;
 const MOST_DIGITS: usize = 10;
 /// Minutes for one click.
 const MINUTES: u16 = 5;
@@ -51,6 +53,10 @@ pub enum DraftStep {
     Value(u32),
     Output(u32),
     Group(u32),
+    /// The person hears of it.
+    You,
+    /// Goes to what EvolOS tells them, to write it.
+    Words,
     On(bool),
     Above(bool),
     Does(PlanDoes),
@@ -88,6 +94,7 @@ pub(crate) struct Draft {
     pub begins: Option<Kind>,
     pub number: Editor,
     pub search: Editor,
+    pub words: Editor,
     pub scroll: Scroll,
     /// What can be chosen. `None` after a change, until somebody looks.
     pub(super) rows: Option<Vec<Row>>,
@@ -128,6 +135,7 @@ impl Draft {
             begins: None,
             number: Editor::line(MOST_DIGITS),
             search: Editor::line(MOST_LETTERS),
+            words: Editor::line(MOST_TOLD),
             scroll: Scroll::default(),
             rows: None,
             typed: None,
@@ -218,7 +226,34 @@ impl Draft {
         match (&self.start, &self.target) {
             (None, _) => Some(Part::Start),
             (_, None) => Some(Part::Target),
+            // A time says nothing about why.
+            (Some(start), Some(Target::You(words))) if start.is_time() && words.is_empty() => {
+                Some(Part::Words)
+            }
             _ => None,
+        }
+    }
+
+    /// Something is switched, and nobody is told.
+    pub fn switch(&mut self, target: Target) {
+        self.target = Some(target);
+        if self.does == PlanDoes::Tells {
+            self.does = PlanDoes::TurnsOn;
+        }
+    }
+
+    /// The person is told, and nothing is switched. What they wrote stays.
+    pub fn tell_you(&mut self) {
+        if !matches!(self.target, Some(Target::You(_))) {
+            self.target = Some(Target::You(String::new()));
+        }
+        self.does = PlanDoes::Tells;
+    }
+
+    pub fn edit_words(&mut self, fonts: &mut Fonts, edit: Edit) {
+        self.words.edit(fonts, edit);
+        if let Some(Target::You(words)) = &mut self.target {
+            *words = self.words.text().trim().into();
         }
     }
 
@@ -238,6 +273,9 @@ impl Draft {
             (Some(PlanStart::Value { .. }), Some(Part::Start)) => Some(Kind::Values),
             _ => None,
         };
+        if let (Some(Part::Words), Some(Target::You(words))) = (part, &self.target) {
+            self.words.set(words);
+        }
         self.write_number();
     }
 
@@ -423,6 +461,7 @@ impl Draft {
         let part = self.missing();
         self.show(part);
         Some(step(match part {
+            Some(Part::Words) => DraftStep::Words,
             Some(part) => DraftStep::Open(part),
             None => DraftStep::Open(from),
         }))

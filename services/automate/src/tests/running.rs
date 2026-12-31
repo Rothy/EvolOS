@@ -32,6 +32,7 @@ impl World for Room {
         let all = self.outputs.keys().filter(|id| match &plan.target {
             Target::Output(target) => target == *id,
             Target::Group(_) => true,
+            Target::You(_) => false,
         });
         all.cloned().collect()
     }
@@ -380,6 +381,45 @@ fn a_single_time_is_finished_only_when_all_of_it_worked() {
     stage.running.attempt(1, true, stage.now, &stage.room);
     stage.look();
     assert_eq!(stage.running.finished(), [1]);
+}
+
+/// Says the words and switches nothing.
+fn tells(plan: Plan) -> Plan {
+    Plan {
+        target: Target::You("Look at the oven".into()),
+        does: PlanDoes::Tells,
+        ..plan
+    }
+}
+
+#[test]
+fn what_a_person_wants_to_hear_switches_nothing_and_waits_for_them() {
+    let plans = [
+        tells(once(MONDAY, 6, 30, PlanDoes::TurnsOn)),
+        tells(door(true, PlanDoes::TurnsOn)),
+    ];
+    let mut stage = Stage::at(MONDAY, plans);
+    stage.contact(Some(false));
+    stage.wait(30 * 60);
+    let last = LastRun {
+        at: stage.now,
+        result: Some(Ok(())),
+    };
+    assert_eq!((stage.last(), stage.running.last(2)), (Some(last), None));
+    stage.contact(Some(true));
+    let last = LastRun {
+        at: stage.now,
+        ..last
+    };
+    assert_eq!(stage.running.last(2), Some(last));
+    stage.wait(DAY);
+    // Only the person ends it, once they have seen it.
+    assert_eq!(stage.running.finished(), []);
+    assert!(!stage.running.is_missed(1) && stage.lamp().is_empty());
+    assert!(!stage.running.is_running(1) && stage.running.still().is_empty());
+    // They can still hear of it after a restart.
+    stage.restart(Stills::new(), Some(MONDAY + 60));
+    assert!(stage.running.is_missed(1) && stage.running.finished().is_empty());
 }
 
 #[test]

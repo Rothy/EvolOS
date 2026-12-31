@@ -105,7 +105,27 @@ def make_automations(guest: Guest, person: Person, device: FakeDevice, own: str)
     save(guest, person, 4)
     person.guest.screenshot(ROOT / "target" / "plans-sunset-saved.png")
     person.press("esc")
+    be_reminded(guest, person)
     person.shut_down()
+
+
+def be_reminded(guest: Guest, person: Person) -> None:
+    """Above the chat, until the person has seen it."""
+    chat = person.look()
+    propose(person, "Remind me in 2 minutes to look at the oven")
+    guest.screenshot(ROOT / "target" / "plans-reminder.png")
+    log = len(guest.output)
+    save(guest, person, 5)
+    person.press("esc")
+    person.wait("the chat", lambda now: now == chat)
+    guest.expect("[automate] plan 6 tells the person", 4 * MINUTE, log)
+    person.wait("the reminder above the chat", lambda now: now != chat)
+    person.look()
+    guest.screenshot(ROOT / "target" / "plans-reminder-told.png")
+    person.press("shift-tab")  # Got it, the last button
+    person.press("ret")
+    guest.expect("[automate] nets: 1, plans: 4", REPLY_TIMEOUT, log)
+    person.wait("the chat without the reminder", lambda now: now == chat)
 
 
 def propose(person: Person, sentence: str) -> None:
@@ -131,7 +151,7 @@ def follow_window(guest: Guest, person: Person) -> None:
         person.press("tab")
     person.press("ret")
     person.look()
-    for _ in ["What it does", "At any time", LIGHT]:
+    for _ in ["What it does", "At any time", "Tell me", LIGHT]:
         person.press("tab")
     person.press("ret")
     person.look()

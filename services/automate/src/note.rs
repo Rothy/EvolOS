@@ -37,6 +37,8 @@ pub enum Note {
     PlanSwitches(u32, bool, usize),
     /// It started, but there is nothing that it may switch.
     PlanCannot(u32),
+    /// It has something to tell the person.
+    PlanTells(u32),
     /// In how many groups something is open, silent or gone, and a person wants to
     /// hear of it.
     GroupsNeed(usize),
@@ -78,6 +80,7 @@ impl fmt::Display for Note {
             Note::PlanSwitches(plan, true, count) => write!(f, "plan {plan} turns on: {count}"),
             Note::PlanSwitches(plan, false, count) => write!(f, "plan {plan} turns off: {count}"),
             Note::PlanCannot(plan) => write!(f, "plan {plan} may switch nothing"),
+            Note::PlanTells(plan) => write!(f, "plan {plan} tells the person"),
             Note::GroupsNeed(count) => write!(f, "groups that need a person: {count}"),
             Note::Needs(count) => write!(f, "sensors that need a person: {count}"),
             Note::CannotRemember => f.write_str("cannot read what was wanted"),

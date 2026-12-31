@@ -126,7 +126,8 @@ const LEADS: &str = "am on this diesen kommenden";
 const NO_DAY: &str = "am jeden jede guten im der den";
 
 /// Takes a single day out of the sentence, with the part of the day if somebody said it.
-pub(super) fn take_day(words: &mut [Word]) -> Option<(OneDay, Option<DayPart>)> {
+/// With `goes_on`, what somebody wants to be told can follow it, as in "tomorrow to call".
+pub(super) fn take_day(words: &mut [Word], goes_on: bool) -> Option<(OneDay, Option<DayPart>)> {
     let longest = |start: usize| (start + 1..=(start + 4).min(words.len())).rev();
     let mut found = (0..words.len()).find_map(|start| {
         let is_free = |end: usize| words[start..end].iter().all(|word| !word.is_used);
@@ -142,7 +143,7 @@ pub(super) fn take_day(words: &mut [Word]) -> Option<(OneDay, Option<DayPart>)> 
     let (place, one) = found.take()?;
     // Two days are not one, and "heute Nacht" can be today or tomorrow.
     let next = words.get(place.end).map_or("", |word| word.text.as_str());
-    if has("and und or oder to till until bis nacht mittag", next) {
+    if has("and und or oder till until bis nacht mittag", next) || next == "to" && !goes_on {
         return None;
     }
     words[place.clone()]

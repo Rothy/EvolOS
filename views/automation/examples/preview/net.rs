@@ -315,6 +315,9 @@ fn furnished() -> Home {
         PlanState::TargetAway,
         Some(Err(ControlProblem::Unreachable)),
     );
+    let bell = goes(id("Terrace door", "Living room"), false);
+    let you = Target::You("Close the cat flap".into());
+    home.plan(bell, you, PlanDoes::Tells);
     home.view.event(AutomationEvent::Sensor(Sensor {
         room: Some("Cellar".into()),
         what_for: Some(Use::Freezer),
@@ -407,6 +410,15 @@ fn save_choices(folder: &Path) {
     save(&mut home.view, folder, "net-20-opens", USUAL);
     draft(&mut home, DraftStep::Value(1));
     save(&mut home.view, folder, "net-21-limit", USUAL);
+    draft(&mut home, DraftStep::Begins(Kind::Times));
+    draft(&mut home, DraftStep::You);
+    save(&mut home.view, folder, "net-22-tell-me", USUAL);
+    for letter in "Take the bins out".chars() {
+        home.view.write(&mut Fonts::new(), letter);
+    }
+    save_all(&mut home, folder, "net-23-words");
+    draft(&mut home, DraftStep::Done);
+    save(&mut home.view, folder, "net-24-reminder", USUAL);
 }
 
 fn save_nets(folder: &Path) {

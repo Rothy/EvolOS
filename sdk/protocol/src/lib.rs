@@ -126,8 +126,8 @@ pub use moving::{
 };
 pub use nets::{
     EVERY_DAY, FIRST_NET, Joins, KnownPlan, LONGEST, LastRun, MAX_JOINED, MAX_NET_NAME, MAX_NETS,
-    MAX_PLANS, MINUTES_OF_DAY, MOST_FROM_SUN, Net, NetDevice, Plan, PlanDoes, PlanStart, PlanState,
-    Senseless, Target, WEEKEND, WORKDAYS,
+    MAX_PLANS, MAX_TOLD, MINUTES_OF_DAY, MOST_FROM_SUN, Net, NetDevice, Plan, PlanDoes, PlanStart,
+    PlanState, Senseless, Target, WEEKEND, WORKDAYS,
 };
 pub use own_files::{
     MAX_ENDING, MAX_ENDINGS, MAX_FILE_NAME, MAX_FOLDER_NAME, MAX_OWN_FILES, OpenFileEvent,

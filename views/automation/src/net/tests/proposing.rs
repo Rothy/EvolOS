@@ -226,6 +226,29 @@ fn a_value_needs_the_unit_that_was_said() {
 }
 
 #[test]
+fn a_proposal_is_where_its_lamp_is() {
+    let mut view = home();
+    let mut lost = output(20, "string", "", Some(false));
+    lost.room = None;
+    view.event(AutomationEvent::Thing(lost));
+    let place = |view: &mut Automation| {
+        view.refresh_net();
+        let model = &view.net.model;
+        let mut drafts = model.paths.iter();
+        let draft = drafts.find(|path| path.source == Source::Draft).unwrap();
+        model.places[draft.place].name.clone()
+    };
+    assert_eq!(view.propose(&wish(daily(), "string"), Meant::New), Ok(()));
+    assert_eq!(place(&mut view), "Without a room");
+    draft_is_dropped(&mut view);
+    assert_eq!(view.propose(&wish(daily(), "lamp"), Meant::New), Ok(()));
+    assert_eq!(place(&mut view), "Kitchen");
+    draft_is_dropped(&mut view);
+    act(&mut view, Step::New);
+    assert_eq!(place(&mut view), "...", "nothing is chosen yet");
+}
+
+#[test]
 fn a_value_can_start_something() {
     let mut view = home();
     let start = |name: &str| StartWish::Value {

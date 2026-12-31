@@ -30,6 +30,8 @@ struct Net {
     lines: Vec<[(usize, u32); 2]>,
     accepted: u32,
     announced: Vec<(usize, Announcement)>,
+    /// No computer reaches another one.
+    is_cut: bool,
 }
 
 fn at(pc: usize) -> SocketAddr {
@@ -59,12 +61,15 @@ impl Net {
             }
             UnitConnectionRequest::Find => {
                 for (one, unit) in &self.announced {
-                    if *one != who {
+                    if *one != who && !self.is_cut {
                         let (unit, at) = (unit.clone(), at(*one));
                         events.push((who, UnitConnectionEvent::Found { unit, at }));
                     }
                 }
                 events.push((who, UnitConnectionEvent::Searched));
+            }
+            UnitConnectionRequest::Open { id, .. } if self.is_cut => {
+                events.push((who, line(ConnectionEvent::Closed { id })));
             }
             UnitConnectionRequest::Open { id, to } => {
                 let there = FIRST_ACCEPTED + self.accepted;
@@ -97,6 +102,16 @@ impl Net {
             UnitConnectionRequest::Listen(_) | UnitConnectionRequest::Pass { .. } => {}
         }
         events
+    }
+
+    fn cut(&mut self) -> Events {
+        self.is_cut = true;
+        let ends = self.lines.drain(..).flatten();
+        let closed = ends.map(|(who, id)| {
+            let closed = ConnectionEvent::Closed { id };
+            (who, UnitConnectionEvent::Connection(closed))
+        });
+        closed.collect()
     }
 }
 
@@ -315,6 +330,14 @@ impl Home {
         for sensor in &mut self.sensors {
             sensor.lines.clear();
             sensor.ended.clear();
+        }
+        self.settle();
+    }
+
+    /// The computers do not reach each other any more. The devices do not notice it.
+    pub fn cut_lines(&mut self) {
+        for (to, event) in self.net.cut() {
+            self.pcs[to].units.send(&event).unwrap();
         }
         self.settle();
     }

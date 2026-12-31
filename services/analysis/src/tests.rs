@@ -6,9 +6,9 @@ use std::{string::String, vec, vec::Vec};
 
 /// The guide with a person, a stick and a model around it.
 #[derive(Default)]
-struct World {
-    analysis: Analysis,
-    chat: Vec<AnalysisEvent>,
+pub(crate) struct World {
+    pub(crate) analysis: Analysis,
+    pub(crate) chat: Vec<AnalysisEvent>,
     storage: Vec<PhotosRequest>,
 }
 
@@ -22,7 +22,7 @@ fn jpeg(width: u16, height: u16) -> Vec<u8> {
     data
 }
 
-fn answer(step: &str) -> Value {
+pub(crate) fn answer(step: &str) -> Value {
     json!({
         "name": "A small gateway",
         "stays_closed": false,
@@ -48,24 +48,24 @@ impl World {
         }
     }
 
-    fn request(&mut self, request: AnalysisRequest) {
+    pub(crate) fn request(&mut self, request: AnalysisRequest) {
         self.give(Input::Chat(request));
     }
 
     /// Until the model has its first question.
-    fn begun() -> World {
+    pub(crate) fn begun() -> World {
         let mut world = World::default();
         world.give(Input::ChatConnected);
         world.request(AnalysisRequest::Begin("my old gateway".into()));
         world
     }
 
-    fn step(&self) -> AnalysisStep {
+    pub(crate) fn step(&self) -> AnalysisStep {
         self.analysis.state.step
     }
 
     /// The question that waits, and the photo with it.
-    fn asked(&mut self) -> (String, Vec<u8>) {
+    pub(crate) fn asked(&mut self) -> (String, Vec<u8>) {
         assert_eq!(self.step(), AnalysisStep::Thinking);
         let (mut question, mut photo, mut is_complete) = (String::new(), Vec::new(), false);
         for event in self.chat.drain(..) {
@@ -86,14 +86,14 @@ impl World {
         (question, photo)
     }
 
-    fn says(&mut self, text: &str) {
+    pub(crate) fn says(&mut self, text: &str) {
         for part in parts(text) {
             self.request(AnalysisRequest::Answer(part.into()));
         }
         self.request(AnalysisRequest::Answered(End::Finished));
     }
 
-    fn answers(&mut self, step: &str) {
+    pub(crate) fn answers(&mut self, step: &str) {
         self.says(&answer(step).to_string());
     }
 

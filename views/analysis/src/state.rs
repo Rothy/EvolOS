@@ -12,7 +12,7 @@ use evolos_protocol::{
     Way, keys,
 };
 
-use crate::{helper::Helper, pictures::Pictures};
+use crate::{helper::Helper, pictures::Pictures, usb::Usb};
 
 /// Pixels for each press of an arrow key.
 const LINE: i32 = 52;
@@ -48,6 +48,9 @@ pub enum Action {
     /// The board at USB gets EvolOS Embedded, or a newer one.
     MakeHelper,
     LookAtSpare,
+    /// The device is connected, and EvolOS does not see it.
+    NothingAppears,
+    CannotConnect,
     Again,
     Stop,
     /// Makes room for another device.
@@ -86,6 +89,7 @@ pub struct Analysis {
     pub(crate) ways: Vec<Way>,
     pub(crate) pictures: Pictures,
     pub(crate) helper: Helper,
+    pub(crate) usb: Usb,
     /// The photo that the model looks at.
     pub(crate) shown: Option<u8>,
     /// The model has answered before.
@@ -173,6 +177,7 @@ impl Analysis {
                 if state.step != self.state.step {
                     self.leave_page();
                     self.helper.forget();
+                    self.usb.begin();
                 }
                 if state.step != Step::Thinking {
                     self.shown = None;
@@ -222,7 +227,7 @@ impl Analysis {
         self.pictures.clear();
         (self.model, self.wish) = (old.model, old.wish);
         self.keeps_results = old.keeps_results;
-        self.helper = old.helper;
+        (self.helper, self.usb) = (old.helper, old.usb);
         self.helper.forget();
     }
 
@@ -274,11 +279,16 @@ impl Analysis {
                 self.tell(AnalysisRequest::Show(index));
             }
             Action::CannotShow => self.say_words("I cannot take this photo."),
+            Action::Take if self.state.step == Step::Usb => self.take_seen(),
             Action::Take => self.take_probe(),
             Action::HeardNothing => {
                 self.say_words("I started the device again. It says nothing here.")
             }
             Action::CannotReach => self.say_words("I cannot reach this contact."),
+            Action::NothingAppears => {
+                self.say_words("I connected it. Nothing new appears at the USB of this PC.")
+            }
+            Action::CannotConnect => self.say_words("I cannot connect it by USB."),
             Action::NoBoard => self.say_words("I have no board for the helper."),
             Action::OtherHelper | Action::ProbeAgain => self.helper.forget(),
             Action::MakeHelper | Action::LookAtSpare => {}

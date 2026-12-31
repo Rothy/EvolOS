@@ -107,8 +107,8 @@ impl App {
         let DevicesEvent::Plugged(plugged) = event else {
             return;
         };
-        if self.asks_for_helper() || self.arriving.knows(plugged.port) {
-            // The page itself says what the board is good for.
+        if self.asks_for_usb() || self.arriving.knows(plugged.port) {
+            // The page itself says what it is good for.
             return;
         }
         let text = match &plugged.state {

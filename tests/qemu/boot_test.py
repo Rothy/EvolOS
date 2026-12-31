@@ -94,7 +94,7 @@ SCREEN = (1920, 1080)
 BACK = (230, 28)
 EVOLOS = (78, 28)
 # Behind the click on EvolOS, next to the chat.
-FIRST_VIEW = (187, 166)
+FIRST_VIEW = (78, 285)
 # On the table of the card game.
 STOCK = (548, 215)
 WASTE = (700, 270)
@@ -2233,9 +2233,16 @@ def play(name: str, scene: Callable, guest: Guest, folder: Path, *more: object) 
         guest.stop()
 
 
+# Every other scene, because those that take long are next to each other.
+HALVES = ("1/2", "2/2")
+
+
 def run(*parts: str) -> None:
-    """Plays all scenes, or those with one of these parts in their name."""
-    scenes = [scene for scene in SCENES if not parts or any(part in scene[0] for part in parts)]
+    """Plays all scenes, or those with one of these parts in their name. `1/2` and `2/2` play one half of all."""
+    if len(parts) == 1 and parts[0] in HALVES:
+        scenes = SCENES[HALVES.index(parts[0]) :: len(HALVES)]
+    else:
+        scenes = [scene for scene in SCENES if not parts or any(part in scene[0] for part in parts)]
     if not scenes:
         sys.exit("No scene has such a name.")
     with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:

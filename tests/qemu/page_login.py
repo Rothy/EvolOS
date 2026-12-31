@@ -22,6 +22,10 @@ def is_club(now: Picture) -> bool:
     return now.shows_view() and now.color(*GROUND) == SAND
 
 
+def title(now: Picture) -> bytes:
+    return now.part(300, 6, 600, 28)
+
+
 def wants_cookies(now: Picture) -> bool:
     return is_club(now) and AMBER in now.part(0, 0, now.width // 2, HEADER)
 
@@ -48,7 +52,7 @@ def sign_in(guest: Guest, person: Person, network: FakeNetwork) -> None:
     person.press("right")
     person.press("ret")
     person.wait("the form", is_club)
-    person.look()
+    club = title(person.look())
 
     enter(person, over_button=True)
     person.wait("the hint about cookies", wants_cookies)
@@ -56,7 +60,8 @@ def sign_in(guest: Guest, person: Person, network: FakeNetwork) -> None:
     assert site.visits[-2:] == ["example.com/login", "example.com/members"]
 
     person.click(*COOKIES)
-    person.wait("the form without the hint", lambda now: is_club(now) and not wants_cookies(now))
+    # The last picture stays while the page loads again and takes no clicks. Only the title goes.
+    person.wait("the form without the hint", lambda now: not wants_cookies(now) and title(now) == club)
     assert not any(site.cookies), "nobody allowed them before"
     enter(person)
     person.wait("the page for members", lambda now: now.shows_view() and now.color(*GROUND) == GRASS)

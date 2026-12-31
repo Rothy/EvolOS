@@ -28,8 +28,9 @@ FAILED = ROOT / "target" / "boot-test-failed.png"
 NEW_FIRMWARE = "FAKE.EFW"
 # What a person calls the devices of the network.
 NAMES = ("Balcony", "Hall", "Cellar")
-# Every card for a new device covers this point.
-MIDDLE = (960, 540)
+# Every card for a new device covers this point. The mouse pointer rests beside it, in the middle
+# of the screen, and would hide a point there.
+MIDDLE = (950, 540)
 # Seconds after its picture in which nobody can agree to it. A slow guest needs more.
 TOO_EARLY = 1.0
 

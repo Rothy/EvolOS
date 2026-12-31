@@ -82,7 +82,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        part: [boot, rest]
+        part: [boot-1, boot-2, rest]
     steps:
       - uses: actions/checkout@v7
         with:

@@ -5,7 +5,9 @@ use super::*;
 use crate::app::{View, tests::*};
 use evolos_automation_view::Action as ThingChange;
 use evolos_devices_view::Action as DeviceChange;
-use evolos_protocol::{AutomationRequest, Contact, DevicesState, ManagerInfo, UnitInfo, keys};
+use evolos_protocol::{
+    AutomationRequest, Contact, DeskState, DevicesState, ManagerInfo, UnitInfo, keys,
+};
 use std::time::Duration;
 
 const CELLAR: PublicKey = PublicKey([1; 32]);
@@ -106,6 +108,28 @@ fn the_other_computer_of_a_unit_says_where_automation_runs() {
     assert!(!all.contains("Run it here"), "{all}");
     app.change_thing(ThingChange::RunHere);
     assert_eq!(app.take_effects(), []);
+}
+
+/// The page of a device can do nothing while the computer with the list is away.
+#[test]
+fn nobody_is_sent_to_a_page_that_can_do_nothing_now() {
+    let mut app = at_home();
+    app.device(unit(KITCHEN, CELLAR, CELLAR));
+    app.automation(AutomationEvent::Devices(DevicesState::Passive));
+    for (desk, can_change) in [
+        (DeskState::Open, true),
+        (DeskState::Away, false),
+        (DeskState::Asking, true),
+        (DeskState::Older, false),
+        (DeskState::Newer, false),
+    ] {
+        app.device(DevicesEvent::Desk(desk));
+        let all = all_texts(&mut app);
+        assert!(all.contains(APART), "{all}");
+        let all = all.split_whitespace().collect::<Vec<_>>().join(" ");
+        let is_sent = all.contains("open the page of a device here");
+        assert_eq!(is_sent, can_change, "{desk:?}: {all}");
+    }
 }
 
 #[test]

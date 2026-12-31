@@ -2,8 +2,8 @@ use super::*;
 use crate::app::{Action, Question, tests::*};
 use evolos_device::{Function, Kind, PublicKey, Right};
 use evolos_protocol::{
-    DeviceInfo, DeviceKind, End, FIRST_RIGHTS, FunctionInfo, ModelEvent, ModelRequest, Offers,
-    RemoteModel, Said, Server, keys,
+    DeskState, DeviceInfo, DeviceKind, End, FIRST_RIGHTS, FunctionInfo, ModelEvent, ModelRequest,
+    Offers, RemoteModel, Said, Server, keys,
 };
 use std::vec;
 
@@ -297,6 +297,34 @@ fn an_order_without_an_answer_is_never_called_done() {
         // What comes later belongs to nothing any more.
         app.device(DevicesEvent::State { id, on: true });
         assert!(!app.status().0.contains(done));
+    }
+}
+
+/// It answers, and only an update helps. The reason stands on no page that is open now.
+#[test]
+fn an_order_says_what_helps_if_the_computers_do_not_fit() {
+    let older = "The computer that keeps your list has an older version. Update it to change \
+                 devices here.";
+    let newer = "This computer has an older version. Update it to change devices here.";
+    let not_read = "The computer that keeps your list does not answer at the moment. Try again.";
+    let away = explain(&DeviceProblem::NotReached);
+    for (desk, on, text) in [
+        (DeskState::Older, Some(true), older),
+        (DeskState::Newer, Some(true), newer),
+        (DeskState::Older, None, older),
+        (DeskState::Newer, None, newer),
+        (DeskState::Away, Some(true), away.as_str()),
+        (DeskState::Away, None, not_read),
+    ] {
+        let mut app = at_home();
+        app.device(DevicesEvent::Desk(desk));
+        let name = FunctionName::new("garden light").unwrap();
+        let device = Some(BALCONY);
+        app.order(DeviceFunction { device, name }, on, true);
+        let id = app.ordered[0].id;
+        let problem = DeviceProblem::NotReached;
+        app.device(DevicesEvent::Failed { id, problem });
+        assert_eq!(app.status(), (text.into(), true), "{desk:?}, {on:?}");
     }
 }
 

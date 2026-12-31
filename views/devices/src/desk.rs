@@ -31,6 +31,9 @@ const NEWER: &str = "This computer has an older version. Update it to change dev
 const REFUSED: &str = "The computer that keeps your list does not know this computer any more. \
                        Leave the unit, and join again.";
 const STILL_SAVING: &str = "Your last change is still being saved. Try again in a moment.";
+/// For somebody who only asked for a state.
+const NOT_READ: &str =
+    "The computer that keeps your list does not answer at the moment. Try again.";
 
 fn away(name: &str) -> String {
     format!(
@@ -152,6 +155,7 @@ const fn of_question(question: Question) -> Needs {
         | Question::Function(_)
         | Question::Use
         | Question::EndUse
+        | Question::Folders
         | Question::Wifi(Step::Group | Step::Network | Step::Agree | Step::Remove) => Needs::Desk,
         Question::Network
         | Question::Allow
@@ -160,7 +164,6 @@ const fn of_question(question: Question) -> Needs {
         // The cable is here, and what the others may do here is up to this computer.
         Question::Pair(_)
         | Question::Access
-        | Question::Folders
         | Question::Tags
         | Question::Units
         | Question::Meeting
@@ -341,13 +344,16 @@ impl Devices {
     pub(crate) fn show_not_taken(&mut self, device: Option<PublicKey>, problem: &DeviceProblem) {
         let text = not_taken(problem);
         let Some(key) = device else {
-            if self.question == Some(Question::Unit) {
-                self.draft.saving = None;
-                self.draft.problem = text;
-                // It said that another computer is removed.
-                self.wifi.still_known.clear();
-            } else {
-                self.desk.not_taken = text;
+            match self.question {
+                Some(Question::Unit) => {
+                    self.draft.saving = None;
+                    self.draft.problem = text;
+                    // It said that another computer is removed.
+                    self.wifi.still_known.clear();
+                }
+                // The dialog covers the list, and each click in it counts at once.
+                Some(Question::Folders) => self.draft.problem = text,
+                _ => self.desk.not_taken = text,
             }
             return;
         };
@@ -383,6 +389,9 @@ impl Devices {
     /// The person has read it, and goes on.
     pub(crate) fn forget_not_taken(&mut self) {
         self.desk.not_taken.clear();
+        if self.question == Some(Question::Folders) {
+            self.draft.problem.clear();
+        }
         if self.desk.tagged.missed > 0 {
             self.desk.tagged = Tagged::default();
         }
@@ -408,19 +417,45 @@ impl Devices {
         Some(left).filter(|left| is_asked && !self.keeps_list() && !left.is_zero())
     }
 
+    /// Whether a person removed this computer from the unit at the one with the list.
+    pub(crate) fn is_removed(&self) -> bool {
+        let keeper = self.manager(|one| one.is_active && !one.is_me);
+        keeper.is_some_and(|one| one.contact == Contact::Refused)
+    }
+
+    /// Why nothing can be changed here, if the other computer answers and a new try does not
+    /// help. Without its name, as in all answers to a wish.
+    pub(crate) fn lasting_reason(&self) -> Option<&'static str> {
+        match self.desk.state {
+            DeskState::Here | DeskState::Asking | DeskState::Open => None,
+            _ if self.is_removed() => Some(REFUSED),
+            DeskState::Away => None,
+            DeskState::Older => Some(OLDER),
+            DeskState::Newer => Some(NEWER),
+        }
+    }
+
+    /// Why an order in the chat was not carried out. The reason that the pages show is not
+    /// on the screen there. `is_reading`: the order was to change nothing.
+    pub fn explain_order(&self, problem: &DeviceProblem, is_reading: bool) -> String {
+        match (problem, self.lasting_reason()) {
+            (DeviceProblem::NotReached, Some(reason)) => reason.into(),
+            (DeviceProblem::NotReached, None) if is_reading => NOT_READ.into(),
+            _ => explain(problem),
+        }
+    }
+
     /// Why nobody can change devices here now, with the button that helps.
     fn why_closed(&self) -> Option<(String, Option<(Action, String)>)> {
-        let keeper = self.manager(|one| one.is_active && !one.is_me);
         let name = self.keeper();
         let say = |with: fn(&str) -> String, without: &str| match &name {
             Some(name) => with(name),
             None => without.into(),
         };
         let unit = Some((Action::AskUnit, "Show the unit".into()));
-        let is_refused = keeper.is_some_and(|one| one.contact == Contact::Refused);
         Some(match self.desk.state {
             DeskState::Here | DeskState::Asking | DeskState::Open => return None,
-            _ if is_refused => (say(refused, REFUSED), unit),
+            _ if self.is_removed() => (say(refused, REFUSED), unit),
             DeskState::Away => (say(away, AWAY), unit),
             DeskState::Older => {
                 let open = self.keeper_button();

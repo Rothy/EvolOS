@@ -387,6 +387,26 @@ fn a_new_name_of_the_unit_is_saved_only_if_the_answer_has_it() {
     assert_eq!(view.question, None);
 }
 
+/// The other computer has nothing new to say then, so nobody would end the waiting.
+#[test]
+fn whoever_saves_the_same_name_of_the_unit_waits_for_nothing() {
+    for name in ["Home", " Home "] {
+        for (unit, desk) in [
+            (passive(), DeskState::Open),
+            (named("Home"), DeskState::Here),
+        ] {
+            let mut view = Devices::default();
+            view.event(unit);
+            view.event(DevicesEvent::Desk(desk));
+            view.act(Action::AskUnit);
+            view.draft.unit.set(name);
+            view.act(Action::Save);
+            assert_eq!(view.take_effects(), [], "{name:?}, {desk:?}");
+            assert_eq!(view.question, None, "{name:?}, {desk:?}");
+        }
+    }
+}
+
 /// Whoever allowed it sees the other one join, also on a computer without the list.
 #[test]
 fn who_has_joined_does_not_depend_on_the_list() {

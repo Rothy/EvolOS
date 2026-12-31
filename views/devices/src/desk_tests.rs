@@ -4,7 +4,7 @@
 use evolos_device::{PublicKey, Right, Rights};
 use evolos_protocol::{
     Contact, DeskState, DeviceProblem, DeviceWifi, DevicesEvent, DevicesRequest, Harm, KeysState,
-    MoveEnd, MoveState, MoveStep, Moving, WifiName, WifiRule,
+    MoveEnd, MoveState, MoveStep, Moving, PairingProblem, WifiName, WifiRule,
 };
 use std::time::Duration;
 
@@ -532,16 +532,142 @@ fn the_reason_has_the_name_and_the_button_that_helps() {
             }
         }
     }
-    let mut managers = Vec::from([manager(1, "Cellar"), manager(2, "Study")]);
-    (managers[0].is_me, managers[1].is_me) = (false, true);
-    managers[0].contact = Contact::Refused;
-    let mut view = at("Cellar", DeskState::Away);
-    view.event(with_managers("Home", managers));
+    let mut view = removed();
     says(
         &mut view,
         "Cellar does not know this computer any more. Leave the unit, and join again.",
     );
     never_says(&mut view, "does not answer");
+}
+
+/// This computer was removed from the unit at the one with the list.
+fn removed() -> Devices {
+    let mut managers = Vec::from([manager(1, "Cellar"), manager(2, "Study")]);
+    (managers[0].is_me, managers[1].is_me) = (false, true);
+    managers[0].contact = Contact::Refused;
+    let mut view = at("Cellar", DeskState::Away);
+    view.event(with_managers("Home", managers));
+    view
+}
+
+/// The list behind the dialog says the reason too, so it is there twice.
+#[test]
+fn the_unit_does_not_promise_what_cannot_be_done_now() {
+    let promise = "You can use and change your devices on each of these computers.";
+    let mut view = at("Cellar", DeskState::Open);
+    view.act(Action::AskUnit);
+    says(&mut view, promise);
+    let closed = |state| at("Cellar", state);
+    for (mut view, reason) in [
+        (closed(DeskState::Away), "Cellar does not answer, so you"),
+        (closed(DeskState::Older), "Cellar has an older version."),
+        (
+            closed(DeskState::Newer),
+            "This computer has an older version.",
+        ),
+        (removed(), "Cellar does not know this computer any more."),
+    ] {
+        view.act(Action::AskUnit);
+        never_says(&mut view, promise);
+        let shown = texts_in(&mut view, PAGE);
+        assert_eq!(shown.matches(reason).count(), 2, "{reason}: {shown}");
+        let can_help = shown.contains("Switch Cellar on.");
+        assert_eq!(can_help, reason.contains("does not answer"), "{shown}");
+    }
+    // The service has not said yet how it is.
+    let mut view = house(2, "Cellar");
+    view.act(Action::AskUnit);
+    never_says(&mut view, promise);
+}
+
+#[test]
+fn nobody_tries_again_what_only_an_update_helps() {
+    let older = "The computer that keeps your list has an older version. Update it to change \
+                 devices here.";
+    let newer = "This computer has an older version. Update it to change devices here.";
+    let unknown = "The computer that keeps your list does not know this computer any more. Leave \
+                   the unit, and join again.";
+    for (mut view, text) in [
+        (at("Cellar", DeskState::Older), older),
+        (at("Cellar", DeskState::Newer), newer),
+        (removed(), unknown),
+    ] {
+        for is_reading in [false, true] {
+            let explained = view.explain_order(&DeviceProblem::NotReached, is_reading);
+            assert_eq!(explained, text);
+        }
+        let other = DeviceProblem::Unreachable;
+        assert_eq!(view.explain_order(&other, false), crate::explain(&other));
+        view.question = Some(Question::Pair(3));
+        view.draft.saving = Some(7);
+        let problem = PairingProblem::Away;
+        view.event(DevicesEvent::NotPaired { id: 7, problem });
+        assert_eq!(view.draft.problem, text);
+    }
+    for state in [DeskState::Asking, DeskState::Away] {
+        let mut view = at("Cellar", state);
+        let problem = DeviceProblem::NotReached;
+        assert_eq!(
+            view.explain_order(&problem, false),
+            crate::explain(&problem)
+        );
+        assert_eq!(
+            view.explain_order(&problem, true),
+            "The computer that keeps your list does not answer at the moment. Try again."
+        );
+        view.question = Some(Question::Pair(3));
+        view.draft.saving = Some(7);
+        let problem = PairingProblem::Away;
+        view.event(DevicesEvent::NotPaired { id: 7, problem });
+        assert!(view.draft.problem.contains("Switch it on"), "{state:?}");
+    }
+}
+
+/// Each click counts at once, so the dialog has no button that saves.
+#[test]
+fn the_dialog_for_folders_says_why_a_choice_does_not_stay() {
+    let open = || {
+        let mut view = at("Cellar", DeskState::Open);
+        view.act(Action::AskFolders);
+        let level = Action::Level(view.groups()[0].0);
+        assert!(actions(&mut view, PAGE).contains(&level));
+        view.take_effects();
+        (view, level)
+    };
+    for (state, reason) in [
+        (DeskState::Away, "Cellar does not answer, so you"),
+        (DeskState::Older, "Cellar has an older version."),
+        (DeskState::Newer, "This computer has an older version."),
+    ] {
+        let (mut view, level) = open();
+        desk(&mut view, state);
+        assert!(!actions(&mut view, PAGE).contains(&level), "{state:?}");
+        assert_eq!(view.question, Some(Question::Folders));
+        // The list behind it says it too.
+        let shown = texts_in(&mut view, PAGE);
+        assert_eq!(shown.matches(reason).count(), 2, "{state:?}: {shown}");
+        desk(&mut view, DeskState::Open);
+        assert!(actions(&mut view, PAGE).contains(&level), "{state:?}");
+    }
+
+    let text = "Your last change is still being saved.";
+    let (mut view, level) = open();
+    view.act(level);
+    view.event(DevicesEvent::NotTaken {
+        device: None,
+        problem: DeviceProblem::Busy,
+    });
+    assert!(view.draft.problem.contains(text), "in the dialog");
+    says(&mut view, text);
+    view.act(level);
+    never_says(&mut view, text);
+    view.event(DevicesEvent::NotTaken {
+        device: None,
+        problem: DeviceProblem::Busy,
+    });
+    // Whoever closes the dialog has read it.
+    view.act(Action::Cancel);
+    never_says(&mut view, text);
 }
 
 #[test]

@@ -166,7 +166,7 @@ pub(super) fn days(text: &str) -> Option<u8> {
     (!is_part && !(is_every && is_joined)).then_some(days)
 }
 
-/// The state of a contact. What "open" means depends on how it is connected.
+/// The state of a contact.
 pub(super) fn state(text: &str) -> Option<bool> {
     let text = text.to_lowercase();
     let word = text.split_whitespace().next_back()?;
@@ -176,6 +176,17 @@ pub(super) fn state(text: &str) -> Option<bool> {
         _ if !is_known => None,
         "on" | "an" | "ein" => Some(true),
         "off" | "aus" => Some(false),
+        _ => None,
+    }
+}
+
+/// Whether a door or a window is open.
+pub(super) fn opening(text: &str) -> Option<bool> {
+    let text = text.to_lowercase();
+    let text = text.trim();
+    match text.strip_prefix("is ").unwrap_or(text) {
+        "open" | "opens" | "opened" | "offen" | "auf" => Some(true),
+        "closed" | "closes" | "close" | "shut" | "geschlossen" | "zu" => Some(false),
         _ => None,
     }
 }

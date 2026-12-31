@@ -43,12 +43,15 @@ fn fits(name: &str, wanted: &str, way: usize) -> bool {
         1 => lower(name) == lower(wanted),
         2 => lower(name).starts_with(&lower(wanted)),
         _ => {
+            const SMALL: [&str; 10] = [
+                "the", "my", "our", "der", "die", "das", "dem", "den", "in", "im",
+            ];
             let is_letter = |letter: char| letter.is_alphanumeric();
             let name = lower(name);
             let wanted = lower(wanted);
             let mut wanted = wanted
                 .split(|letter| !is_letter(letter))
-                .filter(|word| !word.is_empty())
+                .filter(|word| !word.is_empty() && !SMALL.contains(word))
                 .peekable();
             wanted.peek().is_some()
                 && wanted.all(|word| {
@@ -143,13 +146,22 @@ impl Automation {
         };
         match wish {
             &StartWish::At { minute, days } => Ok(PlanStart::At { minute, days }),
-            StartWish::Contact { name, on } => {
+            StartWish::Contact { name, .. } | StartWish::Opening { name, .. } => {
                 let found = find(&self.things_named(ThingKind::Contact), name, room);
                 let thing = found.unwrap_or_else(|| {
                     let outputs = self.things_named(ThingKind::Output);
                     Err(unfit(name, [outputs, self.values_named()]))
                 })?;
-                Ok(PlanStart::Contact { thing, on: *on })
+                let on = match wish {
+                    StartWish::Contact { on, .. } => *on,
+                    // The usual contact is on while the door is closed. The proposal says
+                    // which of both it is.
+                    StartWish::Opening { opens, .. } => {
+                        *opens == self.open_while(&thing).unwrap_or(false)
+                    }
+                    _ => return Err(NoPlan::Unfit(name.clone())),
+                };
+                Ok(PlanStart::Contact { thing, on })
             }
             StartWish::Value { name, side, at } => {
                 let found = find(&self.values_named(), name, room);

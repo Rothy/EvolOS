@@ -1,5 +1,5 @@
 //! Reads the plainest sentences without a model, such as "Turn the pump on for 10
-//! minutes every day at 6:30". If one word is not understood, all of it is for a model.
+//! minutes every day at 6:30" or "When the door opens, turn the light on". If one word is not understood, all of it is for a model.
 
 use alloc::{string::String, vec::Vec};
 use core::ops::Range;
@@ -9,7 +9,8 @@ use super::{
     PlanWish, StartWish,
     later::may_be_later,
     name,
-    parts::{days, minute, seconds},
+    parts::{days, minute, minute_of_end, seconds},
+    when::take_clause,
 };
 use crate::{QUESTIONS, starts_with_one_of};
 
@@ -17,6 +18,8 @@ use crate::{QUESTIONS, starts_with_one_of};
 const LONGEST: usize = 200;
 
 const VERBS: &str = "turn switch schalte schalt mach mache";
+/// Together with "while" and "solange".
+const KEEPS: &str = "keep leave lass lasse halte";
 const STATES: [(&str, bool); 5] = [
     ("on", true),
     ("an", true),
@@ -25,7 +28,8 @@ const STATES: [(&str, bool); 5] = [
     ("aus", false),
 ];
 const POLITE: &str = "please bitte";
-const ARTICLES: &str = "the my our den die das der mein meine meinen unser unsere unseren";
+pub(super) const ARTICLES: &str =
+    "the my our den die das der mein meine meinen unser unsere unseren";
 
 /// With one of these, the sentence says more than what happens at a time.
 const MORE: &str = "not never no nicht nie niemals kein keine and und or oder but aber if when whenever \
@@ -42,11 +46,13 @@ const BETWEEN_DAYS: &str = "and und from von";
 /// Such as "every monday, tuesday, wednesday, thursday and saturday".
 const MOST_WORDS: usize = 8;
 
-struct Word {
+#[derive(Clone)]
+pub(super) struct Word {
     /// In small letters.
-    text: String,
-    place: Range<usize>,
-    is_used: bool,
+    pub text: String,
+    pub place: Range<usize>,
+    pub is_used: bool,
+    pub has_comma: bool,
 }
 
 pub(super) fn has(all: &str, word: &str) -> bool {
@@ -63,6 +69,7 @@ fn words(text: &str) -> Vec<Word> {
                 text: word.to_lowercase(),
                 place: place..place + word.len(),
                 is_used: false,
+                has_comma: part.ends_with(','),
             });
         }
         // Whitespace can be longer than one byte.
@@ -72,7 +79,7 @@ fn words(text: &str) -> Vec<Word> {
     words
 }
 
-fn joined(words: &[Word]) -> String {
+pub(super) fn joined(words: &[Word]) -> String {
     let words: Vec<&str> = words.iter().map(|word| word.text.as_str()).collect();
     words.join(" ")
 }
@@ -107,6 +114,15 @@ fn state(word: &Word) -> Option<bool> {
     let mut all = STATES.iter();
     all.find(|(state, _)| *state == word.text)
         .map(|(_, on)| *on)
+}
+
+/// Whether these words only call something, and say nothing about when or what.
+pub(super) fn is_plain_name(words: &[Word]) -> bool {
+    let says_more = |word: &Word| {
+        let is_day = word.text.chars().count() > 4 && days(&word.text).is_some();
+        is_day || has(MORE, &word.text) || state(word).is_some()
+    };
+    !words.iter().any(|word| word.is_used || says_more(word))
 }
 
 /// "On Monday" can be only the next one, so that is for a model.
@@ -144,8 +160,9 @@ fn take_days(words: &mut [Word]) -> Option<u8> {
     None
 }
 
-/// What a sentence wants at a time of day, if it says nothing else. Without days, it is
-/// every day. Whether there is something with this name is for others to find out.
+/// What a sentence wants at a time of day, or when something else happens, if it says
+/// nothing else. A time of day without days is every day. Whether there is something with
+/// this name is for others to find out.
 pub fn wanted_plan(text: &str) -> Option<PlanWish> {
     let text = text.trim().trim_end_matches(['.', '!']);
     let is_one = !text.contains(['?', '!', ';', '"', '\n', '\r']) && !text.contains(". ");
@@ -153,17 +170,34 @@ pub fn wanted_plan(text: &str) -> Option<PlanWish> {
         return None;
     }
     let mut words = words(text);
-    let minute = take(&mut words, "at um", 3, minute)?;
+    let between = take(&mut words, "between zwischen", 5, |text| {
+        let (from, to) = text.split_once(" and ").or(text.split_once(" und "))?;
+        let both = minute(from).zip(minute_of_end(to));
+        both.filter(|(from, to)| from != to)
+    });
+    let time = take(&mut words, "at um", 3, minute);
+    let (start, lasts) = match time {
+        Some(_) if between.is_some() => return None,
+        Some(minute) => {
+            let days = take_days(&mut words).unwrap_or(EVERY_DAY);
+            (StartWish::At { minute, days }, false)
+        }
+        None => {
+            let clause = take_clause(text, &mut words, VERBS)?;
+            (clause.start, clause.lasts)
+        }
+    };
+    // After the clause, because "when the window is open for 10 minutes" is something else.
     let long = take(&mut words, "for für", 5, |text| {
         let has_unit = text.ends_with(|letter: char| !letter.is_ascii_digit());
         has_unit.then(|| seconds(text)).flatten()
     });
-    let on_days = take_days(&mut words).unwrap_or(EVERY_DAY);
 
     let is_left = |word: &Word| !word.is_used && !has(POLITE, &word.text);
     let rest: Vec<usize> = (0..words.len()).filter(|&at| is_left(&words[at])).collect();
     let (&verb, rest) = rest.split_first()?;
-    if !has(VERBS, &words[verb].text) {
+    let is_order = has(VERBS, &words[verb].text) || lasts && has(KEEPS, &words[verb].text);
+    if !is_order {
         return None;
     }
     let (&first, &last) = (rest.first()?, rest.last()?);
@@ -177,13 +211,9 @@ pub fn wanted_plan(text: &str) -> Option<PlanWish> {
         .take_while(|&&at| has(ARTICLES, &words[at].text));
     let called = &rest[articles.count()..];
     let (&first, &last) = (called.first()?, called.last()?);
-    let says_more = |word: &Word| {
-        let is_day = word.text.chars().count() > 4 && days(&word.text).is_some();
-        is_day || has(MORE, &word.text) || state(word).is_some()
-    };
     // Something else stood between its words otherwise.
     let is_in_a_row = last - first + 1 == called.len();
-    if !is_in_a_row || words[first..=last].iter().any(says_more) {
+    if !is_in_a_row || !is_plain_name(&words[first..=last]) {
         return None;
     }
     let target = &text[words[first].place.start..words[last].place.end];
@@ -191,17 +221,16 @@ pub fn wanted_plan(text: &str) -> Option<PlanWish> {
         return None;
     }
     let does = match (on, long) {
+        (true, None) if lasts => PlanDoes::While,
+        _ if lasts => return None,
         (true, Some(seconds)) => PlanDoes::OnFor(seconds),
         (true, None) => PlanDoes::TurnsOn,
         (false, None) => PlanDoes::TurnsOff,
         (false, Some(_)) => return None,
     };
     Some(PlanWish {
-        start: StartWish::At {
-            minute,
-            days: on_days,
-        },
-        between: None,
+        start,
+        between,
         target: name(target)?,
         does,
     })
@@ -213,7 +242,7 @@ const BY_ITSELF: &str = "automation automations automate automatically automatis
 const BY_ITSELF_TOO: [&str; 4] = ["by itself", "by themselves", "von selbst", "von allein"];
 
 const SWITCHES: &str = "turn turns switch switches go goes stay stays schalte schalt schaltet \
-    schalten mach mache macht machen geht gehen soll sollen";
+    schalten mach mache macht machen geht gehen soll sollen keep keeps lass lasse";
 const SWITCHED: &str = "on off an aus ein anschalten einschalten ausschalten anmachen ausmachen \
     angehen ausgehen angeht ausgeht einschaltet ausschaltet anschaltet";
 const TRIGGERS: &str = "when whenever if while wenn sobald falls solange every each daily täglich \

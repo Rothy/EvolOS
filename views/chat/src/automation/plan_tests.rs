@@ -129,6 +129,41 @@ fn a_plain_sentence_becomes_a_proposal() {
 }
 
 #[test]
+fn what_happens_when_a_door_opens_needs_no_model() {
+    let mut app = at_net();
+    let door = evolos_protocol::Thing {
+        kind: evolos_protocol::ThingKind::Contact,
+        may_switch: false,
+        ..thing("front door")
+    };
+    app.automation(AutomationEvent::Thing(door));
+    app.show(View::Chat);
+    app.view();
+    app.focus = app.field();
+    enter(
+        &mut app,
+        "When the front door opens, turn the lamp on for 5 minutes",
+    );
+    assert_eq!(app.view, View::Automation);
+    assert_eq!(app.status(), (HERE.into(), false));
+    assert_eq!(app.take_effects(), [], "nothing is saved or switched");
+    assert!(app.messages.is_empty(), "no model was needed");
+    press(&mut app, keys::TAB);
+    press(&mut app, keys::ENTER);
+    let effects = app.take_effects();
+    let saved = effects.iter().find_map(|effect| match effect {
+        Effect::Automation(AutomationRequest::SavePlan { plan, .. }) => Some(plan),
+        _ => None,
+    });
+    let plan = saved.expect("the person saved it");
+    assert_eq!(plan.does, PlanDoes::OnFor(300));
+    let PlanStart::Contact { thing, on } = &plan.start else {
+        panic!("{plan:?}");
+    };
+    assert_eq!((thing.name.as_str(), *on), ("front door", false));
+}
+
+#[test]
 fn a_model_proposes_from_every_view() {
     for (view, is_far) in [
         (View::Chat, false),

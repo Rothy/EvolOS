@@ -3,7 +3,7 @@
 use super::*;
 use crate::{Meant, NoPlan};
 use evolos_actions::{PlanWish, StartWish};
-use evolos_protocol::Side;
+use evolos_protocol::{Side, Tells};
 
 fn wish(start: StartWish, target: &str) -> PlanWish {
     PlanWish {
@@ -114,6 +114,53 @@ fn a_name_is_found_as_people_say_it() {
     node(&mut view, &Key::Room("bath".into()));
     assert_eq!(view.propose(&wish(daily(), "lamp"), Meant::New), Ok(()));
     assert_eq!(target(&view), output(20, "lamp"));
+}
+
+#[test]
+fn what_opens_depends_on_how_it_is_connected() {
+    let mut view = home();
+    let opens = |opens| StartWish::Opening {
+        name: "the window in the kitchen".into(),
+        opens,
+    };
+    let start = |view: &mut Automation, is_open| {
+        assert_eq!(
+            view.propose(&wish(opens(is_open), "lamp"), Meant::New),
+            Ok(())
+        );
+        let verb = if is_open { "opens" } else { "closes" };
+        assert!(says(view, verb), "{verb}");
+        let draft = view.net.draft.as_ref().unwrap();
+        let Some(PlanStart::Contact { thing, on }) = draft.start.clone() else {
+            panic!("{:?}", draft.start);
+        };
+        assert_eq!(thing, window(4, "Kitchen", None).id);
+        draft_is_dropped(view);
+        on
+    };
+    assert!(!start(&mut view, true), "off is open, as most of them are");
+    assert!(start(&mut view, false));
+    let mut group = group(
+        "Windows",
+        [Member::Thing(window(4, "Kitchen", None).id)],
+        Some(Tells::AtOnce),
+    );
+    group.turned = vec![window(4, "Kitchen", None).id];
+    tell(&mut view, 9, &group, Watched::Well);
+    assert!(start(&mut view, true), "this one is the other way round");
+    assert!(!start(&mut view, false));
+    // Nothing that is measured or switched opens.
+    let lamp = StartWish::Opening {
+        name: "lamp".into(),
+        opens: true,
+    };
+    let no = view.propose(&wish(lamp, "lamp"), Meant::New);
+    assert_eq!(no, Err(NoPlan::Unfit("lamp".into())));
+}
+
+fn draft_is_dropped(view: &mut Automation) {
+    draft(view, DraftStep::Cancel);
+    assert!(view.net.draft.is_none());
 }
 
 #[test]

@@ -100,7 +100,7 @@ fn what_is_wrong_is_named_and_never_invented() {
             NoWish::State,
         ),
         (
-            r#"{"when": "Door", "is": "open", "what": "Pump", "does": "on"}"#,
+            r#"{"when": "Door", "is": "loud", "what": "Pump", "does": "on"}"#,
             NoWish::State,
         ),
         (

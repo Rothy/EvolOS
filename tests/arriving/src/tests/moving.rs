@@ -1,5 +1,6 @@
 //! Devices go to another Wi-Fi over the network, from the page to the last device.
 
+mod new_router;
 mod others;
 mod secrets;
 mod trouble;

@@ -16,6 +16,7 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "website"))
 
 import build  # noqa: E402
+import notify  # noqa: E402
 import pictures  # noqa: E402
 from shrink import Used, shrink  # noqa: E402
 
@@ -63,6 +64,22 @@ class Website(unittest.TestCase):
             file.write(b"other")
         with self.assertRaises(SystemExit):
             site.picture("docs/images/chat.png", PurePosixPath("."))
+
+    def test_search_engines_hear_only_of_changed_pages(self) -> None:
+        before, now = self.folder / "before", self.folder / "now"
+        for folder, texts in ((before, {"": "a", "same": "b", "gone": "c"}), (now, {"": "new", "same": "b", "added": "d", "hidden": '<meta name="robots" content="noindex">'})):
+            for address, text in texts.items():
+                (folder / address).mkdir(parents=True, exist_ok=True)
+                (folder / address / "index.html").write_text(text, encoding="utf-8")
+        self.assertEqual(notify.changes(before, now), [f"{build.SITE}/", f"{build.SITE}/added/", f"{build.SITE}/gone/"])
+        self.assertEqual(notify.changes(now, now), [])
+
+    def test_a_notice_carries_the_key(self) -> None:
+        with mock.patch("urllib.request.urlopen") as call:
+            call.return_value.__enter__.return_value.status = 202
+            self.assertEqual(notify.send([f"{build.SITE}/"]), 202)
+        order = json.loads(call.call_args.args[0].data)
+        self.assertEqual(order, {"host": "evolos.org", "key": build.INDEX_KEY, "urlList": ["https://evolos.org/"]})
 
     def test_every_device_has_a_page_and_is_listed(self) -> None:
         self.assertTrue(self.site.devices)

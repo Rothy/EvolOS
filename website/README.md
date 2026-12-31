@@ -54,4 +54,6 @@ Without `--go`, it only says which pictures are new. With it, it sends them and 
 
 The files are in a storage account at Azure, behind Azure Front Door. The workflow logs in without a password and can change only these files. New small pictures have to be made and stored by the maintainer. Until then, the website shows the pictures as they are.
 
+At the end, [`notify.py`](notify.py) tells search engines through [IndexNow](https://www.indexnow.org) which pages changed. Google does not take part and reads the sitemap.
+
 `--live` lets search engines in. It needs an imprint in `website/imprint.md`. That file is not in the repository, because it names the person who runs evolos.org. Whoever publishes a copy of the website writes their own, and changes [`privacy.md`](privacy.md) to what is true there.

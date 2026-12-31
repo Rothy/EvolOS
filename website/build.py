@@ -29,6 +29,8 @@ from upcycling import EVIDENCE, STATES, WAYS  # noqa: E402
 TARGET = ROOT / "target" / "website"
 SITE = "https://evolos.org"
 CODE = "https://github.com/Rothy/EvolOS"
+# Not a secret: search engines read it on the website, to know that a notice is from us.
+INDEX_KEY = "520585039276d56e47a0d3b5a5325fb8"
 WIKI = f"{CODE}/wiki"
 MENU = ("computers", "embedded", "upcycling", "features", "security", "docs")
 # These open a list of the pages below them.
@@ -428,6 +430,8 @@ class Site:
         (self.out / "robots.txt").write_text(f"User-agent: *\n{rule}\n", encoding="utf-8", newline="\n")
         places = "".join(f"<url><loc>{address}</loc>{f'<lastmod>{day}</lastmod>' if day else ''}</url>" for address, day in self.addresses)
         (self.out / "sitemap.xml").write_text(f'<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">{places}</urlset>\n', encoding="utf-8", newline="\n")
+        if self.live:
+            (self.out / f"{INDEX_KEY}.txt").write_text(INDEX_KEY, encoding="utf-8")
         (self.out / "llms.txt").write_text(self.overview(), encoding="utf-8", newline="\n")
 
     def overview(self) -> str:

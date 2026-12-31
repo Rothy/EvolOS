@@ -6,6 +6,7 @@ pub use evolos_protocol::owner;
 use evolos_protocol::{DeviceProblem, DeviceThing, Said, Tag, ThingId, ThingKind};
 
 use super::{Asker, Device, Wish};
+use crate::desk::{NOBODY, is_of_another};
 
 /// A person sorts by this group of tags.
 const ROOM: &str = "Room";
@@ -79,6 +80,17 @@ impl Device {
     pub fn has_wish(&self, number: u32) -> bool {
         let mut jobs = self.jobs.iter();
         jobs.any(|job| job.id == Some(Asker::Control(number)))
+    }
+
+    /// What the chat here still wants is done, but nobody hears of it. See [`NOBODY`].
+    pub fn chat_lost(&mut self) {
+        for job in &mut self.jobs {
+            if let Some(Asker::Chat(id)) = &mut job.id
+                && !is_of_another(*id)
+            {
+                *id = NOBODY;
+            }
+        }
     }
 
     /// Whoever had the wishes with these numbers is gone. What the device got already

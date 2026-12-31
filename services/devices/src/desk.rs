@@ -456,6 +456,10 @@ const MOST_REMOVED: usize = 16;
 /// See [`ToDesk::Paired::at`].
 const MOST_PLACES: usize = 2;
 
+/// Takes the place of a number of a chat that is gone. The next one counts from the
+/// beginning, so it must not hear the answer. No manager has this one either.
+pub const NOBODY: u32 = FROM_ANOTHER_PC;
+
 /// Whether this number can only belong to a request of another manager.
 pub fn is_of_another(number: u32) -> bool {
     number & !(FROM_ANOTHER_PC - 1) == FROM_ANOTHER_PC
@@ -554,6 +558,13 @@ impl Desk {
             open.answer(number, &event);
         }
         None
+    }
+
+    /// The chat here is gone. See [`NOBODY`].
+    pub fn chat_lost(&mut self) {
+        for one in self.describing.iter_mut().filter(|one| one.who.is_none()) {
+            one.number = NOBODY;
+        }
     }
 
     /// Gives the name back if it is for the chat here.
@@ -734,7 +745,8 @@ impl Desk {
         if way(request) != Way::Desk {
             return Some(DeviceProblem::Passive);
         }
-        if devices.is_fixed() {
+        // It changes nothing, and nobody asks again if the list stays here after all.
+        if devices.is_fixed() && !matches!(request, DevicesRequest::Watch(_)) {
             return Some(DeviceProblem::NotReached);
         }
         let mut visits = self.visits.iter();
@@ -814,6 +826,13 @@ impl Desk {
             }
         }
         steps
+    }
+
+    /// How much is kept for all other managers.
+    #[cfg(test)]
+    pub(crate) fn kept(&self) -> usize {
+        let visits = self.visits.iter().map(Visit::kept);
+        visits.sum::<usize>() + self.describing.len() + self.removed.len()
     }
 
     /// When [`Desk::go_on`] has something to do at the latest.

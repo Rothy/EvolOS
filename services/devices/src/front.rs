@@ -589,6 +589,12 @@ impl Front {
         }
     }
 
+    /// How much waits here for the chat or for the other manager.
+    #[cfg(test)]
+    pub(crate) fn kept(&self) -> usize {
+        self.events.len() + self.wishes.kept() + self.at_cable.len() + self.paired.len()
+    }
+
     /// When [`Front::go_on`] has something to do at the latest. After a [`Front::next`],
     /// that can be at once.
     pub fn deadline(&self) -> Option<Duration> {

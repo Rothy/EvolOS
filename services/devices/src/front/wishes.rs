@@ -87,6 +87,11 @@ impl Wishes {
         });
     }
 
+    #[cfg(test)]
+    pub(super) fn kept(&self) -> usize {
+        self.all.len()
+    }
+
     fn waiting(&self) -> usize {
         let waits = |wish: &&Wish| matches!(wish.step, Step::Waits);
         self.all.iter().filter(waits).count()

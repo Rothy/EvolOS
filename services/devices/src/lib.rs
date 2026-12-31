@@ -16,6 +16,8 @@ mod arrivals;
 #[cfg(test)]
 mod arrivals_tests;
 mod automation;
+#[cfg(test)]
+mod both_tests;
 mod center;
 #[cfg(test)]
 mod center_tests;

@@ -340,7 +340,7 @@ fn setup_opens_at_the_first_start() {
     press(&mut app, keys::ESCAPE);
     let without_music = Effect::Setup(Request::Part(SystemPart::Music, false));
     assert_eq!(app.view, View::Chat);
-    assert_eq!(app.take_effects(), [without_music.clone()]);
+    assert_eq!(app.take_effects(), core::slice::from_ref(&without_music));
     app.settings(SettingsEvent::AllSent);
     assert_eq!(app.view, View::Chat, "only once");
     assert_eq!(app.take_effects(), []);

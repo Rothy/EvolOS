@@ -485,6 +485,7 @@ impl Devices {
             | DevicesRequest::OpenRemote { .. }
             | DevicesRequest::CloseRemote(_)
             | DevicesRequest::ReadVisits
+            | DevicesRequest::CloseFromAfar
             // See `Automation`.
             | DevicesRequest::StartAutomationOver => Vec::new(),
             DevicesRequest::RenameUnit(name) => {

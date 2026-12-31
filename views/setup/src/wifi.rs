@@ -68,6 +68,20 @@ impl Wifi {
         self.networks.iter().chain(gone)
     }
 
+    /// Of the network with this place in the list.
+    pub(crate) fn name_at(&self, place: usize) -> Option<&str> {
+        self.shown().nth(place).map(|it| it.name.as_str())
+    }
+
+    /// Of the chosen one, and of the one in use.
+    pub(crate) fn names(&self) -> [Option<&str>; 2] {
+        let in_use = match &self.state {
+            WifiState::Joining(name) | WifiState::Joined { name, .. } => Some(name.as_str()),
+            _ => None,
+        };
+        [self.chosen.as_ref().map(|it| it.name.as_str()), in_use]
+    }
+
     fn place(&self, name: &str) -> Option<usize> {
         self.shown().position(|it| it.name == name)
     }
@@ -284,7 +298,7 @@ impl Setup {
     }
 
     /// Only a PC with a Wi-Fi card shows this.
-    pub(crate) fn draw_wifi(&mut self, scene: &mut Scene, flow: &mut Flow) {
+    pub(crate) fn draw_wifi(&mut self, scene: &mut Scene, flow: &mut Flow, is_operated: bool) {
         let told = self.network.first().and_then(|it| it.problem.as_ref());
         match &self.wifi.state {
             WifiState::NoCard => return,
@@ -334,6 +348,11 @@ impl Setup {
         let leave = can_leave.map(|label| outlined(Some(Action::LeaveWifi), label));
         let buttons: Vec<Button<Action>> = [look].into_iter().chain(leave).collect();
         flow.add(|at| scene.buttons(at, &buttons));
+        if is_operated && matches!(self.wifi.state, WifiState::Joined { .. }) {
+            let text = "If you disconnect, this computer stays out of the Wi-Fi until somebody \
+                        connects it again. Without a cable, nobody can do that from elsewhere.";
+            flow.near(|at| scene.alert(at, Tone::Warning, "", text));
+        }
         self.draw_wifi_list(scene, flow);
     }
 
@@ -476,4 +495,4 @@ fn outlined(action: Option<Action>, label: &str) -> Button<'_, Action> {
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;

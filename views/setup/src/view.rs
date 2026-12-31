@@ -46,6 +46,8 @@ pub struct Known<'a> {
     pub cells: &'a [CellInfo],
     pub model: OwnModel<'a>,
     pub has_keyboard: bool,
+    /// Somebody at another computer uses mouse and keyboard here.
+    pub is_operated: bool,
 }
 
 impl Section {

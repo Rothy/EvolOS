@@ -11,7 +11,10 @@ use crate::{
 };
 use alloc::format;
 use evolos_actions::Call;
-use evolos_elements::font::Fonts;
+use evolos_elements::{
+    font::Fonts,
+    paint::{Item, Shape},
+};
 use evolos_protocol::{
     Cloud, DiskContent, Key, KeyFileFault, LibraryProblem, LibraryRequest, ListProblem, ModelList,
     ModelState, ModelsRequest, SettingsRequest, TimeSource, UsbDevice, keys,
@@ -33,6 +36,7 @@ pub(crate) struct Screen {
     pub(crate) fonts: Fonts,
     pub(crate) size: (i32, i32),
     pub(crate) has_model: bool,
+    pub(crate) is_operated: bool,
 }
 
 impl Screen {
@@ -44,6 +48,7 @@ impl Screen {
             fonts: Fonts::new(),
             size: (1024, 768),
             has_model: true,
+            is_operated: false,
         };
         screen.draw();
         screen
@@ -69,6 +74,21 @@ impl Screen {
     }
 
     pub(crate) fn draw(&mut self) {
+        self.items();
+    }
+
+    /// Everything that a person can read, with one space between two words.
+    pub(crate) fn text(&mut self) -> String {
+        let items = self.items().into_iter();
+        let texts = items.filter_map(|item| match item.shape {
+            Shape::Text { text, .. } => Some(text),
+            _ => None,
+        });
+        let all = texts.collect::<Vec<_>>().join(" ");
+        all.split_whitespace().collect::<Vec<_>>().join(" ")
+    }
+
+    fn items(&mut self) -> Vec<Item> {
         let known = Known {
             cells: &[],
             model: match self.has_model {
@@ -76,8 +96,9 @@ impl Screen {
                 false => OwnModel::Missing,
             },
             has_keyboard: true,
+            is_operated: self.is_operated,
         };
-        self.setup.view(&mut self.fonts, self.size, &known);
+        self.setup.view(&mut self.fonts, self.size, &known)
     }
 
     pub(crate) fn open(&mut self, section: Section) {
@@ -91,7 +112,7 @@ impl Screen {
     }
 
     pub(crate) fn key(&mut self, key: Key) -> Option<Action> {
-        let action = self.setup.key(&mut self.fonts, key);
+        let action = self.setup.key(&mut self.fonts, key, self.setup.layout);
         self.carry_out(action);
         action
     }

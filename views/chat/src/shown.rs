@@ -15,12 +15,17 @@ use evolos_protocol::{
     Choice, DevicesRequest, RemoteEnd, RemoteSession, RemoteSide, SIGN_SIZE, What, WindowEvent,
 };
 
+use evolos_setup::{Mark, key_of};
+
 use crate::{
-    afar::Name,
+    afar::{Name, layout_of},
     app::{Action, App, Effect, Question},
     view::Scene,
 };
 
+/// Its version is newer than the one here.
+const OTHER_KEYS: &str = "This computer does not know the keyboard there, so the letters are those of \
+                          the keyboard here.";
 /// Below this width, the button is above the sign of the display and not beside it, so
 /// that the text has more room.
 const NARROW: i32 = 480;
@@ -45,7 +50,26 @@ pub(crate) struct Shown {
     is_inside: bool,
 }
 
+impl Shown {
+    /// Who was here and may come back.
+    pub fn stopped(&self) -> Option<&str> {
+        self.stopped.as_deref()
+    }
+}
+
 impl App {
+    /// Whoever sees or operates this computer now.
+    pub(crate) fn session_here(&self) -> Option<&RemoteSession> {
+        self.shown_to.session.as_ref()
+    }
+
+    /// The button that ends it, as in the last picture.
+    pub(crate) fn mark_in_bar(&self) -> Option<(Rect, Mark)> {
+        let session = self.session_here()?;
+        let about = key_of(&(&session.with, session.what));
+        Some((self.shown_to.close, Mark::new(&"end", about)))
+    }
+
     pub(crate) fn is_shown_to_others(&self) -> bool {
         self.shown_to.session.is_some()
     }
@@ -123,7 +147,11 @@ impl App {
             (bar.is_held, bar.began_on_close) = (false, false);
         }
         if stops {
-            let close = DevicesRequest::CloseRemote(RemoteSide::Shown);
+            // Whoever ends it from their own computer has not stopped it here.
+            let close = match self.is_from_afar() {
+                true => DevicesRequest::CloseFromAfar,
+                false => DevicesRequest::CloseRemote(RemoteSide::Shown),
+            };
             self.effects.push(Effect::Devices(close));
         }
         if !replace(&mut self.shown_to.is_inside, is_mine) && is_mine {
@@ -151,7 +179,7 @@ impl App {
     fn bar_text(&self) -> Option<String> {
         let session = self.shown_to.session.as_ref()?;
         let name = Name(&session.with);
-        Some(match session.what {
+        let text = match session.what {
             What::See => name.put(
                 |name| {
                     format!(
@@ -171,6 +199,11 @@ impl App {
                 "The EvolOS that started the unit operates this computer. Click the X or press \
                  Control + Escape to stop.",
             ),
+        };
+        let is_known = session.what == What::See || layout_of(&session.layout).is_some();
+        Some(match is_known {
+            true => text,
+            false => format!("{text} {OTHER_KEYS}"),
         })
     }
 

@@ -13,7 +13,7 @@ use crate::{Action, Order, Player, Wish};
 const SIZE: (i32, i32) = (1366, 768);
 const NARROW: (i32, i32) = (480, 640);
 
-fn tell(view: &mut Player, first: u32, names: &[(&str, &str)]) {
+pub(crate) fn tell(view: &mut Player, first: u32, names: &[(&str, &str)]) {
     view.files_event(OwnFilesEvent::Begin);
     for (number, (folder, name)) in (first..).zip(names) {
         view.files_event(OwnFilesEvent::File(OwnFile {
@@ -27,7 +27,7 @@ fn tell(view: &mut Player, first: u32, names: &[(&str, &str)]) {
 }
 
 /// Two folders, one with three songs.
-fn with_music() -> Player {
+pub(crate) fn with_music() -> Player {
     let mut view = Player::default();
     view.files_connected();
     view.begin();
@@ -43,7 +43,7 @@ fn with_music() -> Player {
     view
 }
 
-fn state(file: u32, position: u64, playing: Playing) -> PlayerState {
+pub(crate) fn state(file: u32, position: u64, playing: Playing) -> PlayerState {
     PlayerState {
         file: Some(file),
         title: String::new(),
@@ -54,7 +54,7 @@ fn state(file: u32, position: u64, playing: Playing) -> PlayerState {
     }
 }
 
-fn playing(file: u32) -> Player {
+pub(crate) fn playing(file: u32) -> Player {
     let mut view = with_music();
     view.act(Action::Open(file));
     view.player_state(state(file, 10_000, Playing::Plays));

@@ -23,7 +23,7 @@ No part of the management asks whether something is a microcontroller or a compu
 | Offer | EvolOS Embedded | EvolOS | State |
 |---|---|---|---|
 | Functions to read and switch | Yes | Later, if it has any | In the service and the view |
-| Screen | Only with a display | Yes | The picture of a small display is on the page. The screen of a computer is decided in [ADR 0073](0073-operate-another-evolos.md), not built |
+| Screen | Only with a display | Yes | The picture of a small display is on the page. The screen of a computer has a view of its own, see [ADR 0073](0073-operate-another-evolos.md#the-screen) |
 | Programs and setup | Description, [updates](0028-updates-for-devices.md) | Views and abilities in a cell | Decided here, not built |
 | Secrets | A few, one by one | Yes | Decided here, not built |
 

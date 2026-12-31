@@ -347,3 +347,26 @@ fn the_card_fits_on_every_screen() {
         }
     }
 }
+
+#[test]
+fn an_unknown_keyboard_there_is_said() {
+    let sentence = "This computer does not know the keyboard there";
+    for (what, layout, is_said) in [
+        (What::Operate, "us", false),
+        (What::Operate, "german", false),
+        (What::Operate, "dvorak", true),
+        (What::See, "dvorak", false),
+    ] {
+        let mut app = shown();
+        app.device(DevicesEvent::Session(RemoteSession {
+            with: "Study".into(),
+            what,
+            layout: layout.into(),
+            end: None,
+        }));
+        for (width, height) in SIZES {
+            app.window(WindowEvent::Surface { width, height });
+            assert_eq!(all_text(&mut app).contains(sentence), is_said, "{layout}");
+        }
+    }
+}

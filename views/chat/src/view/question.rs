@@ -3,12 +3,15 @@
 use alloc::{
     string::{String, ToString},
     vec,
+    vec::Vec,
 };
 use evolos_actions::{Call, Layout};
 use evolos_elements::{
+    content::Tone,
+    flow::Flow,
     font::Face,
     paint::Rect,
-    scene::Look,
+    scene::{Button, Look},
     style::{BODY, BUTTON, HEADING, LINE, MARGIN, MUTED, RAISED, TEXT, VEIL},
 };
 use evolos_protocol::Addressing;
@@ -34,7 +37,7 @@ impl App {
         if question == Question::Stopped {
             return self.draw_stopped(scene);
         }
-        scene.fill(whole, 0, VEIL);
+        let warnings = self.warnings(question);
         let width = 440.min(whole.width - 2 * MARGIN).max(1);
         let facts = match question {
             Question::Call(Call::SetAddress(Addressing::Fixed {
@@ -84,8 +87,6 @@ impl App {
             width,
             height,
         );
-        scene.fill(card, 16, RAISED);
-        scene.outline(card, 16, LINE, 1);
         let left = card.x + 24;
         let cancel = (Action::Cancel, "Cancel", Look::Outlined);
         let forgets = "The conversation is not saved.";
@@ -177,6 +178,34 @@ impl App {
             | Question::Remote
             | Question::Stopped => return,
         };
+        if !warnings.is_empty() {
+            let facts: Vec<_> = facts.iter().map(|(name, it)| (*name, &it[..])).collect();
+            // In the same order as without a warning, because that can come at any time.
+            let buttons: Vec<_> = buttons
+                .into_iter()
+                .map(|(action, label, look)| Button::new(Some(action), label, look))
+                .collect();
+            let mut scroll = core::mem::take(&mut self.sharing.scroll);
+            scene.dialog(title, &mut scroll, |scene, at| {
+                let mut flow = Flow::new(at);
+                if !text.is_empty() {
+                    flow.add(|at| scene.body(at, text));
+                }
+                if !facts.is_empty() {
+                    flow.add(|at| scene.facts(at, &facts));
+                }
+                for text in &warnings {
+                    flow.add(|at| scene.alert(at, Tone::Warning, "", text));
+                }
+                flow.add(|at| scene.buttons(at, &buttons));
+                flow.height()
+            });
+            self.sharing.scroll = scroll;
+            return;
+        }
+        scene.fill(whole, 0, VEIL);
+        scene.fill(card, 16, RAISED);
+        scene.outline(card, 16, LINE, 1);
         let place = (left, card.y + 20);
         scene.text(place, HEADING, Face::Bold, TEXT, title);
         let mut y = card.y + 62;

@@ -167,6 +167,32 @@ impl Devices {
         }
     }
 
+    /// Whether somebody could do more here with what is selected in the open question.
+    pub fn allows_more(&self) -> bool {
+        if self.question != Some(Question::Access) {
+            return false;
+        }
+        let known = self.access.known.map(|known| known.choice);
+        let known = known.unwrap_or_default();
+        self.access.selected().is_some_and(|new| {
+            let all = [What::See, What::Operate];
+            all.into_iter().any(|what| new.of(what) > known.of(what))
+        })
+    }
+
+    /// The open question can only be answered at this computer. It says so until it is
+    /// another one.
+    pub fn says_only_here(&mut self) {
+        self.needs_a_hand = true;
+    }
+
+    pub(crate) fn draw_needs_a_hand(&self, scene: &mut Scene, flow: &mut Flow) {
+        if self.needs_a_hand {
+            let text = "Only somebody who sits at this computer can agree to this.";
+            flow.add(|at| scene.alert(at, Tone::Warning, "", text));
+        }
+    }
+
     pub(crate) fn save_access(&mut self) {
         if let Some(choice) = self.access.selected() {
             self.allow_access(choice);
@@ -216,12 +242,18 @@ impl Devices {
                 let text = self.joined_text(unit);
                 flow.add(|at| scene.alert(at, Tone::Success, "", &text));
             }
-            let text = "Somebody at another computer can then help with this one from there. You \
-                        can change this at any time, but only here.";
-            flow.add(|at| scene.body(at, text));
+            if self.is_operated() {
+                let text = "If you allow less than now, this connection ends. After that, only \
+                            somebody who sits at this computer can allow more again.";
+                flow.add(|at| scene.alert(at, Tone::Warning, "", text));
+            } else {
+                let text = "Somebody at another computer can then help with this one from there. \
+                            You can change this at any time, but only here.";
+                flow.add(|at| scene.body(at, text));
+            }
             flow.add(|at| draw(scene, at, What::Operate, access.operate));
-            let text = "Restart it and install new versions. With a later version of EvolOS, they \
-                        can then also use mouse and keyboard here, and do all that you can do.";
+            let text = "They use mouse and keyboard here and can do all that you can do, also \
+                        restart this computer and install new versions.";
             flow.near(|at| scene.note(at, text));
             flow.add(|at| draw(scene, at, What::See, access.see));
             let text = "They see everything that you see here, also your messages and codes. A sign \
@@ -235,6 +267,7 @@ impl Devices {
                 let text = "EvolOS cannot save this now. Your choice counts until the next start.";
                 flow.add(|at| scene.alert(at, Tone::Warning, "", text));
             }
+            self.draw_needs_a_hand(scene, &mut flow);
             flow.add(|at| {
                 let close = if was_asked { "Cancel" } else { "Allow nothing" };
                 let save = access.selected().map(|_| Action::Save);

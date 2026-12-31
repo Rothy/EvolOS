@@ -5,7 +5,7 @@
 //! [`Receiver`] trusts nothing at all: a tile has its place, comes once for a picture and
 //! has exactly as many points as it has to have. Everything else ends the session.
 
-use alloc::{boxed::Box, vec, vec::Vec};
+use alloc::{boxed::Box, collections::VecDeque, vec, vec::Vec};
 use blake2::{Blake2b, Digest, digest::consts::U16};
 use core::{
     mem::{swap, take},
@@ -28,7 +28,11 @@ use miniz_oxide::{
     },
 };
 
-use crate::{MAX_HEIGHT, MAX_RECORD, MAX_TILE, MAX_WIDTH, TILE, ToLooker, ToShown, flow::Flow};
+use crate::{
+    MAX_HEIGHT, MAX_RECORD, MAX_TILE, MAX_WIDTH, TILE, ToLooker, ToShown,
+    flow::Flow,
+    moved::{Moved, is_newer},
+};
 
 /// Red, green and blue.
 pub type Point = [u8; 3];
@@ -40,6 +44,9 @@ type Mark = [u8; 16];
 const SMALL: usize = 64;
 /// Between two places of the pointer.
 const POINTER: Duration = Duration::from_millis(20);
+/// Pictures of which the scene is still known. While something moves, a person can be
+/// dozens of them behind.
+const KNOWN: usize = 256;
 
 /// How a screen is cut. At the right and at the lower edge, tiles are smaller.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -93,6 +100,12 @@ impl Grid {
         (rows.map(move |y| y * width + x), area.width as usize)
     }
 
+    /// The place of the tile with this point, and of the nearest one outside.
+    fn tile_at(&self, (x, y): (u32, u32)) -> usize {
+        let inside = |place: u32, size: usize| (place as usize).min(size - 1) / TILE;
+        inside(y, self.height) * self.columns() + inside(x, self.width)
+    }
+
     /// The tiles that this area touches. What is outside does not count.
     fn touched(&self, area: Area) -> impl Iterator<Item = usize> + use<> {
         let span = |start: u32, end: u32, size: usize| {
@@ -143,6 +156,14 @@ pub struct Sender {
     /// `None` until the display has said something.
     scene: Option<Scene>,
     sent_scene: Option<Scene>,
+    /// The scenes of the last pictures, the oldest first. One with parts of two scenes has
+    /// none.
+    scenes: VecDeque<(u32, Scene)>,
+    moved: Moved,
+    /// The tile below the pointer from far away as it was when somebody last looked, and
+    /// whether there may be something new.
+    below: Option<Mark>,
+    is_below_new: bool,
     /// The newest place that did not leave yet.
     pointer: Option<(u16, u16)>,
     pointer_left: Option<Duration>,
@@ -164,6 +185,10 @@ impl Sender {
             batch: None,
             scene: None,
             sent_scene: None,
+            scenes: VecDeque::with_capacity(KNOWN),
+            moved: Moved::new(tiles),
+            below: None,
+            is_below_new: false,
             pointer: None,
             pointer_left: None,
             flow: Flow::default(),
@@ -174,9 +199,11 @@ impl Sender {
     }
 
     /// This part of the screen is new, and belongs to this scene.
-    pub fn drawn(&mut self, area: Area, scene: Scene) {
+    pub fn drawn(&mut self, area: Area, scene: Scene, now: Duration) {
         for place in self.grid.touched(area) {
             self.later[place] = true;
+            self.moved.drawn(place, now);
+            self.is_below_new |= self.moved.watched() == Some(place);
         }
         self.scene = Some(scene);
     }
@@ -192,8 +219,54 @@ impl Sender {
         match message {
             ToShown::Came(total) => self.flow.came(*total, now),
             ToShown::Shown(number) => self.flow.shown(*number),
-            ToShown::Alive | ToShown::Bye(_) => Ok(()),
+            ToShown::Alive | ToShown::Bye(_) | ToShown::Hand { .. } => Ok(()),
         }
+    }
+
+    /// Whether the picture with this number has left. 0 stands for none.
+    pub fn has_sent(&self, picture: u32) -> bool {
+        !is_newer(picture, self.flow.last_picture())
+    }
+
+    /// The scene of that picture. It has the number 0 if nobody knows it any more, and if the
+    /// scene changed while the picture left: then the person saw parts of both.
+    pub fn scene_of(&self, picture: u32) -> Scene {
+        let mut scenes = self.scenes.iter();
+        let found = scenes.find(|(number, _)| *number == picture);
+        found.map_or(Scene::default(), |(_, scene)| *scene)
+    }
+
+    /// The pointer of the person far away is at this place of the screen now.
+    pub fn point(&mut self, x: u32, y: u32, now: Duration) {
+        let tile = self.grid.tile_at((x, y));
+        if self.moved.point((x, y), tile, now) {
+            self.below = self.marks[tile];
+            self.is_below_new = self.now[tile] || self.later[tile];
+        }
+    }
+
+    /// Looks at the tile below that pointer, if there may be something new. On a slow line,
+    /// it would wait for long until it leaves, and nobody would know when it changed. So ask
+    /// after each [`Sender::drawn`]. `copy` is the one of [`Sender::next`].
+    pub fn watch(&mut self, copy: impl FnMut(usize, &mut [u32])) {
+        if let Some(tile) = self.moved.watched()
+            && take(&mut self.is_below_new)
+        {
+            let mark = self.read(tile, copy);
+            if self.below != Some(mark) {
+                self.below = Some(mark);
+                self.moved.changed(tile, self.moved.last_drawn(tile));
+            }
+            if self.marks[tile] == self.below {
+                self.moved.is_back(tile);
+            }
+        }
+    }
+
+    /// Whether the tile at this place changed all of a sudden after this picture. Only after
+    /// [`Sender::watch`].
+    pub fn has_moved(&self, x: u32, y: u32, picture: u32) -> bool {
+        self.moved.since(self.grid.tile_at((x, y)), picture)
     }
 
     /// Something has left. `total` is what [`crate::Talk::sent`] says.
@@ -230,7 +303,7 @@ impl Sender {
             }
             self.now[place] = false;
             batch.next = place + 1;
-            return self.look(place, copy);
+            return self.look(place, now, copy);
         }
         let (scene, has_tiles) = (batch.scene, batch.has_tiles);
         if has_tiles || self.sent_scene != Some(scene) {
@@ -240,6 +313,12 @@ impl Sender {
             self.batch = None;
             self.sent_scene = Some(scene);
             let number = self.flow.next_picture();
+            if self.scenes.len() == KNOWN {
+                self.scenes.pop_front();
+            }
+            let is_mixed = has_tiles && self.scene != Some(scene);
+            let seen = if is_mixed { Scene::default() } else { scene };
+            self.scenes.push_back((number, seen));
             return Step::Say(ToLooker::Picture { number, scene });
         }
         // Nothing was new after all.
@@ -266,7 +345,32 @@ impl Sender {
 
     /// Reads the tile once, so its mark belongs to what leaves, even if somebody draws
     /// there at this moment.
-    fn look(&mut self, place: usize, mut copy: impl FnMut(usize, &mut [u32])) -> Step {
+    fn look(&mut self, place: usize, now: Duration, copy: impl FnMut(usize, &mut [u32])) -> Step {
+        let mark = self.read(place, copy);
+        if self.marks[place] == Some(mark) {
+            self.moved.is_back(place);
+            return Step::Again;
+        }
+        if self.moved.watched() != Some(place) {
+            self.moved.changed(place, self.moved.last_drawn(place));
+        } else if self.below != Some(mark) {
+            // It was still the same a moment ago.
+            self.below = Some(mark);
+            self.moved.changed(place, now);
+        }
+        let number = self.flow.last_picture().wrapping_add(1);
+        self.moved.leaves(place, number);
+        self.marks[place] = Some(mark);
+        if let Some(batch) = &mut self.batch {
+            batch.has_tiles = true;
+        }
+        Step::Say(ToLooker::Tile {
+            place: place as u16,
+            data: self.packer.pack(&self.points),
+        })
+    }
+
+    fn read(&mut self, place: usize, mut copy: impl FnMut(usize, &mut [u32])) -> Mark {
         self.points.clear();
         let (lines, width) = self.grid.lines(place);
         let line = &mut self.line[..width];
@@ -278,18 +382,7 @@ impl Sender {
             });
             self.points.extend(points);
         }
-        let mark = Some(Blake2b::<U16>::digest(&self.points).into());
-        if self.marks[place] == mark {
-            return Step::Again;
-        }
-        self.marks[place] = mark;
-        if let Some(batch) = &mut self.batch {
-            batch.has_tiles = true;
-        }
-        Step::Say(ToLooker::Tile {
-            place: place as u16,
-            data: self.packer.pack(&self.points),
-        })
+        Blake2b::<U16>::digest(&self.points).into()
     }
 
     /// How long [`Sender::next`] may wait after [`Step::Nothing`] if nothing happens.
@@ -377,7 +470,14 @@ impl Receiver {
     /// was before.
     pub fn take(&mut self, message: ToLooker) -> Result<News, Error> {
         match (message, &mut self.screen) {
-            (ToLooker::Alive | ToLooker::Bye(_), _) => Ok(News::Nothing),
+            (
+                ToLooker::Alive
+                | ToLooker::Bye(_)
+                | ToLooker::Took(_)
+                | ToLooker::Missed(_)
+                | ToLooker::HandThere(_),
+                _,
+            ) => Ok(News::Nothing),
             (ToLooker::Screen { width, height }, None) => {
                 self.screen = Some(Screen::new(width, height)?);
                 Ok(News::Screen)

@@ -18,7 +18,7 @@ const MOST_POINTS: i32 = 2_000_000;
 const BETWEEN: i32 = 16;
 
 #[derive(Clone, Debug, Default, PartialEq)]
-struct Wanted {
+pub(crate) struct Wanted {
     names: Vec<String>,
     width: i32,
     /// The highest that one of them may be.
@@ -75,6 +75,15 @@ impl Hosted {
     /// Whatever is not asked for in this drawing is no longer needed.
     pub fn begin_drawing(&mut self) {
         self.elements.wanted = Some(Wanted::default());
+    }
+
+    /// For a drawing that nobody sees. [`Hosted::restore_wanted`] belongs after it.
+    pub fn keep_wanted(&mut self) -> Option<Wanted> {
+        self.elements.wanted.take()
+    }
+
+    pub fn restore_wanted(&mut self, wanted: Option<Wanted>) {
+        self.elements.wanted = wanted;
     }
 
     /// Draws an own element of the view alone, at most this high, and returns

@@ -10,8 +10,9 @@ use crate::{
 };
 use evolos_devices_view::Action as DeviceChange;
 use evolos_protocol::{
-    Choice, Contact, DevicesEvent, FromManager, FromView, LEVEL_OF_SCREEN, ManagerInfo, PcSays,
-    PcState, RemoteChoice, ToManager, UnitInfo, UpdateState, ViewKind, WindowEvent,
+    Choice, Contact, DevicesEvent, FromManager, FromView, LEVEL_OF_HANDS, LEVEL_OF_SCREEN,
+    ManagerInfo, PcSays, PcState, RemoteChoice, ToManager, UnitInfo, UpdateState, ViewKind,
+    WindowEvent,
 };
 use std::{vec, vec::Vec};
 
@@ -41,11 +42,15 @@ pub(crate) fn unit() -> DevicesEvent {
 }
 
 fn says(key: PublicKey) -> DevicesEvent {
+    says_with(key, LEVEL_OF_SCREEN)
+}
+
+fn says_with(key: PublicKey, level: u8) -> DevicesEvent {
     DevicesEvent::Pc {
         key,
         says: Ok(PcSays {
             version: "0.8.0".into(),
-            level: LEVEL_OF_SCREEN,
+            level,
             choice: RemoteChoice::new(Choice::Always, Choice::Always),
             state: Some(PcState {
                 update: UpdateState::Newest,
@@ -97,6 +102,40 @@ pub(crate) fn looking() -> (App, u32) {
     (app, id)
 }
 
+/// This is the study, and a person here operates another computer.
+fn operating(key: PublicKey) -> (App, u32) {
+    let mut app = page_of(key);
+    app.device(says_with(key, LEVEL_OF_HANDS));
+    app.view();
+    app.change_device(DeviceChange::Operate);
+    let id = id_of(&app);
+    app.view();
+    let all = wishes(&app.take_effects());
+    let is_right = |wish: &DevicesRequest| {
+        let what = What::Operate;
+        matches!(wish, DevicesRequest::OpenRemote { what: one, .. } if *one == what)
+    };
+    assert!(all.iter().any(is_right), "{all:?}");
+    is(&mut app, id, RemoteAway::Open(What::Operate));
+    paint(&mut app, 0);
+    app.view();
+    app.take_effects();
+    (app, id)
+}
+
+/// The keys that went to the other computer.
+fn sent(app: &mut App) -> Vec<Key> {
+    let told = told(&app.take_effects(), 0).into_iter();
+    let keys = told.filter_map(|one| match one {
+        ToView::Key { key, letter } => {
+            assert_eq!(letter, None, "that computer knows the letters");
+            Some(key)
+        }
+        _ => None,
+    });
+    keys.collect()
+}
+
 fn is(app: &mut App, id: u32, state: RemoteAway) {
     app.device(DevicesEvent::Away { id, state });
 }
@@ -135,10 +174,19 @@ fn press_with_control(app: &mut App, usage: u8) {
 }
 
 #[test]
+fn the_key_for_the_menu_belongs_to_the_computer_that_is_operated() {
+    let (mut app, _) = operating(KITCHEN);
+    press(&mut app, keys::MENU);
+    let keys: Vec<_> = sent(&mut app).iter().map(|key| key.usage).collect();
+    assert_eq!((keys, app.shown), (vec![keys::MENU], None));
+}
+
+#[test]
 fn whoever_only_looks_opens_the_menu_here() {
     let (mut app, id) = looking();
     press(&mut app, keys::MENU);
     assert!(app.shown.is_some());
+    assert_eq!(sent(&mut app), []);
     press(&mut app, keys::MENU);
     assert_eq!(
         (app.shown, app.view),
@@ -415,7 +463,8 @@ fn the_last_picture_stays_with_a_card() {
         (Closed, "The connection is closed"),
         (StoppedThere, "Somebody at Kitchen stopped it"),
         (Replaced("Attic".into()), "Attic took over"),
-        (Choice, "Somebody at Kitchen changed what others may do"),
+        // It can also have been the person here.
+        (Choice, "What others may do at Kitchen has changed"),
         (Unit, "Kitchen is not in your unit any more"),
         (Line, "The connection ended"),
         (Fault, "Something did not work, so the connection ended"),
@@ -489,7 +538,7 @@ fn whatever_falls_over_here_ends_it() {
     assert_sees(&mut app, "Something did not work, so the connection ended");
 }
 
-/// Nobody operates another computer from here yet.
+/// Whoever only looks changes nothing there.
 #[test]
 fn no_key_goes_into_the_view() {
     let (mut app, _) = looking();
@@ -600,4 +649,257 @@ fn it_fits_on_every_screen() {
         }
         assert!(is_shown(&mut app, Action::OpenAgain), "{width}");
     }
+}
+
+#[test]
+fn every_key_goes_there_and_only_one_leads_back() {
+    let (mut app, _) = operating(KITCHEN);
+    let plain = |usage| Key {
+        usage,
+        ..Key::default()
+    };
+    const K: u8 = keys::A + 10;
+    let with_control = |usage| Key {
+        control: true,
+        ..plain(usage)
+    };
+    let all = [
+        plain(keys::A),
+        plain(keys::A + 24),
+        plain(keys::SPACE),
+        plain(keys::ENTER),
+        plain(keys::TAB),
+        Key {
+            shift: true,
+            ..plain(keys::TAB)
+        },
+        plain(keys::ESCAPE),
+        plain(keys::PAGE_DOWN),
+        plain(keys::F11),
+        with_control(K),
+        with_control(keys::A),
+        Key {
+            alt: true,
+            ..plain(keys::LEFT)
+        },
+        Key {
+            alt_graph: true,
+            ..plain(keys::A + 16)
+        },
+    ];
+    for key in all {
+        app.window(WindowEvent::Key(key));
+        assert_eq!(sent(&mut app), [key]);
+        app.view();
+        assert!(app.is_afar() && app.focus.is_none(), "{key:?}");
+        assert!(!app.line.is_full);
+    }
+    press_with_control(&mut app, keys::ESCAPE);
+    assert_eq!(sent(&mut app), [], "it never goes there");
+    assert!(!app.is_afar());
+}
+
+/// The other computer has only one keyboard to follow.
+#[test]
+fn the_text_field_and_a_question_here_keep_their_keys() {
+    let (mut app, id) = operating(KITCHEN);
+    click(&mut app, Action::Write);
+    app.take_effects();
+    write(&mut app, "hi");
+    assert_eq!((app.editor.text(), sent(&mut app)), ("hi".into(), vec![]));
+    press(&mut app, keys::ESCAPE);
+    assert!(app.is_afar(), "it only leaves the field");
+    press(&mut app, keys::A);
+    assert_eq!(sent(&mut app).len(), 1);
+
+    app.act(Action::Power);
+    for usage in [keys::A, keys::TAB, keys::ESCAPE] {
+        press(&mut app, usage);
+        assert_eq!(sent(&mut app), []);
+    }
+    assert_eq!(app.question, None);
+    assert!(app.is_afar());
+    is(&mut app, id, RemoteAway::Ended(RemoteEnd::Line));
+    press(&mut app, keys::A);
+    assert_eq!(sent(&mut app), [], "nobody is there any more");
+}
+
+#[test]
+fn before_the_first_picture_no_key_goes_there() {
+    let mut app = page_of(KITCHEN);
+    app.device(says_with(KITCHEN, LEVEL_OF_HANDS));
+    app.change_device(DeviceChange::Operate);
+    let id = id_of(&app);
+    app.view();
+    for state in [RemoteAway::Asks, RemoteAway::Open(What::Operate)] {
+        is(&mut app, id, state);
+        app.view();
+        app.take_effects();
+        press(&mut app, keys::ENTER);
+        assert_eq!(sent(&mut app), []);
+    }
+}
+
+#[test]
+fn the_line_above_says_how_mouse_and_keyboard_get_on() {
+    for (key, somebody, operates) in [
+        (
+            KITCHEN,
+            "Somebody at Kitchen is using it.",
+            "You operate Kitchen.",
+        ),
+        (
+            FIRST,
+            "Somebody there is using it.",
+            "You operate this computer.",
+        ),
+    ] {
+        let (mut app, _) = operating(key);
+        assert_sees(&mut app, operates);
+        assert_sees(&mut app, "Control + Escape leads back.");
+        for (hands, text) in [
+            (Hands::Slow, "The connection is slow."),
+            (Hands::HandThere, somebody),
+            (
+                Hands::MissedClick,
+                "Your last click did not count. Please click again. Until then, nothing you \
+                 type arrives.",
+            ),
+            (
+                Hands::MissedKey,
+                "A key did not count. Please click where to go on. Until then, nothing you type \
+                 arrives.",
+            ),
+            (
+                Hands::MissedPart,
+                "Please click where to go on. Until then, nothing you type arrives.",
+            ),
+        ] {
+            app.view_event(0, FromView::Hands(hands));
+            assert_sees(&mut app, text);
+            assert!(!all_text(&mut app).contains(operates));
+            // Nothing is cut off, wherever there is no room for it in the header.
+            app.view_event(0, FromView::RealSize(Some(false)));
+            for width in [999, 1000, 1024, 1100, 1200, 1280] {
+                app.window(WindowEvent::Surface { width, height: 800 });
+                assert_sees(&mut app, text);
+            }
+            // Without a header, too.
+            app.toggle_full();
+            assert_sees(&mut app, text);
+            app.toggle_full();
+            // In a small window, the whole sentence is above the picture.
+            for (width, height) in [(800, 600), (400, 480), (320, 200)] {
+                app.window(WindowEvent::Surface { width, height });
+                assert_sees(&mut app, text);
+            }
+            app.window(WindowEvent::Surface {
+                width: 1280,
+                height: 800,
+            });
+            app.view_event(0, FromView::Hands(Hands::Fine));
+            assert_sees(&mut app, operates);
+        }
+        app.toggle_full();
+        assert!(!all_text(&mut app).contains(operates));
+    }
+}
+
+/// The place is still the right one, so nobody has to click again.
+#[test]
+fn letters_that_a_slow_connection_has_dropped_are_named_so() {
+    let (mut app, _) = operating(KITCHEN);
+    let letters = "Not everything that you typed arrived. Please check the text there.";
+    let somewhere = "Please click where to go on.";
+    // The answer was only late.
+    for hands in [Hands::Slow, Hands::Fine, Hands::MissedPart] {
+        app.view_event(0, FromView::Hands(hands));
+    }
+    assert_sees(&mut app, somewhere);
+    app.view_event(0, FromView::Hands(Hands::Slow));
+    assert_sees(&mut app, "The connection is slow.");
+    for (text, other) in [(letters, somewhere), (somewhere, letters)] {
+        app.view_event(0, FromView::Hands(Hands::MissedPart));
+        assert_sees(&mut app, text);
+        assert!(!all_text(&mut app).contains(other));
+    }
+}
+
+#[test]
+fn whoever_only_looks_reads_nothing_about_mouse_and_keyboard() {
+    let (mut app, _) = looking();
+    app.view_event(0, FromView::Hands(Hands::HandThere));
+    assert_sees(&mut app, "You see this screen.");
+}
+
+#[test]
+fn trying_again_wants_the_same() {
+    let (mut app, id) = operating(KITCHEN);
+    is(&mut app, id, RemoteAway::Ended(RemoteEnd::Line));
+    click(&mut app, Action::OpenAgain);
+    let all = wishes(&app.take_effects());
+    let what_of = |wish: &DevicesRequest| match wish {
+        DevicesRequest::OpenRemote { what, instead, .. } => Some((*what, *instead)),
+        _ => None,
+    };
+    let last = all.iter().find_map(what_of);
+    assert_eq!(last, Some((What::Operate, false)));
+    let id = id_of(&app);
+    let refusal = RemoteRefusal::Busy("Attic".into());
+    is(&mut app, id, RemoteAway::Refused(refusal));
+    click(&mut app, Action::OpenAgain);
+    let all = wishes(&app.take_effects());
+    let last = all.iter().find_map(what_of);
+    assert_eq!(last, Some((What::Operate, true)));
+    let id = id_of(&app);
+    is(&mut app, id, RemoteAway::Refused(RemoteRefusal::Never));
+    assert_sees(&mut app, "Kitchen cannot be operated from other computers");
+}
+
+/// While this computer is operated itself, whoever does it has the letters on their keys.
+#[test]
+fn the_layout_travels_on_to_the_next_computer() {
+    let mut app = page_of(KITCHEN);
+    app.device(says_with(KITCHEN, LEVEL_OF_HANDS));
+    app.device(DevicesEvent::Session(evolos_protocol::RemoteSession {
+        with: "Attic".into(),
+        what: What::Operate,
+        layout: "german".into(),
+        end: None,
+    }));
+    app.hands.is_far = true;
+    app.change_device(DeviceChange::Operate);
+    app.hands.is_far = false;
+    let all = wishes(&app.take_effects());
+    let is_german = |wish: &DevicesRequest| matches!(wish, DevicesRequest::OpenRemote { layout, .. } if layout == "german");
+    assert!(all.iter().any(is_german), "{all:?}");
+}
+
+/// Neither the picture nor the way to it is for a model.
+#[test]
+fn no_model_operates_another_computer() {
+    let (mut app, _) = operating(KITCHEN);
+    app.view_event(0, FromView::Hands(Hands::HandThere));
+    let sight = app.look_at_view(false);
+    let expected = "The screen of another computer. Only the person sees it.\n";
+    assert_eq!(sight, expected);
+    app.take_effects();
+    for call in [
+        evolos_actions::Call::UseView,
+        evolos_actions::Call::ChangeView,
+    ] {
+        app.act_in_view(call, r#"{"steps":[{"use":"OK","value":"x"}]}"#);
+        let told = told(&app.take_effects(), 0);
+        let is_used = |one: &ToView| {
+            matches!(
+                one,
+                ToView::Use { .. } | ToView::Value(_) | ToView::Read | ToView::Key { .. }
+            )
+        };
+        assert!(!told.iter().any(is_used), "{told:?}");
+    }
+    // The question of the person is about the page, and a model reads none of it.
+    app.act(Action::BackToChat);
+    let sight = app.look_at_view(false);
+    assert!(!sight.contains("Kitchen"), "{sight}");
 }

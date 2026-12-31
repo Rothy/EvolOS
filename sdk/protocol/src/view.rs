@@ -5,7 +5,7 @@
 use alloc::{string::String, vec::Vec};
 use serde::{Deserialize, Serialize};
 
-use crate::{Area, Key};
+use crate::{Area, Hands, Key};
 
 /// Most points of a picture on each side.
 pub const MAX_VIEW: u32 = 16_384;
@@ -23,8 +23,11 @@ pub enum ViewKind {
     Camera,
     /// The screen of another computer of the unit. The view gets
     /// [`crate::Service::PassedLine`] and [`crate::Service::Session`] as well. What it
-    /// shows comes from a stranger, so of [`FromView`] only `Engine`, `Alive`, `Drawn` and
-    /// `RealSize` count, and nothing of it is for a model.
+    /// shows comes from a stranger, so of [`FromView`] only `Engine`, `Alive`, `Drawn`,
+    /// `RealSize` and `Hands` count, and nothing of it is for a model. If the person
+    /// operates that computer, every key belongs to it, also Tab and Escape. Only
+    /// Control + Escape never comes here, because it closes the view. The letter of a key
+    /// does not count: the layout has travelled before.
     Remote,
 }
 
@@ -60,7 +63,8 @@ pub enum ToView {
     },
     /// Positive numbers scroll up.
     Wheel(i32),
-    /// The keys go somewhere else.
+    /// The keys go somewhere else. For the screen of another computer, a button that was
+    /// held in it is up as well, and it was no click: something here covers the view now.
     Leave,
     /// When this PC started, in milliseconds since 1970 on the clock on the wall.
     Started(u64),
@@ -183,6 +187,9 @@ pub enum FromView {
     /// Before its first picture, and after each change. `None`: all of it fits in real
     /// size, so there is nothing to choose.
     RealSize(Option<bool>),
+    /// For a person who operates another computer. Comes with each change, and never if
+    /// the person only sees its screen.
+    Hands(Hands),
 }
 
 #[cfg(test)]

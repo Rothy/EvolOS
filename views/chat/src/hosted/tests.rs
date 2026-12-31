@@ -230,6 +230,30 @@ fn a_view_hears_of_the_mouse_only_over_it() {
     assert_eq!(view.take_messages(), expected);
 }
 
+/// The other computer must not take that for the end of a click or of a movement.
+#[test]
+fn a_button_that_nothing_comes_of_is_let_go_at_another_computer() {
+    let pointer = |x, y, pressed| ToView::Pointer { x, y, pressed };
+    let let_go = |mut view: Hosted, place| {
+        view.view(Rect::new(10, 50, 40, 30));
+        view.point((12, 55), true);
+        view.take_messages();
+        view.point(place, false);
+        view.take_messages()
+    };
+    let remote = || Hosted::remote("Kitchen");
+    let gone = pointer(-11, -51, false);
+    assert_eq!(let_go(remote(), NOWHERE), [ToView::Leave, gone.clone()]);
+    assert_eq!(let_go(remote(), (9, 49)), [pointer(-1, -1, false)]);
+    assert_eq!(let_go(Hosted::camera("Camera"), NOWHERE), [gone]);
+    let mut view = remote();
+    view.view(Rect::new(10, 50, 40, 30));
+    view.point((12, 55), false);
+    view.take_messages();
+    view.point(NOWHERE, false);
+    assert_eq!(view.take_messages(), [pointer(-1, -1, false)], "not held");
+}
+
 #[test]
 fn a_view_has_short_words_in_one_line() {
     let mut view = running();

@@ -60,6 +60,44 @@ fn click(app: &mut App, action: Action) {
     app.view();
 }
 
+/// Whoever is far away writes on the keys in front of them.
+#[test]
+fn the_page_names_the_keyboard_that_counts_for_each_person() {
+    let mut app = asking();
+    let theirs = "Whoever operates this computer from elsewhere writes with their own keyboard";
+    let shown = |app: &mut App| {
+        let all = crate::automation::tests::texts(app).join(" ");
+        all.split_whitespace().collect::<Vec<_>>().join(" ")
+    };
+    assert!(shown(&mut app).contains("Keyboard: US"));
+    for (layout, expected) in [
+        ("german", Some("German")),
+        ("us", Some("US")),
+        // This version does not know it, so the one here counts for both.
+        ("dvorak", None),
+    ] {
+        let session = |end| {
+            evolos_protocol::DevicesEvent::Session(evolos_protocol::RemoteSession {
+                with: "Study".into(),
+                what: evolos_protocol::What::Operate,
+                layout: layout.into(),
+                end,
+            })
+        };
+        app.device(session(None));
+        let text = shown(&mut app);
+        match expected {
+            Some(name) => {
+                assert!(text.contains(&format!("{theirs}: {name}.")), "{text}");
+                assert!(text.contains("Keyboard at this computer: US"), "{text}");
+            }
+            None => assert!(text.contains("Keyboard: US") && !text.contains(theirs)),
+        }
+        app.device(session(Some(evolos_protocol::RemoteEnd::Closed)));
+        assert!(!shown(&mut app).contains(theirs));
+    }
+}
+
 fn tried(app: &mut App) -> Vec<KeysRequest> {
     let effects = app.take_effects().into_iter();
     let keys = effects.filter_map(|effect| match effect {

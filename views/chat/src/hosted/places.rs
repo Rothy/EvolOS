@@ -67,6 +67,7 @@ impl App {
             (Some(event), ViewKind::Page) => self.page_event(serial, event),
             (Some(event), ViewKind::Made) => self.made_event(serial, event),
             (Some(FromView::RealSize(real)), ViewKind::Remote) => self.real_size_is(serial, real),
+            (Some(FromView::Hands(hands)), ViewKind::Remote) => self.hands_are(serial, hands),
             (Some(_), ViewKind::Camera | ViewKind::Remote) => {}
             (None, _) => {}
         }

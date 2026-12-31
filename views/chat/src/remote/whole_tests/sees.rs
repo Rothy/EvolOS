@@ -15,9 +15,10 @@ const YOU_SEE_IT_TOO: &str = "You see this screen. The arrow leads back.";
 const FIRST: &str = "The EvolOS that started the unit";
 
 impl Home {
-    /// On the page of the other computer, whose first button it is.
+    /// On the page of the other computer.
     fn see(&mut self, at: usize) {
-        self.press(at, &[TAB, ENTER]);
+        self.select_screen(at);
+        self.press(at, &[ENTER]);
     }
 
     /// Both show the unit. The first one sees the other one then.

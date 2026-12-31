@@ -27,7 +27,7 @@ impl Devices {
         managers.find(|one| wanted(one))
     }
 
-    fn is_active_there(&self) -> bool {
+    pub(crate) fn is_active_there(&self) -> bool {
         let active = self.manager(|one| one.is_active);
         active.is_some_and(|one| one.contact == Contact::Connected)
     }

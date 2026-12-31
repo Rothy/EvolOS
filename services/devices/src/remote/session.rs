@@ -1,6 +1,7 @@
-//! A session: somebody sees the screen of another computer of the unit. This side only
-//! decides when it begins and ends. The picture goes from one small cell to the other
-//! one, over the connection of the call that led to it.
+//! A session: somebody sees the screen of another computer of the unit, or operates it
+//! with mouse and keyboard. This side only decides when it begins and ends. The picture
+//! and the input go from one small cell to the other one, over the connection of the call
+//! that led to it.
 //!
 //! [`Shown`] is the computer whose screen it is, [`Looker`] the one that looks. A
 //! computer can be both at the same time.
@@ -10,7 +11,7 @@ mod shown;
 
 use alloc::string::String;
 use core::time::Duration;
-use evolos_protocol::{MAX_LAYOUT, RemoteRefusal, RemoteSide, SessionRequest};
+use evolos_protocol::{MAX_LAYOUT, RemoteRefusal, RemoteSide, SessionRequest, What};
 
 pub use looker::{Looker, Wish};
 pub use shown::{Shown, Wanted};
@@ -25,7 +26,7 @@ const GOODBYE: Duration = Duration::from_secs(1);
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ForRemote {
     /// `ToManager::OpenRemote`
-    Open,
+    Open(What),
     /// `ToManager::CloseRemote`
     Close,
     /// To the small cell on this side. With `Start`, the channel that waits becomes the

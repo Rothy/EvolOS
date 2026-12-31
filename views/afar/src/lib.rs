@@ -5,6 +5,7 @@
 extern crate alloc;
 
 mod looking;
+mod operating;
 mod part;
 mod pointer;
 mod viewer;

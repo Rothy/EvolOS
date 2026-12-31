@@ -89,6 +89,10 @@ impl Analysis {
         }
     }
 
+    pub(crate) fn spare(&self) -> Option<&Spare> {
+        self.helper.spare.as_ref()
+    }
+
     /// What could become the helper.
     pub fn set_spare(&mut self, spare: Option<Spare>) {
         self.helper.spare = spare;

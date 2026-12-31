@@ -227,8 +227,8 @@ fn a_person_changes_it_in_the_unit() {
         text.contains("They see everything that you see here"),
         "{text}"
     );
-    let later = "With a later version of EvolOS, they can then also use mouse and keyboard";
-    assert!(text.contains(later), "{text}");
+    let hands = "They use mouse and keyboard here and can do all that you can do";
+    assert!(text.contains(hands), "{text}");
     assert!(has(&mut view, Action::Save), "the old choice is selected");
     view.act(Action::Allowed(What::Operate, Choice::Never));
     press(&mut view, keys::ESCAPE);
@@ -324,4 +324,47 @@ fn a_click_allows_less_but_never_more() {
         assert_eq!(allowed(&mut view), [expected]);
         assert_eq!(view.allows(What::See), Some(expected.of(What::See)));
     }
+}
+
+#[test]
+fn only_more_than_before_needs_somebody_here() {
+    use Choice::{Always, Ask, Never};
+    let ask = RemoteChoice::new(Ask, Ask);
+    for (see, operate, is_more) in [
+        (Never, Never, false),
+        (Ask, Never, false),
+        (Ask, Ask, false),
+        (Always, Ask, true),
+        (Always, Never, true),
+        (Always, Always, true),
+    ] {
+        let mut view = with([unit(2, 1), remote(ask, true, true)]);
+        assert!(!view.allows_more());
+        view.act(Action::AskUnit);
+        view.act(Action::AskAccess);
+        assert!(!view.allows_more(), "what was there before");
+        view.act(Action::Allowed(What::See, see));
+        view.act(Action::Allowed(What::Operate, operate));
+        assert_eq!(view.allows_more(), is_more, "{see:?} {operate:?}");
+    }
+}
+
+#[test]
+fn the_question_says_who_has_to_answer_until_it_is_another_one() {
+    let sentence = "Only somebody who sits at this computer can agree to this.";
+    let mut view = with([unit(2, 1), remote(never(), true, true)]);
+    view.act(Action::AskUnit);
+    view.act(Action::AskAccess);
+    assert!(!texts(&mut view, SIZE).contains(sentence));
+    view.says_only_here();
+    assert!(texts(&mut view, SIZE).contains(sentence));
+    view.act(Action::Cancel);
+    view.act(Action::AskAccess);
+    assert!(!texts(&mut view, SIZE).contains(sentence));
+
+    let mut view = joined([DevicesEvent::Joining(Joining::Digits(123_456))]);
+    view.says_only_here();
+    assert!(texts(&mut view, SIZE).contains(sentence));
+    view.event(DevicesEvent::Joining(Joining::Digits(123_457)));
+    assert!(!texts(&mut view, SIZE).contains(sentence));
 }

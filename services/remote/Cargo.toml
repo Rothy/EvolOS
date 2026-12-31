@@ -19,4 +19,5 @@ evolos-remote-sdk = { path = "../../sdk/remote" }
 
 [dev-dependencies]
 evolos-afar = { path = "../../views/afar" }
+evolos-display = { path = "../display" }
 getrandom = "0.4.4"

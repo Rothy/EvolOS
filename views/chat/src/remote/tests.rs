@@ -229,11 +229,35 @@ fn it_does_not_mix_with_a_question_of_automation() {
 }
 
 #[test]
-fn nobody_can_operate_this_computer_yet() {
-    let mut app = connected();
-    wants(&mut app, 7, "Study", RemoteWish::Session(What::Operate));
-    pass(&mut app, 0);
-    assert_eq!((app.question, answers(&mut app)), (None, vec![NO]));
+fn somebody_here_agrees_that_another_computer_operates_this_one() {
+    const OPERATE: RemoteWish = RemoteWish::Session(What::Operate);
+    for (from, expected) in [
+        ("Study", "May Study operate this computer?"),
+        (
+            "",
+            "May the EvolOS that started the unit operate this computer?",
+        ),
+    ] {
+        let mut app = connected();
+        wants(&mut app, 7, from, OPERATE);
+        assert_eq!(answers(&mut app), [SEEN]);
+        pass(&mut app, 0);
+        let text = all_text(&mut app);
+        for part in [
+            expected,
+            "It sees this screen and can do everything that you can do here.",
+            "Agree only if you expect this.",
+            "Yes, this time",
+        ] {
+            assert!(text.contains(part), "{text}");
+        }
+    }
+    for (action, answer) in [(Action::Agree, YES), (Action::Cancel, NO)] {
+        let mut app = with_card(OPERATE);
+        app.take_effects();
+        click(&mut app, action);
+        assert_eq!(answers(&mut app), [answer]);
+    }
 }
 
 #[test]

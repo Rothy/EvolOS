@@ -579,6 +579,10 @@ impl Center {
                 self.carry_out(steps, now)
             }
             DevicesRequest::ReadVisits => self.show_visits(),
+            DevicesRequest::CloseFromAfar => {
+                let steps = self.here.shown.close_from_afar(now);
+                self.carry_out(steps, now)
+            }
             request => self.asked(request, now),
         };
         effects.extend(self.settle(now));

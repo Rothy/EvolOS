@@ -6,6 +6,7 @@
 extern crate alloc;
 
 mod helper;
+mod marks;
 mod pictures;
 mod question;
 mod state;

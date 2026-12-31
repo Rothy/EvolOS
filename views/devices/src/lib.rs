@@ -24,6 +24,7 @@ mod firmware_tests;
 mod folders;
 mod joining;
 mod leading;
+mod marks;
 mod plugged;
 mod question;
 mod setup;

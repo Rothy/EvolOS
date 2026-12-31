@@ -6,10 +6,10 @@ use std::{
 use evolos_manager::session::{self, Cells, Part};
 
 use crate::{
-    Area, FromManager, FromView, Handle, InputEvent, Link, MAX_TEXT, PassedEvent, PassedRequest,
-    Registers, RemoteEnd, RemoteSecret, RemoteSide, Scene, Screen, Seed, Service, SessionEvent,
-    SessionRequest, SessionStart, ShowEvent, ToManager, ToView, VERSION, What, WindowEvent,
-    WindowRequest,
+    Area, FromManager, FromView, Handle, Hands, InputEvent, Link, MAX_TEXT, Missed, PassedEvent,
+    PassedRequest, Registers, RemoteEnd, RemoteSecret, RemoteSide, Scene, Screen, Seed, Service,
+    SessionEvent, SessionRequest, SessionStart, ShowEvent, ShowRequest, ToManager, ToView, VERSION,
+    What, WindowEvent, WindowRequest,
     api::{Error, Rights},
     kernel::{self, Cell},
     keys,
@@ -35,6 +35,8 @@ const BOTH: Rights = Rights::READ.union(Rights::WRITE);
 const PATIENCE: Duration = Duration::from_secs(30);
 /// The color of the frame in services/display/src/sign.rs.
 const FRAME: u32 = 0xF2_C14E;
+
+mod operated;
 
 type Manager = Link<FromManager, ToManager>;
 
@@ -77,6 +79,12 @@ struct World {
     pixels: Registers<'static>,
     keyboard: Link<InputEvent, WindowEvent>,
     window: Link<WindowRequest, WindowEvent>,
+    /// What came for mouse and keyboard, in its order.
+    input: Vec<WindowEvent>,
+    /// Whether the window answers what comes from far away, and what it answers.
+    answers: bool,
+    missed: Option<Missed>,
+    hands: Vec<Hands>,
     surface: *mut u32,
     /// The display still copies from the window.
     is_busy: bool,
@@ -132,11 +140,11 @@ impl Cells for World {
     }
 }
 
-fn start() -> SessionRequest {
+fn start(what: What) -> SessionRequest {
     SessionRequest::Start(SessionStart {
         secret: RemoteSecret([7; 32]),
         seed: Seed([3; 32]),
-        what: What::See,
+        what,
     })
 }
 
@@ -171,6 +179,10 @@ impl World {
             pixels,
             keyboard: Link::new(keyboard),
             window,
+            input: Vec::new(),
+            answers: true,
+            missed: None,
+            hands: Vec::new(),
             surface,
             is_busy: false,
             keys: 0,
@@ -192,24 +204,32 @@ impl World {
 
     /// Somebody looks, as far as the first picture.
     fn seen() -> World {
+        World::with(What::See)
+    }
+
+    fn with(what: What) -> World {
         let mut world = World::new();
-        world.look();
-        world.until("the first picture", World::is_same);
+        world.look(what);
+        // With mouse and keyboard, the pointer of that computer is in it as well.
+        world.until("the first picture", |world| match what {
+            What::See => world.is_same(),
+            What::Operate => world.pictures > 0,
+        });
         assert_eq!(world.side(Shown).events, [SessionEvent::Works]);
         assert_eq!(world.side(Looker).events, [SessionEvent::Works]);
         world
     }
 
     /// In the order of a real session.
-    fn look(&mut self) {
+    fn look(&mut self, what: What) {
         self.open_view();
-        self.open();
-        self.tell(Shown, &start());
+        self.open(what);
+        self.tell(Shown, &start(what));
         self.until("the other screen", |world| {
             !world.side(Shown).events.is_empty()
         });
         if self.side(Shown).events == [SessionEvent::Works] {
-            self.tell(Looker, &start());
+            self.tell(Looker, &start(what));
         }
     }
 
@@ -230,9 +250,9 @@ impl World {
         self.chat = Some(chat);
     }
 
-    fn open(&mut self) {
+    fn open(&mut self, what: What) {
         self.sides[0] = Side::default();
-        assert_eq!(session::open(self), Ok(()));
+        assert_eq!(session::open(self, what), Ok(()));
     }
 
     fn side(&mut self, side: RemoteSide) -> &mut Side {
@@ -269,7 +289,17 @@ impl World {
         while let Some((event, _)) = self.window.receive().unwrap() {
             match event {
                 WindowEvent::Shown => self.is_busy = false,
-                WindowEvent::Key(_) => self.keys += 1,
+                WindowEvent::Key(_) => {
+                    self.keys += 1;
+                    self.input.push(event);
+                }
+                WindowEvent::Pointer { .. } | WindowEvent::Wheel(_) => self.input.push(event),
+                WindowEvent::Far { count, .. } => {
+                    self.input.push(event);
+                    if self.answers {
+                        self.took(count);
+                    }
+                }
                 _ => {}
             }
         }
@@ -293,6 +323,7 @@ impl World {
                     chat.send(&ToView::Shown).unwrap();
                 }
                 FromView::Alive(number) => self.alive.push(number),
+                FromView::Hands(hands) => self.hands.push(hands),
                 _ => {}
             }
         }
@@ -336,6 +367,13 @@ impl World {
         if is_over && has_all && has_left {
             *line = None;
         }
+    }
+
+    /// The window is done with the one from far away that has this number.
+    fn took(&mut self, count: u32) {
+        let missed = self.missed;
+        let took = WindowRequest::Took { count, missed };
+        self.window.send(&took).unwrap();
     }
 
     fn fill(&mut self, area: Area, color: u32) {
@@ -446,7 +484,7 @@ fn a_person_at_the_screen_stops_it() {
     // The next one comes at once, and the memory of the copy is used again.
     (world.view, world.chat) = (None, None);
     world.fill(WHOLE, 0x50_1020);
-    world.look();
+    world.look(What::See);
     world.until("the next picture", World::is_same);
     assert!(world.has_frame());
 }
@@ -500,7 +538,7 @@ fn nobody_can_write_into_the_copy() {
     let mut world = World::new();
     let (here, there) = Handle::channel().unwrap();
     world.display.connect(Service::Show, there).unwrap();
-    let mut show: Link<(), ShowEvent> = Link::new(here);
+    let mut show: Link<ShowRequest, ShowEvent> = Link::new(here);
     crate::wait(&[show.handle()], Some(PATIENCE)).unwrap();
     let (event, copy) = show.receive().unwrap().unwrap();
     let (width, height) = (WIDTH, HEIGHT);
@@ -521,8 +559,8 @@ fn a_screen_without_memory_for_a_copy_is_too_large() {
     let mut world = World::new();
     world.open_view();
     kernel::use_up_memory();
-    world.open();
-    world.tell(Shown, &start());
+    world.open(What::See);
+    world.tell(Shown, &start(What::See));
     world.until("an answer", |world| {
         world.side(Shown).events == [SessionEvent::TooLarge]
     });

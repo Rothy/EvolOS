@@ -11,6 +11,7 @@ mod camera;
 mod card;
 mod devices;
 mod drivers;
+mod hands;
 pub mod hosted;
 mod kept;
 mod line;

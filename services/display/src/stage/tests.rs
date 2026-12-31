@@ -44,11 +44,11 @@ impl super::Points for Paper {
     }
 
     fn write(&mut self, start: usize, line: &[u32]) {
-        if self.is_copy {
+        if self.is_copy && self.world.is_checked.get() {
             assert!(self.world.shows_sign(), "a copy before the sign");
         }
         self.points.borrow_mut()[start..start + line.len()].copy_from_slice(line);
-        if !self.is_copy && !self.world.shows_sign() {
+        if !self.is_copy && self.world.is_checked.get() && !self.world.shows_sign() {
             assert!(self.world.is_copy_empty(), "a copy without the sign");
         }
     }
@@ -62,6 +62,8 @@ struct World {
     copy: Rc<RefCell<Option<Points>>>,
     copies: Rc<Cell<usize>>,
     has_memory: Rc<Cell<bool>>,
+    /// Looking at the whole screen after each line takes long.
+    is_checked: Rc<Cell<bool>>,
 }
 
 impl World {
@@ -73,6 +75,7 @@ impl World {
             copy: Rc::default(),
             copies: Rc::default(),
             has_memory: Rc::new(Cell::new(true)),
+            is_checked: Rc::new(Cell::new(true)),
         }
     }
 
@@ -87,11 +90,15 @@ impl World {
 
     /// Frame and tab as they have to be. The pointer may be above them.
     fn shows_sign(&self) -> bool {
+        self.shows(false) || self.shows(true)
+    }
+
+    fn shows(&self, is_operated: bool) -> bool {
         let pixels = self.pixels.borrow();
         let (width, height) = (WIDTH, HEIGHT);
         (0..HEIGHT).all(|y| {
             let mut sign = [0; WIDTH as usize];
-            Sign { width, height }.draw(0, y, &mut sign);
+            Sign { width, height }.draw(is_operated, 0, y, &mut sign);
             let line = &pixels[(y * SCREEN.stride) as usize..];
             let mut points = sign.iter().zip(line);
             points.all(|(sign, point)| *sign == 0 || sign == point || is_of_pointer(*point))
@@ -133,6 +140,8 @@ struct Far {
     /// What the display kept because nobody read.
     waiting: VecDeque<ShowEvent>,
     most_waiting: usize,
+    /// What it says, and the display has not read.
+    says: VecDeque<ShowRequest>,
 }
 
 struct Fake {
@@ -197,8 +206,12 @@ impl Viewer for Fake {
         !self.far.borrow().waiting.is_empty()
     }
 
-    fn is_there(&mut self) -> bool {
-        !self.far.borrow().has_ended
+    fn receive(&mut self) -> Result<Option<ShowRequest>, Error> {
+        let mut far = self.far.borrow_mut();
+        match (far.says.pop_front(), far.has_ended) {
+            (None, true) => Err(Error::Closed),
+            (request, _) => Ok(request),
+        }
     }
 }
 
@@ -206,27 +219,40 @@ impl Viewer for Fake {
 struct Remote {
     far: Rc<RefCell<Far>>,
     copy: Rc<RefCell<Option<Points>>>,
+    what: What,
     picture: Vec<u32>,
     scene: Scene,
     pointer: Option<(u32, u32)>,
     heard: usize,
+    /// The answers, and whether somebody here goes first.
+    took: Vec<(u32, Option<Missed>)>,
+    hand_here: Vec<bool>,
 }
 
 impl Remote {
     fn begin(stage: &mut TestStage, world: &World) -> Remote {
+        Remote::new(stage, world, What::See)
+    }
+
+    fn new(stage: &mut TestStage, world: &World, what: What) -> Remote {
         let far = Rc::new(RefCell::new(Far::default()));
         let fake = Fake {
             world: world.clone(),
             far: far.clone(),
         };
-        assert_eq!(stage.begin(fake), world.has_memory.get());
+        let has_memory = world.has_memory.get();
+        assert_eq!(stage.begin(fake, what), has_memory);
+        assert!(!has_memory || world.shows(what == What::Operate));
         Remote {
             far,
             copy: world.copy.clone(),
+            what,
             picture: Vec::new(),
             scene: Scene::default(),
             pointer: None,
             heard: 0,
+            took: Vec::new(),
+            hand_here: Vec::new(),
         }
     }
 
@@ -257,6 +283,14 @@ impl Remote {
                 }
                 ShowEvent::Pointer { x, y } => self.pointer = Some((x, y)),
                 ShowEvent::TooLarge => panic!("there is memory"),
+                ShowEvent::Took { count, missed } => {
+                    assert!(self.what == What::Operate, "nobody operates it");
+                    self.took.push((count, missed));
+                }
+                ShowEvent::HandHere(is_here) => {
+                    assert!(self.what == What::Operate, "nobody operates it");
+                    self.hand_here.push(is_here);
+                }
             }
         }
     }
@@ -325,6 +359,8 @@ fn press_the_way_out(stage: &mut TestStage) -> Vec<Done> {
     stage.event(KEYBOARD, key(keys::ESCAPE, true), NOW)
 }
 
+mod operated;
+
 #[test]
 fn the_sign_is_there_before_the_copy_and_goes_after_it() {
     let world = World::new();
@@ -344,7 +380,7 @@ fn the_sign_is_there_before_the_copy_and_goes_after_it() {
     world.draw(WHOLE, 0x65_4321);
     stage.show(WHOLE);
     point_to(&mut stage, 50, 50);
-    stage.serve_viewer();
+    stage.serve_viewer(NOW);
     assert!(world.is_copy_empty(), "nothing gets there after a stop");
     let pixels = world.pixels.borrow();
     assert!(pixels[..WIDTH as usize].iter().all(|p| *p == 0x65_4321));
@@ -385,7 +421,7 @@ fn a_person_stops_it_while_nobody_else_does_anything() {
         for number in 0..100 {
             stage.next_scene(scene(number));
             stage.show(WHOLE);
-            stage.serve_viewer();
+            stage.serve_viewer(NOW);
         }
         assert!(stage.is_behind() && !remote.is_closed());
         assert_eq!(stop(&mut stage), [Done::Stopped]);
@@ -456,11 +492,11 @@ fn a_viewer_that_does_not_read_misses_nothing_and_holds_nobody_up() {
         if !(200..400).contains(&round) && numbers.below(3) == 0 {
             remote.read(numbers.below(9) as usize);
         }
-        stage.serve_viewer();
+        stage.serve_viewer(NOW);
         if round % 100 == 0 && round != 300 {
             while !remote.far.borrow().arrived.is_empty() || stage.is_behind() {
                 remote.read(ROOM);
-                stage.serve_viewer();
+                stage.serve_viewer(NOW);
             }
             assert_eq!(remote.picture, *world.window.borrow(), "round {round}");
             assert_eq!(remote.scene, stage.scene);
@@ -486,7 +522,7 @@ fn a_new_scene_never_comes_before_its_picture() {
     }
     stage.next_scene(scene(2));
     remote.read(ROOM);
-    stage.serve_viewer();
+    stage.serve_viewer(NOW);
     remote.read(ROOM);
     assert!(!stage.is_behind());
     assert_eq!(remote.scene, scene(1));
@@ -518,7 +554,7 @@ fn it_ends_with_its_viewer() {
         let remote = Remote::begin(&mut stage, &world);
         remote.far.borrow_mut().has_ended = true;
         if is_seen_by_reading {
-            stage.serve_viewer();
+            stage.serve_viewer(NOW);
         } else {
             stage.show(WHOLE);
         }

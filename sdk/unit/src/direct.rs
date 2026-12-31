@@ -13,7 +13,7 @@ use crate::unit::Version;
 
 /// What this EvolOS can do for managers: 1 is its state and orders, and with
 /// `LEVEL_OF_SCREEN` it also shows its screen. Of two computers, the lower one counts.
-pub const LEVEL: u8 = 2;
+pub const LEVEL: u8 = evolos_protocol::LEVEL_OF_HANDS;
 
 /// The question of a manager. Between versions, so new ones only at the end.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -152,11 +152,19 @@ mod tests {
             instead: true,
         };
         let opens = [&[2, 0, 2, b'u', b's'], &secret[..], &[1]].concat();
-        let calls: [(Call, &[u8]); 5] = [
+        let operate = Call::Open {
+            what: What::Operate,
+            layout: "de".into(),
+            secret: RemoteSecret(secret),
+            instead: false,
+        };
+        let operates = [&[2, 1, 2, b'd', b'e'], &secret[..], &[0]].concat();
+        let calls: [(Call, &[u8]); 6] = [
             (Call::Look, &[0]),
             (Call::Order(PcOrder::Install), &[1, 0]),
             (Call::Order(PcOrder::Restart), &[1, 1]),
             (open, &opens),
+            (operate, &operates),
             (Call::Why, &[3]),
         ];
         for (call, expected) in calls {
@@ -170,7 +178,7 @@ mod tests {
             state: vec![7, 8],
         };
         let answers: [(Answer, &[u8]); 8] = [
-            (here, b"\x00\x02\x030.8\x02\x01\x02\x07\x08"),
+            (here, b"\x00\x03\x030.8\x02\x01\x02\x07\x08"),
             (Answer::Asks, &[1]),
             (Answer::Yes, &[2]),
             (Answer::Done, &[3]),

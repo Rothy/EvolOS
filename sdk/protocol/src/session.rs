@@ -94,8 +94,9 @@ pub struct RemoteSession {
     /// The name of the manager in the unit, empty for the one that started it.
     pub with: String,
     pub what: What,
-    /// The keyboard layout there, at most [`MAX_LAYOUT`] bytes. No key comes from
-    /// there yet.
+    /// The keyboard layout there, at most [`MAX_LAYOUT`] bytes. It is for each key that
+    /// comes from there, so the letters are the ones on the keys that the person sees. If
+    /// this EvolOS does not know it, its own one counts.
     pub layout: String,
     /// `None`: it goes on.
     pub end: Option<RemoteEnd>,

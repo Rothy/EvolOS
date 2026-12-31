@@ -8,7 +8,7 @@
 
 use alloc::{vec, vec::Vec};
 use core::{marker::PhantomData, mem::replace, time::Duration};
-use evolos_protocol::{RemoteEnd, RemoteSecret, Scene};
+use evolos_protocol::{Hand, Missed, RemoteEnd, RemoteSecret, Scene};
 use evolos_secure::{Connection, EXTRA, Error, GREETING, Greeting, Random, greeted};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 
@@ -28,6 +28,24 @@ pub const CAME: u32 = 16 << 10;
 pub const ALIVE: Duration = Duration::from_secs(2);
 /// After so long without a message, the session is over with [`RemoteEnd::Line`].
 pub const SILENCE: Duration = Duration::from_secs(10);
+/// Nobody reacts faster than this. So a click in the first moment of a picture is still
+/// for the one before. The moment begins when the picture comes in front of the person, and
+/// a newer picture does not end it. Otherwise no click would ever count while something
+/// moves on that screen.
+pub const SEEN: Duration = Duration::from_millis(100);
+/// The same for a picture with a new scene that `asks`: a card came by itself, perhaps
+/// right below the pointer. It begins with the first picture of that scene.
+pub const SEEN_CARD: Duration = Duration::from_millis(500);
+/// Without an answer for so long, only letters go on, and at most [`MOST_WAITING`] wait.
+/// A space or a Tab right after a letter is one too. What the button does after a press that
+/// did not leave stays here as well. The end of one that did leave always goes on. After a
+/// click or a key that was lost, letters are lost too:
+/// docs/adr/0073-operate-another-evolos.md
+pub const SLOW: Duration = Duration::from_secs(1);
+pub const MOST_WAITING: usize = 64;
+/// As long as the button is down, its place comes again after this time, also without an
+/// answer to the last one. The other side lets go if nothing comes for four times as long.
+pub const HELD: Duration = Duration::from_millis(500);
 
 /// From the computer that is shown. New ones only at the end.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -59,6 +77,17 @@ pub enum ToLooker {
     Alive,
     /// The end.
     Bye(RemoteEnd),
+    /// Every [`ToShown::Hand`] up to this number is done. The window there says so, or
+    /// whoever dropped it on the way.
+    Took(u32),
+    /// Comes right before the [`ToLooker::Took`] of one that did nothing. A message of its
+    /// own, because an older EvolOS skips a reason that it does not know, and still has to
+    /// hear the number.
+    Missed(Missed),
+    /// Somebody at the computer that is shown uses its mouse or keyboard now, or has
+    /// stopped for a moment. Until then, nothing from here does anything there. It begins
+    /// with `false`, which nobody says.
+    HandThere(bool),
 }
 
 /// From the one that looks. New ones only at the end.
@@ -72,6 +101,18 @@ pub enum ToShown {
     Alive,
     /// The end.
     Bye(RemoteEnd),
+    /// What the person did. Only in a session with `What::Operate`, otherwise it does
+    /// nothing. The answer is [`ToLooker::Took`].
+    Hand {
+        /// See [`Hand`].
+        count: u32,
+        /// The number of the newest picture that came in front of the person long enough ago
+        /// to mean it, see [`SEEN`] and [`SEEN_CARD`]. 0: there is none. Said with each,
+        /// because the picture that the other side has sent last can be newer. While
+        /// something moves there, it can be dozens of pictures behind.
+        picture: u32,
+        hand: Hand,
+    },
 }
 
 /// What arrived.
@@ -266,7 +307,7 @@ mod tests {
             place: 300,
             data: vec![7, 8],
         };
-        let to_looker: [(ToLooker, &[u8]); 6] = [
+        let to_looker: [(ToLooker, &[u8]); 9] = [
             (
                 ToLooker::Screen {
                     width: 1920,
@@ -279,16 +320,29 @@ mod tests {
             (ToLooker::Pointer { x: 5, y: 300 }, &[3, 5, 0xAC, 2]),
             (ToLooker::Alive, &[4]),
             (ToLooker::Bye(RemoteEnd::StoppedThere), &[5, 1]),
+            (ToLooker::Took(300), &[6, 0xAC, 2]),
+            (ToLooker::Missed(Missed::HandThere), &[7, 2]),
+            (ToLooker::HandThere(true), &[8, 1]),
         ];
         for (message, expected) in to_looker {
             assert_eq!(postcard::to_allocvec(&message).unwrap(), expected);
             assert_eq!(postcard::from_bytes(expected), Ok(message));
         }
-        let to_shown: [(ToShown, &[u8]); 4] = [
+        let click = ToShown::Hand {
+            count: 300,
+            picture: 9,
+            hand: Hand::Pointer {
+                x: 300,
+                y: 5,
+                pressed: true,
+            },
+        };
+        let to_shown: [(ToShown, &[u8]); 5] = [
             (ToShown::Came(300), &[0, 0xAC, 2]),
             (ToShown::Shown(9), &[1, 9]),
             (ToShown::Alive, &[2]),
             (ToShown::Bye(RemoteEnd::Closed), &[3, 0]),
+            (click, &[4, 0xAC, 2, 9, 1, 0xAC, 2, 5, 1]),
         ];
         for (message, expected) in to_shown {
             assert_eq!(postcard::to_allocvec(&message).unwrap(), expected);

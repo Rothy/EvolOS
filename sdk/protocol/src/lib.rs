@@ -17,6 +17,7 @@ mod disks;
 mod driver;
 mod driver_list;
 mod frames;
+mod hand;
 mod hardware;
 mod install;
 mod internet;
@@ -89,6 +90,7 @@ pub use disks::{DiskContent, DiskInfo};
 pub use driver::{Broken, CardLink, Ethernet, InputDriver, NetworkDriver, Started};
 pub use driver_list::{DriverNews, DriverProblem, DriverWish, ListedDriver};
 pub use frames::{FrameJoin, split_frame};
+pub use hand::{Hand, Hands, Missed};
 pub use hardware::{
     Bus, DeviceIds, MAX_ABOUT, MAX_CLASSES, MAX_DEVICE_NAME, MAX_PLACE, PciRange, TextJoin,
     UsbDevice, maker, pci_port,
@@ -116,8 +118,9 @@ pub use player::{MAX_TITLE, PLAYABLE, PlayerProblem, PlayerRequest, PlayerState,
 pub use purpose::{Limit, Proof, Sensor, Side, Use, Watched};
 pub use radio::{MAX_NETWORK_NAME, RadioEvent, RadioKey, RadioKeyKind, RadioRequest, Station};
 pub use remote::{
-    Choice, LEVEL_OF_SCREEN, MAX_CELL_NAME, MAX_VERSION, MOST_FAILED, PcOrder, PcSays, PcState,
-    RemoteAnswer, RemoteChoice, RemoteQuestion, RemoteRefusal, RemoteWish, What, version_text,
+    Choice, LEVEL_OF_HANDS, LEVEL_OF_SCREEN, MAX_CELL_NAME, MAX_VERSION, MOST_FAILED, PcOrder,
+    PcSays, PcState, RemoteAnswer, RemoteChoice, RemoteQuestion, RemoteRefusal, RemoteWish, What,
+    version_text,
 };
 pub use seed::Seed;
 pub use serial::{MAX_SERIAL, MAX_WRITES, SerialEvent, SerialRequest};
@@ -131,7 +134,7 @@ pub use sharing::{
     PostRequest, SIGN_IN_ADDRESS, SharingEvent, SharingProblem, SharingRequest, SignIn,
     TriedDevice,
 };
-pub use show::{SIGN_SIZE, Scene, ShowEvent};
+pub use show::{SIGN_SIZE, Scene, ShowEvent, ShowRequest};
 pub use sound::{
     MixerRequest, MixerState, SOUND_FRAMES, SOUND_RATE, SoundEvent, SoundRequest, SpeakerEvent,
     SpeakerRequest,
@@ -361,8 +364,13 @@ pub enum Service {
     /// The cell `devices` sends [`SessionRequest`], the small cell of a session
     /// answers with [`SessionEvent`].
     Session(RemoteSide),
-    /// The display sends [`ShowEvent`] to the cell `remote` and expects nothing.
+    /// The display sends [`ShowEvent`] to the cell `remote`. Whatever comes back does
+    /// nothing.
     Show,
+    /// The same in place of [`Service::Show`], and here `remote` sends [`ShowRequest`]: a
+    /// manager may use mouse and keyboard as well. So only the manager of the cells
+    /// decides which of both a session is.
+    Operate,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -600,11 +608,12 @@ pub enum ToManager {
     RestartFromAfar,
     /// The storage has done what it could for the next start.
     WifiKept,
-    /// Only from the cell `devices`: a manager of the unit may see this screen. The
-    /// cell `remote` starts anew and gets [`Service::Session`], [`Service::PassedLine`]
-    /// and [`Service::Show`]. `devices` gets its channel for `Session` in any case. If
-    /// `remote` cannot start, that one closes at once.
-    OpenRemote,
+    /// Only from the cell `devices`: a manager of the unit may see this screen, or operate
+    /// this computer as well. The cell `remote` starts anew and gets [`Service::Session`],
+    /// [`Service::PassedLine`] and [`Service::Show`], or [`Service::Operate`] in place of
+    /// the last one. `devices` gets its channel for `Session` in any case. If `remote`
+    /// cannot start, that one closes at once.
+    OpenRemote(What),
     /// Only from the cell `devices`: ends the cell `remote`.
     CloseRemote,
     /// Only from the display: a person here stopped the session. `devices` hears
@@ -677,7 +686,8 @@ pub enum InputEvent {
 
 pub const POSITION_MAX: u16 = 0x7FFF;
 
-/// A key that went down or repeats, with what is held or switched on.
+/// A key that went down or repeats, with what is held or switched on. It travels to other
+/// versions in a [`Hand`], so its bytes stay.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Key {
     pub usage: u8,
@@ -706,9 +716,27 @@ pub enum WindowEvent {
     Wheel(i32),
     /// The last damage is on the screen.
     Shown,
+    /// What is connected to this computer, whoever operates it.
     Devices {
         keyboard: bool,
         mouse: bool,
+    },
+    /// From somebody who operates this computer from another one, in their order. After
+    /// each, the program says [`WindowRequest::Took`], and only then comes the next one. The
+    /// others wait in the display. So at most one is still on its way after a person here
+    /// stopped the session. Only [`Hand::LetGo`] waits for no answer, but it never
+    /// overtakes another one.
+    Far {
+        /// See [`Hand`]. If the display lets the button go by itself, the last number
+        /// comes a second time.
+        count: u32,
+        /// The [`Scene::number`] of the picture that this person had in front. 0: none.
+        scene: u64,
+        /// For a new press: the picture at this place has changed since then, all of a
+        /// sudden. It counts only for a place of which the program itself does not know
+        /// what is there, such as in a view with a cell of its own.
+        moved: bool,
+        hand: Hand,
     },
 }
 
@@ -721,6 +749,16 @@ pub enum WindowRequest {
     /// [`WindowRequest::Damage`] that shows it. If no point changes with it, that one
     /// has the area of one point.
     Scene(Scene),
+    /// Every [`WindowEvent::Far`] up to this number is done. There is one for each, in
+    /// their order, because the numbers of the next session begin anew. It comes at once, and
+    /// not only when the picture is ready: the person far away reads that the connection is
+    /// slow if it does not come for a second.
+    Took {
+        count: u32,
+        /// It did nothing, because what is there now is not what the person saw. A release
+        /// that belongs to a refused press says nothing.
+        missed: Option<Missed>,
+    },
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]

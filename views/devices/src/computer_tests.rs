@@ -3,8 +3,8 @@ use core::time::Duration;
 use evolos_device::PublicKey;
 use evolos_elements::{font::Fonts, paint::Shape};
 use evolos_protocol::{
-    Choice, Contact, DevicesEvent, DevicesRequest, LEVEL_OF_SCREEN, ManagerInfo, PcOrder, PcSays,
-    PcState, RemoteChoice, RemoteRefusal, UnitInfo, UpdateProblem, UpdateState,
+    Choice, Contact, DevicesEvent, DevicesRequest, LEVEL_OF_HANDS, LEVEL_OF_SCREEN, ManagerInfo,
+    PcOrder, PcSays, PcState, RemoteChoice, RemoteRefusal, UnitInfo, UpdateProblem, UpdateState,
 };
 
 use crate::{Action, Devices, state::Question};
@@ -627,6 +627,47 @@ fn a_screen_that_cannot_be_seen_has_no_button() {
     view.event(ordered(PcOrder::Restart, Ok(())));
     assert!(!has(&mut view, Action::SeeScreen), "it restarts");
     assert_eq!(view.screen_to_see(), None);
+}
+
+#[test]
+fn mouse_and_keyboard_can_be_used_if_that_computer_allows_it() {
+    use Choice::{Always, Ask, Never};
+    let to_each = "Somebody there has to agree to each order, and before you";
+    for (see, operate, expected) in [
+        (Always, Always, String::new()),
+        (Always, Ask, format!("{to_each} operate this computer.")),
+        (Ask, Ask, format!("{to_each} see or operate this computer.")),
+    ] {
+        let mut view = at(FIRST, shows(LEVEL_OF_HANDS, see, operate));
+        let shown = text(&mut view);
+        assert!(shown.contains(&expected), "{shown}");
+        assert!(!shown.contains("newer version of EvolOS"), "{shown}");
+        assert_eq!(view.screen_to_operate(), Some((KITCHEN, "Kitchen")));
+        assert_eq!(view.screen_to_see(), Some((KITCHEN, "Kitchen")));
+        let actions: Vec<_> = view.stops.iter().map(|stop| stop.action).collect();
+        let first = [Action::Operate, Action::SeeScreen, INSTALL, RESTART];
+        assert_eq!(actions[..4], first);
+        view.act(Action::Operate);
+        assert_eq!(view.question, Some(Question::Manager(KITCHEN)), "it stays");
+        view.event(refuses(RemoteRefusal::Unreachable));
+        assert_eq!(view.screen_to_operate(), None);
+        assert!(!has(&mut view, Action::Operate));
+    }
+    let mut view = at(FIRST, shows(LEVEL_OF_HANDS, Always, Never));
+    assert!(!has(&mut view, Action::Operate));
+    assert_eq!(view.screen_to_operate(), None);
+}
+
+#[test]
+fn an_older_version_there_says_what_it_needs() {
+    use Choice::{Always, Never};
+    let newer = "use mouse and keyboard of Kitchen from here once it has a newer version";
+    for (operate, is_said) in [(Always, true), (Never, false)] {
+        let mut view = at(FIRST, shows(LEVEL_OF_SCREEN, Always, operate));
+        assert!(!has(&mut view, Action::Operate));
+        assert_eq!(view.screen_to_operate(), None);
+        assert_eq!(text(&mut view).contains(newer), is_said, "{operate:?}");
+    }
 }
 
 #[test]

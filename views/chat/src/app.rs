@@ -38,6 +38,7 @@ use crate::{
     card::Seen,
     devices::Ordered,
     drivers::Drivers,
+    hands::{Deed, Hands},
     hosted::{Order, Places},
     kept::Views,
     line::Line,
@@ -302,6 +303,8 @@ pub struct App {
     pub(crate) remote: Remote,
     /// Who sees this screen from another computer.
     pub(crate) shown_to: Shown,
+    /// Of whoever operates this computer from there.
+    pub(crate) hands: Hands,
     /// Which other screen this computer shows.
     pub(crate) afar: Afar,
     pub(crate) scene_seen: SceneSeen,
@@ -443,6 +446,7 @@ impl App {
             asked_by_automation: Asked::default(),
             remote: Remote::default(),
             shown_to: Shown::default(),
+            hands: Hands::default(),
             afar: Afar::default(),
             scene_seen: SceneSeen::default(),
             before_tasks: View::default(),
@@ -609,6 +613,11 @@ impl App {
         rests.into_iter().flatten().min()
     }
 
+    /// Somebody has a keyboard, here or at the computer from which they operate this one.
+    pub(crate) fn can_write(&self) -> bool {
+        self.keyboard != Some(false) || self.is_operated()
+    }
+
     /// The line below the text field, and whether it is a warning.
     pub fn status(&self) -> (String, bool) {
         let failed = self.cells.iter().find(|cell| {
@@ -622,7 +631,7 @@ impl App {
         });
         if let Some(hint) = &self.hint {
             hint.clone()
-        } else if self.keyboard == Some(false) {
+        } else if !self.can_write() {
             ("Connect a USB keyboard to write.".into(), true)
         } else if let Some(cell) = failed {
             let name = &cell.name;
@@ -934,6 +943,8 @@ impl App {
         match change {
             DeviceChange::Close => self.lead_back(self.before_devices),
             DeviceChange::SeeScreen => self.see_screen(),
+            DeviceChange::Operate => self.operate_screen(),
+            _ if self.waits_for_a_hand(Deed::Devices(change)) => {}
             _ => self.devices.act(change),
         }
     }

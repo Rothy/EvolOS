@@ -4,6 +4,7 @@
 
 extern crate alloc;
 
+mod hands;
 mod showing;
 
 pub use showing::{Next, Showing};

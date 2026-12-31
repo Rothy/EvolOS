@@ -23,12 +23,22 @@ pub(crate) struct Usb {
     now: Option<Vec<String>>,
     /// What was there when the page began and was not unplugged since.
     before: Option<Vec<String>>,
+    /// The page is from before the PC started. The devices of this PC still
+    /// arrive then, so it begins again when a person opens the page.
+    waits_for_person: bool,
 }
 
 impl Usb {
     /// From now on, it matters what appears.
-    pub fn begin(&mut self) {
+    pub fn begin(&mut self, is_restored: bool) {
         self.before = self.now.clone();
+        self.waits_for_person = is_restored;
+    }
+
+    pub fn open(&mut self) {
+        if self.waits_for_person {
+            self.begin(false);
+        }
     }
 
     fn set(&mut self, now: Vec<String>) {
@@ -187,6 +197,24 @@ mod tests {
         go_to(&mut view, Step::Usb);
         view.set_hardware(&report(&[PLAYER, DISK]));
         assert_eq!(view.usb.seen(), [DISK]);
+    }
+
+    #[test]
+    fn devices_that_arrive_while_the_pc_starts_are_not_new() {
+        let mut view = Analysis::default();
+        view.set_model("Strong".into());
+        view.set_hardware(&report(&[]));
+        go_to(&mut view, Step::Usb);
+        view.set_hardware(&report(&[DISK]));
+        view.open("");
+        assert!(view.usb.seen().is_empty());
+        view.set_hardware(&report(&[DISK, PLAYER]));
+        view.open("");
+        assert_eq!(
+            view.usb.seen(),
+            [PLAYER],
+            "it stays when the person comes back"
+        );
     }
 
     #[test]

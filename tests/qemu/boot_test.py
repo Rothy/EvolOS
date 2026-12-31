@@ -2011,7 +2011,7 @@ SCENES = [
     *((name, scene, None, around) for name, scene, around in arriving.SCENES),
     *((name, scene, None, around) for name, scene, around in device_wifi.SCENES),
     (
-        "makes a helper from a new board over USB, and measures an old device with it",
+        "makes a helper from a new board over USB, measures an old device with it, and sees another one at USB",
         make_helper,
         None,
         lambda: FakeNetwork(device=FakeDevice(has_cable=True)),

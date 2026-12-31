@@ -200,9 +200,9 @@ pub(crate) fn exchange(app: &mut App, question: &str, answer: &str, end: End) {
     app.view();
 }
 
-pub(super) const SERVER: &str = "192.168.1.30:11434";
+pub(crate) const SERVER: &str = "192.168.1.30:11434";
 
-pub(super) fn model(server: &str, name: &str) -> RemoteModel {
+pub(crate) fn model(server: &str, name: &str) -> RemoteModel {
     RemoteModel {
         server: Server::Computer(server.parse().unwrap()),
         name: name.into(),

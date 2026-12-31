@@ -18,6 +18,8 @@ pub enum Part {
     /// The value, and its side.
     Limit,
     Target,
+    /// What EvolOS tells the person.
+    Words,
     Does,
     For,
     /// Only at some time of day.
@@ -40,8 +42,14 @@ pub(super) struct Said {
     pub start: Option<String>,
     pub minute: u16,
     pub days: u8,
+    /// Of a single time, in words.
+    pub day: String,
+    /// The same for sunrise and sunset.
+    pub sun: String,
     pub value: String,
     pub target: Option<String>,
+    /// The own words of the person, or nothing.
+    pub words: String,
     pub does: PlanDoes,
     pub between: Option<(u16, u16)>,
 }
@@ -63,8 +71,14 @@ impl Said {
                 let text = text.unwrap_or_else(|| words::CHOOSE_TARGET.into());
                 return (Some(Part::Target), text, is_open);
             }
+            "words" if self.words.is_empty() => {
+                return (Some(Part::Words), words::CHOOSE_WORDS.into(), true);
+            }
+            "words" => (Part::Words, self.words.clone()),
             "time" => (Part::Time, words::time(self.minute)),
             "days" => (Part::Days, words::days_in_sentence(self.days)),
+            "day" => (Part::Days, self.day.clone()),
+            "sun" => (Part::Time, self.sun.clone()),
             "value" => (Part::Limit, self.value.clone()),
             "for" => {
                 let PlanDoes::OnFor(seconds) = self.does else {
@@ -90,6 +104,8 @@ impl Said {
                         "on" => Part::On,
                         "limit" => Part::Limit,
                         "between" => Part::Between,
+                        "you" => Part::Target,
+                        "words" => Part::Words,
                         _ => Part::Does,
                     };
                     (Some(part), text.into(), false)
@@ -110,7 +126,23 @@ impl Said {
     pub fn pieces(&self, asks: bool) -> Vec<Piece> {
         let mut pieces = Vec::new();
         self.fill(words::sentence(self.begins, self.does), &mut pieces);
-        let can_be_limited = !matches!(self.begins, Begins::Time | Begins::Nothing);
+        let can_be_limited = !matches!(
+            self.begins,
+            Begins::Time | Begins::Once | Begins::Sun | Begins::Nothing
+        );
+        // With a time, they stand in the first sentence.
+        let is_at_time = matches!(self.begins, Begins::Time | Begins::Once | Begins::Sun);
+        if self.does == PlanDoes::Tells && !is_at_time {
+            let says = match self.words.is_empty() {
+                false => words::SAYS,
+                true if asks => words::SAYS_WHAT,
+                true => "",
+            };
+            if !says.is_empty() {
+                push(&mut pieces, " ");
+                self.fill(says, &mut pieces);
+            }
+        }
         if self.between.is_some() {
             push(&mut pieces, " ");
             self.fill(words::ONLY_FROM, &mut pieces);
@@ -146,9 +178,11 @@ mod tests {
     use super::*;
     use std::collections::BTreeSet;
 
-    const ALL: [Begins; 8] = [
+    const ALL: [Begins; 10] = [
         Begins::Nothing,
         Begins::Time,
+        Begins::Once,
+        Begins::Sun,
         Begins::GoesOn,
         Begins::GoesOff,
         Begins::Opens,
@@ -156,12 +190,13 @@ mod tests {
         Begins::Above,
         Begins::Below,
     ];
-    const DOES: [PlanDoes; 5] = [
+    const DOES: [PlanDoes; 6] = [
         PlanDoes::TurnsOn,
         PlanDoes::TurnsOff,
         PlanDoes::Turns,
         PlanDoes::OnFor(600),
         PlanDoes::While,
+        PlanDoes::Tells,
     ];
 
     fn said(begins: Begins, does: PlanDoes) -> Said {
@@ -170,8 +205,11 @@ mod tests {
             start: Some("the door".into()),
             minute: 22 * 60,
             days: evolos_protocol::EVERY_DAY,
+            day: "Only today".into(),
+            sun: words::by_sun(true, 0),
             value: "25 °C".into(),
             target: Some("Garden lights".into()),
+            words: "Garden lights!".into(),
             does,
             between: None,
         }
@@ -214,6 +252,105 @@ mod tests {
         assert_eq!(
             text(Begins::Above, PlanDoes::While),
             "While the door is above 25 °C, EvolOS keeps Garden lights on."
+        );
+    }
+
+    #[test]
+    fn a_person_reads_what_they_will_be_told() {
+        let night = Said {
+            between: Some((22 * 60, 6 * 60)),
+            words: "Who is there?".into(),
+            ..said(Begins::Opens, PlanDoes::Tells)
+        };
+        assert_eq!(
+            night.text(),
+            "When the door opens, EvolOS tells you. EvolOS says \"Who is there?\". EvolOS does \
+             this only from 22:00 to 06:00."
+        );
+        let empty = |begins| Said {
+            words: String::new(),
+            ..said(begins, PlanDoes::Tells)
+        };
+        let door = empty(Begins::Opens);
+        assert_eq!(door.text(), "When the door opens, EvolOS tells you.");
+        let is_open = |said: Said| said.pieces(true).iter().any(|piece| piece.is_open);
+        assert!(!is_open(door) && is_open(empty(Begins::Time)));
+    }
+
+    #[test]
+    fn the_sun_is_said_like_a_time() {
+        for (sets, after, sun, today) in [
+            (true, 0, "at sunset", "Sunset, 16:02"),
+            (false, 0, "at sunrise", "Sunrise, 16:02"),
+            (
+                true,
+                -30,
+                "30 minutes before sunset",
+                "Before sunset, 16:02",
+            ),
+            (
+                false,
+                -1,
+                "1 minute before sunrise",
+                "Before sunrise, 16:02",
+            ),
+            (true, 60, "1 hour after sunset", "After sunset, 16:02"),
+            (
+                false,
+                90,
+                "90 minutes after sunrise",
+                "After sunrise, 16:02",
+            ),
+        ] {
+            let said = Said {
+                sun: words::by_sun(sets, after),
+                ..said(Begins::Sun, PlanDoes::TurnsOn)
+            };
+            let expected = format!("Every day {sun}, EvolOS turns Garden lights on.");
+            assert_eq!(said.text(), expected);
+            assert_eq!(words::sun_today(sets, after, Some(962)), today);
+        }
+        assert_eq!(words::sun_today(true, 0, None), "Sunset");
+    }
+
+    #[test]
+    fn a_single_day_has_the_date_that_people_know() {
+        // Friday, 1 January 2027.
+        const FRIDAY: u32 = 20_819;
+        for (day, short, long) in [
+            (FRIDAY, "today", "Only today"),
+            (FRIDAY + 1, "tomorrow", "Only tomorrow"),
+            (FRIDAY - 1, "yesterday", "Only yesterday"),
+            (FRIDAY + 3, "Monday, 4 January", "Only on Monday, 4 January"),
+            (
+                FRIDAY + 58,
+                "Sunday, 28 February",
+                "Only on Sunday, 28 February",
+            ),
+            (FRIDAY + 59, "Monday, 1 March", "Only on Monday, 1 March"),
+            (
+                FRIDAY + 364,
+                "Friday, 31 December",
+                "Only on Friday, 31 December",
+            ),
+            // 2028 has one day more.
+            (
+                FRIDAY + 365 + 59,
+                "Tuesday, 29 February",
+                "Only on Tuesday, 29 February",
+            ),
+        ] {
+            assert_eq!(words::day(day, Some(FRIDAY)), short);
+            assert_eq!(words::day_in_sentence(day, Some(FRIDAY)), long);
+        }
+        assert_eq!(words::day(0, None), "Thursday, 1 January");
+        assert_eq!(
+            Said {
+                day: words::day_in_sentence(FRIDAY + 3, None),
+                ..said(Begins::Once, PlanDoes::TurnsOff)
+            }
+            .text(),
+            "Only on Monday, 4 January at 22:00, EvolOS turns Garden lights off."
         );
     }
 

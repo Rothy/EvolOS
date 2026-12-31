@@ -10,7 +10,7 @@ Plug in a USB stick, start the PC, chat. There is no Windows and no Linux undern
 
 *Real screenshot, taken in QEMU. Every part of EvolOS runs in a cell of its own, also the AI.*
 
-[Try it](#try-it) · [Start from a USB stick](docs/usb-stick.md) · [How it works today](docs/architecture.md) · [Full plan](docs/plan.md) · [Contribute](CONTRIBUTING.md)
+[evolos.org](https://evolos.org) · [Try it](#try-it) · [Start from a USB stick](docs/usb-stick.md) · [How it works today](docs/architecture.md) · [Full plan](docs/plan.md) · [Contribute](CONTRIBUTING.md)
 
 ## Why start again?
 

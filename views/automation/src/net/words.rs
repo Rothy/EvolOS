@@ -19,6 +19,12 @@ pub(super) const NOT_CHOSEN: &str = "...";
 pub(super) const YOU: &str = "You";
 /// In a sentence for a model.
 pub(super) const TELLS: &str = "tells you";
+/// Among what an automation can do.
+pub(super) const TELL_ME: &str = "Tell me";
+pub(super) const TELL_ME_WHERE: &str = "EvolOS shows it above every view";
+pub(super) const YOUR_WORDS: &str = "What should EvolOS say?";
+/// What it says if somebody only wants to be reminded.
+pub(super) const REMINDER: &str = "This is your reminder";
 
 pub(super) const NEW: &str = "New automation";
 pub(super) const CHANGE: &str = "Change";
@@ -56,13 +62,20 @@ pub(super) const NOT_SAVED_YET: &str =
     "You have not saved this one yet. Save or cancel it before you begin another one.";
 /// What is true for each automation, said once near the button that saves it.
 pub(super) const WHILE_ON: &str = "It works while EvolOS runs.";
+/// The same for a single time, also below the one that is saved.
+pub(super) const ONCE_ON: &str = "EvolOS has to be running then. Afterwards, this goes by itself.";
+/// The same for a single time that tells something.
+pub(super) const TELLS_ONCE: &str =
+    "If EvolOS is off then, it tells you later. Once you have seen it, this goes by itself.";
 pub(super) const WHILE_ON_SLOW: &str =
     "It works while EvolOS runs. After a contact or a value changes, it can take a minute.";
 pub(super) const TOO_LONG: &str = "Write a time of at most 24 hours.";
 pub(super) const NO_NUMBER: &str = "Write a number.";
 
 pub(super) const NOT_WHOLE: &str = "Something is still missing in this sentence.";
+pub(super) const NO_WORDS: &str = "Write what EvolOS should say.";
 pub(super) const NO_DAY: &str = "Choose at least one day.";
+pub(super) const IS_OVER: &str = "This time is over. Choose another one.";
 pub(super) const SAME_TIME: &str = "Both times are the same. Choose another one.";
 pub(super) const SENSELESS: &str = "This does not fit together. Choose something else.";
 
@@ -104,6 +117,26 @@ const LONG_DAYS: [&str; 7] = [
 ];
 pub(super) const ALL_DAYS: &str = "Every day";
 pub(super) const WORKING_DAYS: &str = "Monday to Friday";
+pub(super) const ONLY_ONCE: &str = "Only once";
+pub(super) const TIME_OF_DAY: &str = "Time of day";
+pub(super) const SUNRISE: &str = "Sunrise";
+pub(super) const SUNSET: &str = "Sunset";
+pub(super) const NO_PLACE: &str =
+    "EvolOS does not know where you are. Choose your time zone in Setup.";
+const MONTHS: [&str; 12] = [
+    "January",
+    "February",
+    "March",
+    "April",
+    "May",
+    "June",
+    "July",
+    "August",
+    "September",
+    "October",
+    "November",
+    "December",
+];
 
 pub(super) const LENGTHS: [(u32, &str); 8] = [
     (60, "1 minute"),
@@ -119,12 +152,17 @@ pub(super) const LENGTHS: [(u32, &str); 8] = [
 /// The first part of a sentence that a person has not chosen yet.
 pub(super) const CHOOSE_START: &str = "Choose what starts it";
 pub(super) const CHOOSE_TARGET: &str = "choose something";
+pub(super) const CHOOSE_WORDS: &str = "your words";
 
 /// How the sentence of an automation begins.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Begins {
     Nothing,
     Time,
+    /// A single time.
+    Once,
+    /// Sunrise or sunset, or some time before or after it.
+    Sun,
     GoesOn,
     GoesOff,
     /// A contact at a window or a door.
@@ -137,7 +175,7 @@ pub(super) enum Begins {
 /// A whole sentence for each combination, so that each can be translated. EvolOS is the one
 /// who acts, so that each name fits, also "Garden lights".
 pub(super) const fn sentence(begins: Begins, does: PlanDoes) -> &'static str {
-    use PlanDoes::{OnFor, Turns, TurnsOff, TurnsOn, While};
+    use PlanDoes::{OnFor, Tells, Turns, TurnsOff, TurnsOn, While};
     match (begins, does) {
         (Begins::Nothing, TurnsOn) => "{start}, then EvolOS turns {target} {does|on}.",
         (Begins::Nothing, TurnsOff) => "{start}, then EvolOS turns {target} {does|off}.",
@@ -152,6 +190,20 @@ pub(super) const fn sentence(begins: Begins, does: PlanDoes) -> &'static str {
         (Begins::Time, OnFor(_)) => "{days} at {time}, EvolOS turns {target} {does|on} for {for}.",
         (Begins::Time, While) => {
             "{days} at {time}, EvolOS keeps {target} {does|on as long as it lasts}."
+        }
+        (Begins::Once, TurnsOn) => "{day} at {time}, EvolOS turns {target} {does|on}.",
+        (Begins::Once, TurnsOff) => "{day} at {time}, EvolOS turns {target} {does|off}.",
+        (Begins::Once, Turns) => "{day} at {time}, EvolOS turns {target} {does|on or off}.",
+        (Begins::Once, OnFor(_)) => "{day} at {time}, EvolOS turns {target} {does|on} for {for}.",
+        (Begins::Once, While) => {
+            "{day} at {time}, EvolOS keeps {target} {does|on as long as it lasts}."
+        }
+        (Begins::Sun, TurnsOn) => "{days} {sun}, EvolOS turns {target} {does|on}.",
+        (Begins::Sun, TurnsOff) => "{days} {sun}, EvolOS turns {target} {does|off}.",
+        (Begins::Sun, Turns) => "{days} {sun}, EvolOS turns {target} {does|on or off}.",
+        (Begins::Sun, OnFor(_)) => "{days} {sun}, EvolOS turns {target} {does|on} for {for}.",
+        (Begins::Sun, While) => {
+            "{days} {sun}, EvolOS keeps {target} {does|on as long as it lasts}."
         }
         (Begins::GoesOn, TurnsOn) => "When {start} {on|goes on}, EvolOS turns {target} {does|on}.",
         (Begins::GoesOn, TurnsOff) => {
@@ -225,10 +277,27 @@ pub(super) const fn sentence(begins: Begins, does: PlanDoes) -> &'static str {
         (Begins::Below, While) => {
             "While {start} {limit|is below} {value}, EvolOS keeps {target} {does|on}."
         }
+        (Begins::Nothing, Tells) => "{start}, then EvolOS tells {you|you}.",
+        (Begins::Time, Tells) => "{days} at {time}, EvolOS tells {you|you} \"{words}\".",
+        (Begins::Once, Tells) => "{day} at {time}, EvolOS tells {you|you} \"{words}\".",
+        (Begins::Sun, Tells) => "{days} {sun}, EvolOS tells {you|you} \"{words}\".",
+        (Begins::GoesOn, Tells) => "When {start} {on|goes on}, EvolOS tells {you|you}.",
+        (Begins::GoesOff, Tells) => "When {start} {on|goes off}, EvolOS tells {you|you}.",
+        (Begins::Opens, Tells) => "When {start} {on|opens}, EvolOS tells {you|you}.",
+        (Begins::Closes, Tells) => "When {start} {on|closes}, EvolOS tells {you|you}.",
+        (Begins::Above, Tells) => {
+            "When {start} {limit|rises above} {value}, EvolOS tells {you|you}."
+        }
+        (Begins::Below, Tells) => {
+            "When {start} {limit|falls below} {value}, EvolOS tells {you|you}."
+        }
     }
 }
 
-/// The second sentence.
+/// After a sentence that tells what happened. A person can add their own words.
+pub(super) const SAYS: &str = "EvolOS says \"{words}\".";
+pub(super) const SAYS_WHAT: &str = "{words|EvolOS says what happened.}";
+/// The last sentence.
 pub(super) const ONLY_FROM: &str = "EvolOS does this only from {from} to {to}.";
 pub(super) const ALWAYS: &str = "{between|EvolOS does this at any time of day.}";
 
@@ -240,6 +309,7 @@ pub(super) const fn choice_of(does: PlanDoes) -> &'static str {
         PlanDoes::Turns => "Turn it on if it was off, and off if it was on",
         PlanDoes::OnFor(_) => "Turn it on for some time, then off again",
         PlanDoes::While => "Keep it on as long as the start lasts",
+        PlanDoes::Tells => TELL_ME,
     }
 }
 
@@ -260,7 +330,45 @@ pub(super) fn does(does: PlanDoes) -> String {
         PlanDoes::Turns => "turns on or off".into(),
         PlanDoes::OnFor(seconds) => format!("on for {}", span(seconds)),
         PlanDoes::While => "on as long as it lasts".into(),
+        PlanDoes::Tells => TELLS.into(),
     }
+}
+
+/// What has started something, once it was so. `None` with a time.
+pub(super) fn happened(begins: Begins, name: Option<&str>, value: &str) -> Option<String> {
+    let name = name?;
+    Some(match begins {
+        Begins::Nothing | Begins::Time | Begins::Once | Begins::Sun => return None,
+        Begins::GoesOn => format!("{name} went on"),
+        Begins::GoesOff => format!("{name} went off"),
+        Begins::Opens => format!("{name} opened"),
+        Begins::Closes => format!("{name} closed"),
+        Begins::Above => capital(&format!("{name} rose above {value}")),
+        Begins::Below => capital(&format!("{name} fell below {value}")),
+    })
+}
+
+/// Below the own words of a person: why they read them, and since when.
+pub(super) fn because(happened: &str, when: &str) -> String {
+    format!("{happened}. {when}")
+}
+
+pub(super) const WAS_TRIED: &str = "You tried it. This is how EvolOS tells you.";
+
+/// In an alert.
+pub(super) fn told_at(at: Duration, clock: &Clock) -> String {
+    match clock.at(at) {
+        Moment::Today(time) => format!("Today at {time}."),
+        Moment::Yesterday(time) => format!("Yesterday at {time}."),
+        Moment::Ago(span) => format!("{span} ago."),
+        Moment::JustNow => "Just now.".into(),
+    }
+}
+
+/// The same for a time at which EvolOS was off.
+pub(super) fn was_for(day: u32, minute: u16, today: Option<u32>) -> String {
+    let (day, time) = (self::day(day, today), time(minute));
+    format!("This was for {day} at {time}.")
 }
 
 /// On a line to a type of effects, where nobody sees which one is meant.
@@ -329,6 +437,80 @@ pub(super) fn days_in_sentence(days: u8) -> String {
         [one] => format!("On {one}"),
         [ref more @ .., last] => format!("On {} and {last}", more.join(", ")),
     }
+}
+
+/// Such as "Monday, 4 January". A single time is never far away, so nobody needs the year.
+fn date(day: u32) -> String {
+    let (month, day_of_month) = month_and_day(day);
+    let name = LONG_DAYS[weekday(day.into())];
+    format!("{name}, {day_of_month} {}", MONTHS[month])
+}
+
+/// January is 0. Counted in years from 1 March on, so the day that some years have more is
+/// the last one.
+fn month_and_day(day: u32) -> (usize, u32) {
+    // 1 March of the year 0 was so many days before 1970.
+    let day = day + 719_468;
+    let of_era = day % 146_097;
+    let year = (of_era - of_era / 1460 + of_era / 36_524 - of_era / 146_096) / 365;
+    let of_year = of_era - (365 * year + year / 4 - year / 100);
+    let month = (5 * of_year + 2) / 153;
+    let day_of_month = of_year - (153 * month + 2) / 5 + 1;
+    (((month + 2) % 12) as usize, day_of_month)
+}
+
+/// Below a single time.
+pub(super) fn day(day: u32, today: Option<u32>) -> String {
+    match today.map(|today| i64::from(day) - i64::from(today)) {
+        Some(0) => "today".into(),
+        Some(1) => "tomorrow".into(),
+        Some(-1) => "yesterday".into(),
+        _ => date(day),
+    }
+}
+
+/// At the beginning of a sentence. "On Monday" could also be each Monday.
+pub(super) fn day_in_sentence(day: u32, today: Option<u32>) -> String {
+    match today.map(|today| i64::from(day) - i64::from(today)) {
+        Some(0) => "Only today".into(),
+        Some(1) => "Only tomorrow".into(),
+        Some(-1) => "Only yesterday".into(),
+        _ => format!("Only on {}", date(day)),
+    }
+}
+
+/// In a sentence, `after` is in minutes and can be negative.
+pub(super) fn by_sun(sets: bool, after: i16) -> String {
+    let long = span(u32::from(after.unsigned_abs()) * 60);
+    match (sets, after) {
+        (true, 0) => "at sunset".into(),
+        (false, 0) => "at sunrise".into(),
+        (true, ..0) => format!("{long} before sunset"),
+        (false, ..0) => format!("{long} before sunrise"),
+        (true, _) => format!("{long} after sunset"),
+        (false, _) => format!("{long} after sunrise"),
+    }
+}
+
+/// In the net, with the time of today if somebody knows it.
+pub(super) fn sun_today(sets: bool, after: i16, minute: Option<u16>) -> String {
+    let what = match (sets, after) {
+        (true, 0) => SUNSET,
+        (false, 0) => SUNRISE,
+        (true, ..0) => "Before sunset",
+        (false, ..0) => "Before sunrise",
+        (true, _) => "After sunset",
+        (false, _) => "After sunrise",
+    };
+    match minute {
+        Some(minute) => format!("{what}, {}", time(minute)),
+        None => what.into(),
+    }
+}
+
+/// Below the choice of it.
+pub(super) fn today_at(minute: u16) -> String {
+    format!("Today, that is at {}.", time(minute))
 }
 
 pub(super) fn span(seconds: u32) -> String {
@@ -523,6 +705,7 @@ pub(super) fn state(state: &State, clock: &Clock) -> Option<String> {
         State::Plan(PlanState::NotInNet) => "not in this net any more".into(),
         State::Plan(PlanState::MayHarm) => "may do harm".into(),
         State::Plan(PlanState::NotAllowed) => "EvolOS may not switch this".into(),
+        State::Plan(PlanState::Missed) => "its time is over".into(),
         State::Failed(_) => "did not work last time".into(),
         State::NotReached { since } => match clock.at(*since) {
             Moment::Today(time) => format!("not reached since {time}"),
@@ -570,28 +753,28 @@ pub(super) fn why_not(state: PlanState) -> Option<&'static str> {
              on the page of the device."
         }
         PlanState::NotAllowed => "EvolOS may not switch this. The page of the device says why.",
-    })
-}
-
-/// When it starts next.
-pub(super) fn next(minute: u16, days: u8, clock: &Clock) -> Option<String> {
-    let wall = clock.wall?.as_secs();
-    let (today, now) = (wall / DAY.as_secs(), wall % DAY.as_secs() / 60);
-    let is_on = |day: u64| days >> weekday(day) & 1 == 1;
-    let is_next = |ahead: &u64| is_on(today + ahead) && (*ahead > 0 || u64::from(minute) > now);
-    let time = time(minute);
-    Some(match (0..=7).find(is_next)? {
-        0 => format!("It starts next today at {time}."),
-        1 => format!("It starts next tomorrow at {time}."),
-        ahead => {
-            let day = LONG_DAYS[weekday(today + ahead)];
-            format!("It starts next on {day} at {time}.")
+        PlanState::Missed => {
+            "Its time is over, and EvolOS was probably off then. Select \"Change\" and choose \
+             another time, or remove it."
         }
     })
 }
 
+/// When it starts next, within a week from today on.
+pub(super) fn next((day, minute): (u32, u16), today: u32) -> String {
+    let time = time(minute);
+    match day.saturating_sub(today) {
+        0 => format!("It starts next today at {time}."),
+        1 => format!("It starts next tomorrow at {time}."),
+        _ => {
+            let day = LONG_DAYS[weekday(day.into())];
+            format!("It starts next on {day} at {time}.")
+        }
+    }
+}
+
 /// Monday is 0. The first day of 1970 was a Thursday.
-fn weekday(day: u64) -> usize {
+pub(super) fn weekday(day: u64) -> usize {
     ((day + 3) % 7) as usize
 }
 

@@ -37,6 +37,55 @@ fn has_no_circle(view: &mut Automation) {
     }
 }
 
+/// A single time goes by itself once it has worked, or somebody removes it elsewhere.
+#[test]
+fn escape_closes_the_view_when_what_was_chosen_is_gone() {
+    let start = PlanStart::Once {
+        day: 20_819,
+        minute: 60,
+    };
+    let once = plan(start, lamp().id, PlanDoes::TurnsOn);
+    let gone = |view: &mut Automation, number| {
+        view.event(AutomationEvent::PlanGone(number));
+        // Nobody has looked since then.
+        assert_eq!(press(view, keys::ESCAPE), Some(Action::Close));
+    };
+    // The one that a person has just saved is chosen.
+    let mut view = home();
+    act(&mut view, Step::New);
+    draft(&mut view, DraftStep::Begins(Kind::Times));
+    let output = number(&view, &lamp().id);
+    draft(&mut view, DraftStep::Output(output));
+    draft(&mut view, DraftStep::Save);
+    let (id, _, plan) = sent(&mut view);
+    learn(&mut view, 9, &plan);
+    view.event(AutomationEvent::Chosen { id });
+    view.view(&mut Fonts::new(), SIZE);
+    assert_eq!(view.selected_plan(), Some(9));
+    gone(&mut view, 9);
+
+    // The same with its time in the net.
+    let mut view = home();
+    learn(&mut view, 9, &once);
+    node(&mut view, &Key::Once(20_819, 60));
+    assert_eq!(view.selected_plan(), Some(9));
+    gone(&mut view, 9);
+
+    // Automation starts again and tells of it once more.
+    let mut view = home();
+    node(&mut view, &Key::Time(22 * 60, EVERY_DAY));
+    view.lost();
+    view.connected();
+    view.event(AutomationEvent::Devices(DevicesState::Active));
+    learn_net(&mut view, 1, &Net::default());
+    view.event(AutomationEvent::Thing(lights()));
+    learn(&mut view, 1, &evening());
+    assert_eq!(view.selected_plan(), Some(1), "it is still chosen");
+    let back = Some(Action::Net(Step::Back));
+    assert_eq!(press(&mut view, keys::ESCAPE), back);
+    assert_eq!(press(&mut view, keys::ESCAPE), Some(Action::Close));
+}
+
 #[test]
 fn an_automation_is_made_by_keyboard_alone() {
     let mut view = home();

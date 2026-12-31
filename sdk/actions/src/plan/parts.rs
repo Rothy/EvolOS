@@ -69,7 +69,7 @@ fn hour_and_minute(text: &str) -> Option<(u16, Option<u16>)> {
     is_whole.then_some((hour, minute))
 }
 
-fn number(text: &str) -> Option<u16> {
+pub(super) fn number(text: &str) -> Option<u16> {
     let is_one = (1..=2).contains(&text.len()) && text.bytes().all(|one| one.is_ascii_digit());
     is_one.then(|| text.parse().ok()).flatten()
 }
@@ -101,11 +101,12 @@ const WEEK: [&str; 7] = [
     "sun sunday sundays su so sonntag sonntags",
 ];
 
-fn has(all: &str, word: &str) -> bool {
+pub(super) fn has(all: &str, word: &str) -> bool {
     all.split(' ').any(|one| one == word)
 }
 
-fn day(word: &str) -> Option<u32> {
+/// Monday is 0.
+pub(super) fn day(word: &str) -> Option<u32> {
     let place = WEEK.iter().position(|names| has(names, word))?;
     u32::try_from(place).ok()
 }

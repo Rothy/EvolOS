@@ -1,8 +1,9 @@
 //! What a device says, in words for people.
 
 use evolos_device::{
-    About, Change, Functions, Health, Kept, Kind, LastUpdate, Link, MAX_RULES, NetworkProblem,
-    NetworkStatus, Part, Problem, Refusal, Right, Start, Task, Value,
+    About, Change, Functions, Health, Kept, Kind, LastUpdate, Link, MAX_RULES, NetworkName,
+    NetworkProblem, NetworkStatus, Networks, Part, Problem, Refusal, Right, Start, Task, Trouble,
+    Used, Value,
 };
 
 pub fn about(about: &About) -> String {
@@ -121,6 +122,10 @@ pub fn network(status: &NetworkStatus) -> String {
     };
     let change = match &status.change {
         Change::None => String::new(),
+        Change::Trying(name) if matches!(status.link, Link::Connected { .. }) => format!(
+            "\nOnly on trial: \"{name}\". The device goes back soon unless somebody confirms it: \
+             wifi confirm trial"
+        ),
         Change::Trying(name) => format!("\nTrying: \"{name}\""),
         Change::Accepted(name) => format!("\nLast change: \"{name}\" works and is saved"),
         Change::Failed(name, problem) => {
@@ -132,6 +137,42 @@ pub fn network(status: &NetworkStatus) -> String {
         .as_deref()
         .map_or("none".into(), |name| format!("\"{name}\""));
     format!("Wi-Fi: {link}\nSaved network: {kept}{change}")
+}
+
+pub fn networks(all: &Networks) -> String {
+    let named = |name: &Option<NetworkName>| {
+        name.as_deref()
+            .map_or("none".into(), |name| format!("\"{name}\""))
+    };
+    let mut lines = vec![
+        format!("First: {}", named(&all.first)),
+        format!("Second: {}", named(&all.second)),
+        match all.used {
+            Some(Used::First) => "In use: the first".into(),
+            Some(Used::Second) => "In use: the second".into(),
+            Some(Used::Trial) => "In use: another one, on trial".into(),
+            None => "In use: none".into(),
+        },
+    ];
+    if let Some(seconds) = all.back_in {
+        lines.push(format!("Goes back in {seconds} s unless somebody confirms"));
+    }
+    if let Some(failed) = &all.last {
+        let which = match failed.which {
+            Used::First => "the first",
+            Used::Second => "the second",
+            Used::Trial => "on trial",
+        };
+        let reason = match failed.trouble {
+            Trouble::Problem(problem) => why(problem),
+            Trouble::NotConfirmed => "nobody confirmed it in time".into(),
+        };
+        lines.push(format!(
+            "Last failure: \"{}\", {which}: {reason}",
+            failed.name
+        ));
+    }
+    lines.join("\n")
 }
 
 fn why(problem: NetworkProblem) -> String {
@@ -225,6 +266,17 @@ pub fn refusal(refusal: &Refusal, sent: Option<&Functions>) -> String {
             "This pin cannot measure a voltage. On an ESP32-C3, the pins 0, 1, 3 and 4 can.".into()
         }
         Refusal::Speed => crate::helper::speeds(),
+        Refusal::NotConfirmed => {
+            "The device is not in its first network. First confirm the one it uses, or wait until \
+             it is back."
+                .into()
+        }
+        Refusal::NotInUse => "The device is not in this network now.".into(),
+        Refusal::OnlyNetwork => {
+            "This is only possible over the network, with --device. The cable does not show that \
+             the device can be reached there."
+                .into()
+        }
         Refusal::NotListening => "The device does not listen. It may have started again.".into(),
         Refusal::Description { index, problem } => {
             let function = sent.and_then(|sent| sent.get(usize::from(*index)));

@@ -2,12 +2,12 @@
 //! and no guess.
 
 use alloc::{format, string::String, vec::Vec};
-use evolos_actions::{PlanWish, StartWish};
+use evolos_actions::{OneDay, PlanWish, StartWish};
 use evolos_elements::names::small;
-use evolos_protocol::{PlanStart, Target, ThingKind};
+use evolos_protocol::{PlanDoes, PlanStart, Target, ThingKind};
 
 use super::{
-    draft::{Draft, DraftStep},
+    draft::{Draft, DraftStep, next_day},
     model::End,
     paths::Names,
     state::{Page, Step},
@@ -158,6 +158,49 @@ impl Automation {
         };
         match wish {
             &StartWish::At { minute, days } => Ok(PlanStart::At { minute, days }),
+            &StartWish::Once { minute, day } => {
+                let now = self.day_and_minute().ok_or(NoPlan::NoTime)?;
+                let day = match day {
+                    OneDay::Ahead(ahead) => now.0 + u32::from(ahead),
+                    OneDay::Next(weekday) => next_day(now, minute, Some(weekday)),
+                };
+                let is_ahead = (day, minute) > now;
+                is_ahead
+                    .then_some(PlanStart::Once { day, minute })
+                    .ok_or(NoPlan::Over)
+            }
+            // If the clock is set forward or back until then, the person sees which time it is.
+            &StartWish::Soon(minutes) => {
+                let wall = self.net.clock(self.now).wall.ok_or(NoPlan::NoTime)?;
+                let at = wall.as_secs().div_ceil(60) + u64::from(minutes);
+                let day = u32::try_from(at / 1440).map_err(|_| NoPlan::NoTime)?;
+                let minute = (at % 1440) as u16;
+                Ok(PlanStart::Once { day, minute })
+            }
+            &StartWish::Sun { sets, after, days } => {
+                let start = PlanStart::Sun { sets, after, days };
+                self.has_sun().then_some(start).ok_or(NoPlan::NoPlace)
+            }
+            // The person sees which time that is.
+            &StartWish::SunOnce { sets, after, day } => {
+                let now = self.day_and_minute().ok_or(NoPlan::NoTime)?;
+                if !self.has_sun() {
+                    return Err(NoPlan::NoPlace);
+                }
+                let at = |day| self.by_sun(day, sets, after);
+                let is_ahead = |at: &(u32, u16)| *at > now;
+                let found = match day {
+                    OneDay::Ahead(ahead) => at(now.0 + u32::from(ahead)).filter(is_ahead),
+                    OneDay::Next(weekday) => {
+                        let is_it =
+                            |day: &u32| words::weekday(u64::from(*day)) == usize::from(weekday);
+                        let days = (now.0..=now.0 + 7).filter(is_it);
+                        days.filter_map(at).find(is_ahead)
+                    }
+                };
+                let (day, minute) = found.ok_or(NoPlan::Over)?;
+                Ok(PlanStart::Once { day, minute })
+            }
             StartWish::Contact { name, .. } | StartWish::Opening { name, .. } => {
                 let found = find(&self.things_named(ThingKind::Contact), name, room);
                 let thing = found.unwrap_or_else(|| {
@@ -236,6 +279,7 @@ impl Automation {
                 number.is_some_and(|number| self.is_harmless(number))
             }
             Target::Group(number) => self.is_group_harmless(*number),
+            Target::You(_) => true,
         };
         is_good
             .then_some(target)
@@ -267,7 +311,14 @@ impl Automation {
         // The names are those of the net with the automation.
         self.nets.choose(net.ok_or(NoPlan::Gone)?.net);
         let found = self.start_of(&wish.start).and_then(|start| {
-            let target = self.target_of(&wish.target)?;
+            let target = match wish.does {
+                // Whoever only wants to be reminded at a time can still write why.
+                PlanDoes::Tells if start.is_time() && wish.target.is_empty() => {
+                    Target::You(words::REMINDER.into())
+                }
+                PlanDoes::Tells => Target::You(wish.target.clone()),
+                _ => self.target_of(&wish.target)?,
+            };
             Ok((start, target))
         });
         let (start, target) = match found {
@@ -283,9 +334,7 @@ impl Automation {
         };
         let had_work = !is_fresh && draft.has_work();
         draft.show(None);
-        draft.between = wish
-            .between
-            .filter(|_| !matches!(start, PlanStart::At { .. }));
+        draft.between = wish.between.filter(|_| !start.is_time());
         (draft.start, draft.target, draft.does) = (Some(start), Some(target), wish.does);
         if !had_work {
             draft.begin_here();
@@ -355,7 +404,9 @@ fn names_of(names: &Names, one: &Kept) -> Vec<String> {
 pub(super) fn name_of_end(end: &End) -> String {
     use super::model::Key;
     match end.key {
-        Key::Value(..) | Key::Measured(_) | Key::Time(..) if !end.about.is_empty() => {
+        Key::Value(..) | Key::Measured(_) | Key::Time(..) | Key::Once(..) | Key::Sun(..)
+            if !end.about.is_empty() =>
+        {
             format!("{}, {}", end.name, end.about)
         }
         _ => end.name.clone(),

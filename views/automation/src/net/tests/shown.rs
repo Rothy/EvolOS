@@ -60,7 +60,7 @@ fn what_is_selected_stands_there_as_a_sentence() {
     node(&mut view, &Key::Time(22 * 60, EVERY_DAY));
     assert!(says(
         &mut view,
-        "Every day at 22:00, EvolOS turns lights off."
+        "Every day at 22:00, EvolOS turns Lights off."
     ));
     let steps = stops(&mut view);
     for step in [
@@ -77,7 +77,7 @@ fn what_is_selected_stands_there_as_a_sentence() {
     assert_eq!(view.selected_plan(), None);
     assert!(!says(
         &mut view,
-        "Every day at 22:00, EvolOS turns lights off."
+        "Every day at 22:00, EvolOS turns Lights off."
     ));
 }
 
@@ -378,6 +378,16 @@ fn what_needs_a_person_stands_above_the_net() {
         &mut view,
         "EvolOS wants to know what a sensor is for."
     ));
+    // In a net without that sensor, nobody is asked.
+    let other = Net {
+        name: "Garden".into(),
+        joins: evolos_protocol::Joins::Nothing,
+        ..Net::default()
+    };
+    learn_net(&mut view, 2, &other);
+    act(&mut view, Step::Net(2));
+    assert!(!says(&mut view, "what a sensor is for"));
+    act(&mut view, Step::Net(1));
     view.event(AutomationEvent::Unreadable(true));
     assert!(says(
         &mut view,
@@ -416,7 +426,7 @@ fn a_small_window_shows_the_sentences_below_their_rooms() {
     let all = texts(&mut view, (640, 900)).join(" ");
     for text in [
         "Garden",
-        "Every day at 22:00, EvolOS turns lights off.",
+        "Every day at 22:00, EvolOS turns Lights off.",
         "New automation",
     ] {
         assert!(all.contains(text), "{text}: {all}");

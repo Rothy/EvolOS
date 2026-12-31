@@ -160,8 +160,6 @@ impl App {
             View::Automation => {
                 self.automation.set_paired(self.paired());
                 self.automation.set_runs(self.runs());
-                let wall = self.setup.clock.on_the_wall();
-                self.automation.set_clock(wall);
                 self.automation.view(fonts, size)
             }
             View::Tasks => {

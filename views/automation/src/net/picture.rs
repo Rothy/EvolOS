@@ -324,7 +324,9 @@ impl Automation {
             return end.about.clone();
         }
         let room = self.net.model.places.get(end.place);
-        let room = room.filter(|room| matches!(room.key, Key::Room(_) | Key::Several));
+        // A person is in no room for long.
+        let has_room = |room: &&Place| matches!(room.key, Key::Room(_) | Key::Several);
+        let room = room.filter(has_room).filter(|_| end.key != Key::You);
         match room {
             // In a room, everybody knows where it is.
             Some(room) if !is_left && self.net.place.is_none() => room.name.clone(),

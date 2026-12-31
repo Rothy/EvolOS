@@ -73,7 +73,7 @@ impl<'a> Names<'a> {
 /// Which device is not in the net, if any.
 fn owner_of_start(start: &PlanStart) -> Option<&[u8; 16]> {
     match start {
-        PlanStart::At { .. } => None,
+        PlanStart::At { .. } | PlanStart::Once { .. } | PlanStart::Sun { .. } => None,
         PlanStart::Contact { thing: id, .. } | PlanStart::Value { sensor: id, .. } => {
             Some(&id.owner)
         }
@@ -115,7 +115,7 @@ impl Automation {
         let of_plan = |known: &&KnownPlan| {
             let id = match &known.plan.target {
                 Target::Output(id) => Some(id),
-                Target::Group(_) => None,
+                Target::Group(_) | Target::You(_) => None,
             };
             id.and_then(|id| self.things.find(id)?.1.room())
         };
@@ -167,6 +167,8 @@ impl Automation {
         match start {
             None => Begins::Nothing,
             Some(PlanStart::At { .. }) => Begins::Time,
+            Some(PlanStart::Once { .. }) => Begins::Once,
+            Some(PlanStart::Sun { .. }) => Begins::Sun,
             Some(PlanStart::Contact { thing, on }) => match self.open_while(thing) {
                 Some(open) if open == *on => Begins::Opens,
                 Some(_) => Begins::Closes,
@@ -217,6 +219,27 @@ impl Automation {
                 };
                 (end, about, Vec::new())
             }
+            Some(PlanStart::Once { day, minute }) => {
+                let about = words::day(*day, self.today());
+                let key = Key::Once(*day, *minute);
+                let end = End {
+                    about: about.clone(),
+                    ..End::new(key, Kind::Times, words::time(*minute))
+                };
+                (end, about, Vec::new())
+            }
+            Some(&PlanStart::Sun { sets, after, days }) => {
+                let about = words::days(days);
+                let today = self.today().and_then(|day| self.by_sun(day, sets, after));
+                let by_sun = today.map(|(_, minute)| minute);
+                let name = words::sun_today(sets, after, by_sun);
+                let end = End {
+                    about: about.clone(),
+                    by_sun,
+                    ..End::new(Key::Sun(sets, after, days), Kind::Times, name)
+                };
+                (end, about, Vec::new())
+            }
             Some(PlanStart::Contact { thing, .. }) => {
                 let name = self.name_of(names, thing);
                 let room = self.things.find(thing).and_then(|(_, one)| one.room());
@@ -258,6 +281,7 @@ impl Automation {
                     Vec::from([room]),
                 )
             }
+            Some(Target::You(_)) => (sensors::you(), Vec::new()),
             Some(Target::Group(number)) => {
                 let known = self.groups.get(*number);
                 let name = known.map_or(words::GROUPS, |known| &known.group.name);
@@ -292,12 +316,25 @@ impl Automation {
     ) -> Said {
         let (minute, days) = match start {
             Some(PlanStart::At { minute, days }) => (*minute, *days),
+            Some(PlanStart::Once { minute, .. }) => (*minute, 0),
+            Some(PlanStart::Sun { days, .. }) => (0, *days),
             _ => (0, 0),
         };
+        let sun = match start {
+            Some(&PlanStart::Sun { sets, after, .. }) => words::by_sun(sets, after),
+            _ => String::new(),
+        };
+        let day = match start {
+            Some(PlanStart::Once { day, .. }) => words::day_in_sentence(*day, self.today()),
+            _ => String::new(),
+        };
         let (name, value) = match start {
-            None | Some(PlanStart::At { .. }) => (None, String::new()),
+            None | Some(PlanStart::At { .. } | PlanStart::Once { .. } | PlanStart::Sun { .. }) => {
+                (None, String::new())
+            }
             Some(PlanStart::Contact { thing, .. }) => {
-                (Some(self.name_of(names, thing)), String::new())
+                let name = words::capital(&self.name_of(names, thing));
+                (Some(name), String::new())
             }
             Some(PlanStart::Value { sensor, at, .. }) => {
                 let name = match self.sensors.find(sensor) {
@@ -307,13 +344,22 @@ impl Automation {
                 (Some(name), self.limit_of(sensor, *at))
             }
         };
+        let words = match target {
+            Some(Target::You(words)) => words.clone(),
+            _ => String::new(),
+        };
+        // "EvolOS turns Garden light on": it is written as a name, as it stands in the net.
+        let target = target.map(|target| self.effect(names, Some(target)).0.name);
         Said {
             begins: self.begins(start),
             start: name,
             minute,
             days,
+            day,
+            sun,
             value,
-            target: target.map(|target| self.effect(names, Some(target)).0.name),
+            target: target.map(|name| words::capital(&name)),
+            words,
             does,
             between,
         }

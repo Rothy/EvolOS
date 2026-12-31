@@ -216,9 +216,15 @@ impl App {
                     && self.is_harmless(function)
                     && !self.asked_for_later()
             }
+            // What it chose can be taken back.
+            Ok(call @ (Call::Set(..) | Call::Undo)) => {
+                let is_strong = self.setup.models.writer.is_some();
+                (is_strong || wish::is_named(*call, &self.asked)) && !self.asked_for_later()
+            }
             Ok(call) => wish::is_named(*call, &self.asked),
             Err(_) => false,
         };
+        let call = call.and_then(|call| self.with_value(call));
         let text = match &call {
             Ok(call) => sentence(*call, is_named),
             Err(problem) => problem.clone(),

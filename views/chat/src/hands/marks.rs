@@ -200,6 +200,7 @@ impl App {
             | Action::OpenThings
             | Action::OpenTasks
             | Action::OpenMusic
+            | Action::OpenUpcycling
             | Action::ShowViews
             | Action::ChooseOffer(_)
             | Action::ShowOffer(_)

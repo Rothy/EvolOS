@@ -79,7 +79,7 @@ On 2026-12-30: the cell for tasks, the list for people, and the way for a part t
 
 - **Most of what is watched:** batteries, and what is silent, not reached or stuck without being a sensor for something. This is [#77](https://github.com/Rothy/EvolOS/issues/77).
 - Tasks for one EvolOS only. They do not sync with a passive one, and they do not move with Automation.
-- Tasks that people add, other people as operators, projects, reminders and alerts. A date until when is shown, and nothing happens on that day.
+- Tasks that people add, other people as operators, projects, reminders and alerts. Since 2026-12-31, an [automation can remind a person](0057-the-net-of-automations.md#what-is-built), which is no task. A date until when is shown, and nothing happens on that day.
 - A list in Automation with only its own tasks. The list shows all of them, with their tags.
 - Texts stay in the language in which the part wrote them.
 

@@ -140,6 +140,8 @@ pub enum Action {
     SeeAlert,
     OpenTasks,
     OpenMusic,
+    /// Opens the view for old devices, where it was left.
+    OpenUpcycling,
     /// Opens the menu with the views, for the keyboard.
     ShowViews,
     /// Opens the question whether to share the view of this message.
@@ -613,6 +615,7 @@ impl App {
         self.devices.tick(now);
         self.devices.set_clock(self.setup.clock);
         self.automation.tick(now);
+        self.automation.set_clock(self.setup.clock.on_the_wall());
         self.end_old_groups();
         self.restart_in_time();
         self.follow_arrival();

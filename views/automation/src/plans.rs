@@ -27,6 +27,12 @@ pub enum NoPlan {
     Several(String),
     /// It is there, but cannot start or do that.
     Unfit(String),
+    /// The single time was today, and it is over.
+    Over,
+    /// Nobody knows which time it is now.
+    NoTime,
+    /// Nobody knows where the sun rises and sets.
+    NoPlace,
     /// The one that is open has unsaved work of the person, which would be lost.
     Unsaved,
     /// The one before is still being saved.
@@ -110,8 +116,12 @@ impl Automation {
 
     /// The IANA name of the zone that the person chose. Automation hears of it.
     pub fn set_zone(&mut self, name: &'static str) {
-        if self.nets.set_zone(name) && self.is_there {
-            self.tell_zone();
+        if self.nets.set_zone(name) {
+            // The sun sets at another time there.
+            self.net.changed();
+            if self.is_there {
+                self.tell_zone();
+            }
         }
     }
 

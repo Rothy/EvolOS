@@ -209,7 +209,28 @@ The network belongs to the device and never to the firmware, so it can be change
 - Only 2.4 GHz, and networks with WPA2 or without a password. No networks that allow only WPA3.
 - Never write the name or password of a real network into a file of this repository.
 
-Still open: an address in the new network does not mean that EvolOS reaches the device there. Before the network can be changed from far away, the device has to go back unless EvolOS confirms it.
+### A new password, or another network from far away
+
+From firmware 0.10.0 on, a device keeps two networks. Why: [ADR 0081](../docs/adr/0081-two-networks-on-a-device.md).
+
+**Before you change the password in the router,** tell each device the new one. It stays in the network and goes on with the new password as soon as the old one fails:
+
+```text
+--device Kitchen wifi prepare Home
+```
+
+After the change, forget the old password: `--device Kitchen wifi confirm second`. If you mistyped the new one, set the old one in the router again, and the devices are back.
+
+**To move a device to another network,** use `wifi move` instead of `wifi join`. It comes back unless you confirm within two minutes that you reach it there. That also helps if it ends up in a network where you do not:
+
+```text
+--device Kitchen wifi move Garage
+--device Kitchen wifi confirm trial
+```
+
+- `wifi networks` shows both networks, which one the device uses and what failed last.
+- With `keep` at the end, `confirm` keeps the other network as the second. The device uses it when the first does not work, and looks once an hour whether the first is back.
+- **Whoever holds the board can read both passwords.** `wifi leave` overwrites both.
 
 ## Pairing
 

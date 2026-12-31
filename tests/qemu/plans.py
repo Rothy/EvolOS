@@ -1,5 +1,6 @@
 """A person writes what shall happen by itself. The light goes on at that time and off
-again, and it also follows a window. The clock comes from the network, and no model runs."""
+again, it also follows a window, and what should happen once goes away afterwards. The
+clock comes from the network, and no model runs."""
 
 from __future__ import annotations
 
@@ -7,6 +8,7 @@ import time
 from typing import TYPE_CHECKING
 
 from automation import SAVED, allow_control, say_harmless
+from build import ROOT
 from devices import start_paired
 from fake_device import LIGHT, FakeDevice
 from fake_network import FakeNetwork
@@ -79,7 +81,51 @@ def make_automations(guest: Guest, person: Person, device: FakeDevice, own: str)
     assert not device.light_is_on()
     person.look()
     person.press("esc")
+
+    # What should happen only once goes by itself once it has worked.
+    propose(person, f"Turn the {LIGHT} on in 2 minutes")
+    person.guest.screenshot(ROOT / "target" / "plans-once.png")
+    save(guest, person, 4)
+    log = len(guest.output)
+    assert not device.light_is_on(), "it is too early"
+    guest.expect("[automate] plan 4 turns on: 1", 4 * MINUTE, log)
+    guest.expect("[automate] measured on", REPLY_TIMEOUT, log)
+    guest.expect("[automate] nets: 1, plans: 3", REPLY_TIMEOUT, log)
+    assert device.light_is_on()
+    person.look()
+    person.guest.screenshot(ROOT / "target" / "plans-once-done.png")
+    person.press("esc")
+
+    # The sun sets where the clock is. Nobody waits for it here.
+    chat = person.look()
+    person.ask("set time zone to berlin")
+    person.wait("the new time zone", lambda now: now != chat)
+    propose(person, f"Turn the {LIGHT} on 30 minutes before sunset")
+    person.guest.screenshot(ROOT / "target" / "plans-sunset.png")
+    save(guest, person, 4)
+    person.guest.screenshot(ROOT / "target" / "plans-sunset-saved.png")
+    person.press("esc")
+    be_reminded(guest, person)
     person.shut_down()
+
+
+def be_reminded(guest: Guest, person: Person) -> None:
+    """Above the chat, until the person has seen it."""
+    chat = person.look()
+    propose(person, "Remind me in 2 minutes to look at the oven")
+    guest.screenshot(ROOT / "target" / "plans-reminder.png")
+    log = len(guest.output)
+    save(guest, person, 5)
+    person.press("esc")
+    person.wait("the chat", lambda now: now == chat)
+    guest.expect("[automate] plan 6 tells the person", 4 * MINUTE, log)
+    person.wait("the reminder above the chat", lambda now: now != chat)
+    person.look()
+    guest.screenshot(ROOT / "target" / "plans-reminder-told.png")
+    person.press("shift-tab")  # Got it, the last button
+    person.press("ret")
+    guest.expect("[automate] nets: 1, plans: 4", REPLY_TIMEOUT, log)
+    person.wait("the chat without the reminder", lambda now: now == chat)
 
 
 def propose(person: Person, sentence: str) -> None:
@@ -105,7 +151,7 @@ def follow_window(guest: Guest, person: Person) -> None:
         person.press("tab")
     person.press("ret")
     person.look()
-    for _ in ["What it does", "At any time", LIGHT]:
+    for _ in ["What it does", "At any time", "Tell me", LIGHT]:
         person.press("tab")
     person.press("ret")
     person.look()

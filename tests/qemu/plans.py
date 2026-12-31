@@ -1,5 +1,6 @@
 """A person writes what shall happen by itself. The light goes on at that time and off
-again, and it also follows a window. The clock comes from the network, and no model runs."""
+again, it also follows a window, and what should happen once goes away afterwards. The
+clock comes from the network, and no model runs."""
 
 from __future__ import annotations
 
@@ -7,6 +8,7 @@ import time
 from typing import TYPE_CHECKING
 
 from automation import SAVED, allow_control, say_harmless
+from build import ROOT
 from devices import start_paired
 from fake_device import LIGHT, FakeDevice
 from fake_network import FakeNetwork
@@ -78,6 +80,30 @@ def make_automations(guest: Guest, person: Person, device: FakeDevice, own: str)
     guest.expect("[automate] measured off", REPLY_TIMEOUT, log)
     assert not device.light_is_on()
     person.look()
+    person.press("esc")
+
+    # What should happen only once goes by itself once it has worked.
+    propose(person, f"Turn the {LIGHT} on in 2 minutes")
+    person.guest.screenshot(ROOT / "target" / "plans-once.png")
+    save(guest, person, 4)
+    log = len(guest.output)
+    assert not device.light_is_on(), "it is too early"
+    guest.expect("[automate] plan 4 turns on: 1", 4 * MINUTE, log)
+    guest.expect("[automate] measured on", REPLY_TIMEOUT, log)
+    guest.expect("[automate] nets: 1, plans: 3", REPLY_TIMEOUT, log)
+    assert device.light_is_on()
+    person.look()
+    person.guest.screenshot(ROOT / "target" / "plans-once-done.png")
+    person.press("esc")
+
+    # The sun sets where the clock is. Nobody waits for it here.
+    chat = person.look()
+    person.ask("set time zone to berlin")
+    person.wait("the new time zone", lambda now: now != chat)
+    propose(person, f"Turn the {LIGHT} on 30 minutes before sunset")
+    person.guest.screenshot(ROOT / "target" / "plans-sunset.png")
+    save(guest, person, 4)
+    person.guest.screenshot(ROOT / "target" / "plans-sunset-saved.png")
     person.press("esc")
     person.shut_down()
 

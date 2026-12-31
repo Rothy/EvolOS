@@ -100,7 +100,7 @@ impl<'a> Around<'a> {
         // What was there before can stay, or nobody could change the rest of it.
         let old = old.filter(|old| old.net == plan.net);
         let has_start = match &plan.start {
-            PlanStart::At { .. } => true,
+            PlanStart::At { .. } | PlanStart::Once { .. } | PlanStart::Sun { .. } => true,
             PlanStart::Contact { thing: id, .. } => {
                 let was_there = old.is_some_and(
                     |old| matches!(&old.start, PlanStart::Contact { thing, .. } if thing == id),
@@ -131,8 +131,13 @@ impl<'a> Around<'a> {
         if !plan.runs {
             return PlanState::Stopped;
         }
+        if running.is_missed(number) {
+            return PlanState::Missed;
+        }
         let (start, is_start_known) = match &plan.start {
-            PlanStart::At { .. } => (Presence::There, true),
+            PlanStart::At { .. } | PlanStart::Once { .. } | PlanStart::Sun { .. } => {
+                (Presence::There, true)
+            }
             PlanStart::Contact { thing: id, .. } => match self.things.get(id) {
                 Some(kept) if kept.thing.kind == ThingKind::Contact => {
                     let is_known = kept.thing.is_reached && kept.thing.reported.is_some();
@@ -159,14 +164,18 @@ impl<'a> Around<'a> {
         let own = targets.into_iter().filter(|kept| is_in(&kept.thing.id));
         let own: Vec<&Kept> = own.collect();
         let any = |is_so: fn(&Kept) -> bool| own.iter().any(|kept| is_so(kept));
-        let needs_time = matches!(plan.start, PlanStart::At { .. }) || plan.between.is_some();
+        let has_time = match plan.start {
+            PlanStart::Sun { .. } => running.has_sun(),
+            _ if plan.start.is_time() || plan.between.is_some() => running.has_time(),
+            _ => true,
+        };
         if !self.has_start(plan) || has_targets && own.is_empty() {
             PlanState::NotInNet
         } else if any(|kept| kept.thing.harm != Harm::Harmless) {
             PlanState::MayHarm
         } else if any(|kept| kept.is_named && !kept.thing.may_switch) {
             PlanState::NotAllowed
-        } else if needs_time && !running.has_time() {
+        } else if !has_time {
             PlanState::NoTime
         } else if !is_start_known {
             PlanState::StartAway

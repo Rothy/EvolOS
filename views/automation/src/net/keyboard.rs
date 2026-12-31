@@ -38,6 +38,8 @@ impl Automation {
         key: Pressed,
         layout: Layout,
     ) -> Option<Action> {
+        // Something can be gone since the last picture.
+        self.refresh_net();
         let (writes, dial) = (self.is_writing(), self.dial());
         match key.usage {
             keys::ESCAPE if self.can_go_back() => return Some(Action::Net(Step::Back)),

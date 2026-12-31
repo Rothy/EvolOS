@@ -57,20 +57,20 @@ fn what_is_selected_comes_first_then_its_room_then_the_rest() {
     let lines = [
         "The open net is \"All\".",
         "The person has selected: lamp.",
-        "The person has selected this automation: When button goes on, EvolOS turns lamp on or \
+        "The person has selected this automation: When Button goes on, EvolOS turns Lamp on or \
          off. It last worked 3 minutes ago.",
         "Contacts in Hall: button (off).",
         "Outputs in Kitchen: lamp (on).",
         "Outputs in Kitchen: fan (off).",
         "Contacts in Kitchen: window (closed, on is closed).",
         "Automations in the same room:",
-        "- Every day at 07:00, EvolOS turns fan on.",
+        "- Every day at 07:00, EvolOS turns Fan on.",
         "Groups that can switch by themselves: All lights.",
         "Outputs in Cellar that must not switch by themselves: boiler (off).",
         "Outputs in Garden: lights (on).",
         "Values in Office: temperature of Board 6 (21 °C).",
         "Other automations in this net:",
-        "- Every day at 22:00, EvolOS turns lights off. It is stopped. It last worked 2 hours \
+        "- Every day at 22:00, EvolOS turns Lights off. It is stopped. It last worked 2 hours \
          ago.",
     ];
     let text = view.about_net(10_000);
@@ -174,7 +174,7 @@ fn the_page_with_the_things_is_not_the_net() {
 fn a_model_hears_of_what_nobody_has_drawn() {
     let mut view = empty_home();
     learn(&mut view, 1, &evening());
-    let sentence = "- Every day at 22:00, EvolOS turns lights off.";
+    let sentence = "- Every day at 22:00, EvolOS turns Lights off.";
     assert!(view.about_net(10_000).contains(sentence));
     view.event(AutomationEvent::PlanGone(1));
     assert!(!view.about_net(10_000).contains(sentence));
@@ -200,7 +200,7 @@ fn many_names_leave_room_for_the_automations() {
     let text = view.about_net(3000);
     assert!(text.contains("There are more things in this net."));
     assert!(
-        text.contains("- Every day at 22:00, EvolOS turns lights off."),
+        text.contains("- Every day at 22:00, EvolOS turns Lights off."),
         "{text}"
     );
 }

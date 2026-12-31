@@ -2,7 +2,7 @@
 
 use super::*;
 use crate::nets::About;
-use evolos_protocol::Side;
+use evolos_protocol::{Side, WORKDAYS};
 
 /// Every day at 8:00, the lamp goes on.
 fn new_draft(view: &mut Automation) {
@@ -68,8 +68,201 @@ fn a_person_makes_one_step_by_step() {
     assert_eq!(view.selected_plan(), Some(30));
     assert!(says(
         &mut view,
-        "From Monday to Friday at 09:05, EvolOS turns lamp on for 5 minutes."
+        "From Monday to Friday at 09:05, EvolOS turns Lamp on for 5 minutes."
     ));
+}
+
+/// Friday, 1 January 2027, 12:30 on the wall.
+const FRIDAY: u32 = 20_819;
+const NOON: u64 = (FRIDAY as u64 * 24 * 60 + 750) * 60_000;
+
+#[test]
+fn a_person_chooses_a_single_time() {
+    let mut view = home();
+    new_draft(&mut view);
+    draft(&mut view, DraftStep::Open(Part::Time));
+    assert!(
+        !says(&mut view, "Only once"),
+        "nobody knows which day it is"
+    );
+    view.set_clock(Some(NOON));
+    assert!(says(&mut view, "Only once"));
+    draft(&mut view, DraftStep::Once);
+    let start = |view: &Automation| view.net.draft.as_ref().unwrap().start.clone();
+    let once = |day, minute| Some(PlanStart::Once { day, minute });
+    // It is noon, so 8:00 is tomorrow.
+    assert_eq!(start(&view), once(FRIDAY + 1, 480));
+    assert!(says(&mut view, "Only tomorrow at 08:00"));
+    draft(&mut view, DraftStep::Turn(Dial::Hour, true));
+    assert_eq!(start(&view), once(FRIDAY + 1, 540));
+    // The next Monday, and not each one.
+    draft(&mut view, DraftStep::Day(0));
+    assert_eq!(start(&view), once(FRIDAY + 3, 540));
+    assert!(says(&mut view, "Only on Monday, 4 January at 09:00"));
+    draft(&mut view, DraftStep::Day(4));
+    assert_eq!(start(&view), once(FRIDAY + 7, 540), "today it is over");
+    draft(&mut view, DraftStep::Does(PlanDoes::While));
+    assert!(!says(&mut view, "as long as it lasts"));
+    draft(&mut view, DraftStep::Days(EVERY_DAY));
+    assert_eq!(start(&view), Some(at(540)));
+    draft(&mut view, DraftStep::Turn(Dial::Hour, true));
+    for _ in 0..3 {
+        draft(&mut view, DraftStep::Turn(Dial::Hour, true));
+    }
+    draft(&mut view, DraftStep::Once);
+    assert_eq!(start(&view), once(FRIDAY, 780));
+    assert!(says(&mut view, "Afterwards, this goes by itself."));
+
+    // Whoever waits until it is over has to choose again.
+    view.set_clock(Some(NOON + 30 * 60_000));
+    assert!(says(&mut view, "This time is over. Choose another one."));
+    draft(&mut view, DraftStep::Save);
+    assert_eq!(view.take_effects(), []);
+    draft(&mut view, DraftStep::Turn(Dial::Hour, true));
+    let (_, _, plan) = save(&mut view);
+    let start = once(FRIDAY, 840).unwrap();
+    assert_eq!(plan, super::plan(start, lamp().id, PlanDoes::TurnsOn));
+}
+
+#[test]
+fn a_single_time_stands_in_the_net() {
+    let mut view = home();
+    view.set_clock(Some(NOON));
+    let start = PlanStart::Once {
+        day: FRIDAY + 1,
+        minute: 420,
+    };
+    let once = plan(start.clone(), lamp().id, PlanDoes::TurnsOn);
+    learn(&mut view, 9, &once);
+    let key = Key::Once(FRIDAY + 1, 420);
+    node(&mut view, &key);
+    assert!(says(
+        &mut view,
+        "Only tomorrow at 07:00, EvolOS turns Lamp on."
+    ));
+    assert!(says(&mut view, "Afterwards, this goes by itself."));
+    // At midnight, tomorrow is today.
+    view.set_clock(Some(NOON + 12 * 3_600_000));
+    assert!(says(&mut view, "Only today at 07:00"));
+    learn_with(&mut view, 9, &once, PlanState::Missed, None);
+    view.set_clock(Some(NOON + 48 * 3_600_000));
+    assert!(says(&mut view, "Only yesterday at 07:00"));
+    assert!(says(&mut view, "EvolOS was probably off then"));
+    // The same time is over, so another one begins with a choice.
+    act(&mut view, Step::New);
+    assert_eq!(view.net.draft.as_ref().unwrap().start, Some(start));
+}
+
+#[test]
+fn a_person_chooses_sunset() {
+    let mut view = home();
+    new_draft(&mut view);
+    draft(&mut view, DraftStep::Open(Part::Time));
+    view.set_clock(Some(NOON));
+    assert!(!says(&mut view, "Sunset"), "nobody knows where this is");
+    view.set_zone("Europe/Berlin");
+    let start = |view: &Automation| view.net.draft.as_ref().unwrap().start.clone();
+    let by_sun = |sets, after, days| Some(PlanStart::Sun { sets, after, days });
+    draft(&mut view, DraftStep::Days(WORKDAYS));
+    draft(&mut view, DraftStep::Sun(true));
+    assert_eq!(start(&view), by_sun(true, 0, WORKDAYS));
+    assert!(says(&mut view, "at sunset"));
+    // The US Naval Observatory says 16:03 for that day.
+    assert!(says(&mut view, "Today, that is at 16:03."));
+    for _ in 0..2 {
+        draft(&mut view, DraftStep::Turn(Dial::Sun, false));
+    }
+    assert_eq!(start(&view), by_sun(true, -30, WORKDAYS));
+    assert!(says(&mut view, "30 minutes before sunset"));
+    assert!(says(&mut view, "Today, that is at 15:33."));
+    for _ in 0..30 {
+        draft(&mut view, DraftStep::Turn(Dial::Sun, true));
+    }
+    assert_eq!(
+        start(&view),
+        by_sun(true, 180, WORKDAYS),
+        "that is the most"
+    );
+    draft(&mut view, DraftStep::Day(5));
+    draft(&mut view, DraftStep::Sun(false));
+    assert_eq!(start(&view), by_sun(false, 180, WORKDAYS | 1 << 5));
+    draft(&mut view, DraftStep::Days(EVERY_DAY));
+    draft(&mut view, DraftStep::Sun(true));
+    for _ in 0..12 {
+        draft(&mut view, DraftStep::Turn(Dial::Sun, false));
+    }
+    assert_eq!(start(&view), by_sun(true, 0, EVERY_DAY));
+    draft(&mut view, DraftStep::Does(PlanDoes::While));
+    assert!(!says(&mut view, "as long as it lasts"));
+
+    // Another start begins with the time that the person has just seen.
+    draft(&mut view, DraftStep::Open(Part::Time));
+    draft(&mut view, DraftStep::Clock);
+    assert_eq!(start(&view), Some(at(16 * 60 + 3)));
+    draft(&mut view, DraftStep::Sun(true));
+    draft(&mut view, DraftStep::Once);
+    let once = PlanStart::Once {
+        day: FRIDAY,
+        minute: 16 * 60 + 3,
+    };
+    assert_eq!(start(&view), Some(once));
+    draft(&mut view, DraftStep::Sun(false));
+    draft(&mut view, DraftStep::Once);
+    let Some(PlanStart::Once { day, .. }) = start(&view) else {
+        panic!("it is a single time");
+    };
+    assert_eq!(day, FRIDAY + 1, "today, the sun is up");
+    draft(&mut view, DraftStep::Sun(true));
+    // Automation has heard of the place.
+    view.take_effects();
+    let (_, _, plan) = save(&mut view);
+    let start = by_sun(true, 0, EVERY_DAY).unwrap();
+    assert_eq!(plan, super::plan(start, lamp().id, PlanDoes::TurnsOn));
+}
+
+#[test]
+fn sunset_stands_in_the_net_with_the_time_of_today() {
+    let mut view = home();
+    view.set_clock(Some(NOON));
+    let start = PlanStart::Sun {
+        sets: true,
+        after: 0,
+        days: EVERY_DAY,
+    };
+    learn(
+        &mut view,
+        9,
+        &plan(start.clone(), lamp().id, PlanDoes::TurnsOn),
+    );
+    assert!(says(&mut view, "Sunset") && !says(&mut view, "Sunset, 16:03"));
+    view.set_zone("Europe/Berlin");
+    assert!(says(&mut view, "Sunset, 16:03"));
+    // It stands between the clock times, by its time of today.
+    let morning = plan(at(420), lamp().id, PlanDoes::TurnsOff);
+    learn(&mut view, 10, &morning);
+    view.view(&mut Fonts::new(), SIZE);
+    let sunset = Key::Sun(true, 0, EVERY_DAY);
+    let [first, last] = [420, 1320].map(|minute| Key::Time(minute, EVERY_DAY));
+    let times = [first, sunset.clone(), last].map(|key| key.id());
+    let nodes = stops(&mut view).into_iter().filter_map(|step| match step {
+        Step::Node(id) => Some(id).filter(|id| times.contains(id)),
+        _ => None,
+    });
+    assert_eq!(nodes.collect::<Vec<u64>>(), times);
+
+    node(&mut view, &sunset);
+    assert!(says(
+        &mut view,
+        "Every day at sunset, EvolOS turns Lamp on."
+    ));
+    assert!(says(&mut view, "It starts next today at 16:03."));
+    // In the evening, the next one is tomorrow. In a month, the sun sets later.
+    view.set_clock(Some(NOON + 6 * 3_600_000));
+    assert!(says(&mut view, "It starts next tomorrow at 16:0"));
+    view.set_clock(Some(NOON + 31 * 24 * 3_600_000));
+    assert!(says(&mut view, "Sunset, 16:5"));
+    act(&mut view, Step::New);
+    assert_eq!(view.net.draft.as_ref().unwrap().start, Some(start));
 }
 
 #[test]
@@ -325,7 +518,7 @@ fn a_net_that_goes_leaves_the_draft() {
     act(&mut view, Step::Net(2));
     new_draft(&mut view);
     view.event(AutomationEvent::NetGone(2));
-    assert!(says(&mut view, "lamp"));
+    assert!(says(&mut view, "Lamp"));
     assert_eq!(save(&mut view).2.net, 1);
 }
 
@@ -392,7 +585,7 @@ fn closing_the_view_keeps_what_was_begun() {
     let mut view = home();
     new_draft(&mut view);
     view.act(Action::Close);
-    assert!(says(&mut view, "lamp") && view.net.draft.is_some());
+    assert!(says(&mut view, "Lamp") && view.net.draft.is_some());
     act(&mut view, Step::Things);
     act(&mut view, Step::ToNet);
     assert!(view.net.draft.is_some());

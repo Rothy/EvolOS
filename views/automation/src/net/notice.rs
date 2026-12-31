@@ -55,10 +55,14 @@ impl Automation {
             all.push((Tone::Warning, words::GROUP_NOT_SAVED.into()));
         }
         let mut sensors = self.sensors.all();
-        if sensors.any(|(number, sensor)| self.is_question_open(number, sensor)) {
+        // Another net has nothing to do with it.
+        if sensors.any(|(number, sensor)| {
+            self.nets.has(&sensor.id.owner) && self.is_question_open(number, sensor)
+        }) {
             all.push((Tone::Info, words::ASKS.into()));
         }
-        if self.groups.all().any(|(_, known)| self.asks_when(known)) {
+        let mut groups = self.groups.all();
+        if groups.any(|(_, known)| self.is_group_in_net(known) && self.asks_when(known)) {
             all.push((Tone::Info, words::ASKS_GROUP.into()));
         }
         if self.nets.has_ignored || self.things.has_ignored || self.groups.has_ignored {

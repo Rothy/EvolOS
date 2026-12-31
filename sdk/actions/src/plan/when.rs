@@ -7,6 +7,7 @@ use super::{
     StartWish, name,
     parts::limit,
     plain::{ARTICLES, Word, has, is_plain_name, joined},
+    sun::{BySun, sun_does},
 };
 
 const EVENT: &str = "when whenever if wenn sobald falls";
@@ -81,8 +82,13 @@ const STEIGT: &str = "ist geht steigt klettert fällt sinkt liegt hat wird";
 const IT: &str = "it es";
 const PLACES: &str = "in im";
 
+pub(super) enum Start {
+    Thing(StartWish),
+    Sun(BySun),
+}
+
 pub(super) struct Clause {
-    pub start: StartWish,
+    pub start: Start,
     pub lasts: bool,
 }
 
@@ -144,10 +150,13 @@ fn shorten(words: &mut [Word]) {
     }
 }
 
-fn read(text: &str, words: &[Word]) -> Option<StartWish> {
+fn read(text: &str, words: &[Word]) -> Option<Start> {
     // "Between 22:00 and 6:00" can stand anywhere in it and is read already.
     let words = words.iter().filter(|word| !word.is_used).cloned();
     let words = &words.collect::<Vec<Word>>()[..];
+    if let Some(sun) = sun_does(&joined(words)) {
+        return Some(Start::Sun(sun));
+    }
     let turned = || {
         let longest = 3.min(words.len().checked_sub(1)?);
         (1..=longest).rev().find_map(|count| {
@@ -158,6 +167,7 @@ fn read(text: &str, words: &[Word]) -> Option<StartWish> {
     value(text, words)
         .or_else(|| deed(text, words))
         .or_else(turned)
+        .map(Start::Thing)
 }
 
 fn turn_in(all: &[(&str, Turn)], text: &str) -> Option<Turn> {

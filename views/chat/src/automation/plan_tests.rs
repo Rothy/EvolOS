@@ -129,6 +129,37 @@ fn a_plain_sentence_becomes_a_proposal() {
 }
 
 #[test]
+fn a_saved_proposal_asks_for_nothing_any_more() {
+    let propose = || {
+        let mut app = at_net();
+        app.view();
+        app.focus = app.field();
+        enter(&mut app, "At 10 pm turn the lamp off");
+        assert_eq!(app.status(), (HERE.into(), false));
+        app
+    };
+    let mut app = propose();
+    app.change_thing(ThingChange::Net(Step::Draft(DraftStep::Save)));
+    let effects = app.take_effects();
+    let [Effect::Automation(AutomationRequest::SavePlan { id, plan, .. })] = &effects[..] else {
+        panic!("{effects:?}");
+    };
+    assert_eq!(app.status(), (HERE.into(), false), "it is not saved yet");
+    app.automation(AutomationEvent::Plan(KnownPlan {
+        number: 9,
+        plan: plan.clone(),
+        state: PlanState::Ready,
+        last: None,
+    }));
+    app.automation(AutomationEvent::Chosen { id: *id });
+    assert_ne!(app.status().0, HERE);
+
+    let mut app = propose();
+    app.change_thing(ThingChange::Net(Step::Draft(DraftStep::Cancel)));
+    assert_ne!(app.status().0, HERE);
+}
+
+#[test]
 fn what_happens_when_a_door_opens_needs_no_model() {
     let mut app = at_net();
     let door = evolos_protocol::Thing {

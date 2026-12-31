@@ -34,6 +34,8 @@ pub(super) const SHOW: &str = "Show";
 
 pub(super) const NOTHING: &str = "Nothing happens by itself yet. Make your first automation, or \
                                   select a room and begin with something in it.";
+pub(super) const NOTHING_IN_NET: &str = "Nothing in this net can be switched or measured yet. Select \
+                                         \"Devices in this net\" to see what is in it.";
 pub(super) const NOTHING_HERE: &str = "Nothing happens by itself here.";
 pub(super) const FULL: &str =
     "There are 200 automations, and there is no room for another one. Remove one first.";

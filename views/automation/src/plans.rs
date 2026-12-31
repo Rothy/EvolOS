@@ -57,6 +57,11 @@ impl Automation {
         self.meant_plan().map(Meant::Plan)
     }
 
+    /// Whether something waits in the net until a person saves it or agrees to it.
+    pub fn asks_in_net(&self) -> bool {
+        self.net.draft.is_some() || self.net.asked.is_some()
+    }
+
     #[cfg(test)]
     pub(crate) fn selected_plan(&mut self) -> Option<u32> {
         self.refresh_net();

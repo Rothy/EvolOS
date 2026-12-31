@@ -160,6 +160,9 @@ samples! {
         Refusal::CannotMeasure,
         Refusal::Speed,
         Refusal::NotListening,
+        Refusal::NotConfirmed,
+        Refusal::NotInUse,
+        Refusal::OnlyNetwork,
     ];
     Start: |fill| vec![
         Start::Power,
@@ -709,7 +712,7 @@ where
     }
     let mut next = vec![0; 2048];
     next[0] = all.len() as u8;
-    let more = postcard::take_from_bytes::<T>(&next);
+    let more = postcard::take_from_bytes::<T>(&next).map(|(one, _)| one);
     assert!(more.is_err(), "no sample: {more:?}");
     all
 }

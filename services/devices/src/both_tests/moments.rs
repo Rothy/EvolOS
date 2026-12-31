@@ -152,6 +152,8 @@ fn a_page_that_opens_while_the_list_should_move_gets_its_news() {
         let page = people.thing(at);
         people.click(at, DevicesRequest::Watch(Some(page)));
     }
+    // So long, the first one waits for the answer.
+    people.pass(12);
     people.settle();
     assert_eq!(people.keepers(), [0]);
     let pages = people.all[..2].iter().map(|person| person.screen.page);

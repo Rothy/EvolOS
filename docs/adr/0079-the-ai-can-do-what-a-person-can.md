@@ -35,10 +35,28 @@ The maintainer decided on 2026-12-31 that the AI can do the same as every view, 
 **A strong model searches, a small one is led.** The list gets too long to read for every question.
 
 - A strong model gets a search over all settings and actions, and can do several steps with the result of each one.
-- The small model on this PC reads about 20 tokens in a second. It goes through a tree: first the area, such as *Sound*, then what there, then the value. Each question has a few short words to choose from, and always *none of these*. The maintainer suggested this. Mistakes add up over the levels, so the way back counts as much as the way down.
-- Whether the tree is good enough is measured with sentences that nobody used to build it, against the fixed list of today. Until then, the small model keeps a short fixed list.
+- The small model on this PC reads about 20 tokens in a second. It goes through a tree: first the area, such as *Sound*, then what there, then the value. Each question has a few short words to choose from, with examples. The maintainer suggested this. After the first and after the last question it is asked whether the user means exactly this, such as "plays the next song". Only two times yes counts.
+- The fixed list of today comes first, and the tree follows if it finds nothing. They understand different sentences, and what works today stays.
+- It stays a guess, so what comes from the tree needs a card, unless it only shows something or can be taken back and the person wrote about it.
 
 **What a model reads about EvolOS is made from these lists,** and not written a second time.
+
+## What was measured
+
+With Qwen3 1.7B on 2026-12-31, 40 entries in 12 areas, and sentences in German and English. The questions were improved with the first 60 sentences. The other 60 were written before anybody saw a result for them and measured once. In each set, 42 are orders and 18 are not.
+
+| Right | First 60 | | Unseen 60 | |
+|---|---|---|---|---|
+| | Orders | No orders | Orders | No orders |
+| Fixed list of today, 11 actions | 7 | 18 | 5 | 18 |
+| Tree | 25 | 18 | 18 | 17 |
+
+- **One long list of the 40 entries is no way.** It found 12 orders and was often far off. "Do my speakers work?" became leaving the Wi-Fi.
+- **"Is this an order?" is too general** for the small model. As an answer among the areas or as a question of its own, it took up to 10 of the 18 for orders. The concrete question afterwards takes 1.
+- **The area is mostly right, the check is too strict.** "Please boot again" fails there.
+- **Two more actions in the fixed list switched all of them off,** because its place was full. A test now finds this without the model.
+
+The measurement can be repeated: [`tree_tests.rs`](../../services/model/src/engine/tree_tests.rs). It costs about 110 tokens for each message that has not been read in advance. Most messages are no orders and end after the first check, with about half of that.
 
 ## Alternatives
 
@@ -50,7 +68,7 @@ The maintainer decided on 2026-12-31 that the AI can do the same as every view, 
 ## Order
 
 1. Every button names its way. The sound becomes the first setting with one value for Setup, the music, a sentence and the AI.
-2. Measure the tree with the small model.
+2. Measure the tree with the small model. Done, see above. It comes into EvolOS together with the first abilities that need it.
 3. Updates and Wi-Fi, then one view after the other, until nothing is missing.
 4. Several steps for strong models.
 5. Devices, drivers, views somebody built and programs outside bring their own.

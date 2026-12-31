@@ -23,7 +23,9 @@ const ACTING: &str = "You control this computer with your functions. If the user
     Answer those without mentioning EvolOS.";
 
 const SCREEN: &str = "The screen shows this chat. The gear at the top right opens EvolOS Setup \
-    with all settings. EvolOS at the top left opens the menu with the views of EvolOS, such as \
+    with all settings.";
+
+const VIEWS: &str = "EvolOS at the top left opens the menu with the views of EvolOS, such as \
     Automation, Devices, Tasks and Music, and with those that the user built.";
 
 const TALKING: &str = "You answer questions about anything, explain things and write texts of \
@@ -61,7 +63,7 @@ fn tools(actions: impl Iterator<Item = &'static Action>) -> String {
 /// here.
 pub fn about() -> String {
     let tools = tools(ACTIONS.iter());
-    format!("{WHO} {TALKING}\n\n{SCREEN} {HANDBOOK}\n\n{SOMETIMES}\n{tools}\n\n{ONLY_THEN}")
+    format!("{WHO} {TALKING}\n\n{SCREEN} {VIEWS} {HANDBOOK}\n\n{SOMETIMES}\n{tools}\n\n{ONLY_THEN}")
 }
 
 /// Only for the decision whether a message is an order. As the start of a
@@ -98,10 +100,10 @@ mod tests {
     }
 
     /// With more, a small model does not act at all, because its place for orders is full. The
-    /// test of the real model counts the tokens.
+    /// test of the real model counts the tokens: 1024 are possible, and one is about 4 bytes.
     #[test]
     fn the_orders_fit_into_their_place() {
         let length = about_orders().len();
-        assert!(length < 4400, "{length} bytes are too many");
+        assert!(length < 4090, "{length} bytes are too many");
     }
 }

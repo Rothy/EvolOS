@@ -55,6 +55,10 @@ jobs:
           mkdir -p target/website/pictures
           az storage blob download-batch --source pictures --destination target/website/pictures --only-show-errors --output none
       - run: python3 website/build.py --live
+      - name: Keep the pages from before
+        run: |
+          mkdir -p target/website/pages-before
+          az storage blob download-batch --source '$web' --destination target/website/pages-before --pattern '*.html' --only-show-errors --output none
       - name: Upload
         working-directory: target/website/site
         run: |
@@ -79,3 +83,7 @@ jobs:
             echo "Deleting $name"
             az storage blob delete --container-name '$web' --name "$name" --only-show-errors --output none
           done
+      # The website is online by now, so a problem here is only shown.
+      - name: Tell search engines what changed
+        continue-on-error: true
+        run: python3 website/notify.py target/website/pages-before target/website/site

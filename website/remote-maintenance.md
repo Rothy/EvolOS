@@ -18,6 +18,8 @@ Select **Operate**, and what you click and type goes to the other PC, also with 
 
 Whoever sits at the other PC goes first. As soon as they use their mouse or keyboard, yours wait, and EvolOS tells you so. A click counts only if what you clicked is still at that place. If a click did not count, EvolOS asks you to click again.
 
+![The settings of the computer in the kitchen, operated from another computer. A line there says who operates it and how to stop it](wiki:operate-settings-there.png)
+
 ## You decide who may do what
 
 A PC joins once. Both screens show the same six digits, and a person compares them. Then that PC asks what the others may do there: never, ask each time, or always. Only somebody at that PC can allow more.

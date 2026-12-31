@@ -87,6 +87,7 @@ def part(text: str, heading: str) -> str:
 class Site:
     def __init__(self, wiki: Path, out: Path, live: bool) -> None:
         self.wiki, self.out, self.live = wiki, out, live
+        self.copied: dict[str, Path] = {}
         self.pages = tomllib.loads((HERE / "pages.toml").read_text(encoding="utf-8"))["page"]
         self.devices = [
             (file.parent, tomllib.loads(file.read_text(encoding="utf-8")))
@@ -154,7 +155,10 @@ class Site:
         file = self.wiki / source if base is None else ROOT / base / source
         place = f"/images/{file.name}"
         (self.out / "images").mkdir(parents=True, exist_ok=True)
-        shutil.copyfile(file, self.out / place[1:])
+        copy = self.out / place[1:]
+        if self.copied.setdefault(place, file) != file and self.copied[place].read_bytes() != file.read_bytes():
+            sys.exit(f"Two different pictures have the name {file.name}: {self.copied[place]} and {file}")
+        shutil.copyfile(file, copy)
         return place, file
 
     def image(self, source: str, base: PurePosixPath | None, text: str, first: bool) -> str:
@@ -308,7 +312,7 @@ class Site:
     def home(self) -> None:
         """The home page is a talk: each heading is a question, the text below it the answer."""
         intro, *talk = re.split(r"^## ", (HERE / "home.md").read_text(encoding="utf-8"), flags=re.M)
-        chat = self.image("docs/images/chat.png", PurePosixPath("."), "A chat in EvolOS. The panel on the right shows the cells and how they are connected", True)
+        chat = self.image("wiki:chat.png", None, "A chat in EvolOS. The panel on the right shows the cells and how they are connected", True)
         content = (
             f'<header class="hero"><div class="container">{self.body(intro, PurePosixPath("."))}'
             '<p class="actions"><a class="btn btn-primary" href="/docs/usb-stick/">Start it from a USB stick</a>'

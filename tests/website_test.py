@@ -31,6 +31,7 @@ class Website(unittest.TestCase):
             (wiki / f"{name}.md").write_text(f"# {name}\n\n[[Embedded]]\n\n# Second\n\n<script>alert(1)</script>\n", encoding="utf-8")
         used = {page["picture"] for page in cls.site.pages if "picture" in page}
         used |= {name for file in build.HERE.glob("*.md") for name in re.findall(r"\(wiki:([^)]+)\)", file.read_text(encoding="utf-8"))}
+        used.add("chat.png")
         for name in used:
             shutil.copyfile(ROOT / "docs/images/chat.png", wiki / "images" / name)
         cls.site.build()
@@ -50,6 +51,18 @@ class Website(unittest.TestCase):
         file.write_text('<h1>x</h1><a href="/nothing/">x</a><a href="/docs/#nothing">x</a>', encoding="utf-8")
         self.assertEqual(len(build.problems(self.site.out)), 2)
         file.unlink()
+
+    def test_two_pictures_with_one_name_stop_the_build(self) -> None:
+        wiki = self.folder / "two"
+        (wiki / "images").mkdir(parents=True)
+        shutil.copyfile(ROOT / "docs/images/chat.png", wiki / "images/chat.png")
+        site = build.Site(wiki, self.folder / "two-site", live=False)
+        site.picture("wiki:chat.png", None)
+        site.picture("docs/images/chat.png", PurePosixPath("."))
+        with (wiki / "images/chat.png").open("ab") as file:
+            file.write(b"other")
+        with self.assertRaises(SystemExit):
+            site.picture("docs/images/chat.png", PurePosixPath("."))
 
     def test_every_device_has_a_page_and_is_listed(self) -> None:
         self.assertTrue(self.site.devices)

@@ -5,7 +5,7 @@
 use alloc::{boxed::Box, collections::BTreeMap, string::String, vec::Vec};
 use core::{cmp::Ordering, time::Duration};
 use evolos_elements::names::{in_order, same_letters};
-use evolos_protocol::{ControlProblem, MAX_THINGS, Thing, ThingId, ThingKind};
+use evolos_protocol::{ControlProblem, Harm, MAX_THINGS, Thing, ThingId, ThingKind};
 
 use crate::words::plain;
 
@@ -60,6 +60,7 @@ pub(crate) struct Answer {
 pub(crate) struct Kept {
     texts: Texts,
     pub kind: ThingKind,
+    pub harm: Harm,
     pub desired: Option<bool>,
     pub reported: Option<bool>,
     /// Since when this view knows the reported state. It can be older.
@@ -78,6 +79,7 @@ impl Kept {
         Kept {
             texts,
             kind: ThingKind::Contact,
+            harm: Harm::Unknown,
             desired: None,
             reported: None,
             since: Duration::ZERO,
@@ -102,6 +104,7 @@ impl Kept {
             }
         }
         self.kind = thing.kind;
+        self.harm = thing.harm;
         self.desired = thing.desired;
         self.reported = thing.reported;
         self.measured = thing.measured;

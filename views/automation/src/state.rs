@@ -21,6 +21,7 @@ use crate::{
     apart::Runs,
     groups::{GroupStep, Groups},
     net::{NetView, Step},
+    nets::{About, Nets},
     rooms::Shown,
     sensors::Sensors,
     things::{Answer, Kept, Things},
@@ -66,7 +67,7 @@ pub enum Action {
     AskToForget(bool),
     /// Forgets it. The program does it.
     Forget,
-    /// The automations as a net.
+    /// Everything in the net, and the way to it and from it.
     Net(Step),
 }
 
@@ -161,6 +162,7 @@ pub struct Automation {
     pub(crate) hits: Vec<(Rect, Action)>,
     pub(crate) stops: Vec<Stop<Action>>,
     pub(crate) list: Scroll,
+    pub(crate) nets: Nets,
     pub(crate) net: NetView,
 }
 
@@ -195,6 +197,7 @@ impl Default for Automation {
             hits: Vec::new(),
             stops: Vec::new(),
             list: Scroll::default(),
+            nets: Nets::default(),
             net: NetView::default(),
         }
     }
@@ -206,6 +209,10 @@ impl Automation {
         self.now = now;
         self.sensors.tick(now);
         self.groups.tick(now);
+        self.nets.tick(now);
+        while let Some(id) = self.nets.late(now) {
+            self.answered(id, false);
+        }
         self.follow_missing_group();
         while let Some(place) = self.wishes.iter().position(|wish| wish.is_late(now)) {
             let wish = self.wishes.remove(place);
@@ -231,6 +238,7 @@ impl Automation {
     pub fn connected(&mut self) {
         self.lost();
         self.is_there = true;
+        self.tell_zone();
     }
 
     /// The cell is gone, and with it every answer.
@@ -253,6 +261,7 @@ impl Automation {
         self.things.clear();
         self.sensors.clear();
         self.groups.clear();
+        self.nets.clear();
         self.over.clear();
         (self.is_unreadable, self.is_asked_to_forget) = (false, false);
         self.net.changed();
@@ -301,15 +310,44 @@ impl Automation {
                 self.forget_seen();
             }
             AutomationEvent::Chosen { id } => {
-                self.sensors.chosen(id, true);
-                self.group_answered(id, true);
+                self.answered(id, true);
             }
             AutomationEvent::NotChosen { id } => {
-                self.sensors.chosen(id, false);
-                self.group_answered(id, false);
+                self.answered(id, false);
             }
             AutomationEvent::Group { data, last } => self.learn_group(&data, last),
             AutomationEvent::GroupGone(number) => self.group_gone(number),
+            AutomationEvent::Net { data, last } => {
+                if let Some(number) = self.nets.learn(&data, last) {
+                    self.follow_net(number);
+                }
+                self.net.changed();
+            }
+            AutomationEvent::NetGone(number) => {
+                self.nets.remove(number);
+                self.follow_gone_net(number);
+                self.follow_gone_net_page(number);
+                self.net.changed();
+            }
+            AutomationEvent::Plan(known) => {
+                self.follow_plan(&known);
+                self.nets.learn_plan(known);
+                self.net.changed();
+            }
+            AutomationEvent::PlanGone(number) => {
+                self.follow_gone_plan(number);
+                self.nets.remove_plan(number);
+                self.net.asked.take_if(|asked| *asked == number);
+                self.net.changed();
+            }
+            AutomationEvent::NetDevice(device) => {
+                self.nets.learn_device(device);
+                self.net.changed();
+            }
+            AutomationEvent::NetDeviceGone(owner) => {
+                self.nets.remove_device(&owner);
+                self.net.changed();
+            }
             AutomationEvent::Unreadable(is_unreadable) => {
                 (self.is_unreadable, self.is_asked_to_forget) = (is_unreadable, false);
             }
@@ -329,11 +367,20 @@ impl Automation {
 
 /// Things, wishes and their questions.
 impl Automation {
+    /// Something was saved, or not.
+    fn answered(&mut self, id: u32, is_saved: bool) {
+        self.sensors.chosen(id, is_saved);
+        self.group_answered(id, is_saved);
+        match self.nets.answered(id, is_saved) {
+            Some(About::Draft) => self.draft_answered(is_saved),
+            Some(About::Net) => self.net_answered(is_saved),
+            Some(About::Runs(_) | About::Gone(_)) | None => {}
+        }
+    }
+
     /// The list is another one now, perhaps without what somebody wanted.
     fn follow(&mut self, has_changed: bool) {
-        if !self.groups.is_empty() {
-            self.net.changed();
-        }
+        self.net.changed();
         if has_changed {
             self.shown = None;
             let things = &self.things;
@@ -390,6 +437,7 @@ impl Automation {
             || self.is_switching_any()
             || self.sensors.is_waiting()
             || self.groups.is_waiting()
+            || self.nets.is_waiting()
     }
 
     /// Whether the person wanted exactly this just now. A wish can have only one
@@ -461,6 +509,7 @@ impl Automation {
                 self.put_choice_aside();
                 self.groups.was_removed = false;
                 self.net.close();
+                self.leave_focus();
                 self.sensors.show_none_first();
             }
             Action::Net(step) => self.step(step),
@@ -551,14 +600,15 @@ impl Automation {
         if button && !was_pressed {
             self.pressed = hit;
         }
-        if self.is_net_shown() && self.net.point(place, button, !was_pressed) {
-            self.pressed = None;
-        }
+        self.net.point(place);
         if button || !was_pressed {
             return None;
         }
         let action = self.pressed.take().filter(|&action| hit == Some(action))?;
         self.go(None);
+        if self.point_in_field(fonts, action, place) {
+            return None;
+        }
         let name = self.groups.choice.as_mut().map(|choice| &mut choice.name);
         let editor = match action {
             Action::Search => Some(&mut self.search),
@@ -576,18 +626,19 @@ impl Automation {
     /// Something above the view gets the pointer now, also the end of a click.
     pub fn let_go(&mut self) {
         (self.button, self.pressed, self.hover) = (false, None, None);
-        self.net.let_go();
     }
 
     pub fn key(&mut self, fonts: &mut Fonts, key: Key, layout: Layout) -> Option<Action> {
         if self.is_net_shown() {
-            return self.key_in_net(key, layout);
+            return self.key_in_net(fonts, key, layout);
         }
         let writes = self.writes();
         let is_choosing = self.is_choosing();
         match key.usage {
             keys::ESCAPE if is_choosing => return Some(Action::Group(GroupStep::Cancel)),
-            keys::ESCAPE => return Some(Action::Close),
+            // Without anything, there is only one page.
+            keys::ESCAPE if self.is_empty() => return Some(Action::Close),
+            keys::ESCAPE => return Some(Action::Net(Step::ToNet)),
             keys::TAB => self.move_focus(!key.shift),
             keys::PAGE_UP | keys::PAGE_DOWN => self.list.page(key.usage == keys::PAGE_DOWN),
             keys::UP | keys::DOWN => self.move_focus(key.usage == keys::DOWN),
@@ -609,7 +660,7 @@ impl Automation {
 
     pub fn write(&mut self, fonts: &mut Fonts, letter: char) {
         if self.is_net_shown() {
-            return self.letter_in_net(letter);
+            return self.letter_in_net(fonts, letter);
         }
         self.edit(fonts, Edit::Insert(letter));
     }
@@ -648,6 +699,18 @@ impl Automation {
     }
 
     pub fn move_focus(&mut self, forward: bool) {
+        let offered = self.net.next.take();
+        let offered = offered.filter(|_| forward && self.focus.is_none() && self.is_net_shown());
+        if let Some(action) = offered.map(Action::Net)
+            && let Some(stop) = self
+                .stops
+                .iter()
+                .find(|stop| stop.action == action)
+                .copied()
+        {
+            self.go(Some(action));
+            return self.net.show(&stop);
+        }
         if let Some(stop) = next_stop(&self.stops, self.focus, forward) {
             self.go(Some(stop.action));
             if self.is_net_shown() {

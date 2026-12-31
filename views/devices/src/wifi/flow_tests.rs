@@ -251,7 +251,7 @@ fn a_group_gets_a_wifi_of_its_own_and_loses_it_again() {
     let effects = view.take_effects();
     assert!(matches!(
         &effects[0],
-        DevicesRequest::SetWifi { place: Some(place), .. } if place.is(&tag("Room: Study"))
+        DevicesRequest::SetWifi { place: Some(place), .. } if place.is_like(&tag("Room: Study"))
     ));
     view.act(Action::Cancel);
 

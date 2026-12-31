@@ -1,11 +1,14 @@
-//! What the chat wants and has no answer to yet, in its order. Device management
+//! What the chat and the plans want and have no answer to yet, in its order. Device management
 //! takes only a few wishes at once, so the others wait here.
 
 use alloc::vec::Vec;
+use core::time::Duration;
 use evolos_protocol::{ControlRequest, MAX_WISHES, ThingId};
 
 /// All together. Nobody wants more at once.
 pub const MOST_WISHES: usize = 64;
+/// Of plans. The rest waits there, so a person never waits behind many of them.
+const MOST_OF_PLANS: usize = 8;
 
 pub struct Wish {
     /// For device management, `None` until it was sent. The numbers of the chat
@@ -13,6 +16,10 @@ pub struct Wish {
     number: Option<u32>,
     /// The number of the chat, `None` if that chat is gone.
     pub asked: Option<u32>,
+    /// The number of the job if a plan wants it, and nobody else.
+    pub job: Option<u32>,
+    /// When somebody wanted it.
+    pub at: Duration,
     pub thing: ThingId,
     pub on: bool,
     /// For the answer of a person, as far as Automation knows.
@@ -29,22 +36,46 @@ pub struct Wishes {
 
 impl Wishes {
     /// False if there are too many.
-    pub fn add(&mut self, asked: u32, thing: ThingId, on: bool) -> bool {
+    pub fn add(&mut self, asked: u32, thing: ThingId, on: bool, now: Duration) -> bool {
         let has_room = self.all.len() < MOST_WISHES;
         if has_room {
-            self.all.push(Wish {
-                number: None,
-                asked: Some(asked),
-                thing,
-                on,
-                is_waiting: false,
-                has_news: false,
-            });
+            self.push(Some(asked), None, thing, on, now);
         }
         has_room
     }
 
-    pub fn next(&mut self) -> Option<ControlRequest> {
+    /// Whether [`Wishes::add_job`] may come.
+    pub fn has_room_for_job(&self) -> bool {
+        let jobs = self.all.iter().filter(|wish| wish.job.is_some()).count();
+        self.all.len() < MOST_WISHES && jobs < MOST_OF_PLANS
+    }
+
+    pub fn add_job(&mut self, job: u32, thing: ThingId, on: bool, now: Duration) {
+        self.push(None, Some(job), thing, on, now);
+    }
+
+    fn push(
+        &mut self,
+        asked: Option<u32>,
+        job: Option<u32>,
+        thing: ThingId,
+        on: bool,
+        at: Duration,
+    ) {
+        self.all.push(Wish {
+            number: None,
+            asked,
+            job,
+            at,
+            thing,
+            on,
+            is_waiting: false,
+            has_news: false,
+        });
+    }
+
+    /// The next one that can leave, with its job if a plan wants it.
+    pub fn next(&mut self) -> Option<(ControlRequest, Option<u32>)> {
         let sent = self.all.iter().filter(|wish| wish.number.is_some());
         if sent.count() >= MAX_WISHES {
             return None;
@@ -52,11 +83,12 @@ impl Wishes {
         let wish = self.all.iter_mut().find(|wish| wish.number.is_none())?;
         self.last_number = self.last_number.wrapping_add(1);
         wish.number = Some(self.last_number);
-        Some(ControlRequest::Switch {
+        let request = ControlRequest::Switch {
             id: self.last_number,
             thing: wish.thing.clone(),
             on: wish.on,
-        })
+        };
+        Some((request, wish.job))
     }
 
     pub fn is_open(&self, thing: &ThingId) -> bool {
@@ -95,6 +127,22 @@ impl Wishes {
     pub fn end_unsent(&mut self) -> Vec<Wish> {
         self.all
             .extract_if(.., |wish| wish.number.is_none())
+            .collect()
+    }
+
+    /// Those of the chat. A plan does not need one.
+    pub fn end_unsent_of_chat(&mut self) -> Vec<Wish> {
+        self.all
+            .extract_if(.., |wish| wish.number.is_none() && wish.job.is_none())
+            .collect()
+    }
+
+    /// Those of plans that may not happen any more.
+    pub fn end_unsent_jobs(&mut self, may_not: impl Fn(u32, &ThingId) -> bool) -> Vec<Wish> {
+        self.all
+            .extract_if(.., |wish| {
+                wish.number.is_none() && wish.job.is_some_and(|job| may_not(job, &wish.thing))
+            })
             .collect()
     }
 

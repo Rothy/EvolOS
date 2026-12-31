@@ -12,7 +12,7 @@ impl Automation {
     /// number as soon as one comes, goes or moves to another card.
     pub fn question_key(&self) -> Option<u64> {
         if self.is_net_shown() {
-            return None;
+            return self.question_in_net();
         }
         if let Some(choice) = self.groups.choice.as_ref().filter(|_| self.is_choosing()) {
             // The list below the buttons can move while somebody clicks from elsewhere.
@@ -143,7 +143,7 @@ mod tests {
     #[test]
     fn what_nobody_sees_asks_nothing() {
         let mut view = measuring([sensor(1, "temperature", 21_000)]);
-        view.act(Action::Net(Step::Open));
+        view.act(Action::Net(Step::ToNet));
         assert_eq!(view.question_key(), None);
         assert!(!view.asks_by_itself());
     }

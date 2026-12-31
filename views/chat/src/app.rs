@@ -132,6 +132,8 @@ pub enum Action {
     OpenChat,
     OpenDevices,
     OpenAutomation,
+    /// Opens the page of Automation with all things, which is behind the net.
+    OpenThings,
     /// Leads from an alert to its card.
     ShowAlert,
     /// The person has seen the alert.
@@ -342,6 +344,8 @@ pub struct App {
     pub(crate) answers_order: Option<(usize, String)>,
     /// Setup had its chance to open by itself.
     was_welcomed: bool,
+    /// All that was saved is here.
+    pub(crate) has_settings: bool,
     pub(crate) now: Duration,
 
     pub(crate) messages: Vec<Message>,
@@ -478,6 +482,7 @@ impl App {
             orders: 0,
             answers_order: None,
             was_welcomed: false,
+            has_settings: false,
             now: Duration::ZERO,
             messages: Vec::new(),
             open: Vec::new(),
@@ -567,6 +572,7 @@ impl App {
                 self.wants_alone(device, function);
             }
         }
+        self.tell_zone();
         let of_automation = self.automation.take_effects();
         effects.extend(of_automation.into_iter().map(Effect::Automation));
         effects.extend(self.tasks.take_effects().into_iter().map(Effect::Tasks));
@@ -773,6 +779,7 @@ impl App {
         let could_save = !self.setup.cannot_save;
         self.setup.settings(event);
         if is_all {
+            self.has_settings = true;
             self.welcome();
         }
         // Setup says it by itself.
@@ -886,6 +893,9 @@ impl App {
         if self.line.changes && core::mem::take(&mut self.sends_when_ready) {
             // Elsewhere, the text would become a question.
             self.hint = None;
+        }
+        if self.view == View::Automation && view != View::Automation {
+            self.automation.look_away();
         }
         self.view = view;
         self.settle_line();

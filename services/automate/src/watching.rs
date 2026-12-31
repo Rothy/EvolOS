@@ -1,6 +1,9 @@
 //! All sensors, what a person said about them, and what the chat has to hear of
 //! them. An answer of a person counts only once device management has saved it. That
-//! also holds for what they say about groups, which wait in the same queue.
+//! also holds for what they say about groups, nets and plans, which wait in the same
+//! queue.
+
+mod planning;
 
 use alloc::{
     collections::{BTreeMap, BTreeSet, VecDeque},
@@ -14,11 +17,12 @@ use evolos_protocol::{
 };
 
 use crate::{
-    answers::{Answers, Said},
+    answers::{About, Answers, Said},
     chores::Finding,
     groups::{Groups, Numbered, Presence},
     kept::{of_owner, short},
-    memory::Purposes,
+    memory::{Purposes, Saved},
+    nets::Nets,
     proof::Trial,
     purpose::{MINUTE, Purpose},
     watch::Watch,
@@ -53,6 +57,7 @@ struct One {
 pub struct Watching {
     all: BTreeMap<ThingId, One>,
     pub(crate) groups: Groups,
+    pub(crate) nets: Nets,
     answers: Answers,
     for_chat: VecDeque<AutomationEvent>,
     changed: BTreeSet<ThingId>,
@@ -163,6 +168,7 @@ impl Watching {
         self.is_complete = false;
         self.is_lost = true;
         self.groups.lose_all(now);
+        self.nets.devices.lose_all();
         self.reach(now);
         self.touch_all();
     }
@@ -180,6 +186,7 @@ impl Watching {
         let lost: Vec<ThingId> = lost.cloned().collect();
         lost.iter().for_each(|id| self.gone(id));
         self.groups.complete();
+        self.nets.devices.complete();
     }
 
     /// A device has sensors, or none any more.
@@ -262,6 +269,9 @@ impl Watching {
             }
         }
         let is_first = one.told.is_none();
+        let place = |told: &DeviceSensor| (told.device.clone(), told.room.clone());
+        let is_same = one.told.as_ref().map(place) == Some(place(&told));
+        self.nets.devices.is_unchecked |= !is_same;
         one.told = Some(told);
         self.reach(now);
         if is_first {
@@ -276,6 +286,7 @@ impl Watching {
     pub fn gone(&mut self, id: &ThingId) {
         self.groups.sensor(id, false);
         self.groups.reach_changed = true;
+        self.nets.devices.is_unchecked = true;
         match self.all.get_mut(id) {
             Some(one) if one.watch.is_some() => {
                 (one.is_gone, one.trial) = (true, None);
@@ -333,34 +344,15 @@ impl Watching {
 
     /// With every answer that is not saved yet, because it asks for that.
     pub fn purposes(&self) -> Purposes {
-        let mut purposes = self.known();
-        for said in self.answers.all() {
-            match said {
-                Said::Sensor(sensor, Some(purpose)) => {
-                    purposes.insert(sensor.clone(), purpose.clone());
-                }
-                Said::Sensor(sensor, None) => _ = purposes.remove(sensor),
-                Said::Group { .. } => {}
-            }
-        }
-        purposes
+        self.all_said().purposes
     }
 
     /// The same for groups.
     pub fn all_groups(&self) -> Numbered {
-        let mut groups = self.groups.known();
-        for said in self.answers.all() {
-            if let Said::Group { number, group, .. } = said {
-                match group {
-                    Some(group) => _ = groups.insert(*number, group.clone()),
-                    None => _ = groups.remove(number),
-                }
-            }
-        }
-        groups
+        self.all_said().groups
     }
 
-    /// The last state of [`Watching::purposes`] is on its way.
+    /// The last state of [`Watching::all_said`] is on its way.
     pub fn sent(&mut self) {
         self.answers.sent();
     }
@@ -370,9 +362,9 @@ impl Watching {
         self.answers.is_waiting()
     }
 
-    /// Whether the oldest answer is about a group.
-    pub fn is_about_group(&self) -> bool {
-        matches!(self.answers.first(), Some(Said::Group { .. }))
+    /// What the oldest answer is about.
+    pub fn about(&self) -> Option<About> {
+        self.answers.first().map(Said::about)
     }
 
     /// Device management has saved the oldest state that was sent, or it could not.
@@ -384,12 +376,18 @@ impl Watching {
             match said.filter(|_| is_saved) {
                 Some(Said::Sensor(sensor, purpose)) => self.set(sensor, purpose, now),
                 Some(Said::Group { number, group, .. }) => self.groups.set(number, group),
+                Some(Said::Net { number, net, .. }) => self.nets.set_net(number, net),
+                Some(Said::Plan { number, plan, .. }) => self.nets.set_plan(number, plan),
                 None => {}
             }
             self.for_chat.extend(asked.map(|id| match is_saved {
                 true => AutomationEvent::Chosen { id },
                 false => AutomationEvent::NotChosen { id },
             }));
+        }
+        if !is_saved {
+            // What a person said after it can need it.
+            self.check_waiting(&Saved::default());
         }
         count
     }
@@ -400,21 +398,15 @@ impl Watching {
         unsent.iter().for_each(|asked| self.not_saved(*asked));
     }
 
-    /// Another state counts now, and this was the last number of a group in it. What
-    /// still waits may not fit to it any more.
-    pub fn check_waiting(&mut self, last_group: u32) {
-        let (groups, purposes) = (self.groups.known(), self.known());
-        let sensors = purposes.into_keys().collect();
-        let refused = self.answers.check(groups, sensors, last_group);
-        refused.iter().for_each(|asked| self.not_saved(*asked));
-    }
-
     /// The stick may still get it. But then the next state takes it back, because
     /// the person heard that it does not count. Returns whether there is one.
     pub fn give_up(&mut self, now: Duration) -> bool {
         let late = self.answers.late(now);
         let asked = late.iter().flatten();
         asked.for_each(|asked| self.not_saved(*asked));
+        if !late.is_empty() {
+            self.check_waiting(&Saved::default());
+        }
         !late.is_empty()
     }
 
@@ -524,8 +516,7 @@ impl Watching {
             let new = Purpose::new(sensor.clone(), from, what_for);
             known.filter(|known| is_same(known, &new)).unwrap_or(new)
         });
-        self.answers.add(asked, Said::Sensor(sensor, purpose));
-        true
+        self.add(asked, Said::Sensor(sensor, purpose))
     }
 
     /// The same for a group. `things` knows whether a member is among them. Sensors are
@@ -554,8 +545,7 @@ impl Watching {
             group: Some(group),
             is_new: number.is_none(),
         };
-        self.answers.add(asked, said);
-        true
+        self.add(asked, said)
     }
 
     pub fn remove_group(&mut self, asked: u32, number: u32) -> bool {
@@ -576,15 +566,8 @@ impl Watching {
     /// Looks which members of groups do not exist any more, if there may be others.
     pub fn check_members(&mut self, things: impl Fn(&Member) -> bool) {
         if self.groups.is_unchecked() {
-            // After a start, nobody knows the sensors of a device before its first visit.
-            // Only their names have a colon.
             let is_unread = |member: &Member| match member {
-                Member::Thing(id) => {
-                    let is_sensor = id.name.contains(':') && !self.all.contains_key(id);
-                    let read = self.read.get(&id.owner);
-                    let is_read = read.is_some_and(|(first, last)| *last >= *first + READ);
-                    is_sensor && self.owners.contains(&id.owner) && !is_read
-                }
+                Member::Thing(id) => is_unread(&self.all, &self.owners, &self.read, id),
                 Member::Device(_) => false,
             };
             let is_waiting = |member: &Member| {
@@ -593,7 +576,7 @@ impl Watching {
                         let mut groups = group.iter();
                         groups.any(|group| group.members.contains(member))
                     }
-                    Said::Sensor(..) => false,
+                    Said::Sensor(..) | Said::Net { .. } | Said::Plan { .. } => false,
                 })
             };
             self.groups.check_members(is_waiting, |member| {
@@ -606,6 +589,33 @@ impl Watching {
                 }
             });
         }
+    }
+
+    /// Whether a sensor still exists.
+    pub fn presence(&self, id: &ThingId) -> Presence {
+        if is_there(&self.all, &self.owners, &Member::Thing(id.clone())) {
+            Presence::There
+        } else if is_unread(&self.all, &self.owners, &self.read, id) {
+            Presence::Unclear
+        } else {
+            Presence::Gone
+        }
+    }
+
+    /// Whether its device is reached and its part answers.
+    pub fn is_measured(&self, id: &ThingId) -> bool {
+        let one = self.all.get(id).filter(|one| !one.is_gone);
+        let told = one.and_then(|one| one.told.as_ref());
+        !self.is_lost && told.is_some_and(|told| told.is_reached && told.thousandths.is_some())
+    }
+
+    /// The device of each sensor, with its name and its room.
+    pub fn places(&self) -> impl Iterator<Item = ([u8; 16], &str, Option<&str>)> {
+        let there = self.all.iter().filter(|(_, one)| !one.is_gone);
+        there.filter_map(|(id, one)| {
+            let told = one.told.as_ref()?;
+            Some((id.owner, told.device.as_str(), told.room.as_deref()))
+        })
     }
 
     pub fn refuse(&mut self, asked: u32) {
@@ -637,6 +647,7 @@ impl Watching {
         self.for_chat.clear();
         self.gone.clear();
         self.groups.chat_connected();
+        self.nets.chat_connected();
         for one in self.all.values_mut() {
             one.shown = None;
         }
@@ -648,6 +659,7 @@ impl Watching {
         self.for_chat.clear();
         self.answers.forget_chat();
         self.groups.chat_lost();
+        self.nets.chat_lost();
     }
 
     /// How many there are, if that is another number than the last time.
@@ -693,7 +705,7 @@ impl Watching {
         if let Some(id) = self.gone.pop_first() {
             return Some(AutomationEvent::SensorGone(id));
         }
-        // First the sensor or the group, then the answer about it.
+        // First what an answer is about, then the answer.
         while let Some(id) = self.changed.pop_first() {
             let is_asked = self.asked(id.owner) == Some(&id);
             let Some(one) = self.all.get_mut(&id) else {
@@ -706,7 +718,8 @@ impl Watching {
             }
         }
         let group = self.groups.next_for_chat(now);
-        group.or_else(|| self.for_chat.pop_front())
+        let news = group.or_else(|| self.nets.next_for_chat());
+        news.or_else(|| self.for_chat.pop_front())
     }
 
     /// When [`Watching::look`] or [`Watching::give_up`] has something to do.
@@ -750,6 +763,20 @@ fn is_there(all: &BTreeMap<ThingId, One>, owners: &BTreeSet<[u8; 16]>, member: &
         Member::Device(owner) => owners.contains(owner),
         Member::Thing(id) => all.get(id).is_some_and(|one| !one.is_gone),
     }
+}
+
+/// After a start, nobody knows the sensors of a device before its first visit. Only their
+/// names have a colon.
+fn is_unread(
+    all: &BTreeMap<ThingId, One>,
+    owners: &BTreeSet<[u8; 16]>,
+    read: &BTreeMap<[u8; 16], (Duration, Duration)>,
+    id: &ThingId,
+) -> bool {
+    let is_sensor = id.name.contains(':') && !all.contains_key(id);
+    let read = read.get(&id.owner);
+    let is_read = read.is_some_and(|(first, last)| *last >= *first + READ);
+    is_sensor && owners.contains(&id.owner) && !is_read
 }
 
 /// As the alerts of the view. A sensor that is only looked at is never one.

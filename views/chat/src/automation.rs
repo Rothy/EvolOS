@@ -13,6 +13,9 @@ mod group;
 pub(crate) mod group_tests;
 #[cfg(test)]
 mod heap_tests;
+mod plan;
+#[cfg(test)]
+mod plan_tests;
 #[cfg(test)]
 pub(crate) mod tests;
 
@@ -35,6 +38,7 @@ use crate::{
     app::{Action, App, Effect, Question},
     view::Scene,
 };
+pub(crate) use plan::SAY_MORE;
 
 /// What is asked for Automation. The devices cell knows only one question at a
 /// time.
@@ -49,6 +53,7 @@ pub(crate) struct Asked {
     group: Option<group::Card>,
     /// What was agreed to on such cards.
     agreed: Vec<group::Agreed>,
+    talk: plan::Talk,
 }
 
 /// What the card says. The list of the devices cannot be asked again while the

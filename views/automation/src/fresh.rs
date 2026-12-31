@@ -4,7 +4,7 @@
 use alloc::string::String;
 use evolos_protocol::{ThingId, Watched};
 
-use crate::{Automation, cards::value, state::Action, words::plain};
+use crate::{Automation, cards::value, net::Step, state::Action, words::plain};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum First {
@@ -38,6 +38,8 @@ impl Automation {
     pub fn show_first(&mut self, thing: &ThingId) {
         self.act(Action::Close);
         self.clear_search();
+        // The question is on the page beside the net.
+        self.act(Action::Net(Step::Things));
         self.sensors.show_first(thing.owner);
     }
 }
@@ -93,6 +95,8 @@ mod tests {
         view.show_first(&sensor(2, "temperature", 0).id);
         assert_eq!(first(&mut view), "Board 2");
         view.act(Action::Close);
+        assert!(view.shows_net());
+        view.act(Action::Net(Step::Things));
         assert_eq!(first(&mut view), "Board 1");
     }
 }

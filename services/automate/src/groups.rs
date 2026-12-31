@@ -13,6 +13,7 @@ use evolos_protocol::{
     AutomationEvent, Group, KnownGroup, MAX_GROUP_NAME, MAX_GROUPS, MAX_MEMBERS, Member, Parts,
     Tells, ThingId, Watched, in_parts,
 };
+use serde::de::DeserializeOwned;
 
 use crate::windows::{Health, Windows};
 
@@ -32,11 +33,34 @@ struct One {
     is_known: bool,
 }
 
-/// Parts of a group from the chat.
+/// Parts of a group or a net from the chat.
 #[derive(Default)]
-struct Arriving {
+pub struct Arriving {
     parts: Parts,
     of: Option<(u32, Option<u32>)>,
+}
+
+impl Arriving {
+    /// The whole once its last part is there. If the chat begins another one, the rest of
+    /// this one never comes.
+    pub fn add<T: DeserializeOwned>(
+        &mut self,
+        asked: u32,
+        number: Option<u32>,
+        data: &[u8],
+        last: bool,
+    ) -> Option<Result<T, ()>> {
+        let of = Some((asked, number));
+        if self.of != of {
+            *self = Arriving {
+                of,
+                ..Arriving::default()
+            };
+        }
+        let whole = self.parts.add(data, last)?;
+        *self = Arriving::default();
+        Some(whole)
+    }
 }
 
 #[derive(Default)]
@@ -129,8 +153,7 @@ pub fn have_room(groups: &Numbered) -> bool {
 
 /// What a person says about a group.
 impl Groups {
-    /// The whole once its last part is there. If the chat begins another one, the rest of
-    /// this one never comes.
+    /// See [`Arriving::add`].
     pub fn receive(
         &mut self,
         asked: u32,
@@ -138,16 +161,7 @@ impl Groups {
         data: &[u8],
         last: bool,
     ) -> Option<Result<Group, ()>> {
-        let of = Some((asked, number));
-        if self.arriving.of != of {
-            self.arriving = Arriving {
-                of,
-                ..Arriving::default()
-            };
-        }
-        let group = self.arriving.parts.add(data, last)?;
-        self.arriving = Arriving::default();
-        Some(group)
+        self.arriving.add(asked, number, data, last)
     }
 
     /// The number of the group and what is saved of it, if this can be. `all` are the
@@ -199,6 +213,10 @@ impl Groups {
         let all = self.all.iter();
         all.map(|(number, one)| (*number, one.group.clone()))
             .collect()
+    }
+
+    pub fn get(&self, number: u32) -> Option<&Group> {
+        self.all.get(&number).map(|one| &one.group)
     }
 
     pub fn last(&self) -> u32 {

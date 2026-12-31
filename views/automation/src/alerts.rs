@@ -72,7 +72,27 @@ pub(crate) struct Over {
 impl Automation {
     /// The most urgent one that nobody has seen yet.
     pub fn alert(&self) -> Option<Alert> {
-        let causes = self.unseen();
+        self.say(&self.unseen())
+    }
+
+    /// The titles of all of them, also of those that a person has seen.
+    pub(crate) fn titles_of_alerts(&self) -> Vec<String> {
+        let mut causes = self.causes();
+        causes.sort();
+        let is_same = |one: &Cause, other: &Cause| {
+            use Cause::{GroupSilent, Silent};
+            matches!(
+                (one, other),
+                (Silent(_), Silent(_)) | (GroupSilent(_), GroupSilent(_))
+            )
+        };
+        let all = causes.chunk_by(is_same);
+        let all = all.filter_map(|causes| self.say(causes));
+        all.map(|alert| alert.title).collect()
+    }
+
+    /// Several causes only if they are of one kind.
+    fn say(&self, causes: &[Cause]) -> Option<Alert> {
         match *causes.first()? {
             Cause::Away => Some(Alert {
                 title: "EvolOS does not reach your devices".into(),
@@ -332,7 +352,7 @@ impl Automation {
     /// Brings the card or the group of the alert that was seen last to the top of the screen.
     pub fn show_alerts(&mut self) {
         if self.is_net_shown() {
-            self.act(Action::Net(Step::ToList));
+            self.act(Action::Net(Step::Things));
         }
         self.put_choice_aside();
         self.clear_search();

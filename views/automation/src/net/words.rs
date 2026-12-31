@@ -1,84 +1,290 @@
-//! Everything that the net says. All texts are here, whole and in one place.
+//! Everything that the net says. All texts are here, whole and in one place. What stands in
+//! braces is filled in, or can be tapped: see [`super::sentence`].
 
-use alloc::{borrow::Cow, format, string::String, vec::Vec};
+use alloc::{format, string::String, vec::Vec};
 use core::time::Duration;
+use evolos_protocol::{ControlProblem, EVERY_DAY, PlanDoes, PlanState, Tells, WEEKEND, WORKDAYS};
 
-use super::model::{Addition, Away, Days, Does, Link, Net, Node, Pause, Start, State, What};
-use crate::words::long_ago;
+use super::{kind::Kind, model::State};
+use crate::words::{explain, long_ago};
 
-pub(crate) const SHOW: &str = "Show the net";
-pub(super) const TITLE: &str = "The net";
-pub(super) const TO_LIST: &str = "Back to the list";
-pub(super) const TO_WHOLE: &str = "Show the whole net";
-pub(super) const SHOW_ALL: &str = "Show all";
-pub(super) const CLOSER: &str = "Closer";
-pub(super) const FARTHER: &str = "Farther";
-
-pub(super) const HOW_TO_MOVE: &str = "Select something to see what starts it and what follows. Drag \
-                                      the picture to move it, and turn the wheel to come closer. \
-                                      On the keyboard, use the arrow keys, plus and minus.";
-pub(super) const HOW_TO_WALK: &str =
-    "Select something beside it to go there, or a word on a line to read more about it.";
-pub(super) const NOTHING: (&str, &str) = (
-    "No automations yet",
-    "Go back to the list and say what a sensor is for, or make a group of your windows. What \
-     EvolOS then does for you appears here.",
-);
-pub(super) const NO_START: &str = "Nothing starts this.";
-pub(super) const NO_END: &str = "Nothing follows.";
+pub(crate) const THINGS: &str = "Things";
+pub(crate) const TO_NET: &str = "Back to the net";
+pub(super) const DEVICES: &str = "Devices in this net";
+pub(super) const EVERYTHING: &str = "Everything";
+pub(super) const SEVERAL: &str = "Several rooms";
 pub(super) const NO_ROOM: &str = "Without a room";
-/// How a contact of a group should be, and how it is.
-pub(super) const CLOSED: &str = "closed";
-pub(super) const OPEN: &str = "open";
+/// At a place in the net of what a person has not chosen yet.
+pub(super) const NOT_CHOSEN: &str = "...";
 pub(super) const YOU: &str = "You";
-pub(super) const YOUR_SCREEN: &str = "On the screen of this EvolOS";
-pub(super) const ITSELF: &str = "↻ The same thing again";
-pub(super) const LEADS_BACK: &str = "↻ Leads back here";
+/// In a sentence for a model.
+pub(super) const TELLS: &str = "tells you";
 
-const DAYS: [&str; 7] = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
-const DAY: Duration = Duration::from_secs(86_400);
+pub(super) const NEW: &str = "New automation";
+pub(super) const CHANGE: &str = "Change";
+pub(super) const TRY: &str = "Try it now";
+pub(super) const STOP: &str = "Stop";
+pub(super) const RUN: &str = "Let it run";
+pub(super) const REMOVE: &str = "Remove";
+pub(super) const KEEP: &str = "Keep it";
+pub(super) const REMOVE_IT: &str = "Remove this automation?";
+pub(super) const SHOW_DEVICE: &str = "Show devices";
+pub(super) const SHOW_THING: &str = "Show it in Things";
+pub(super) const SHOW: &str = "Show";
 
-/// What a person sees above the starts of something.
-pub(super) fn before(what: &What) -> &'static str {
-    match what {
-        What::Start(_) => "",
-        What::Thing(_) | What::Member(_) => "What starts it",
-        What::Group(_) => "What starts it, and what is in it",
-        What::Task(_) | What::Person(_) => "What leads here",
+pub(super) const NOTHING: &str = "Nothing happens by itself yet. Make your first automation, or \
+                                  select a room and begin with something in it.";
+pub(super) const NOTHING_HERE: &str = "Nothing happens by itself here.";
+pub(super) const FULL: &str =
+    "There are 200 automations, and there is no room for another one. Remove one first.";
+pub(super) const NOT_NOW: &str = "Automations cannot be saved now.";
+
+pub(super) const SAVE: &str = "Save";
+pub(super) const CANCEL: &str = "Cancel";
+pub(super) const SAVING: &str = "Saving";
+pub(super) const TRYING: &str = "EvolOS tries it now.";
+pub(super) const NOT_SAVED: &str = "EvolOS could not save this. Select \"Save\" once more.";
+pub(super) const NOT_CHANGED: &str = "EvolOS could not save this. Select it once more.";
+pub(super) const NOT_REMOVED: &str = "EvolOS could not remove this. Select \"Remove\" once more.";
+pub(super) const CHANGED_ELSEWHERE: &str = "Somebody else has just changed this automation. \
+                                            Select \"Save\" to put yours in its place.";
+pub(super) const REMOVED_ELSEWHERE: &str =
+    "Somebody else has just removed this automation. Select \"Save\" to make it again.";
+pub(super) const NOT_SAVED_YET: &str =
+    "You have not saved this one yet. Save or cancel it before you begin another one.";
+/// What is true for each automation, said once near the button that saves it.
+pub(super) const WHILE_ON: &str = "It works while EvolOS runs.";
+pub(super) const WHILE_ON_SLOW: &str =
+    "It works while EvolOS runs. After a contact or a value changes, it can take a minute.";
+pub(super) const TOO_LONG: &str = "Write a time of at most 24 hours.";
+pub(super) const NO_NUMBER: &str = "Write a number.";
+
+pub(super) const NOT_WHOLE: &str = "Something is still missing in this sentence.";
+pub(super) const NO_DAY: &str = "Choose at least one day.";
+pub(super) const SAME_TIME: &str = "Both times are the same. Choose another one.";
+pub(super) const SENSELESS: &str = "This does not fit together. Choose something else.";
+
+/// The choices of a part.
+pub(super) const WHAT_DOES: &str = "What should happen?";
+pub(super) const HOW_LONG: &str = "For how many minutes?";
+pub(super) const A_TIME: &str = "A time";
+pub(super) const A_CONTACT: &str = "A contact";
+pub(super) const A_VALUE: &str = "A value";
+pub(super) const OTHER_START: &str = "Start it with something else";
+pub(super) const DONE: &str = "Done";
+pub(super) const ANY_TIME: &str = "At any time";
+pub(super) const FROM: &str = "From";
+pub(super) const TO: &str = "To";
+pub(super) const ABOVE: &str = "Above";
+pub(super) const BELOW: &str = "Below";
+pub(super) const SEARCH: &str = "Search by name, room or device";
+pub(super) const NO_CONTACTS: &str = "There is no contact in this net.";
+pub(super) const NO_VALUES: &str = "Nothing in this net measures a value.";
+pub(super) const NO_OUTPUTS: &str = "There is no output in this net.";
+pub(super) const NOTHING_FITS: &str = "Nothing fits. Change the search.";
+pub(super) const GROUPS: &str = "Groups";
+/// Why an output cannot be chosen.
+pub(super) const MAY_HARM: &str = "Nobody said that this can do no harm";
+pub(super) const MAY_NOT: &str = "EvolOS may not switch this";
+pub(super) const GROUP_MAY_HARM: &str = "Part of it may not switch by itself";
+pub(super) const ONLY_HARMLESS: &str = "Only what can do no harm switches by itself. You say that \
+                                        on the page of a device.";
+
+pub(super) const DAYS: [&str; 7] = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
+const LONG_DAYS: [&str; 7] = [
+    "Monday",
+    "Tuesday",
+    "Wednesday",
+    "Thursday",
+    "Friday",
+    "Saturday",
+    "Sunday",
+];
+pub(super) const ALL_DAYS: &str = "Every day";
+pub(super) const WORKING_DAYS: &str = "Monday to Friday";
+
+pub(super) const LENGTHS: [(u32, &str); 8] = [
+    (60, "1 minute"),
+    (2 * 60, "2 minutes"),
+    (5 * 60, "5 minutes"),
+    (10 * 60, "10 minutes"),
+    (15 * 60, "15 minutes"),
+    (30 * 60, "30 minutes"),
+    (3600, "1 hour"),
+    (2 * 3600, "2 hours"),
+];
+
+/// The first part of a sentence that a person has not chosen yet.
+pub(super) const CHOOSE_START: &str = "Choose what starts it";
+pub(super) const CHOOSE_TARGET: &str = "choose something";
+
+/// How the sentence of an automation begins.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Begins {
+    Nothing,
+    Time,
+    GoesOn,
+    GoesOff,
+    /// A contact at a window or a door.
+    Opens,
+    Closes,
+    Above,
+    Below,
+}
+
+/// A whole sentence for each combination, so that each can be translated. EvolOS is the one
+/// who acts, so that each name fits, also "Garden lights".
+pub(super) const fn sentence(begins: Begins, does: PlanDoes) -> &'static str {
+    use PlanDoes::{OnFor, Turns, TurnsOff, TurnsOn, While};
+    match (begins, does) {
+        (Begins::Nothing, TurnsOn) => "{start}, then EvolOS turns {target} {does|on}.",
+        (Begins::Nothing, TurnsOff) => "{start}, then EvolOS turns {target} {does|off}.",
+        (Begins::Nothing, Turns) => "{start}, then EvolOS turns {target} {does|on or off}.",
+        (Begins::Nothing, OnFor(_)) => "{start}, then EvolOS turns {target} {does|on} for {for}.",
+        (Begins::Nothing, While) => {
+            "{start}, and EvolOS keeps {target} {does|on as long as it lasts}."
+        }
+        (Begins::Time, TurnsOn) => "{days} at {time}, EvolOS turns {target} {does|on}.",
+        (Begins::Time, TurnsOff) => "{days} at {time}, EvolOS turns {target} {does|off}.",
+        (Begins::Time, Turns) => "{days} at {time}, EvolOS turns {target} {does|on or off}.",
+        (Begins::Time, OnFor(_)) => "{days} at {time}, EvolOS turns {target} {does|on} for {for}.",
+        (Begins::Time, While) => {
+            "{days} at {time}, EvolOS keeps {target} {does|on as long as it lasts}."
+        }
+        (Begins::GoesOn, TurnsOn) => "When {start} {on|goes on}, EvolOS turns {target} {does|on}.",
+        (Begins::GoesOn, TurnsOff) => {
+            "When {start} {on|goes on}, EvolOS turns {target} {does|off}."
+        }
+        (Begins::GoesOn, Turns) => {
+            "When {start} {on|goes on}, EvolOS turns {target} {does|on or off}."
+        }
+        (Begins::GoesOn, OnFor(_)) => {
+            "When {start} {on|goes on}, EvolOS turns {target} {does|on} for {for}."
+        }
+        (Begins::GoesOn, While) => "While {start} {on|is on}, EvolOS keeps {target} {does|on}.",
+        (Begins::GoesOff, TurnsOn) => {
+            "When {start} {on|goes off}, EvolOS turns {target} {does|on}."
+        }
+        (Begins::GoesOff, TurnsOff) => {
+            "When {start} {on|goes off}, EvolOS turns {target} {does|off}."
+        }
+        (Begins::GoesOff, Turns) => {
+            "When {start} {on|goes off}, EvolOS turns {target} {does|on or off}."
+        }
+        (Begins::GoesOff, OnFor(_)) => {
+            "When {start} {on|goes off}, EvolOS turns {target} {does|on} for {for}."
+        }
+        (Begins::GoesOff, While) => "While {start} {on|is off}, EvolOS keeps {target} {does|on}.",
+        (Begins::Opens, TurnsOn) => "When {start} {on|opens}, EvolOS turns {target} {does|on}.",
+        (Begins::Opens, TurnsOff) => "When {start} {on|opens}, EvolOS turns {target} {does|off}.",
+        (Begins::Opens, Turns) => {
+            "When {start} {on|opens}, EvolOS turns {target} {does|on or off}."
+        }
+        (Begins::Opens, OnFor(_)) => {
+            "When {start} {on|opens}, EvolOS turns {target} {does|on} for {for}."
+        }
+        (Begins::Opens, While) => "While {start} {on|is open}, EvolOS keeps {target} {does|on}.",
+        (Begins::Closes, TurnsOn) => "When {start} {on|closes}, EvolOS turns {target} {does|on}.",
+        (Begins::Closes, TurnsOff) => "When {start} {on|closes}, EvolOS turns {target} {does|off}.",
+        (Begins::Closes, Turns) => {
+            "When {start} {on|closes}, EvolOS turns {target} {does|on or off}."
+        }
+        (Begins::Closes, OnFor(_)) => {
+            "When {start} {on|closes}, EvolOS turns {target} {does|on} for {for}."
+        }
+        (Begins::Closes, While) => "While {start} {on|is closed}, EvolOS keeps {target} {does|on}.",
+        (Begins::Above, TurnsOn) => {
+            "When {start} {limit|rises above} {value}, EvolOS turns {target} {does|on}."
+        }
+        (Begins::Above, TurnsOff) => {
+            "When {start} {limit|rises above} {value}, EvolOS turns {target} {does|off}."
+        }
+        (Begins::Above, Turns) => {
+            "When {start} {limit|rises above} {value}, EvolOS turns {target} {does|on or off}."
+        }
+        (Begins::Above, OnFor(_)) => {
+            "When {start} {limit|rises above} {value}, EvolOS turns {target} {does|on} for {for}."
+        }
+        (Begins::Above, While) => {
+            "While {start} {limit|is above} {value}, EvolOS keeps {target} {does|on}."
+        }
+        (Begins::Below, TurnsOn) => {
+            "When {start} {limit|falls below} {value}, EvolOS turns {target} {does|on}."
+        }
+        (Begins::Below, TurnsOff) => {
+            "When {start} {limit|falls below} {value}, EvolOS turns {target} {does|off}."
+        }
+        (Begins::Below, Turns) => {
+            "When {start} {limit|falls below} {value}, EvolOS turns {target} {does|on or off}."
+        }
+        (Begins::Below, OnFor(_)) => {
+            "When {start} {limit|falls below} {value}, EvolOS turns {target} {does|on} for {for}."
+        }
+        (Begins::Below, While) => {
+            "While {start} {limit|is below} {value}, EvolOS keeps {target} {does|on}."
+        }
     }
 }
 
-pub(super) fn after(what: &What) -> &'static str {
-    match what {
-        What::Start(_) | What::Thing(_) | What::Group(_) | What::Member(_) => "What follows",
-        What::Task(_) | What::Person(_) => "",
+/// The second sentence.
+pub(super) const ONLY_FROM: &str = "EvolOS does this only from {from} to {to}.";
+pub(super) const ALWAYS: &str = "{between|EvolOS does this at any time of day.}";
+
+/// What can happen, in the order of the choices.
+pub(super) const fn choice_of(does: PlanDoes) -> &'static str {
+    match does {
+        PlanDoes::TurnsOn => "Turn it on",
+        PlanDoes::TurnsOff => "Turn it off",
+        PlanDoes::Turns => "Turn it on if it was off, and off if it was on",
+        PlanDoes::OnFor(_) => "Turn it on for some time, then off again",
+        PlanDoes::While => "Keep it on as long as the start lasts",
     }
 }
 
-pub(super) fn name<'a>(net: &Net, node: &'a Node) -> Cow<'a, str> {
-    let What::Start(start) = &node.what else {
-        return (&node.name).into();
-    };
-    match start {
-        Start::Clock { minute, .. } => time(*minute).into(),
-        Start::Sunrise => match net.sunrise {
-            Some(minute) => format!("Sunrise, {}", time(minute)).into(),
-            None => "Sunrise".into(),
-        },
-        Start::Sunset => match net.sunset {
-            Some(minute) => format!("Sunset, {}", time(minute)).into(),
-            None => "Sunset".into(),
-        },
-        Start::Value { limit, .. } => limit.into(),
-        Start::Event { what, .. } | Start::OfGroup { what, .. } => what.into(),
+pub(super) const fn begins(begins: Begins) -> &'static str {
+    match begins {
+        Begins::GoesOn => "goes on",
+        Begins::GoesOff => "goes off",
+        Begins::Opens => "opens",
+        Begins::Closes => "closes",
+        _ => "",
     }
 }
 
-/// The days of a clock time, or what a node belongs to.
-pub(super) fn about(node: &Node) -> Cow<'_, str> {
-    match &node.what {
-        What::Start(Start::Clock { days, .. }) => self::days(*days).into(),
-        _ => (&node.about).into(),
+pub(super) fn does(does: PlanDoes) -> String {
+    match does {
+        PlanDoes::TurnsOn => "turns on".into(),
+        PlanDoes::TurnsOff => "turns off".into(),
+        PlanDoes::Turns => "turns on or off".into(),
+        PlanDoes::OnFor(seconds) => format!("on for {}", span(seconds)),
+        PlanDoes::While => "on as long as it lasts".into(),
+    }
+}
+
+/// On a line to a type of effects, where nobody sees which one is meant.
+pub(super) fn does_there(target: &str, does: &str) -> String {
+    format!("{}: {does}", capital(target))
+}
+
+pub(super) const fn watches(tells: Tells) -> &'static str {
+    match tells {
+        Tells::AfterAWhile => "open for 15 minutes",
+        Tells::AtOnce => "open",
+        Tells::Never => "",
+    }
+}
+
+pub(super) const fn kind(kind: Kind) -> &'static str {
+    match kind {
+        Kind::Times => "Times",
+        Kind::Contacts => "Contacts",
+        Kind::Values => "Values",
+        Kind::Light => "Light",
+        Kind::Heat => "Heat",
+        Kind::Blinds => "Blinds",
+        Kind::Water => "Water",
+        Kind::Other => "Other",
+        Kind::You => "Tells you",
     }
 }
 
@@ -86,62 +292,212 @@ pub(super) fn time(minute: u16) -> String {
     format!("{:02}:{:02}", minute / 60 % 24, minute % 60)
 }
 
-/// Such as "Mon to Fri".
-fn days(days: Days) -> String {
-    let on: Vec<usize> = (0..7).filter(|&day| days.0[day]).collect();
-    match on[..] {
-        [] => "On no day".into(),
-        [_, .., _] if on.len() == 7 => "Every day".into(),
-        [one] => DAYS[one].into(),
-        [one, two] => format!("{} and {}", DAYS[one], DAYS[two]),
-        [first, .., last] if last - first + 1 == on.len() => {
-            format!("{} to {}", DAYS[first], DAYS[last])
+fn on_days(days: u8) -> Vec<usize> {
+    (0..7).filter(|day| days >> day & 1 == 1).collect()
+}
+
+/// Below a time.
+pub(super) fn days(days: u8) -> String {
+    match days {
+        EVERY_DAY => return "every day".into(),
+        WORKDAYS => return WORKING_DAYS.into(),
+        WEEKEND => return "Saturday and Sunday".into(),
+        _ => {}
+    }
+    match on_days(days)[..] {
+        [] => "on no day".into(),
+        [one] => LONG_DAYS[one].into(),
+        ref more => {
+            let names: Vec<&str> = more.iter().map(|&day| DAYS[day]).collect();
+            names.join(", ")
         }
-        _ => on
-            .iter()
-            .map(|&day| DAYS[day])
-            .collect::<Vec<_>>()
-            .join(", "),
     }
 }
 
-pub(super) fn does(does: &Does) -> Cow<'static, str> {
-    match does {
-        Does::TurnsOn => "turns on".into(),
-        Does::TurnsOff => "turns off".into(),
-        Does::SetsTo(value) => format!("sets to {value}").into(),
-        Does::Opens => "opens".into(),
-        Does::Closes => "closes".into(),
-        Does::Starts => "starts".into(),
-        Does::Tells => "tells".into(),
-        Does::AsksFor => "asks for".into(),
-        Does::TooWarm => "is too warm for".into(),
-        Does::TooCold => "is too cold for".into(),
-        Does::In => "in".into(),
-        Does::BelongsTo => "belongs to".into(),
+/// At the beginning of a sentence.
+pub(super) fn days_in_sentence(days: u8) -> String {
+    match days {
+        EVERY_DAY => return "Every day".into(),
+        WORKDAYS => return "From Monday to Friday".into(),
+        _ => {}
+    }
+    let names: Vec<&str> = on_days(days).iter().map(|&day| LONG_DAYS[day]).collect();
+    match names[..] {
+        [] => "Choose a day, and".into(),
+        [one] => format!("On {one}"),
+        [ref more @ .., last] => format!("On {} and {last}", more.join(", ")),
     }
 }
 
-fn addition(addition: &Addition) -> String {
-    match addition {
-        Addition::For(minutes) => format!("for {minutes} min"),
-        Addition::After(minutes) => format!("after {minutes} min"),
-        Addition::OnlyIf(what) => format!("only if {what}"),
-        Addition::When(what) => format!("when {what}"),
+pub(super) fn span(seconds: u32) -> String {
+    match seconds {
+        1 => "1 second".into(),
+        60 => "1 minute".into(),
+        3600 => "1 hour".into(),
+        _ if seconds.is_multiple_of(3600) => format!("{} hours", seconds / 3600),
+        _ if seconds.is_multiple_of(60) => format!("{} minutes", seconds / 60),
+        _ => format!("{seconds} seconds"),
     }
 }
 
-/// What is below the line. What is wrong with a connection says more than when it
-/// works.
-pub(super) fn below(link: &Link, clock: &Clock) -> String {
-    if let Some(state) = state(&link.state, clock) {
-        return state;
+pub(super) fn above(value: &str) -> String {
+    format!("Above {value}")
+}
+
+pub(super) fn below(value: &str) -> String {
+    format!("Below {value}")
+}
+
+/// A measured value in the middle of a sentence.
+pub(super) fn the_value(what: &str, from: &str) -> String {
+    match from {
+        "" => format!("the {what}"),
+        _ => format!("the {what} of {from}"),
     }
-    match (&link.addition, &link.system) {
-        (Some(one), _) => addition(one),
-        (None, Some(system)) => format!("in {system}"),
-        (None, None) => String::new(),
+}
+
+/// How it goes with something that EvolOS only watches.
+pub(super) fn it(state: &str) -> String {
+    format!("How it is now: {state}.")
+}
+
+/// The name of a node stands alone. "eBike" and "iPad" stay as somebody wrote them.
+pub(super) fn capital(name: &str) -> String {
+    let first = name.split(' ').next().unwrap_or_default();
+    let mut letters = name.chars();
+    match letters.next() {
+        Some(letter) if !first.chars().any(char::is_uppercase) => {
+            letter.to_uppercase().chain(letters).collect()
+        }
+        _ => name.into(),
     }
+}
+
+/// Below the field for a limit.
+pub(super) fn now(value: &str) -> String {
+    format!("Now it is {value}.")
+}
+
+/// Something that has no automation yet.
+pub(super) fn unused(name: &str) -> String {
+    format!(
+        "Nothing happens by itself with this yet: {}.",
+        capital(name)
+    )
+}
+
+pub(super) const UNUSED: &str = "nothing yet";
+
+/// A type or a room with several entries.
+pub(super) fn more_rooms(count: usize) -> String {
+    match count {
+        1 => "1 more room".into(),
+        _ => format!("{count} more rooms"),
+    }
+}
+
+/// The state of a room. A name can also be a plural, such as "Garden lights".
+pub(super) const NOTHING_ON: &str = "Nothing is on";
+pub(super) const ALL_CLOSED: &str = "All is closed";
+
+pub(super) fn is_on(name: &str) -> String {
+    format!("On: {}", capital(name))
+}
+
+pub(super) fn are_on(count: usize) -> String {
+    format!("{count} things are on")
+}
+
+pub(super) fn is_open(name: &str) -> String {
+    format!("Open: {}", capital(name))
+}
+
+pub(super) fn are_open(count: usize) -> String {
+    format!("{count} are open")
+}
+
+pub(super) fn not_known(count: usize) -> String {
+    format!("{count} not reached")
+}
+
+/// A sentence that waits below several others.
+pub(super) fn several(count: usize, name: &str) -> String {
+    format!("{count} automations with this: {}", capital(name))
+}
+
+pub(super) fn stopped(sentence: &str) -> String {
+    format!("Stopped: {sentence}")
+}
+
+/// Everything about nets.
+pub(super) const NEW_NET: &str = "New net";
+pub(super) const NAME: &str = "Name";
+pub(super) const WHAT_COMES_IN: &str = "What comes in by itself?";
+pub(super) const ALL_JOINS: &str = "Everything";
+pub(super) const TAGGED_JOINS: &str = "What has a tag";
+pub(super) const NONE_JOINS: &str = "Only what I choose";
+pub(super) const NO_TAGS: &str = "Your devices have no tags yet. Give them some in the list of your devices, such as \"Room: \
+     Kitchen\".";
+pub(super) const CHOOSE_TAG: &str = "Choose a tag, or something else.";
+pub(super) const TOO_MANY_TAGS: &str = "A net has room for 16 tags.";
+pub(super) const THE_DEVICES: &str = "Your devices";
+pub(super) const NO_DEVICES: &str = "There are no devices yet.";
+pub(super) const BY_ITSELF: &str = "Comes in by itself";
+pub(super) const BY_HAND: &str = "You put it in";
+pub(super) const NOT_IN: &str = "Not in this net";
+pub(super) const LEFT_OUT: &str = "You left it out";
+pub(super) const LATER: &str = "A device that you connect later comes in by itself, too.";
+pub(super) const REMOVE_NET: &str = "Remove net";
+pub(super) const NET_NOT_SAVED: &str = "EvolOS could not save the net. Select \"Save\" once more.";
+pub(super) const NET_NOT_REMOVED: &str =
+    "EvolOS could not remove the net. Select \"Remove net\" once more.";
+pub(super) const NET_CHANGED_ELSEWHERE: &str =
+    "Somebody else has just changed this net. Select \"Save\" to put yours in its place.";
+pub(super) const NET_REMOVED_ELSEWHERE: &str =
+    "Somebody else has just removed this net. Select \"Save\" to make it again.";
+pub(super) const NO_MORE_NETS: &str = "There are 16 nets, and there is no room for another one.";
+pub(super) const NETS_NOT_NOW: &str = "Nets cannot be saved now.";
+
+pub(super) fn remove_net(name: &str) -> String {
+    format!("Remove the net \"{name}\"?")
+}
+
+/// How much goes with a net. Its devices stay.
+pub(super) fn goes_with_net(plans: usize) -> String {
+    match plans {
+        0 => "It has no automations. Your devices stay as they are.".into(),
+        1 => "Its automation goes with it. Your devices stay as they are.".into(),
+        _ => format!("Its {plans} automations go with it. Your devices stay as they are."),
+    }
+}
+
+pub(super) fn net_with_number(number: usize) -> String {
+    format!("Net {number}")
+}
+
+/// What needs a person, on one line.
+pub(super) const ASKS: &str = "EvolOS wants to know what a sensor is for.";
+pub(super) const ASKS_GROUP: &str = "EvolOS wants to know when to tell you about a group.";
+pub(super) const GROUP_NOT_SAVED: &str = "What you did with a group is not saved.";
+pub(super) const UNREADABLE: &str = "This version cannot read what Automation has saved.";
+pub(super) const MISSING: &str =
+    "Your devices have not answered yet, so nothing can be switched now.";
+pub(super) const PASSIVE: &str =
+    "This EvolOS only keeps a copy. Your automations run on the active manager.";
+pub(super) const APART: &str = "Automation and your devices are not on the same EvolOS.";
+pub(super) const UNANSWERED: &str = "Automation started again before it had answered you.";
+pub(super) const IGNORED: &str = "There is more in this net than EvolOS can show.";
+
+pub(super) fn and_more(text: &str, more: usize) -> String {
+    match more {
+        0 => text.into(),
+        1 => format!("{text} There is 1 more message."),
+        _ => format!("{text} There are {more} more messages."),
+    }
+}
+
+pub(super) fn alert(title: &str) -> String {
+    format!("{title}.")
 }
 
 /// The time on the wall, if somebody said it.
@@ -153,81 +509,131 @@ pub(super) struct Clock {
     pub wall: Option<Duration>,
 }
 
-/// `None` if it works, because then there is nothing to say.
+/// In red below something, so short. `None` if there is nothing to say.
 pub(super) fn state(state: &State, clock: &Clock) -> Option<String> {
     Some(match state {
-        State::Works => return None,
-        State::NotReached { since: None } => "Not reached".into(),
-        State::NotReached { since: Some(since) } => match clock.at(*since) {
-            Moment::Today(time) => format!("Not reached since {time}"),
-            Moment::Yesterday(time) => format!("Not reached since {time} yesterday"),
-            Moment::Ago(span) => format!("Not reached for {span}"),
-            Moment::JustNow => "Not reached".into(),
-        },
-        State::Gone => "Its device was removed".into(),
-        State::Incomplete => "Something in it does not exist any more".into(),
-        State::Differs { should, is } | State::Wrong { should, is } => {
-            format!("Should be {should}, is {is}")
+        State::Works | State::Plan(PlanState::Ready | PlanState::Running) => return None,
+        State::Plan(PlanState::Stopped) => "stopped".into(),
+        State::Plan(PlanState::NoTime) => "the time is not known".into(),
+        State::Plan(PlanState::StartGone | PlanState::TargetGone) | State::Gone => {
+            "does not exist any more".into()
         }
-        State::Unsure => "Nobody knows how old this is".into(),
-        State::Paused(Pause::Until(day)) => format!("Paused until {day}"),
-        State::Paused(Pause::Quiet) => "Alerts are off".into(),
-        State::Paused(Pause::NotBegun) => "Does not watch yet".into(),
+        State::Plan(PlanState::StartAway | PlanState::TargetAway) => "not reached".into(),
+        State::Plan(PlanState::NotInNet) => "not in this net any more".into(),
+        State::Plan(PlanState::MayHarm) => "may do harm".into(),
+        State::Plan(PlanState::NotAllowed) => "EvolOS may not switch this".into(),
+        State::Failed(_) => "did not work last time".into(),
+        State::NotReached { since } => match clock.at(*since) {
+            Moment::Today(time) => format!("not reached since {time}"),
+            Moment::Yesterday(time) => format!("not reached since {time} yesterday"),
+            Moment::Ago(span) => format!("not reached for {span}"),
+            Moment::JustNow => "not reached".into(),
+        },
+        State::Incomplete => "something in it is missing".into(),
+        State::Wrong { should, is } => format!("should be {should}, is {is}"),
+        State::Unsure => "nobody knows how old this is".into(),
+        State::Quiet => "alerts are off".into(),
+        State::NotBegun => "does not watch yet".into(),
     })
 }
 
-/// One cause, said once for all things of a system.
-pub(super) fn away(away: &Away, clock: &Clock) -> String {
-    let since = away.since.map_or(Moment::JustNow, |since| clock.at(since));
-    match (&away.system, since) {
-        (None, Moment::Today(time)) => {
-            format!("EvolOS has not reached your devices since {time}.")
+/// Why an automation does not run, and what a person can do about it.
+pub(super) fn why_not(state: PlanState) -> Option<&'static str> {
+    Some(match state {
+        PlanState::Ready => return None,
+        PlanState::Running => "EvolOS has turned this on, and turns it off again.",
+        PlanState::Stopped => "It is stopped. Select \"Let it run\", and it works again.",
+        PlanState::NoTime => {
+            "EvolOS does not know what time it is. Connect it to the internet, and choose your \
+             time zone in Setup."
         }
-        (None, Moment::Yesterday(time)) => {
+        PlanState::StartGone => {
+            "What starts it does not exist any more. Select \"Change\" and choose something else."
+        }
+        PlanState::TargetGone => {
+            "What it switches does not exist any more. Select \"Change\" and choose something \
+             else."
+        }
+        PlanState::StartAway => {
+            "EvolOS does not reach the device that starts it. Is it switched on?"
+        }
+        PlanState::TargetAway => {
+            "EvolOS does not reach the device that it switches. Is it switched on?"
+        }
+        PlanState::NotInNet => {
+            "One of its devices is not in this net any more. Put it back with \"Devices in this \
+             net\"."
+        }
+        PlanState::MayHarm => {
+            "Nobody said that this can do no harm, so it does not switch by itself. You say that \
+             on the page of the device."
+        }
+        PlanState::NotAllowed => "EvolOS may not switch this. The page of the device says why.",
+    })
+}
+
+/// When it starts next.
+pub(super) fn next(minute: u16, days: u8, clock: &Clock) -> Option<String> {
+    let wall = clock.wall?.as_secs();
+    let (today, now) = (wall / DAY.as_secs(), wall % DAY.as_secs() / 60);
+    let is_on = |day: u64| days >> weekday(day) & 1 == 1;
+    let is_next = |ahead: &u64| is_on(today + ahead) && (*ahead > 0 || u64::from(minute) > now);
+    let time = time(minute);
+    Some(match (0..=7).find(is_next)? {
+        0 => format!("It starts next today at {time}."),
+        1 => format!("It starts next tomorrow at {time}."),
+        ahead => {
+            let day = LONG_DAYS[weekday(today + ahead)];
+            format!("It starts next on {day} at {time}.")
+        }
+    })
+}
+
+/// Monday is 0. The first day of 1970 was a Thursday.
+fn weekday(day: u64) -> usize {
+    ((day + 3) % 7) as usize
+}
+
+/// What became of it the last time.
+pub(super) fn last(
+    at: Duration,
+    result: Option<Result<(), ControlProblem>>,
+    clock: &Clock,
+) -> String {
+    let moment = clock.at(at);
+    match (result, moment) {
+        (None, _) => "It has started, and there is no answer yet.".into(),
+        (Some(Ok(())), Moment::Today(time)) => format!("It last worked today at {time}."),
+        (Some(Ok(())), Moment::Yesterday(time)) => format!("It last worked yesterday at {time}."),
+        (Some(Ok(())), Moment::Ago(span)) => format!("It last worked {span} ago."),
+        (Some(Ok(())), Moment::JustNow) => "It has just worked.".into(),
+        (Some(Err(problem)), moment) => {
+            let what = explain(problem);
+            match moment {
+                Moment::Today(time) => format!("Today at {time}, it did not work. {what}"),
+                Moment::Yesterday(time) => {
+                    format!("Yesterday at {time}, it did not work. {what}")
+                }
+                Moment::Ago(span) => format!("It did not work {span} ago. {what}"),
+                Moment::JustNow => format!("It has just not worked. {what}"),
+            }
+        }
+    }
+}
+
+/// One cause, said once for all things.
+pub(super) fn away(since: Duration, clock: &Clock) -> String {
+    match clock.at(since) {
+        Moment::Today(time) => format!("EvolOS has not reached your devices since {time}."),
+        Moment::Yesterday(time) => {
             format!("EvolOS has not reached your devices since {time} yesterday.")
         }
-        (None, Moment::Ago(span)) => format!("EvolOS has not reached your devices for {span}."),
-        (None, Moment::JustNow) => "EvolOS does not reach your devices.".into(),
-        (Some(name), Moment::Today(time)) => {
-            format!("EvolOS has not reached {name} since {time}.")
-        }
-        (Some(name), Moment::Yesterday(time)) => {
-            format!("EvolOS has not reached {name} since {time} yesterday.")
-        }
-        (Some(name), Moment::Ago(span)) => format!("EvolOS has not reached {name} for {span}."),
-        (Some(name), Moment::JustNow) => format!("EvolOS does not reach {name}."),
+        Moment::Ago(span) => format!("EvolOS has not reached your devices for {span}."),
+        Moment::JustNow => "EvolOS does not reach your devices.".into(),
     }
 }
 
-/// A person cannot change it in EvolOS.
-pub(super) fn of_system(system: &str) -> String {
-    format!("This rule is in {system}. EvolOS only shows it.")
-}
-
-/// An old value is not what is measured now.
-pub(super) fn last_value(value: &str) -> String {
-    format!("Last value: {value}")
-}
-
-pub(super) fn things(count: usize) -> String {
-    match count {
-        1 => "1 thing".into(),
-        _ => format!("{count} things"),
-    }
-}
-
-pub(super) fn not_reached(count: usize) -> String {
-    format!("{count} not reached")
-}
-
-pub(super) fn to_check(count: usize) -> String {
-    format!("{count} to check")
-}
-
-/// How many other things a start leads to.
-pub(super) fn more(count: usize) -> String {
-    format!("and {count} more")
-}
+const DAY: Duration = Duration::from_secs(86_400);
 
 enum Moment {
     Today(String),
@@ -239,10 +645,10 @@ enum Moment {
 impl Clock {
     fn at(&self, then: Duration) -> Moment {
         let ago = self.now.saturating_sub(then);
-        let Some((wall, then_there)) = self
+        let there = self
             .wall
-            .and_then(|wall| Some((wall, wall.checked_sub(ago)?)))
-        else {
+            .and_then(|wall| Some((wall, wall.checked_sub(ago)?)));
+        let Some((wall, then_there)) = there.filter(|_| ago >= Duration::from_secs(60)) else {
             return long_ago(then, self.now).map_or(Moment::JustNow, Moment::Ago);
         };
         let day = |time: Duration| time.as_secs() / DAY.as_secs();

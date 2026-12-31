@@ -9,7 +9,7 @@ use evolos_protocol::KeysState;
 use evolos_setup::key_of;
 
 use super::{Stage, Way, words};
-use crate::app::{App, View};
+use crate::app::{Action, App, View};
 
 /// A sensor sends its first value within seconds after it is in the Wi-Fi.
 const PATIENCE: Duration = Duration::from_secs(120);
@@ -191,8 +191,8 @@ impl App {
                 Some(First::Asked(thing)) => {
                     let hint = self.is_password_unsaved();
                     self.drop_card();
+                    self.act(Action::OpenThings);
                     self.automation.show_first(&thing);
-                    self.show(View::Automation);
                     self.hint = hint.then(|| (words::NOT_SAVED.into(), false));
                     return;
                 }

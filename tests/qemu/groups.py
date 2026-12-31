@@ -7,7 +7,7 @@ from __future__ import annotations
 import time
 from typing import TYPE_CHECKING
 
-from automation import SAVED, TOO_EARLY, allow_control, show_things
+from automation import SAVED, TOO_EARLY, allow_control, leave_things, show_things
 from devices import start_paired
 from fake_device import LIGHT, FakeDevice
 from fake_network import FakeNetwork
@@ -78,7 +78,7 @@ def make_group(guest: Guest, person: Person, device: FakeDevice, own: str) -> No
     assert person.look() != off, "the group says that it is on"
 
     log = len(guest.output)
-    person.press("esc")
+    leave_things(person)
     person.open_cells()
     person.restart_cell("automate")
     guest.expect("[automate] groups: 1", REPLY_TIMEOUT, log)
@@ -88,5 +88,5 @@ def make_group(guest: Guest, person: Person, device: FakeDevice, own: str) -> No
     device.move_window(is_open=True)
     guest.expect("[automate] groups that need a person: 1", ALERT_TIMEOUT, log)
     person.look()
-    person.press("esc")
+    leave_things(person)
     person.shut_down()

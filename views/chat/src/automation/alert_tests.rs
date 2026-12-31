@@ -42,7 +42,11 @@ const WARM: Watched = Watched::Alert {
 /// Before anything is wrong.
 pub(crate) fn at_rest(view: Action) -> App {
     let mut app = at_home();
-    app.act(view);
+    if view == Action::OpenAutomation {
+        to_things(&mut app);
+    } else {
+        app.act(view);
+    }
     app
 }
 

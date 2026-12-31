@@ -17,7 +17,7 @@ use crate::{
     app::{Action, App, View},
     view::{HEADER, PANEL},
 };
-pub(crate) use sight::without_frame;
+pub(crate) use sight::{LITTLE, MUCH, framed, without_frame};
 pub(crate) use steps::Steps;
 
 /// How high it is while it is closed.

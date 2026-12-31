@@ -1,15 +1,13 @@
 //! What a person said and waits to hear that it is saved, in its order. A state that
 //! device management saves can answer several of them at once.
 
-use alloc::{
-    collections::{BTreeSet, VecDeque},
-    vec::Vec,
-};
+use alloc::{collections::VecDeque, vec::Vec};
 use core::time::Duration;
-use evolos_protocol::{Group, ThingId};
+use evolos_protocol::{Group, Net, Plan, ThingId};
 
 use crate::{
-    groups::{Numbered, have_room},
+    groups::have_room,
+    memory::{Saved, has_room},
     purpose::Purpose,
     watching::MOST_PURPOSES,
 };
@@ -19,15 +17,105 @@ pub const MOST_ANSWERS: usize = 32;
 /// If nothing says by then whether an answer was saved, the person hears a no.
 const PATIENCE: Duration = Duration::from_secs(60);
 
-/// `None` ends it.
+/// `None` ends it. With `is_new`, the number was given for it.
 pub enum Said {
     Sensor(ThingId, Option<Purpose>),
     Group {
         number: u32,
         group: Option<Group>,
-        /// The number was given for it.
         is_new: bool,
     },
+    Net {
+        number: u32,
+        net: Option<Net>,
+        is_new: bool,
+    },
+    Plan {
+        number: u32,
+        plan: Option<Plan>,
+        is_new: bool,
+    },
+}
+
+/// What an answer is about, for the log.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum About {
+    Sensor,
+    Group,
+    Net,
+    Plan,
+}
+
+impl Said {
+    pub fn about(&self) -> About {
+        match self {
+            Said::Sensor(..) => About::Sensor,
+            Said::Group { .. } => About::Group,
+            Said::Net { .. } => About::Net,
+            Said::Plan { .. } => About::Plan,
+        }
+    }
+
+    /// Changes `all` to what is saved with this answer.
+    pub fn change(&self, all: &mut Saved) {
+        match self {
+            Said::Sensor(sensor, Some(purpose)) => {
+                all.purposes.insert(sensor.clone(), purpose.clone());
+            }
+            Said::Sensor(sensor, None) => _ = all.purposes.remove(sensor),
+            Said::Group { number, group, .. } => match group {
+                Some(group) => _ = all.groups.insert(*number, group.clone()),
+                None => _ = all.groups.remove(number),
+            },
+            Said::Net { number, net, .. } => all.planned.put_net(*number, net.clone()),
+            Said::Plan { number, plan, .. } => all.planned.put_plan(*number, plan.clone()),
+        }
+    }
+
+    /// Whether it still fits to `known`, which changed since the person said it. `last` has
+    /// the last numbers of the state that changed it.
+    fn fits(&self, known: &Saved, last: &Saved) -> bool {
+        // Somebody else can have given a new number too, unless it is saved already. And an
+        // old one can be gone.
+        fn is_free<T: PartialEq>(is_new: bool, is_given: bool, old: Option<&T>, new: &T) -> bool {
+            match is_new {
+                true => !is_given || old == Some(new),
+                false => old.is_some(),
+            }
+        }
+        let (nets, plans) = (&known.planned.nets, &known.planned.plans);
+        match self {
+            Said::Sensor(..) => true,
+            Said::Group {
+                number,
+                group: Some(group),
+                is_new,
+            } => {
+                let is_given = *number <= last.last_group;
+                is_free(*is_new, is_given, known.groups.get(number), group)
+            }
+            Said::Net {
+                number,
+                net: Some(net),
+                is_new,
+            } => {
+                let is_given = *number <= last.planned.last_net;
+                is_free(*is_new, is_given, nets.get(number), net)
+            }
+            Said::Plan {
+                number,
+                plan: Some(plan),
+                is_new,
+            } => {
+                let is_given = *number <= last.planned.last_plan;
+                is_free(*is_new, is_given, plans.get(number), plan) && nets.contains_key(&plan.net)
+            }
+            // One net always stays.
+            Said::Net { number, .. } => nets.keys().any(|other| other != number),
+            // What is gone already is what the person wanted.
+            Said::Group { .. } | Said::Plan { .. } => true,
+        }
+    }
 }
 
 struct Answer {
@@ -128,53 +216,21 @@ impl Answers {
         unsent
     }
 
-    /// Takes those back that do not fit to the groups and to the sensors with a purpose
-    /// that count now. `last_group` is the last number in the state they came with.
-    pub fn check(
-        &mut self,
-        mut groups: Numbered,
-        mut sensors: BTreeSet<ThingId>,
-        last_group: u32,
-    ) -> Vec<u32> {
-        self.refuse(|said| match said {
-            Said::Sensor(sensor, Some(_)) => {
-                let has_room = sensors.len() < MOST_PURPOSES || sensors.contains(sensor);
-                if has_room {
-                    sensors.insert(sensor.clone());
-                }
-                !has_room
+    /// Takes those back that do not fit to what counts now. `last` has the last numbers in
+    /// the state that it came with.
+    pub fn check(&mut self, mut known: Saved, last: &Saved) -> Vec<u32> {
+        self.refuse(|said| {
+            let mut new = known.clone();
+            said.change(&mut new);
+            let is_possible = said.fits(&known, last)
+                && new.purposes.len() <= MOST_PURPOSES
+                && have_room(&new.groups)
+                && new.planned.has_room()
+                && has_room(&known, &new);
+            if is_possible {
+                known = new;
             }
-            // What is gone already is what the person wanted.
-            Said::Sensor(sensor, None) => {
-                sensors.remove(sensor);
-                false
-            }
-            Said::Group {
-                number,
-                group: Some(group),
-                is_new,
-            } => {
-                let known = groups.get(number);
-                let is_other = match is_new {
-                    // Somebody else gave this number too, unless it is saved already.
-                    true => *number <= last_group && known != Some(group),
-                    false => known.is_none(),
-                };
-                if is_other {
-                    return true;
-                }
-                let old = groups.insert(*number, group.clone());
-                let has_room = have_room(&groups);
-                if !has_room {
-                    groups.remove(number);
-                    groups.extend(old.map(|old| (*number, old)));
-                }
-                !has_room
-            }
-            Said::Group { number, .. } => {
-                groups.remove(number);
-                false
-            }
+            !is_possible
         })
     }
 

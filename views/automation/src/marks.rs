@@ -33,7 +33,7 @@ impl Marked for Automation {
             }
             Action::SwitchGroup(number, _) => self.about_group(number),
             Action::Group(step) => self.about_step(step),
-            Action::Net(step) => self.net.about(step),
+            Action::Net(step) => self.about_net_step(step),
             Action::Close
             | Action::Search
             | Action::ShowDevices
@@ -45,6 +45,9 @@ impl Marked for Automation {
     }
 
     fn is_space_a_letter(&self) -> bool {
+        if self.is_net_shown() {
+            return self.is_writing();
+        }
         let writes = Some(Action::Group(GroupStep::Name));
         self.focus == writes || matches!(self.focus, None | Some(Action::Search))
     }
@@ -263,21 +266,24 @@ mod tests {
         assert_ne!(choose(1), choose(2));
     }
 
-    /// Its numbers are places in the net, which is built again and again.
+    /// The net is built again and again, but what stands there keeps its number.
     #[test]
     fn a_place_in_the_net_means_what_stands_there() {
         let mut view = measuring([freezer(3, Watched::Well), freezer(5, Watched::Well)]);
-        view.act(Action::Net(Step::Open));
-        let of_nodes = |view: &mut Automation| {
+        view.act(Action::Net(Step::ToNet));
+        let nodes = |view: &mut Automation| -> Vec<Action> {
             view.view(&mut Fonts::new(), SIZE);
-            [0, 1, 2, 3].map(|number| view.mark(Action::Net(Step::Select(number))))
+            let all = view.stops.iter().map(|stop| stop.action);
+            all.filter(|action| matches!(action, Action::Net(Step::Node(_))))
+                .collect()
         };
-        let first = of_nodes(&mut view);
+        let first = nodes(&mut view);
+        let marks = |view: &Automation| first.iter().map(|&one| view.mark(one)).collect::<Vec<_>>();
+        let before = marks(&view);
         view.event(AutomationEvent::Sensor(freezer(3, Watched::Well)));
-        assert_eq!(of_nodes(&mut view), first);
+        assert_eq!((nodes(&mut view), marks(&view)), (first.clone(), before));
         view.event(AutomationEvent::SensorGone(freezer(3, Watched::Well).id));
-        let next = of_nodes(&mut view);
-        let mut both = first.iter().zip(next);
-        assert!(both.any(|(old, new)| new.is_about_another(*old)));
+        let next = nodes(&mut view);
+        assert!(next.len() < first.len() && next.iter().all(|one| first.contains(one)));
     }
 }

@@ -40,8 +40,8 @@ impl Tag {
         is_part(&self.value) && group.is_none_or(|group| is_part(group) && !is_same(group, TYPE))
     }
 
-    /// Whether both say the same. Large and small letters are no difference.
-    pub fn is(&self, other: &Tag) -> bool {
+    /// Whether a person means the same with both. Large and small letters are no difference.
+    pub fn is_like(&self, other: &Tag) -> bool {
         self.replaces(other) && is_same(&self.value, &other.value)
     }
 

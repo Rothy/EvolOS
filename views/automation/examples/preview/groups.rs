@@ -1,4 +1,4 @@
-//! Pictures of groups: how a person makes one, what it says, and how it is in the net.
+//! Pictures of groups: how a person makes one, and what it says.
 
 use std::{
     path::Path,
@@ -12,7 +12,7 @@ use evolos_protocol::{
     Sensor, Tells, Thing, ThingId, Use, Watched, in_parts, keys,
 };
 
-use super::{NOW, SMALL, TALL, USUAL, contact, fill, home, press, save, sensor, thing};
+use super::{NOW, SMALL, TALL, USUAL, contact, fill, home, press, save, sensor, started, thing};
 
 const NARROW: (i32, i32) = (400, 700);
 const TINY: (i32, i32) = (320, 200);
@@ -50,7 +50,7 @@ fn warmth(room: &str, thousandths: i32) -> Sensor {
 
 /// A window and a lamp in each room, and three rooms that are measured.
 fn house(open: &[&str], lit: &[&str]) -> Automation {
-    let mut view = Automation::default();
+    let mut view = started();
     view.tick(NOW);
     view.connected();
     view.event(AutomationEvent::Devices(DevicesState::Active));
@@ -120,7 +120,6 @@ pub fn save_groups(folder: &Path) {
     save_choices(folder);
     save_states(folder);
     save_switching(folder);
-    save_in_net(folder);
     save_doubt(folder);
     save_going_on(folder);
     save_two_switches(folder);
@@ -234,20 +233,6 @@ fn save_switching(folder: &Path) {
     save(&mut view, folder, "73-failed-narrow", (400, 1700));
 }
 
-fn save_in_net(folder: &Path) {
-    let mut view = house(&["Kitchen", "Bath"], &["Hall"]);
-    let since = NOW - Duration::from_secs(25 * 60);
-    let told = windows(Some(Tells::AfterAWhile));
-    tell(&mut view, 1, &told, Watched::Alert { since });
-    view.act(Action::Net(Step::Open));
-    save(&mut view, folder, "80-net-group", USUAL);
-    save(&mut view, folder, "80-net-group-narrow", (400, 1400));
-    let doors = group("Doors", [window("Hall", false).id], Some(Tells::AtOnce));
-    tell(&mut view, 2, &doors, Watched::Well);
-    view.act(Action::Net(Step::ToWhole));
-    save(&mut view, folder, "81-net-whole", USUAL);
-}
-
 fn away(view: &mut Automation, thing: Thing) {
     view.event(AutomationEvent::Thing(Thing {
         is_reached: false,
@@ -356,6 +341,6 @@ fn measure() {
     step(&mut view, GroupStep::New);
     time(&mut view, "choice");
     step(&mut view, GroupStep::Cancel);
-    view.act(Action::Net(Step::Open));
+    view.act(Action::Net(Step::ToNet));
     time(&mut view, "net");
 }

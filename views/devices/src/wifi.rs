@@ -176,7 +176,7 @@ impl Wifi {
 /// The group of a rule is written in many ways, but it is one.
 fn is_same(one: Option<&Tag>, other: Option<&Tag>) -> bool {
     match (one, other) {
-        (Some(one), Some(other)) => one.is(other),
+        (Some(one), Some(other)) => one.is_like(other),
         (None, None) => true,
         _ => false,
     }

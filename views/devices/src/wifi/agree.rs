@@ -122,7 +122,7 @@ impl Devices {
             let key = device.info.key;
             let new = tags_of(key);
             let tags = new.as_deref().unwrap_or(&device.info.tags);
-            if place.is_some_and(|place| !tags.iter().any(|tag| tag.is(place))) {
+            if place.is_some_and(|place| !tags.iter().any(|tag| tag.is_like(place))) {
                 continue;
             }
             plan.all += 1;

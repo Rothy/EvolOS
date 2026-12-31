@@ -140,11 +140,13 @@ fn a_taken_over_automation_cannot_hold_up_the_chat() {
         filling = clock.elapsed();
         let clock = Instant::now();
         draw(&mut app, &mut picture);
+        super::tests::to_things(&mut app);
+        draw(&mut app, &mut picture);
         drawing = clock.elapsed();
     });
     assert!(used.is_some(), "no memory left, so the chat ended");
     assert!(
         filling < LONG && drawing < LONG,
-        "{filling:?} to hear of all things, {drawing:?} for one picture"
+        "{filling:?} to hear of all things, {drawing:?} for the net and the list"
     );
 }

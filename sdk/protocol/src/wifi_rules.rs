@@ -88,7 +88,7 @@ pub fn wifi_for<'a>(
     tags: &[Tag],
 ) -> Option<&'a WifiRule> {
     let counts = |rule: &&WifiRule| match &rule.place {
-        Some(place) => tags.iter().any(|tag| tag.is(place)),
+        Some(place) => tags.iter().any(|tag| tag.is_like(place)),
         None => true,
     };
     let order = |rule: &&WifiRule| {

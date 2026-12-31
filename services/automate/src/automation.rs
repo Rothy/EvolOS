@@ -1,8 +1,11 @@
 //! The list of things. Decides what the chat and device management hear next, and
 //! always tells the newest state, however slow the other side is.
 
+mod planning;
+
 use alloc::{
     collections::{BTreeMap, BTreeSet, VecDeque},
+    string::String,
     vec::Vec,
 };
 use core::time::Duration;
@@ -17,9 +20,12 @@ use crate::{
     chores::Chores,
     kept::{Kept, of_owner},
     memory::{Memory, Saved, Wanted},
+    planned::Planned,
+    running::Running,
     watching::Watching,
     wishes::{Wish, Wishes},
 };
+use planning::not_saved;
 
 /// What could not be saved is tried again after this time.
 const AGAIN: Duration = Duration::from_secs(60);
@@ -37,6 +43,12 @@ pub struct Automation {
     wishes: Wishes,
     memory: Memory,
     watching: Watching,
+    running: Running,
+    /// The time zone that a person chose, or empty.
+    zone: String,
+    /// It can go in another way with a plan than the chat knows.
+    has_news_of_plans: bool,
+    looked_at_plans: Duration,
     save_again: Option<Duration>,
     /// The chat knows that another version wrote what is saved.
     told_unreadable: bool,
@@ -94,6 +106,7 @@ impl Automation {
         for wish in self.wishes.end_unsent() {
             self.failed(wish, ControlProblem::Unreachable, now);
         }
+        self.running.disconnected(now);
         // Not before that, because a passive one takes no notes.
         self.is_active = None;
         self.is_complete = false;
@@ -108,12 +121,13 @@ impl Automation {
         } else if self.things.len() != before {
             self.count_at = Some(now + QUIET);
         }
+        self.run_plans(now);
         note
     }
 
     /// Device management has saved the oldest state that it was given, or it could not.
     pub fn saved(&mut self, is_saved: bool, now: Duration) -> Option<Note> {
-        let is_about_group = self.watching.is_about_group();
+        let about = self.watching.about();
         let answers = self.watching.kept(is_saved, now);
         if !is_saved {
             self.save_again = Some(now + AGAIN);
@@ -123,11 +137,11 @@ impl Automation {
         }
         // The watch may know more by now than when it was sent.
         self.memory.changed();
-        Some(match is_saved {
-            true if is_about_group => Note::Groups(self.watching.groups.counted()),
-            true => Note::Watches(self.watching.known().len()),
-            false => not_saved(is_about_group),
-        })
+        self.run_plans(now);
+        if !is_saved {
+            return Some(not_saved(about));
+        }
+        Some(self.note_saved(about))
     }
 
     /// What only time brings: how many things there are, once their number has changed
@@ -139,16 +153,22 @@ impl Automation {
         self.no_state_at.take_if(|at| now >= *at);
         self.look_at_devices(now);
         self.look_at_chores(now);
-        let is_about_group = self.watching.is_about_group();
+        self.run_plans(now);
+        let about = self.watching.about();
         if self.watching.give_up(now) {
             self.memory.changed();
-            return Some(not_saved(is_about_group));
+            return Some(not_saved(about));
         }
         self.count(now)
             .or_else(|| self.watching.count().map(Note::Sensors))
             .or_else(|| self.watching.groups.count().map(Note::Groups))
             .or_else(|| self.watching.look(now).map(Note::Needs))
             .or_else(|| self.watching.groups.look(now).map(Note::GroupsNeed))
+            .or_else(|| {
+                let count = self.watching.nets.count();
+                count.map(|(nets, plans)| Note::Nets(nets, plans))
+            })
+            .or_else(|| self.running.next_note())
     }
 
     fn reach_groups(&mut self, now: Duration) {
@@ -209,6 +229,7 @@ impl Automation {
             self.no_state_at,
             self.watching.deadline(),
             self.watching.groups.deadline(),
+            self.running.deadline(),
         ];
         times.into_iter().flatten().min()
     }
@@ -225,6 +246,7 @@ impl Automation {
                     self.was_passive = true;
                     self.save_again = None;
                     self.watching.end_role();
+                    self.running.end_role(now);
                     self.forget_wanted(now);
                 } else if core::mem::take(&mut self.was_passive) {
                     self.watching.groups.windows.begin(now);
@@ -271,12 +293,13 @@ impl Automation {
             }
             ControlEvent::Sensor(told) => {
                 // Whether something has settled is worth saving.
-                if self.watching.learn(told, now) {
+                if self.learn_sensor(told, now) {
                     self.memory.changed();
                 }
                 None
             }
             ControlEvent::SensorGone(id) => {
+                self.running.forget_value(&id);
                 self.watching.gone(&id);
                 None
             }
@@ -285,13 +308,21 @@ impl Automation {
                 None
             }
             ControlEvent::Kept(result) => self.saved(result.is_ok(), now),
+            ControlEvent::Device(device) => {
+                self.watching.nets.devices.told(device);
+                None
+            }
+            ControlEvent::DeviceGone(owner) => {
+                self.watching.nets.devices.gone(owner);
+                None
+            }
         }
     }
 
     /// The parts of one state follow each other directly.
     pub fn next_for_devices(&mut self) -> Option<ControlRequest> {
         if !self.memory.is_leaving() {
-            if let Some(wish) = self.wishes.next() {
+            if let Some(wish) = self.next_wish() {
                 return Some(wish);
             }
             self.keep();
@@ -305,9 +336,9 @@ impl Automation {
         self.memory.is_leaving()
     }
 
-    /// The same for a group on its way to the chat.
+    /// The same for a group or a net on its way to the chat.
     pub fn is_telling_group(&self) -> bool {
-        self.watching.groups.is_telling()
+        self.watching.groups.is_telling() || self.watching.nets.is_telling()
     }
 
     /// A new channel. The chat on it knows nothing yet.
@@ -316,6 +347,7 @@ impl Automation {
         self.watching.chat_connected();
         self.told = None;
         self.told_unreadable = false;
+        self.has_news_of_plans = true;
         self.gone.clear();
         self.changed = self.things.keys().cloned().collect();
         for kept in self.things.values_mut() {
@@ -324,10 +356,10 @@ impl Automation {
     }
 
     /// Nobody waits for the answers any more, so what was not sent yet does not
-    /// happen.
+    /// happen. Plans go on.
     pub fn chat_lost(&mut self, now: Duration) {
         self.wishes.forget_chat();
-        for wish in self.wishes.end_unsent() {
+        for wish in self.wishes.end_unsent_of_chat() {
             self.failed(wish, ControlProblem::Unreachable, now);
         }
         self.answers.clear();
@@ -335,6 +367,12 @@ impl Automation {
     }
 
     pub fn chat(&mut self, request: AutomationRequest, now: Duration) -> Option<Note> {
+        let note = self.take_request(request, now);
+        self.run_plans(now);
+        note
+    }
+
+    fn take_request(&mut self, request: AutomationRequest, now: Duration) -> Option<Note> {
         let can_save = self.can_save();
         let (id, thing, on) = match request {
             AutomationRequest::Switch { id, thing, on } => (id, thing, on),
@@ -389,6 +427,7 @@ impl Automation {
                 }
                 return self.said_about_group(is_possible);
             }
+            other => return self.take_request_for_nets(other, now),
         };
         let kind = self.things.get(&thing).map(|kept| kept.thing.kind);
         let problem = match (self.state(), kind) {
@@ -397,7 +436,10 @@ impl Automation {
             (_, None) => ControlProblem::Unknown,
             (_, Some(ThingKind::Contact)) => ControlProblem::NotAnOutput,
             // Whether it is allowed, only device management knows.
-            _ if self.wishes.add(id, thing.clone(), on) => return None,
+            _ if self.wishes.add(id, thing.clone(), on, now) => {
+                self.running.give_way(&thing, now);
+                return None;
+            }
             _ => ControlProblem::Busy,
         };
         self.answer(Some(id), thing, |id| AutomationEvent::Failed {
@@ -425,7 +467,8 @@ impl Automation {
     /// The state comes first, and an answer comes after what it changed. The parts of a
     /// group follow each other directly.
     pub fn next_for_chat(&mut self, now: Duration) -> Option<AutomationEvent> {
-        if let Some(part) = self.watching.groups.next_part() {
+        let part = self.watching.groups.next_part();
+        if let Some(part) = part.or_else(|| self.watching.nets.next_part()) {
             return Some(part);
         }
         self.look_at_devices(now);
@@ -447,7 +490,10 @@ impl Automation {
             Some(_) => return self.answers.pop_front().map(|(_, answer)| answer),
             None => match self.changed.first() {
                 Some(id) => id.clone(),
-                None => return self.watching.next_for_chat(now),
+                None => {
+                    self.look_how_plans_go(now);
+                    return self.watching.next_for_chat(now);
+                }
             },
         };
         self.changed.remove(&id);
@@ -497,20 +543,28 @@ impl Automation {
         let own = core::mem::take(&mut self.memory.waiting).into_iter();
         let own = Saved {
             notes: own.chain(wanted(self.things.iter())).collect(),
-            purposes: self.watching.known(),
-            groups: self.watching.groups.known(),
-            last_group: self.watching.groups.last(),
+            planned: self.with_running(self.watching.nets.known()),
+            ..self.watching.known_said()
         };
         // Usually, it comes before all things are named. After a time without the
         // role, nothing own is left.
         let is_late = self.is_complete;
         let saved = saved.unwrap_or_default();
-        let last_group = saved.last_group;
+        let last = Saved {
+            last_group: saved.last_group,
+            planned: Planned {
+                last_net: saved.planned.last_net,
+                last_plan: saved.planned.last_plan,
+                ..Planned::default()
+            },
+            ..Saved::default()
+        };
         let saved = self.memory.take(saved, own, is_late);
         self.watching.remember(saved.purposes, now);
         let groups = &mut self.watching.groups;
         groups.remember(saved.groups, saved.last_group);
-        self.watching.check_waiting(last_group);
+        self.remember_planned(saved.planned, now);
+        self.watching.check_waiting(&last);
         let mut notes = saved.notes;
         for (id, kept) in &mut self.things {
             let before = kept.thing.desired;
@@ -535,6 +589,7 @@ impl Automation {
         self.memory.forget();
         self.watching.remember(BTreeMap::new(), now);
         self.watching.groups.remember(BTreeMap::new(), 0);
+        self.watching.nets.remember(Planned::default());
         for (id, kept) in &mut self.things {
             let before = kept.thing.clone();
             kept.remember(None);
@@ -550,12 +605,11 @@ impl Automation {
         if !self.can_save() || !self.memory.is_stale() {
             return;
         }
-        let all = Saved {
+        let mut all = Saved {
             notes: wanted(self.things.iter()).collect(),
-            purposes: self.watching.purposes(),
-            groups: self.watching.all_groups(),
-            last_group: self.watching.groups.last(),
+            ..self.watching.all_said()
         };
+        all.planned = self.with_running(core::mem::take(&mut all.planned));
         if self.memory.keep(all, self.watching.is_waiting()) {
             self.watching.sent();
         }
@@ -575,8 +629,10 @@ impl Automation {
         if told.kind == ThingKind::Contact {
             let on = told.on.filter(|_| told.is_reached);
             groups.learn(&id, on, told.measured, now);
+            self.running.contact(&id, on, told.measured, now);
         } else {
             groups.forget(&id);
+            self.running.forget_contact(&id);
         }
         let known = self.things.get(&id).filter(|kept| kept.is_named);
         if known.is_none_or(|kept| kept.thing.is_reached != told.is_reached) {
@@ -585,12 +641,17 @@ impl Automation {
         if !self.things.contains_key(&id) {
             groups.members_changed();
         }
+        let is_same = |kept: &Kept| kept.is_from(&told);
+        self.watching.nets.devices.is_unchecked |= !self.things.get(&id).is_some_and(is_same);
         let waiting = self.memory.waiting.remove(&id);
         let Some(kept) = self.things.get_mut(&id) else {
             let mut kept = Kept::new(told);
             kept.remember(waiting);
             let is_elsewhere = !self.wishes.is_open(&id) && kept.compare(now);
             self.things.insert(id.clone(), kept);
+            if is_elsewhere {
+                self.running.switched_elsewhere(&id, now);
+            }
             self.changed.insert(id);
             return is_elsewhere.then_some(Note::ChangedElsewhere);
         };
@@ -602,6 +663,9 @@ impl Automation {
         let is_elsewhere = !self.wishes.is_open(&id) && kept.compare(now);
         if kept.wanted() != wanted {
             self.memory.changed();
+        }
+        if is_elsewhere {
+            self.running.switched_elsewhere(&id, now);
         }
         if kept.thing != before {
             self.changed.insert(id);
@@ -636,6 +700,8 @@ impl Automation {
         self.memory.waiting.remove(id);
         self.memory.changed();
         self.changed.remove(id);
+        self.running.forget_contact(id);
+        self.watching.nets.devices.is_unchecked = true;
         self.watching.groups.forget(id);
         self.watching.groups.members_changed();
         self.watching.groups.reach_changed = true;
@@ -647,17 +713,17 @@ impl Automation {
     fn switched(&mut self, wish: Wish, on: bool, now: Duration) -> Note {
         let is_open = self.wishes.is_open(&wish.thing);
         let is_passive = self.is_active == Some(false);
+        let mut is_elsewhere = false;
         if let Some(kept) = self.things.get_mut(&wish.thing) {
             if !is_passive {
                 kept.want(wish.on, Some(on));
                 self.memory.changed();
             }
             // Without news, the last state can be from before the wish.
-            if !is_open && wish.has_news {
-                kept.compare(now);
-            }
+            is_elsewhere = !is_open && wish.has_news && kept.compare(now);
             self.changed.insert(wish.thing.clone());
         }
+        self.tell_plans(&wish, Ok(on), is_elsewhere, now);
         self.answer(wish.asked, wish.thing, |id| AutomationEvent::Switched {
             id,
             on,
@@ -672,6 +738,7 @@ impl Automation {
     fn failed(&mut self, wish: Wish, problem: ControlProblem, now: Duration) {
         let is_open = self.wishes.is_open(&wish.thing);
         let is_passive = self.is_active == Some(false);
+        let mut is_elsewhere = false;
         if let Some(kept) = self.things.get_mut(&wish.thing) {
             let before = kept.thing.clone();
             // Nothing else reached the device, so what was desired before stays.
@@ -679,14 +746,13 @@ impl Automation {
             if problem == ControlProblem::Unconfirmed && !wish.is_waiting && !is_passive {
                 kept.want(wish.on, None);
             }
-            if !is_open {
-                kept.compare(now);
-            }
+            is_elsewhere = !is_open && kept.compare(now);
             self.memory.changed();
             if kept.thing != before {
                 self.changed.insert(wish.thing.clone());
             }
         }
+        self.tell_plans(&wish, Err(problem), is_elsewhere, now);
         self.answer(wish.asked, wish.thing, |id| AutomationEvent::Failed {
             id,
             problem,
@@ -702,14 +768,6 @@ impl Automation {
         if let Some(id) = asked {
             self.answers.push_back((thing, event(id)));
         }
-    }
-}
-
-fn not_saved(is_about_group: bool) -> Note {
-    if is_about_group {
-        Note::GroupNotSaved
-    } else {
-        Note::NotSaved
     }
 }
 

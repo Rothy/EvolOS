@@ -409,7 +409,7 @@ impl Devices {
             let device = self.device(*key)?;
             let rule = evolos_protocol::wifi_for(self.wifi.rules(), &folders, tags)?;
             let place = rule.place.as_ref()?;
-            let is_new = !device.info.tags.iter().any(|tag| tag.is(place));
+            let is_new = !device.info.tags.iter().any(|tag| tag.is_like(place));
             is_new.then(|| rule.clone())
         };
         let Some(rule) = tagged.iter().find_map(new_rule) else {

@@ -34,7 +34,7 @@ impl App {
         self.can_ask() && !self.editor.is_blank()
     }
 
-    pub(super) fn is_model_coming(&self) -> bool {
+    pub(crate) fn is_model_coming(&self) -> bool {
         self.is_on_errand()
             || matches!(
                 self.model,
@@ -203,10 +203,18 @@ impl App {
         if let Ok(call @ (Call::UseView | Call::ChangeView)) = call {
             return self.act_in_view(call, &written);
         }
+        if let Ok(call @ (Call::MakeAutomation | Call::ChangeAutomation | Call::RemoveAutomation)) =
+            call
+        {
+            return self.plan_of_model(call, &written);
+        }
         let is_named = match &call {
             // The small model is wrong too often to switch something by itself.
+            // "At 10 pm" does not mean now.
             Ok(Call::SwitchDevice(function, _)) => {
-                self.setup.models.writer.is_some() && self.is_harmless(function)
+                self.setup.models.writer.is_some()
+                    && self.is_harmless(function)
+                    && !self.asked_for_later()
             }
             Ok(call) => wish::is_named(*call, &self.asked),
             Err(_) => false,
@@ -352,7 +360,11 @@ impl App {
             self.ask_model(ModelRequest::Words { chat: self.chat });
         }
         let mut before = self.did.clone().unwrap_or_default();
-        if !in_words && let Some(facts) = self.device_facts(&text) {
+        // A model that knows how to switch at once does that instead of planning it.
+        if !in_words
+            && !self.is_about_net(&text)
+            && let Some(facts) = self.device_facts(&text)
+        {
             before += &facts;
         }
         if !in_words && let Some(facts) = self.camera_facts(&text) {
@@ -367,6 +379,9 @@ impl App {
         }
         // It has names from devices and answers from views.
         before = without_frame(&before) + &self.look_at_view(in_words);
+        if !in_words {
+            before += &self.plan_facts(&text);
+        }
         if let Some(context) = wish::context(&text, &self.setup, Some(&before), in_words) {
             self.tell_facts(&context);
         }
@@ -422,6 +437,7 @@ impl App {
         // Their results no longer have a place in the conversation.
         self.ordered.iter_mut().for_each(Ordered::leave_message);
         self.answers_order = None;
+        self.forget_plan_talk();
         if let View::Made(_) = self.view {
             self.show(View::Chat);
         }

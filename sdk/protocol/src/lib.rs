@@ -30,6 +30,7 @@ mod meeting;
 mod model_files;
 mod models;
 mod moving;
+mod nets;
 mod own_files;
 mod player;
 mod purpose;
@@ -122,6 +123,11 @@ pub use models::{
 };
 pub use moving::{
     DeviceWifi, MOVED_PER_MESSAGE, MoveEnd, MoveState, MoveStep, Moving, move_devices,
+};
+pub use nets::{
+    EVERY_DAY, FIRST_NET, Joins, KnownPlan, LONGEST, LastRun, MAX_JOINED, MAX_NET_NAME, MAX_NETS,
+    MAX_PLANS, MINUTES_OF_DAY, Net, NetDevice, Plan, PlanDoes, PlanStart, PlanState, Senseless,
+    Target, WEEKEND, WORKDAYS,
 };
 pub use own_files::{
     MAX_ENDING, MAX_ENDINGS, MAX_FILE_NAME, MAX_FOLDER_NAME, MAX_OWN_FILES, OpenFileEvent,

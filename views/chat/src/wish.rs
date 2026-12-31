@@ -152,6 +152,9 @@ pub fn sentence(call: Call, is_named: bool) -> String {
         Call::OpenView => "Here is the view.".into(),
         Call::UseView => "Used the open view.".into(),
         Call::ChangeView => "Another version of the view.".into(),
+        Call::MakeAutomation => "A proposal for an automation.".into(),
+        Call::ChangeAutomation => "Another version of the automation.".into(),
+        Call::RemoveAutomation => "Remove the automation?".into(),
         Call::ShowDevices => "Here are your devices.".into(),
         Call::ReadDevice(function) => format!("Measuring {}.", quoted(&function)),
         Call::SwitchDevice(function, on) if is_named => {
@@ -231,7 +234,10 @@ pub(crate) mod tests {
     #[test]
     fn the_handbook_explains_all_settings_and_actions() {
         let sections = Section::ALL.map(|section| format!("{section:?}"));
-        let actions = actions::ACTIONS.iter().chain(&actions::CAMERA_ACTIONS);
+        let actions = actions::ACTIONS
+            .iter()
+            .chain(&actions::CAMERA_ACTIONS)
+            .chain(&actions::AUTOMATION_ACTIONS);
         let actions = actions.map(|action| action.name.into());
         let there: Vec<String> = sections.into_iter().chain(actions).collect();
         let covered: Vec<&str> = handbook::topics().flat_map(|one| one.covers()).collect();

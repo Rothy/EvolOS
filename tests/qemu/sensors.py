@@ -7,7 +7,7 @@ import shutil
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from automation import SAVED, show_things
+from automation import SAVED, leave_things, show_things
 from build import CELL_TARGET, ROOT, compile_package
 from devices import accept_functions, close_page, open_page, start_paired
 from fake_device import FakeDevice
@@ -62,7 +62,7 @@ def say_what_it_is_for(guest: Guest, person: Person, device: FakeDevice, own: st
     device.set_temperature(IN_THE_HAND)
     person.wait("that the sensor works", lambda now: now != held)
     person.look()
-    person.press("esc")
+    leave_things(person)
     chat = person.look()
 
     log = len(guest.output)

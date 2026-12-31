@@ -45,6 +45,7 @@ from no_screen import NO_SCREEN, without_screen  # noqa: E402
 from old_devices import NEW_BOARD, make_helper  # noqa: E402
 from page_login import sign_in, sign_in_again  # noqa: E402
 from page_script import allow_scripts, find_scripts  # noqa: E402
+from plans import carry_out  # noqa: E402
 from sensors import shorten_minutes, watch_freezer  # noqa: E402
 from introduction import introduce_devices  # noqa: E402
 from qemu import OLD_AMD, Guest, key_name, vt_d  # noqa: E402
@@ -2030,6 +2031,12 @@ SCENES = [
     (
         "watches the window of a group, and switches the rest of it after one yes",
         use_group,
+        None,
+        lambda: FakeNetwork(device=FakeDevice(parts="window")),
+    ),
+    (
+        "carries out what a person wrote, at a time and when a window opens",
+        carry_out,
         None,
         lambda: FakeNetwork(device=FakeDevice(parts="window")),
     ),

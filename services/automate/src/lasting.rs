@@ -117,8 +117,11 @@ impl Lastings {
         self.0.remove(thing);
     }
 
+    /// The plan holds it itself now. A start that nobody has answered yet can switch it on
+    /// later, and still needs the end.
     pub fn forget_of(&mut self, thing: &ThingId, plan: u32) {
-        if self.0.get(thing).is_some_and(|one| one.plan == plan) {
+        let is_it = |one: &Lasting| one.plan == plan && one.starts.is_empty();
+        if self.0.get(thing).is_some_and(is_it) {
             self.0.remove(thing);
         }
     }
@@ -183,6 +186,10 @@ impl Lastings {
             ) => _ = self.0.remove(thing),
             Some(_) => (one.job, one.again) = (None, Some(again)),
         }
+    }
+
+    pub fn knows(&self, thing: &ThingId) -> bool {
+        self.0.contains_key(thing)
     }
 
     pub fn has(&self, plan: u32) -> bool {

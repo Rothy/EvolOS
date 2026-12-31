@@ -48,7 +48,8 @@ impl One {
 
 impl Running {
     /// `on` is `None` if nobody knows it now, and `measured` as in
-    /// [`evolos_protocol::DeviceThing::measured`].
+    /// [`evolos_protocol::DeviceThing::measured`]. The first state is only learned and starts
+    /// nothing, also after [`OLD`] without one.
     pub fn contact(
         &mut self,
         id: &ThingId,
@@ -66,6 +67,11 @@ impl Running {
         // Another EvolOS can have said the time, so it may not lie in the future.
         let at = measured.map_or(now, |at| at.min(now));
         let is_old = measured.is_some() && now.saturating_sub(at) >= OLD;
+        // Nobody knows when it changed, and that can have been long ago.
+        let is_learned = known.as_ref().is_none_or(|known| {
+            let lost = known.lost;
+            lost.is_some_and(|lost| now.saturating_sub(lost) >= OLD)
+        });
         // The same measurement again, or an older one.
         let is_known = known.is_some_and(|known| {
             let is_known = measured.is_some() && at <= known.at;
@@ -74,12 +80,17 @@ impl Running {
             }
             is_known
         });
+        if is_learned {
+            self.begin_anew(
+                |start| matches!(start, PlanStart::Contact { thing, .. } if thing == id),
+            );
+        }
         if is_known || is_old {
             return;
         }
         let lost = None;
         let before = self.contacts.insert(id.clone(), Contact { on, at, lost });
-        if before.is_none_or(|before| before.on == on) {
+        if is_learned || before.is_none_or(|before| before.on == on) {
             return;
         }
         for (number, one) in &self.plans {
@@ -108,7 +119,12 @@ impl Running {
         if now.saturating_sub(at) >= OLD || self.values.get(id).is_some_and(is_known) {
             return;
         }
-        self.values.insert(id.clone(), Value { thousandths, at });
+        let before = self.values.insert(id.clone(), Value { thousandths, at });
+        if before.is_none_or(|before| now >= before.at + OLD) {
+            self.begin_anew(
+                |start| matches!(start, PlanStart::Value { sensor, .. } if sensor == id),
+            );
+        }
         for (number, one) in &mut self.plans {
             if matches!(&one.plan.start, PlanStart::Value { sensor, .. } if sensor == id)
                 && one.compare(thousandths)

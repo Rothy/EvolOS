@@ -65,7 +65,8 @@ struct One {
     /// When it switched something last.
     switched_at: Option<Duration>,
     run: Option<Run>,
-    /// The last days on which its time came.
+    /// The last days on which its time came. They are not saved: in autumn, one hour comes
+    /// twice, and after a restart between the two, a plan starts in the second one too.
     days: VecDeque<i64>,
     /// The value is beyond the limit, and was not back by the margin since then.
     is_beyond: Option<bool>,
@@ -133,7 +134,7 @@ impl Running {
         let mut old = core::mem::take(&mut self.plans);
         for (number, plan) in plans {
             let mut one = One::new(plan.clone(), now);
-            if let Some(before) = old.remove(&number) {
+            if let Some(mut before) = old.remove(&number) {
                 let is_same = Plan {
                     runs: plan.runs,
                     ..before.plan.clone()
@@ -142,6 +143,9 @@ impl Running {
                     self.drop_waiting(number, now);
                 }
                 if is_same {
+                    if !before.plan.runs {
+                        before.hold.begin_anew();
+                    }
                     let since = match before.plan.runs {
                         true => before.since,
                         false => now,
@@ -447,7 +451,8 @@ impl Running {
 
 /// What it switches.
 impl Running {
-    /// Everything but [`PlanDoes::While`].
+    /// Everything but [`PlanDoes::While`]. [`PlanDoes::Turns`] goes by what is known now, so
+    /// if it starts again before a slow lamp has answered, it switches on once more.
     fn start(&mut self, number: u32, now: Duration, world: &impl World) {
         let Some(one) = self.plans.get_mut(&number) else {
             return;

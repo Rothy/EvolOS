@@ -379,6 +379,29 @@ fn what_is_on_goes_off_after_a_restart() {
     });
 }
 
+/// The door is closed after the restart. Only what the plan had on goes off.
+#[test]
+fn a_lamp_of_a_person_stays_on_after_a_restart() {
+    quiet_and_busy(|| {
+        let mut home = Home::with_door(None);
+        home.make_plan(&door(PlanDoes::While));
+        home.save(true);
+        let by_nobody = home.kept.pop().unwrap();
+        home.open(true);
+        assert_eq!(home.obey(), lamp(true));
+        let by_plan = home.kept.pop().unwrap();
+        for (state, expected) in [(by_nobody, vec![]), (by_plan, lamp(false).to_vec())] {
+            let mut home = Home::empty();
+            home.name_door(Some(&state), ON);
+            assert_eq!(home.pass(3600), expected);
+            // The line breaks as well.
+            home.measure("lamp", ON);
+            home.name_door(None, ON);
+            assert_eq!(home.pass(3600), []);
+        }
+    });
+}
+
 /// The line breaks while it is on, and the state that comes back still has it.
 #[test]
 fn what_went_off_before_a_break_does_not_come_back() {

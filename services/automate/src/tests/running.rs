@@ -595,7 +595,8 @@ fn what_was_on_during_a_restart_goes_off_at_its_end() {
 fn what_lasts_is_as_it_should_be_after_a_restart() {
     for (is_open, is_on, expected) in [
         (true, false, vec![true]),
-        (false, true, vec![false]),
+        // No plan had it on.
+        (false, true, vec![]),
         (true, true, vec![]),
         (false, false, vec![]),
     ] {
@@ -603,7 +604,7 @@ fn what_lasts_is_as_it_should_be_after_a_restart() {
         stage.put("lamp", is_on, true);
         stage.contact(Some(is_open));
         assert_eq!(stage.lamp(), expected, "{is_open} {is_on}");
-        assert_eq!(stage.running.is_running(1), is_open);
+        assert_eq!(stage.running.is_running(1), is_open && !is_on);
     }
 
     // It was on, and its contact never comes back.
@@ -613,7 +614,12 @@ fn what_lasts_is_as_it_should_be_after_a_restart() {
     stage.restart(still.clone(), None);
     stage.wait(OLD.as_secs());
     assert_eq!(stage.did(), [(OLD.as_secs(), "lamp".into(), false)]);
-    // Or it does.
+    // Or it does, and the door is closed or still open.
+    stage.put("lamp", true, true);
+    stage.restart(still.clone(), None);
+    stage.wait(60);
+    stage.contact(Some(false));
+    assert_eq!(stage.lamp(), [false]);
     stage.put("lamp", true, true);
     stage.restart(still, None);
     stage.wait(60);
@@ -651,10 +657,97 @@ fn what_a_person_switches_in_between_stays() {
     stage.wait(3600);
     assert_eq!(stage.lamp(), []);
     assert!(!stage.running.is_running(1));
+    // And on by hand again, until the next start.
+    stage.put("lamp", true, true);
     stage.contact(Some(false));
     stage.wait(5);
+    assert_eq!(stage.lamp(), []);
     stage.contact(Some(true));
-    assert_eq!(stage.lamp(), [false, true]);
+    stage.wait(5);
+    stage.contact(Some(false));
+    assert_eq!(stage.lamp(), [true, false]);
+}
+
+/// Whatever begins anew: a lamp that a person switched on stays on, and one that is off
+/// goes on only if the door is open.
+#[test]
+fn what_lasts_never_works_against_a_person() {
+    let begins: [fn(&mut Stage, Option<bool>); 5] = [
+        |stage, _| stage.restart(Stills::default(), None),
+        |stage, _| stage.running.disconnected(stage.now),
+        |stage, door| {
+            let plan = stage.plans.remove(&1).unwrap();
+            stage.follow();
+            stage.contact(door);
+            stage.plans.insert(2, plan);
+            stage.follow();
+        },
+        |stage, door| {
+            stage.plans.get_mut(&1).unwrap().runs = false;
+            stage.follow();
+            stage.contact(door);
+            stage.plans.get_mut(&1).unwrap().runs = true;
+            stage.follow();
+        },
+        |stage, _| {
+            stage.contact(None);
+            stage.wait(OLD.as_secs());
+        },
+    ];
+    for (number, begin) in begins.into_iter().enumerate() {
+        for (is_on, is_open) in [(true, true), (true, false), (false, true), (false, false)] {
+            // It has just gone off with the door when a person comes.
+            let mut stage = Stage::with([door(true, PlanDoes::While)]);
+            stage.press();
+            stage.wait(5);
+            stage.contact(OFF);
+            stage.wait(5);
+            stage.did.clear();
+            stage.put("lamp", is_on, true);
+            begin(&mut stage, Some(is_open));
+            stage.contact(Some(is_open));
+            stage.wait(3600);
+            let expected = match (is_on, is_open) {
+                (false, true) => vec![true],
+                _ => vec![],
+            };
+            assert_eq!(stage.lamp(), expected, "{number} {is_on} {is_open}");
+            stage.contact(OFF);
+            stage.wait(3600);
+            assert_eq!(stage.is_on("lamp"), is_on, "{number} {is_open}");
+        }
+    }
+}
+
+/// Its device was away when the plan began, and it comes back with the light on.
+#[test]
+fn a_lamp_that_comes_back_switched_on_is_the_one_of_a_person() {
+    let mut stage = Stage::with([door(true, PlanDoes::While)]);
+    stage.answer = Some(UNREACHABLE);
+    stage.contact(ON);
+    assert_eq!(stage.lamp(), [true]);
+    stage.answer = Some(Ok(()));
+    stage.put("lamp", true, true);
+    stage.wait(3600);
+    stage.contact(OFF);
+    stage.wait(3600);
+    assert_eq!(stage.lamp(), []);
+}
+
+/// Nobody knows when it changed, and it can have been long ago.
+#[test]
+fn a_contact_that_was_away_for_long_is_only_learned() {
+    for (away, expected) in [(OLD.as_secs() - 1, vec![true]), (OLD.as_secs(), vec![])] {
+        let mut stage = Stage::with([door(true, PlanDoes::TurnsOn)]);
+        stage.contact(OFF);
+        stage.contact(None);
+        stage.wait(away);
+        stage.contact(ON);
+        stage.wait(60);
+        assert_eq!(stage.lamp(), expected, "{away}");
+        stage.press();
+        assert_eq!(stage.lamp(), [true], "it counts again");
+    }
 }
 
 #[test]
@@ -1139,6 +1232,31 @@ fn what_is_on_goes_off_also_if_holding_it_fails() {
         stage.wait(3600);
         assert!(!stage.is_on("lamp"), "{is_tried} {is_restart}");
     }
+}
+
+/// The hold finds the lamp on, while an "off" and a new start of others are on their way.
+#[test]
+fn a_hold_does_not_forget_the_start_of_another_plan() {
+    let off = warm(Side::Above, 25_000, PlanDoes::TurnsOff);
+    let short = warm(Side::Above, 90_000, PlanDoes::OnFor(4));
+    let mut stage = Stage::with([door(true, PlanDoes::While), off, short]);
+    stage.press();
+    stage.plans.get_mut(&1).unwrap().runs = false;
+    stage.restart(stage.running.still(), None);
+    stage.value(20_000);
+    stage.contact(ON);
+    stage.wait(1);
+    stage.answer = None;
+    stage.value(26_000);
+    stage.wait(1);
+    stage.running.attempt(3, true, stage.now, &stage.room);
+    stage.look();
+    stage.plans.get_mut(&1).unwrap().runs = true;
+    stage.follow();
+    stage.answer_all(&[Ok(()), Ok(())]);
+    stage.contact(OFF);
+    stage.wait(3600);
+    assert!(!stage.is_on("lamp"));
 }
 
 /// Answers come late, in their order, and some of them are a no. Whatever happens, the lamp

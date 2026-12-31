@@ -2,7 +2,9 @@
 //! operates this one.
 
 use super::*;
-use crate::{Hand, Missed, RemoteSession, What, WindowEvent, WindowRequest, tests::secrets::join};
+use crate::{
+    DeskState, Hand, Missed, RemoteSession, What, WindowEvent, WindowRequest, tests::secrets::join,
+};
 
 /// The second computer has the same file of keys, and a person opened it there.
 fn with_kitchen(mut home: Home) -> Home {
@@ -13,8 +15,34 @@ fn with_kitchen(mut home: Home) -> Home {
     home
 }
 
+/// What the computer with the list says about the devices, on the screen of the other one.
+/// The service there does not ask for it yet.
+fn show_in_kitchen(home: &mut Home) {
+    let is_about_devices = |event: &DevicesEvent| {
+        matches!(
+            event,
+            DevicesEvent::Device(_)
+                | DevicesEvent::Function { .. }
+                | DevicesEvent::Changed { .. }
+                | DevicesEvent::Removed(_)
+                | DevicesEvent::DeviceWifi(_)
+                | DevicesEvent::WifiRules { .. }
+                | DevicesEvent::Moving(_)
+        )
+    };
+    let heard = home.pcs[0].heard.iter();
+    let mut heard: Vec<_> = heard.filter(|one| is_about_devices(one)).cloned().collect();
+    heard.push(DevicesEvent::Desk(DeskState::Open));
+    for event in heard {
+        home.pcs[1].app.device(event);
+    }
+    home.pcs[1].wake_chat();
+    home.settle();
+}
+
+/// It has no line to a device, and the password stays where it is.
 #[test]
-fn a_second_manager_sees_the_rules_and_moves_nothing() {
+fn another_computer_sees_and_changes_the_rules_and_moves_nothing() {
     let mut home = with_kitchen(shed());
     choose_for_shed(&mut home, NAME, None);
     move_three(&mut home, NAME);
@@ -25,16 +53,34 @@ fn a_second_manager_sees_the_rules_and_moves_nothing() {
 
     home.seat = 1;
     open_page(&mut home);
-    home.wait_for("manages your devices. Change their Wi-Fi there.", 0);
+    show_in_kitchen(&mut home);
     home.wait_for("Room: Shed: Harbour", 0);
-    home.wait_for("4 devices use it.", 0);
-    for button in ["Change", "Remove", "Move it", "Another Wi-Fi for a group"] {
+    home.wait_for("3 of 4 are in it", 0);
+    home.wait_for(
+        "To move the other one, open this page on the computer that keeps your list.",
+        0,
+    );
+    for button in [
+        "Change",
+        "Remove",
+        "Another Wi-Fi for a group",
+        "Open its page",
+    ] {
+        assert!(home.pc().place_of(button).is_some(), "{button}");
+    }
+    for button in ["Move it", "Move the other one", "Type the password again"] {
         assert_eq!(home.pc().place_of(button), None, "{button}");
     }
+    // Nobody types a password here for a device that is somewhere else.
+    home.click("Another Wi-Fi for a group");
+    home.click(GROUP);
+    home.wait_for(NAME, 0);
+    home.never_says("Type the password");
+    assert_eq!(home.pc().place_of("A Wi-Fi that is not here"), None);
     home.assert_rest();
     assert_eq!(home.moving(), None);
 
-    // Now it manages the devices. It still waits for a person.
+    // Now it keeps the list. It still waits for a person.
     let kitchen = home.pcs[1].own_key();
     home.pcs[0]
         .devices
@@ -66,8 +112,11 @@ fn a_move_that_a_handover_ended_can_begin_again() {
     }
     open_page(&mut home);
     home.wait_for("1 of 3 is in it", 120);
-    home.wait_for("The move ended when another computer was chosen", 0);
-    home.never_says("manages your devices");
+    home.wait_for(
+        "The move ended when the list of your devices went to another computer",
+        0,
+    );
+    home.never_says("keeps your list");
     home.click("Move the other 2");
     home.click("Move them");
     assert_eq!(home.until_the_end(2 * TURN), MoveEnd::Done);

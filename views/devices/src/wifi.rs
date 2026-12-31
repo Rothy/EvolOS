@@ -166,6 +166,11 @@ impl Wifi {
         self.rules.as_deref().unwrap_or_default()
     }
 
+    /// Nobody says any more how far a move is, or where the devices are.
+    pub fn forget_moves(&mut self) {
+        (self.moving, self.pace, self.filter) = (None, None, None);
+    }
+
     /// The move that goes on now.
     pub fn runs(&self) -> Option<&Moving> {
         let moving = self.moving.as_ref();
@@ -423,7 +428,7 @@ impl Devices {
     pub(crate) fn about_wifi(&self, act: Act) -> u64 {
         let text = |label: Label| self.words.text(label);
         match act {
-            Act::Choose(place) => key_of(&self.wifi.networks.usable.get(place)),
+            Act::Choose(place) => key_of(&self.choices().get(place)),
             Act::Group(label) => key_of(&text(label)),
             Act::Change(label) | Act::Move(label) | Act::Retype(label) => {
                 let row = self.row_of(label);
@@ -454,8 +459,7 @@ impl Devices {
                 self.wifi.filter = None;
                 self.list = Default::default();
             }
-            // A passive manager only shows the rules.
-            _ if self.is_passive() || self.wifi.rules.is_none() => {}
+            _ if self.wifi.rules.is_none() => {}
             Act::AskGroup => self.ask_group(),
             Act::Group(label) | Act::Change(Some(label)) => self.ask_network_for(Some(label)),
             Act::Change(None) => self.ask_network_for(None),

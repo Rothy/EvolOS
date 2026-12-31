@@ -14,10 +14,14 @@ mod access_tests;
 mod apart;
 #[cfg(test)]
 mod apart_tests;
+mod asked;
 mod board;
 mod computer;
 #[cfg(test)]
 mod computer_tests;
+mod desk;
+#[cfg(test)]
+mod desk_tests;
 mod firmware;
 #[cfg(test)]
 mod firmware_tests;

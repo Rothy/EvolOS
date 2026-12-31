@@ -207,7 +207,7 @@ pub fn not_paired(problem: &PairingProblem) -> String {
         PairingProblem::Name => "Another device has this name.".into(),
         PairingProblem::Full => "There is no room for another device.".into(),
         PairingProblem::Passive => {
-            "This EvolOS keeps a copy for its unit. Pair the device on the active manager.".into()
+            "Another computer looks after your devices. Pair the device there.".into()
         }
         PairingProblem::NoPassword => {
             "EvolOS does not know the password of this Wi-Fi. Open your keys, or type it.".into()
@@ -346,7 +346,7 @@ fn describe(one: &Plugged) -> (String, String) {
 }
 
 /// What the dialog for pairing asks.
-pub(crate) fn draw_pair(scene: &mut Scene, at: At, draft: &mut Draft) -> i32 {
+pub(crate) fn draw_pair(scene: &mut Scene, at: At, draft: &mut Draft, has_unit: bool) -> i32 {
     let mut flow = Flow::new(at);
     if draft.saving.is_some() {
         let step = if draft.step.is_empty() {
@@ -358,8 +358,13 @@ pub(crate) fn draw_pair(scene: &mut Scene, at: At, draft: &mut Draft) -> i32 {
         flow.near(|at| scene.note(at, "Leave the cable where it is. This can take a minute."));
         return flow.height();
     }
-    let text = "The device then belongs to this EvolOS and takes new firmware from it. After that, \
-                it needs the cable only for power.";
+    let text = if has_unit {
+        "The device then belongs to your unit and takes new firmware from it. After that, it needs \
+         the cable only for power."
+    } else {
+        "The device then belongs to this EvolOS and takes new firmware from it. After that, it \
+         needs the cable only for power."
+    };
     flow.add(|at| scene.body(at, text));
     flow.add(|at| {
         field(

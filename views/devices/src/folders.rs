@@ -136,7 +136,7 @@ impl Devices {
     pub(crate) fn listed(&self) -> (Vec<Folder>, Vec<&Device>) {
         let found = self.found();
         let is_searching = !self.search.text().trim().is_empty()
-            || self.shows != Show::All
+            || self.shown() != Show::All
             || self.wifi.filter.is_some();
         let Some(&group) = self.levels.get(self.path.len()).filter(|_| !is_searching) else {
             return (Vec::new(), found);

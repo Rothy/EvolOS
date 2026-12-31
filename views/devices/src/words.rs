@@ -33,7 +33,7 @@ pub fn explain(problem: &DeviceProblem) -> String {
                                        is not known."
             .into(),
         DeviceProblem::Passive => {
-            "This EvolOS keeps a copy for its unit. Do this on the active manager.".into()
+            "Another computer looks after your devices. Do this there.".into()
         }
         DeviceProblem::Busy => "The device has too much to do. Try again in a moment.".into(),
         DeviceProblem::TooMany => "A device cannot have so many functions.".into(),
@@ -62,7 +62,7 @@ pub fn explain(problem: &DeviceProblem) -> String {
             "The device obeys another EvolOS now. Nothing was changed.".into()
         }
         DeviceProblem::Refused(Refusal::Signature) => {
-            "The device does not take firmware from this EvolOS yet. Plug it in over USB and pair it \
+            "The device does not take firmware from EvolOS yet. Plug it in over USB and pair it \
              again."
                 .into()
         }
@@ -109,9 +109,7 @@ pub fn explain(problem: &DeviceProblem) -> String {
                 .into()
         }
         DeviceProblem::Name => "Another device has this name.".into(),
-        DeviceProblem::UnknownIntroduction => {
-            "The devices do not know each other any more.".into()
-        }
+        DeviceProblem::UnknownIntroduction => "The devices do not know each other any more.".into(),
         DeviceProblem::Refused(_) => "The device refused this. Nothing was changed.".into(),
         DeviceProblem::Nonsense => {
             "The device answered something that makes no sense, so its state is not known.".into()

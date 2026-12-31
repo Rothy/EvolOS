@@ -22,7 +22,7 @@ use crate::{
     cards::value,
     state::{Action, Automation},
     things::Kept,
-    view::{LAMP, Scene, WIDE, WITH_ACTIVE, WITH_OTHER, is_seen},
+    view::{LAMP, Scene, WIDE, WITH_KEEPER, WITH_OTHER, is_seen},
     words::{long_ago, origin, plain, state_name},
 };
 
@@ -132,7 +132,7 @@ impl Automation {
             DevicesState::Passive if matches!(self.runs, Runs::Elsewhere { .. }) => {
                 WITH_OTHER.into()
             }
-            DevicesState::Passive => WITH_ACTIVE.into(),
+            DevicesState::Passive => WITH_KEEPER.into(),
             DevicesState::Missing => words::NOT_TOLD.into(),
             DevicesState::Active => line.how.sentence(),
         };

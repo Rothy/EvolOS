@@ -1,6 +1,8 @@
 use evolos_device::PublicKey;
 use evolos_elements::{font::Fonts, paint::Shape};
-use evolos_protocol::{Contact, DevicesEvent, DevicesRequest, Key, ManagerInfo, UnitInfo, keys};
+use evolos_protocol::{
+    Contact, DeskState, DevicesEvent, DevicesRequest, Key, ManagerInfo, UnitInfo, keys,
+};
 
 use crate::{Action, Devices, state::Question};
 
@@ -207,9 +209,10 @@ fn nobody_agrees_to_what_is_not_possible_any_more() {
 }
 
 #[test]
-fn only_the_active_manager_moves_automation() {
+fn only_the_computer_with_the_list_moves_automation() {
     for me in [KITCHEN, OFFICE] {
         let mut view = with(unit(me, KITCHEN));
+        view.event(DevicesEvent::Desk(DeskState::Open));
         view.act(Action::AskUnit);
         for action in [
             Action::AskRunThere(KITCHEN),
@@ -244,10 +247,13 @@ fn every_evolos_shows_who_runs_automation_only_if_it_is_separated() {
 
 #[test]
 fn whoever_removes_an_evolos_learns_that_automation_comes_back() {
-    let text = "Automation runs on this EvolOS again";
-    let view = with(unit(CELLAR, KITCHEN));
-    assert!(view.remove_manager_text(KITCHEN).1.contains(text));
-    assert!(!view.remove_manager_text(OFFICE).1.contains(text));
+    // Somebody at any other computer of the unit can remove it.
+    let text = "Automation runs on the computer that keeps your list again";
+    for me in [CELLAR, OFFICE] {
+        let view = with(unit(me, KITCHEN));
+        assert!(view.remove_manager_text(KITCHEN).1.contains(text));
+        assert!(!view.remove_manager_text(OFFICE).1.contains(text));
+    }
 }
 
 /// The kitchen took over the devices, and Automation came along.
@@ -260,12 +266,10 @@ fn after_a_change(me: PublicKey) -> UnitInfo {
     unit
 }
 
-/// What the page of another EvolOS and its questions say is only true on the active
-/// manager.
+/// What these questions say is not true any more once that computer keeps the list.
 #[test]
-fn a_page_ends_once_the_devices_are_managed_there() {
+fn a_question_ends_once_the_list_is_there() {
     for question in [
-        Action::AskManager(KITCHEN),
         Action::AskRunThere(KITCHEN),
         Action::AskRemoveManager(KITCHEN),
     ] {
@@ -275,11 +279,33 @@ fn a_page_ends_once_the_devices_are_managed_there() {
         assert_ne!(view.question, Some(Question::Unit), "nothing changed");
         show(&mut view, after_a_change(CELLAR));
         assert_eq!(view.question, Some(Question::Unit), "{question:?}");
-        assert!(says(&mut view, "This EvolOS is a passive manager."));
+        assert!(says(&mut view, "Keeps the list now. Connected"));
         assert!(!says(&mut view, "Automation"), "nobody separated it");
         view.act(Action::Agree);
         assert_eq!(view.take_effects(), []);
     }
+}
+
+#[test]
+fn the_page_of_a_computer_stays_and_says_that_the_list_is_there() {
+    let mut view = with(unit(CELLAR, CELLAR));
+    view.act(Action::AskManager(KITCHEN));
+    assert!(says(&mut view, "This computer keeps the list"));
+    assert!(has(&mut view, Action::ChangeActive, SIZE));
+    show(&mut view, after_a_change(CELLAR));
+    assert_eq!(view.question, Some(Question::Manager(KITCHEN)));
+    assert!(says(&mut view, "It keeps the list of your devices"));
+    for action in [
+        Action::ChangeActive,
+        Action::AskRemoveManager(KITCHEN),
+        Action::AskRunThere(KITCHEN),
+        Action::RunHere,
+    ] {
+        assert!(!has(&mut view, action, SIZE), "{action:?}");
+        view.act(action);
+        assert_eq!(view.question, Some(Question::Manager(KITCHEN)));
+    }
+    assert_eq!(view.take_effects(), []);
 }
 
 #[test]

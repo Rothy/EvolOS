@@ -38,7 +38,7 @@ impl Devices {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::{Action, tests::*, wifi::Step};
     use evolos_device::PublicKey;
@@ -83,6 +83,11 @@ mod tests {
         })
     }
 
+    /// Each kind once.
+    pub(crate) fn every() -> Vec<Question> {
+        core::iter::successors(after(None), |&last| after(Some(last))).collect()
+    }
+
     #[test]
     fn each_question_has_its_own_number() {
         let key = |number| PublicKey([number; 32]);
@@ -95,11 +100,7 @@ mod tests {
             Question::RemoveManager(key(2)),
             Question::Function(Some(0)),
         ];
-        let mut last = None;
-        while let Some(question) = after(last) {
-            questions.push(question);
-            last = Some(question);
-        }
+        questions.extend(every());
         let mut keys = BTreeSet::new();
         for question in questions {
             view.question = Some(question);

@@ -334,6 +334,34 @@ fn devices_that_are_named_need_nothing_connected() {
     });
 }
 
+/// The old one is only gone once all are named, and the new one comes before that.
+#[test]
+fn a_new_device_finds_its_place_in_a_full_list() {
+    let numbered = |number: usize| {
+        let mut device = device(0, &["Room: Kitchen"]);
+        device.owner[..2].copy_from_slice(&(number as u16).to_be_bytes());
+        device
+    };
+    let mut home = Home::empty();
+    home.automation.devices_connected(home.time);
+    home.tell(ControlEvent::Active(true));
+    for number in 0..MAX_DEVICES {
+        home.tell(ControlEvent::Device(numbered(number)));
+    }
+    home.tell(ControlEvent::Complete);
+    home.tell(ControlEvent::Away);
+    home.tell(ControlEvent::Active(true));
+    // The new one comes first, and an old one from the middle is gone.
+    let gone = MAX_DEVICES / 2;
+    let there = (0..=MAX_DEVICES).rev().filter(|number| *number != gone);
+    for number in there.clone() {
+        home.tell(ControlEvent::Device(numbered(number)));
+    }
+    home.tell(ControlEvent::Complete);
+    let expected = there.map(numbered).map(|device| (device.owner, device));
+    assert_eq!(home.devices, expected.collect());
+}
+
 #[test]
 fn a_mad_device_management_names_only_so_many_devices() {
     let mut home = Home::with(&[]);

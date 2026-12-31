@@ -102,10 +102,10 @@ impl Devices {
 
     fn learn(&mut self, device: NetDevice) {
         let owner = device.owner;
-        let old = self.all.get(&owner);
-        if old.is_none() && self.all.len() >= MAX_DEVICES {
+        if !self.all.contains_key(&owner) && !self.has_room() {
             return;
         }
+        let old = self.all.get(&owner);
         let name = short(device.name, MAX_NAME);
         let tags = device.tags.into_iter().filter(Tag::is_valid);
         let tags: Vec<Tag> = tags.take(MAX_TAGS).collect();
@@ -121,6 +121,20 @@ impl Devices {
             is_told,
         };
         self.all.insert(owner, one);
+    }
+
+    /// One that was not named on this channel gives its place away. If it is named later,
+    /// it finds one in the same way.
+    fn has_room(&mut self) -> bool {
+        if self.all.len() >= MAX_DEVICES {
+            let mut all = self.all.iter();
+            let unnamed = all.find(|(_, one)| !one.is_named);
+            let Some(unnamed) = unnamed.map(|(owner, _)| *owner) else {
+                return false;
+            };
+            self.forget(unnamed);
+        }
+        true
     }
 
     fn forget_unnamed(&mut self) {

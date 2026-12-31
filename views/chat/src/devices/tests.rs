@@ -258,6 +258,48 @@ fn nobody_claims_to_know_what_became_of_a_lost_order() {
     assert_eq!(app.status().0, "\"garden light\" is on.");
 }
 
+/// Another computer keeps the list, and the order went there or not.
+#[test]
+fn an_order_without_an_answer_is_never_called_done() {
+    let ended = "The connection to the computer that keeps your list ended before the answer, so \
+                 nobody knows whether this was done. You see it here once it answers.";
+    let silent = "The computer that keeps your list does not answer at the moment, so this was \
+                  not changed. Try again.";
+    let done = "\"garden light\" is on";
+    for (problem, text) in [
+        (DeviceProblem::LineEnded, Some(ended)),
+        (DeviceProblem::NotReached, Some(silent)),
+        (DeviceProblem::ChangedMeanwhile, None),
+        (DeviceProblem::Busy, None),
+        (DeviceProblem::Passive, None),
+    ] {
+        let expected = text.map_or_else(|| explain(&problem), String::from);
+        // With a model, and without one.
+        let mut app = at_home();
+        let wish = "I want the garden light on";
+        exchange(&mut app, wish, LIGHT_ON, End::Finished);
+        let id = switched(&mut app)[0].0;
+        let problem = || problem.clone();
+        app.device(DevicesEvent::Failed {
+            id,
+            problem: problem(),
+        });
+        assert_eq!(answer(&app), expected);
+        assert!(!app.did.as_ref().unwrap().contains(done));
+
+        enter(&mut app, "turn on the garden light");
+        let id = switched(&mut app)[0].0;
+        app.device(DevicesEvent::Failed {
+            id,
+            problem: problem(),
+        });
+        assert_eq!(app.status(), (expected, true));
+        // What comes later belongs to nothing any more.
+        app.device(DevicesEvent::State { id, on: true });
+        assert!(!app.status().0.contains(done));
+    }
+}
+
 /// What the model reads before the question.
 fn facts(app: &mut App, question: &str) -> String {
     enter(app, question);

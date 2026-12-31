@@ -197,6 +197,7 @@ impl App {
             Consent::Always => true,
         };
         if asks {
+            self.note_order(call);
             self.question = Some(Question::Call(call));
             self.focus = Some(Action::Cancel);
         } else {

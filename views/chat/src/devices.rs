@@ -81,10 +81,14 @@ impl App {
                     self.screen_is_shown(session.clone());
                 }
                 let has_rules = matches!(event, DevicesEvent::WifiRules { last: true, .. });
+                let whole = self.asked_by_automation.whole_device(&event);
                 let groups = self.groups_on_card();
                 self.devices.event(event);
                 if has_rules {
                     self.note_rules(&groups);
+                }
+                if let Some(device) = whole {
+                    self.close_what_changed(device);
                 }
                 return;
             }

@@ -50,7 +50,7 @@ Without `--go`, it only says which pictures are new. With it, it sends them and 
 
 ## How it gets online
 
-[`website.yml`](../.github/workflows/website.yml) builds and publishes the website after each change to `main` or to the wiki. A new version is there after a few minutes. If a link leads nowhere, the build stops and the website stays as it was.
+[`website.yml`](../.github/workflows/website.yml) builds and publishes the website after each change to `main` or to the wiki. A new version is there after a few minutes, a picture that replaces another one after up to two hours. GitHub does not report a change of the wiki that is only a picture: it goes online with the next change of a page or of `main`. If a link leads nowhere, the build stops and the website stays as it was.
 
 The files are in a storage account at Azure, behind Azure Front Door. The workflow logs in without a password and can change only these files. It also makes the small versions of new pictures, with a key that only it and the maintainer can read. If that fails, the website shows the pictures as they are.
 

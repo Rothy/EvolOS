@@ -20,9 +20,11 @@ ROOM_TO_GROW = 16 << 20
 # Only tests set them. A build for people never sees them.
 TEST_KEY = "EVOLOS_TEST_UPDATE_KEY"
 TEST_ROOT = "EVOLOS_TEST_ROOT"
+# The release with the newest version for our own test PCs, see docs/adr/0078-test-channel.md.
+TEST_CHANNEL = "EVOLOS_TEST_CHANNEL"
 # How many seconds the minutes of automations have.
 TEST_MINUTE = "EVOLOS_TEST_MINUTE"
-ONLY_TESTS = (TEST_KEY, TEST_ROOT, TEST_MINUTE)
+ONLY_TESTS = (TEST_KEY, TEST_ROOT, TEST_CHANNEL, TEST_MINUTE)
 
 
 def has_key(keys: str) -> bool:

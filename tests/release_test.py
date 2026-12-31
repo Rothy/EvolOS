@@ -10,8 +10,9 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "tools"))
 
 import release  # noqa: E402
+import test_channel  # noqa: E402
 from versions import (  # noqa: E402
-    KERNEL, LIST_FILE, PAGE, ROOM_TO_GROW, TEST_KEY, check_room, place_bytes, write_list,
+    KERNEL, KEYS, LIST_FILE, PAGE, ROOM_TO_GROW, TEST_CHANNEL, TEST_KEY, check_room, place_bytes, write_list,
 )
 
 FILES = {KERNEL: b"kernel", "MANAGER.ELF": b"manager", "CLOCK.ELF": b"clock"}
@@ -80,9 +81,37 @@ def a_version_fits_into_its_place(folder: Path) -> None:
 def nothing_begins_with_test_keys_or_changes() -> None:
     public = "ssh-ed25519 AAAA maintainer"
     assert TEST_KEY in ends(release.check_beginning, {TEST_KEY: public}, public, "")
+    assert TEST_CHANNEL in ends(release.check_beginning, {TEST_CHANNEL: "test"}, public, "")
     assert "Nobody may sign" in ends(release.check_beginning, {}, "# ssh-ed25519 later", "")
     assert "without a commit" in ends(release.check_beginning, {}, public, " M README.md")
     release.check_beginning({}, public, "")
+
+
+def a_test_pc_trusts_one_more_key(folder: Path) -> None:
+    """People never trust the key for tests. A test PC still takes the published drivers."""
+    key = test_channel.make_key(folder / "keys" / "channel")
+    assert test_channel.make_key(key) == key, "it stays the same"
+    public = key.with_suffix(".pub").read_text(encoding="utf-8").strip()
+    maintainers = KEYS.read_text(encoding="utf-8")
+    assert public not in maintainers
+    trusted = test_channel.for_test(key)[TEST_KEY]
+    assert public in trusted.splitlines()
+    assert all(line in trusted for line in maintainers.splitlines() if line.startswith("ssh-ed25519 "))
+    text = make_version(folder / "test-version")
+    assert release.sign(text, key, trusted).startswith(text.read_bytes())
+    assert "does not trust" in ends(release.sign, text, key, maintainers)
+
+
+def test_versions_only_grow() -> None:
+    first, name = test_channel.name_of(60 * 30_000_000, "0123456789abcdef")
+    later, _ = test_channel.name_of(60 * 30_000_001, "0123456789abcdef")
+    assert release.current()[0] < first < later < 2**32
+    assert name == f"{release.current()[1]}-test.01234567"
+
+
+def the_list_is_uploaded_last(folder: Path) -> None:
+    files = [folder / name for name in (LIST_FILE, "CLOCK.ELF", "EvolOS-1.zip", KERNEL)]
+    assert [file.name for file in test_channel.in_order(files)] == ["CLOCK.ELF", KERNEL, LIST_FILE]
 
 
 if __name__ == "__main__":
@@ -90,5 +119,8 @@ if __name__ == "__main__":
         a_release_has_all_files(Path(tmp))
         a_key_that_evolos_does_not_know_is_refused(Path(tmp))
         a_version_fits_into_its_place(Path(tmp))
+        a_test_pc_trusts_one_more_key(Path(tmp))
+        the_list_is_uploaded_last(Path(tmp))
+    test_versions_only_grow()
     nothing_begins_with_test_keys_or_changes()
     print("OK: a version is signed, and nobody else can do it.")

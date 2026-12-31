@@ -339,6 +339,8 @@ fn every_sentence_asks_at_most_one_thing() {
         (NoPlan::Gone, 0),
         (NoPlan::Full, 0),
         (NoPlan::NotNow, 0),
+        (NoPlan::Elsewhere(None), 0),
+        (NoPlan::Elsewhere(Some(nasty())), 0),
     ] {
         let (text, asks) = plan::why_not(&problem);
         assert_eq!((text.matches('?').count(), asks), (asked, asked == 1));

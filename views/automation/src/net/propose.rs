@@ -4,7 +4,7 @@
 use alloc::{format, string::String, vec::Vec};
 use evolos_actions::{OneDay, PlanWish, StartWish};
 use evolos_elements::names::small;
-use evolos_protocol::{PlanDoes, PlanStart, Target, ThingKind};
+use evolos_protocol::{DevicesState, PlanDoes, PlanStart, Target, ThingKind};
 
 use super::{
     draft::{Draft, DraftStep, next_day},
@@ -14,6 +14,7 @@ use super::{
     words,
 };
 use crate::{
+    apart::Runs,
     groups::{value_name, words as group_words},
     nets::About,
     plans::{Meant, NoPlan},
@@ -292,7 +293,11 @@ impl Automation {
         }
         let open = self.nets.open().filter(|_| self.may_change_nets());
         let Some((open, _)) = open else {
-            return Err(NoPlan::NotNow);
+            return Err(match (&self.runs, self.devices) {
+                (Runs::Elsewhere { on, .. }, _) => NoPlan::Elsewhere(Some(on.clone())),
+                (_, DevicesState::Passive) => NoPlan::Elsewhere(None),
+                _ => NoPlan::NotNow,
+            });
         };
         if about != Meant::Draft && self.has_unsaved() {
             return Err(NoPlan::Unsaved);

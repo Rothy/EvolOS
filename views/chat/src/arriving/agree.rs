@@ -2,12 +2,12 @@
 
 use alloc::string::String;
 use evolos_device::Access;
-use evolos_devices_view::access;
+use evolos_devices_view::{Action as Change, WifiAct, access};
 use evolos_protocol::{DevicesRequest, KeysRequest, KeysState, PairWifi};
 use evolos_setup::{Effect as Request, Section};
 
 use super::{Act, LETS, Stage, Way, guess::Usable, words};
-use crate::app::{App, Effect};
+use crate::app::{App, Effect, View};
 
 impl App {
     /// The button that agrees.
@@ -67,9 +67,11 @@ impl App {
                     let way = if is_open { Way::Open } else { Way::Known };
                     card.way = Some(way(name));
                     card.is_chosen = true;
+                    card.tag = None;
                     self.go(Stage::Offer, String::new());
                 }
             }
+            Act::Group(place) => self.choose_group(place),
             Act::Type => {
                 self.arriving.network.clear();
                 self.go(Stage::Type, String::new());
@@ -81,6 +83,12 @@ impl App {
                 self.finish_card();
             }
             Act::Show => self.show_arrived(),
+            Act::Rules => {
+                self.arriving.later = self.arriving.card.as_ref().map(|card| card.port);
+                self.finish_card();
+                self.show(View::Devices);
+                self.devices.act(Change::Wifi(WifiAct::Open));
+            }
             Act::Save => {
                 self.finish_card();
                 self.open(Section::Network);
@@ -122,6 +130,9 @@ impl App {
             return;
         };
         card.is_chosen = true;
+        // The tag belongs to the Wi-Fi that was chosen with it.
+        let is_same = card.way.as_ref().is_some_and(|way| way.name() == name);
+        card.tag = card.tag.take().filter(|_| is_same);
         let Access {
             password: typed, ..
         } = &access;

@@ -7,6 +7,7 @@ use alloc::{
 };
 use core::fmt;
 use evolos_device::{Link, NetworkStatus};
+use evolos_devices_view::Networks;
 use evolos_protocol::{ForDevices, KeysState, KnownWifi, Safety, WifiState};
 
 /// A network that a device can use without typing anything.
@@ -109,6 +110,12 @@ impl<'a> Around<'a> {
         matches!(self.wifi, WifiState::Joined { name: mine, .. } if mine == name)
     }
 
+    /// The network of this PC, if devices can join it.
+    pub fn fits(self) -> Option<&'a str> {
+        let mine = self.mine().filter(|(_, fits, _)| *fits == ForDevices::Fits);
+        mine.map(|(name, ..)| name)
+    }
+
     /// Whether this PC is about to find out if devices can join this network.
     pub fn is_joining(self, name: &str) -> bool {
         matches!(self.wifi, WifiState::Joining(mine) if mine == name)
@@ -166,14 +173,45 @@ impl<'a> Around<'a> {
         all
     }
 
-    /// Nobody asks about a device in the list while it is well where it is.
-    pub fn guess(self, status: &NetworkStatus, is_in_the_list: bool) -> Guess {
+    /// For the page of the devices. Networks without a password are not in it, because the
+    /// keys do not know them.
+    pub fn for_page(self) -> Networks {
+        let usable = self.usable().into_iter().filter(|one| !one.is_open);
+        let mut only_wpa3 = self.only_wpa3.to_vec();
+        let (mut mine, mut joining) = (None, None);
+        match self.wifi {
+            WifiState::Joining(name) => joining = Some(name.clone()),
+            WifiState::Joined { name, .. } => {
+                mine = Some(name.clone());
+                only_wpa3.extend(self.is_only_wpa3(name).then(|| name.clone()));
+            }
+            _ => {}
+        }
+        Networks {
+            usable: usable.map(|one| one.name).collect(),
+            only_wpa3,
+            mine,
+            joining,
+            keys: self.keys,
+            ..Networks::default()
+        }
+    }
+
+    /// Nobody asks about a device in the list while it is well where it is. What a rule
+    /// says about it, a person decided before.
+    pub fn guess(self, status: &NetworkStatus, is_in_the_list: bool, rule: Option<&str>) -> Guess {
         if let Link::Connected { name, .. } = &status.link
             && !is_in_the_list
         {
             return Guess::Stay(name.as_str().into());
         }
         let mut usable = self.usable();
+        if let Some(name) = rule.filter(|name| !self.is_only_wpa3(name)) {
+            return match usable.into_iter().find(|one| one.name == name) {
+                Some(one) => Guess::Use(one),
+                None => self.without_password(name),
+            };
+        }
         if let Some((name, ForDevices::Fits, _)) = self.mine() {
             return match usable.into_iter().next().filter(|one| one.name == name) {
                 Some(one) => Guess::Use(one),
@@ -252,7 +290,7 @@ mod tests {
             keys,
         };
         let failed = Link::Connecting(Some(NetworkProblem::NotFound));
-        around.guess(&status(failed), false)
+        around.guess(&status(failed), false, None)
     }
 
     fn with(name: &str) -> Guess {
@@ -278,8 +316,11 @@ mod tests {
             signal: -50,
         };
         let link = status(link);
-        assert_eq!(around.guess(&link, false), Guess::Stay("Garage".into()));
-        assert_eq!(around.guess(&link, true), Guess::Unlock);
+        assert_eq!(
+            around.guess(&link, false, None),
+            Guess::Stay("Garage".into())
+        );
+        assert_eq!(around.guess(&link, true, None), Guess::Unlock);
     }
 
     #[test]
@@ -395,5 +436,69 @@ mod tests {
         let names: Vec<String> = around.usable().into_iter().map(|one| one.name).collect();
         assert_eq!(names, vec!["Garage", "Home"]);
         assert_eq!(around.doubt(), Some(Doubt::Unheard("Home".into())));
+    }
+
+    /// What a person decided for all devices comes before the Wi-Fi of this PC, but not
+    /// before where the device is already.
+    #[test]
+    fn a_rule_wins_over_the_wifi_of_this_pc() {
+        let wifi = joined("Home", ForDevices::Fits, Safety::Wpa2);
+        let networks = ["Home", "Garage"].map(|name| KnownWifi {
+            name: name.into(),
+            is_own: false,
+        });
+        let only_wpa3 = [String::from("New")];
+        let mut around = Around {
+            wifi: &wifi,
+            networks: &networks,
+            only_wpa3: &only_wpa3,
+            keys: KeysState::Open,
+        };
+        let off = status(Link::Off);
+        let with_rule = |around: Around, name| around.guess(&off, false, Some(name));
+        assert_eq!(with_rule(around, "Garage"), with("Garage"));
+        assert_eq!(with_rule(around, "Attic"), Guess::Type("Attic".into()));
+        assert_eq!(with_rule(around, "New"), with("Home"), "nobody can join it");
+        let link = status(Link::Connected {
+            name: "Home".try_into().unwrap(),
+            addresses: Default::default(),
+            signal: -50,
+        });
+        let stays = around.guess(&link, false, Some("Garage"));
+        assert_eq!(stays, Guess::Stay("Home".into()));
+        let known = around.guess(&link, true, Some("Garage"));
+        assert_eq!(known, with("Garage"));
+        around.keys = KeysState::Locked;
+        assert_eq!(with_rule(around, "Attic"), Guess::Unlock);
+        around.keys = KeysState::Unknown;
+        assert_eq!(with_rule(around, "Attic"), Guess::Wait);
+    }
+
+    #[test]
+    fn the_page_of_the_devices_gets_only_what_devices_can_join() {
+        let networks = ["Home", "Garage", "Old"].map(|name| KnownWifi {
+            name: name.into(),
+            is_own: false,
+        });
+        let only_wpa3 = [String::from("Old")];
+        let page = |wifi: &WifiState| {
+            let around = Around {
+                wifi,
+                networks: &networks,
+                only_wpa3: &only_wpa3,
+                keys: KeysState::Open,
+            };
+            around.for_page()
+        };
+        let mine = page(&joined("Garage", ForDevices::Fits, Safety::Wpa2));
+        assert_eq!(mine.usable, ["Garage", "Home"]);
+        assert_eq!((mine.mine.as_deref(), mine.joining), (Some("Garage"), None));
+        let mine = page(&joined("Home", ForDevices::OnlyWpa3, Safety::Wpa3));
+        assert_eq!(mine.usable, ["Garage"]);
+        assert_eq!(mine.only_wpa3, ["Old", "Home"]);
+        let mine = page(&joined("Cafe", ForDevices::Fits, Safety::Open));
+        assert_eq!(mine.usable, ["Home", "Garage"], "no password, no choice");
+        let mine = page(&WifiState::Joining("Home".into()));
+        assert_eq!(mine.joining.as_deref(), Some("Home"));
     }
 }

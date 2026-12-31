@@ -82,8 +82,11 @@ impl App {
         let is_known = met.is_some_and(|met| met.known.is_some());
         // Its page asks about outputs, and is the place to say what is connected.
         let has_page = met.is_none_or(|met| met.steers || met.measures.is_empty());
-        let (port, is_hidden) = (card.port, card.is_hidden);
+        let (port, is_hidden, tag) = (card.port, card.is_hidden, card.tag.clone());
         self.devices.note_paired(port, device);
+        if let Some(tag) = tag.filter(|_| !is_known) {
+            self.devices.give_tag(device, tag);
+        }
         if !self.arriving.done.contains(&port) {
             self.arriving.done.push(port);
         }

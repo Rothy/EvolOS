@@ -27,6 +27,14 @@ impl App {
         } else {
             Vec::new()
         };
+        let groups = self.groups_in_words();
+        let of_groups = groups.iter().enumerate();
+        let of_groups = of_groups.map(|(place, (tag, detail))| Entry {
+            title: tag,
+            detail,
+            action: Some(Action::Device(Act::Group(place))),
+            ..Entry::default()
+        });
         let entries: Vec<Entry<Action>> = names
             .iter()
             .enumerate()
@@ -35,6 +43,7 @@ impl App {
                 action: Some(Action::Device(Act::Choose(place))),
                 ..Entry::default()
             })
+            .chain(of_groups)
             .collect();
         let buttons: Vec<Button<Action>> = words
             .buttons

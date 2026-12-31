@@ -7,7 +7,8 @@ use alloc::{
 };
 use evolos_device::{Link, PublicKey};
 use evolos_devices_view::manager_name;
-use evolos_protocol::{KeysState, Met};
+use evolos_elements::font::with_boxes;
+use evolos_protocol::{KeysState, Met, Tag};
 
 use super::{Act, Card, Stage, Way, guess::Doubt};
 use crate::app::{Action, App};
@@ -100,6 +101,10 @@ pub(super) fn only_wpa3(name: &str) -> String {
     format!("\"{name}\" allows only WPA3, which this device cannot do yet. Choose another Wi-Fi.")
 }
 
+fn gets_tag(tag: &Tag) -> String {
+    format!("It gets the tag \"{tag}\".")
+}
+
 fn unheard(name: &str) -> String {
     format!("EvolOS hears \"{name}\" only at 5 GHz. The device may not find it.")
 }
@@ -111,10 +116,20 @@ fn unreached(name: &str) -> String {
     )
 }
 
-/// Anybody can send letters that change the text around them.
+/// The rule for all devices is not the Wi-Fi of this computer.
+fn differs(all: &str, mine: &str) -> String {
+    let (all, mine) = (plain(all), plain(mine));
+    format!(
+        "Your devices should all be in \"{all}\", and this computer is in \"{mine}\". If \
+         \"{mine}\" is your new Wi-Fi, change it for all devices first."
+    )
+}
+
+/// Anybody can send letters that change the text around them, or that leave nothing on the
+/// screen.
 pub(super) fn plain(text: &str) -> String {
     let letters = text.chars().filter(|letter| !letter.is_control());
-    letters.take(MOST).collect()
+    with_boxes(&letters.take(MOST).collect::<String>())
 }
 
 /// What the device does, in whole sentences.
@@ -175,6 +190,7 @@ const fn does(act: Act, label: &'static str, kind: Kind) -> (Option<Action>, &'s
 }
 
 const OTHER_WIFI: (Option<Action>, &str, Kind) = does(Act::OtherWifi, "Another Wi-Fi", Kind::Other);
+const RULES: (Option<Action>, &str, Kind) = does(Act::Rules, "Change it for all", Kind::Other);
 
 impl App {
     /// The name of a device in the list, for a sentence.
@@ -209,7 +225,11 @@ impl App {
                 let body = known.clone().unwrap_or_else(about);
                 let had = met.and_then(|met| met.network.kept.as_ref());
                 let had_it = had.is_some_and(|kept| Some(kept.as_str()) == card.way_name());
-                words.body = Vec::from([body, self.wifi_sentence(card, known.is_some(), had_it)]);
+                words.body = Vec::from([
+                    body,
+                    self.wifi_sentence(card, known.is_some(), had_it),
+                    card.tag.as_ref().map(gets_tag).unwrap_or_default(),
+                ]);
                 if let (Some(Doubt::Unheard(mine)), Some(Way::Known(wanted) | Way::Open(wanted))) =
                     (self.around().doubt(), &card.way)
                     && mine == *wanted
@@ -314,6 +334,12 @@ impl App {
                 words.buttons = Vec::from([show, CLOSE]);
                 self.offer_to_save(&mut words);
             }
+        }
+        if matches!(card.stage, Stage::Offer | Stage::Failed)
+            && let (Some(mine), Some(all), false) = (&card.differs, card.way_name(), card.is_chosen)
+        {
+            words.body.push(differs(all, mine));
+            words.buttons.push(RULES);
         }
         words.body.retain(|text| !text.is_empty());
         Some(words)

@@ -4,7 +4,7 @@ version = "0.1.0"
 edition = "2024"
 license = "GPL-3.0-or-later"
 publish = false
-description = "Plugs a new device into a whole EvolOS on a small kernel in memory, until it is in the Wi-Fi"
+description = "Plugs a new device into a whole EvolOS on a small kernel in memory, until it is in the Wi-Fi, and moves devices to another one"
 
 [dev-dependencies]
 argon2 = { version = "0.6.0", default-features = false }

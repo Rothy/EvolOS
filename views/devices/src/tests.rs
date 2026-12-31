@@ -11,7 +11,7 @@ use evolos_protocol::{
     PairingStep, PartInfo, Plugged, PluggedState, Said, keys, read_tags, tags_text,
 };
 
-use crate::{Action, Choose, Devices, Field, Show, Sort, explain, state::Question};
+use crate::{Action, Choose, Devices, Field, Show, Sort, WifiAct, explain, state::Question};
 
 pub(crate) const KEY: PublicKey = PublicKey([1; 32]);
 const OTHER: PublicKey = PublicKey([2; 32]);
@@ -606,7 +606,11 @@ fn a_removed_device_leaves_nothing_open() {
     view.event(DevicesEvent::Removed(KEY));
     assert_eq!(view.selected, None, "back in the list");
     view.event(DevicesEvent::Removed(OTHER));
-    assert_eq!(actions(&mut view, SIZE), [Action::AskUnit, Action::Close]);
+    let page = Action::Wifi(WifiAct::Open);
+    assert_eq!(
+        actions(&mut view, SIZE),
+        [page, Action::AskUnit, Action::Close]
+    );
     for action in [Action::Switch(0, true), Action::Agree, Action::Save] {
         view.act(action);
     }

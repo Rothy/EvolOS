@@ -183,6 +183,7 @@ impl Home {
                     Outcome::Restart => self.all[at].restarts += 1,
                     Outcome::Units(request) => self.network(at, request),
                     Outcome::Note(_) | Outcome::Network(_) => {}
+                    Outcome::Keys(_) => unreachable!("no device moves here"),
                 }
             }
             let mut is_new = false;

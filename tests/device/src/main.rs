@@ -9,7 +9,13 @@
 //! wifi ADDRESS...          gives the device these in any Wi-Fi it joins
 //! network NAME PASSWORD ADDRESS...
 //!                          the same, but only in this Wi-Fi and with this password
+//! also NAME PASSWORD ADDRESS...
+//!                          one more Wi-Fi around it
+//! join NAME PASSWORD       what `cable network` does
 //! login                    which Wi-Fi it has, with the password, or `none`
+//! turn                     another number after each change of its Wi-Fi
+//! radio stuck|works        whether it finds out if it can join a Wi-Fi
+//! runs VERSION             it has had this firmware from the start
 //! pin NUMBER               what the board does with a pin
 //! trust KEY                what `cable publishers add` does
 //! pack VERSION             a new firmware, signed by somebody it does not know
@@ -39,11 +45,10 @@ use std::{
 
 use evolos_cable::{key, rights};
 use evolos_device::{
-    Access, Function, Kind, NetworkProblem, Owner, Publisher, Pull, Reply, Request, Rule, TIMES,
-    When,
+    Access, Function, Kind, Owner, Password, Publisher, Pull, Reply, Request, Rule, TIMES, When,
 };
 use evolos_fake_device::{
-    BareBoard, FakeDevice, LIGHT_SENSOR, Place, SCREEN, THERMOMETER, firmware_file, signed,
+    Around, BareBoard, FakeDevice, LIGHT_SENSOR, Place, SCREEN, THERMOMETER, firmware_file, signed,
 };
 
 const LIGHT: u8 = 8;
@@ -51,31 +56,6 @@ const WINDOW: u8 = 4;
 /// What a new board gets.
 const CHIP: &str = "ESP32-C3";
 const VERSION: &str = "0.9.0";
-
-/// The only Wi-Fi around the device.
-struct Wifi {
-    /// Name and password. Without them, it takes everybody.
-    login: Option<(String, String)>,
-    addresses: Vec<IpAddr>,
-}
-
-impl Wifi {
-    fn new(login: Option<(&str, &str)>, addresses: &[&str]) -> Self {
-        let addresses = addresses.iter().map(|address| address.parse());
-        Self {
-            login: login.map(|(name, password)| (name.into(), password.into())),
-            addresses: addresses.collect::<Result<_, _>>().expect("addresses"),
-        }
-    }
-
-    fn refuses(&self, access: &Access) -> Option<NetworkProblem> {
-        let (name, password) = self.login.as_ref()?;
-        if *name != access.name.as_str() {
-            return Some(NetworkProblem::NotFound);
-        }
-        (*password != access.password.0.as_str()).then_some(NetworkProblem::Password)
-    }
-}
 
 fn main() {
     let light = Function {
@@ -117,8 +97,7 @@ fn main() {
         device.board.plug(LIGHT_SENSOR);
         device.board.plug(SCREEN);
     }
-    let mut wifi: Option<Wifi> = None;
-    let mut joined = device.node.network().0;
+    let mut around = Around::new(&device);
     let mut places: BTreeMap<String, Place> = BTreeMap::new();
     let mut bare: Option<BareBoard> = None;
     // More than one piece of the memory.
@@ -129,18 +108,8 @@ fn main() {
         if device.start_if_wanted() {
             places.clear();
         }
-        let (turn, access) = device.node.network();
-        if turn != joined
-            && let (Some(access), Some(wifi)) = (&access, &wifi)
-        {
-            // It is asked again and again, as often as a real one tries.
-            if let Some(problem) = wifi.refuses(access) {
-                device.node.network_failed(turn, problem);
-            } else {
-                let addresses = wifi.addresses.iter().copied().collect();
-                device.node.network_connected(turn, &addresses, -50);
-                joined = turn;
-            }
+        if around.look(&mut device) {
+            places.clear();
         }
         let words: Vec<&str> = line.split(' ').collect();
         let answer = match words[..] {
@@ -153,6 +122,7 @@ fn main() {
                 }));
                 "done".into()
             }
+            ["data", ..] if around.is_away() => "close".into(),
             ["data", connection, bytes] => {
                 let place = places.entry(connection.into()).or_default();
                 match device.arrived(place, &read_hex(bytes)) {
@@ -197,11 +167,33 @@ fn main() {
                 "done".into()
             }
             ["wifi", ref places @ ..] => {
-                wifi = Some(Wifi::new(None, places));
+                around.clear();
+                around.add(None, places);
                 "done".into()
             }
             ["network", name, password, ref places @ ..] => {
-                wifi = Some(Wifi::new(Some((name, password)), places));
+                around.clear();
+                around.add(Some((name, password)), places);
+                "done".into()
+            }
+            ["also", name, password, ref places @ ..] => {
+                around.add(Some((name, password)), places);
+                "done".into()
+            }
+            ["join", name, password] => {
+                device.over_cable(Request::Join(Access {
+                    name: name.try_into().expect("a short name"),
+                    password: Password(password.try_into().expect("a short password")),
+                }));
+                "done".into()
+            }
+            ["turn"] => device.node.network().0.to_string(),
+            ["radio", state] => {
+                around.be_stuck(state == "stuck");
+                "done".into()
+            }
+            ["runs", version] => {
+                device.board.set_firmware(String::from(version).leak());
                 "done".into()
             }
             ["login"] => match device.node.network().1 {

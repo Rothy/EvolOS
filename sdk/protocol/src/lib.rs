@@ -29,6 +29,7 @@ mod link;
 mod meeting;
 mod model_files;
 mod models;
+mod moving;
 mod nets;
 mod own_files;
 mod player;
@@ -53,6 +54,7 @@ mod view;
 mod views;
 mod web;
 mod wifi;
+mod wifi_rules;
 mod workshop;
 
 use alloc::{string::String, vec::Vec};
@@ -118,6 +120,9 @@ pub use model_files::{
 pub use models::{
     ConnectionEvent, ConnectionRequest, DeviceConnectionRequest, MAX_CHOSEN, MAX_MODEL_NAME,
     MODEL_PORTS, ModelsEvent, ModelsRequest, RemoteModel, SMALL_MODEL, Server, billions,
+};
+pub use moving::{
+    DeviceWifi, MOVED_PER_MESSAGE, MoveEnd, MoveState, MoveStep, Moving, move_devices,
 };
 pub use nets::{
     EVERY_DAY, FIRST_NET, Joins, KnownPlan, LONGEST, LastRun, MAX_JOINED, MAX_NET_NAME, MAX_NETS,
@@ -185,6 +190,7 @@ pub use wifi::{
     ForDevices, MAX_NETWORKS, MAX_WIFI_PASSWORD, NETWORKS_PER_MESSAGE, Safety, WifiEvent, WifiKey,
     WifiKeysEvent, WifiKeysRequest, WifiLogin, WifiNetwork, WifiProblem, WifiRequest, WifiState,
 };
+pub use wifi_rules::{MAX_WIFI_RULES, WIFI_RULES_PER_MESSAGE, WifiName, WifiRule, wifi_for};
 pub use workshop::{
     MAX_SOURCE, MAX_WORDS, Paper, Step, TrialEvent, WorkshopEvent, WorkshopRequest, WorkshopState,
 };

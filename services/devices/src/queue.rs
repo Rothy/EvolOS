@@ -13,7 +13,7 @@ use evolos_protocol::{DevicesEvent, MAX_DEVICES, Probed};
 const LONG: usize = 64;
 /// Twice the longest list that a chat gets at its start. Without a chat that hangs
 /// and somebody in the unit who wants to do harm, there are never so many.
-const FULL: usize = 2 * MAX_DEVICES * (MAX_FUNCTIONS + 2);
+const FULL: usize = 2 * MAX_DEVICES * (MAX_FUNCTIONS + 3);
 
 pub struct Queue {
     events: VecDeque<DevicesEvent>,
@@ -105,6 +105,11 @@ enum Subject {
     Page(Key),
     Picture(Key),
     Removed(Key),
+    /// Which Wi-Fi devices should use, in parts.
+    Rules,
+    /// The Wi-Fi of this device.
+    Wifi(Key),
+    Moving,
     Port(u32),
     /// What the device at this port says.
     Met(u32),
@@ -136,6 +141,9 @@ fn subject(event: &DevicesEvent) -> Option<Subject> {
         }
         DevicesEvent::Picture { device, .. } => Subject::Picture(device.0),
         DevicesEvent::Removed(device) => Subject::Removed(device.0),
+        DevicesEvent::WifiRules { .. } => Subject::Rules,
+        DevicesEvent::DeviceWifi(ref wifi) => Subject::Wifi(wifi.device.0),
+        DevicesEvent::Moving(_) => Subject::Moving,
         DevicesEvent::Plugged(ref plugged) => Subject::Port(plugged.port),
         DevicesEvent::Met(ref met) => Subject::Met(met.port),
         DevicesEvent::Probed {
@@ -149,18 +157,20 @@ fn subject(event: &DevicesEvent) -> Option<Subject> {
 }
 
 /// What does not count any more if it came before this one.
-fn replaced(event: &DevicesEvent) -> [Option<Subject>; 4] {
+fn replaced(event: &DevicesEvent) -> [Option<Subject>; 5] {
     match *event {
         // They only follow the one that replaces.
         DevicesEvent::Function { .. }
         | DevicesEvent::Changed { .. }
-        | DevicesEvent::Part { .. } => [None; 4],
-        DevicesEvent::Picture { start, .. } if start != 0 => [None; 4],
+        | DevicesEvent::Part { .. }
+        | DevicesEvent::WifiRules { first: false, .. } => [None; 5],
+        DevicesEvent::Picture { start, .. } if start != 0 => [None; 5],
         DevicesEvent::Removed(device) => [
             Subject::Removed(device.0),
             Subject::Device(device.0),
             Subject::Page(device.0),
             Subject::Picture(device.0),
+            Subject::Wifi(device.0),
         ]
         .map(Some),
         DevicesEvent::Unplugged(port) => [
@@ -168,8 +178,9 @@ fn replaced(event: &DevicesEvent) -> [Option<Subject>; 4] {
             Some(Subject::Met(port)),
             None,
             None,
+            None,
         ],
-        _ => [subject(event), None, None, None],
+        _ => [subject(event), None, None, None, None],
     }
 }
 
@@ -180,8 +191,9 @@ mod tests {
     use alloc::vec;
     use evolos_device::{PublicKey, Voltage};
     use evolos_protocol::{
-        BoardStep, FunctionInfo, PcOrder, ProbeProblem, RemoteAway, RemoteEnd, RemoteQuestion,
-        RemoteSession, RemoteWish, Said, What,
+        BoardStep, DeviceWifi, FunctionInfo, MoveState, MoveStep, Moving, PcOrder, ProbeProblem,
+        RemoteAway, RemoteEnd, RemoteQuestion, RemoteSession, RemoteWish, Said, Tag, What,
+        WifiName, WifiRule,
     };
 
     /// What the chat gets for one device.
@@ -300,6 +312,52 @@ mod tests {
         let mut expected = vec![gone];
         expected.extend(block(device(1), "New", 1));
         expected.push(DevicesEvent::Removed(device(2)));
+        assert_eq!(all(queue), expected);
+    }
+
+    /// The rules come in two parts, and a move of hundreds of devices takes hours.
+    #[test]
+    fn of_a_long_move_only_the_newest_matters() {
+        let network = || WifiName("Garage".into());
+        let rules = |first, name: &str| DevicesEvent::WifiRules {
+            first,
+            rules: vec![WifiRule {
+                place: Tag::read(name),
+                network: network(),
+            }],
+            last: !first,
+        };
+        let wifi = |at, state| {
+            DevicesEvent::DeviceWifi(DeviceWifi {
+                device: device(at),
+                has: Some(network()),
+                state,
+            })
+        };
+        let moving = |done| {
+            DevicesEvent::Moving(Moving {
+                network: network(),
+                done,
+                all: 1000,
+                step: MoveStep::At(device(1)),
+            })
+        };
+        let mut queue = Queue::default();
+        for round in 0..1000 {
+            queue.extend([rules(true, "Room: Lab"), rules(false, "Room: Gate")]);
+            queue.extend([wifi(1, MoveState::Tries), wifi(2, MoveState::Waits)]);
+            queue.push(moving(round));
+            assert!(queue.events.len() <= 2 * LONG, "{}", queue.events.len());
+        }
+        queue.push(DevicesEvent::Removed(device(2)));
+        queue.shorten();
+        let expected = [
+            rules(true, "Room: Lab"),
+            rules(false, "Room: Gate"),
+            wifi(1, MoveState::Tries),
+            moving(999),
+            DevicesEvent::Removed(device(2)),
+        ];
         assert_eq!(all(queue), expected);
     }
 

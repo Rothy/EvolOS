@@ -9,6 +9,7 @@ use evolos_device::{
     Caution, Change, Function, Kind, Link, NetworkProblem, NetworkStatus, Problem, Pull, Refusal,
     Right, Start, Task, Value,
 };
+use evolos_elements::font::with_boxes;
 use evolos_protocol::{DeviceInfo, DeviceKind, DeviceProblem, Standing};
 
 /// Why something did not happen, and what helps.
@@ -82,6 +83,16 @@ pub fn explain(problem: &DeviceProblem) -> String {
         DeviceProblem::SameDevice => "Choose two different devices.".into(),
         DeviceProblem::AlreadyIntroduced => "The device uses this output already.".into(),
         DeviceProblem::NameTaken => "Something on this device has this name already.".into(),
+        DeviceProblem::NoRule => "This cannot be the name of a Wi-Fi or of a group.".into(),
+        DeviceProblem::TooManyRules => {
+            "There is no room for another Wi-Fi. Remove the one of another group first.".into()
+        }
+        DeviceProblem::NothingToMove => {
+            "The groups or their Wi-Fi changed, so no device was moved. Look at them again.".into()
+        }
+        DeviceProblem::OtherMove => {
+            "Other devices are moving to another Wi-Fi. Wait for them, or stop it first.".into()
+        }
         DeviceProblem::UnknownIntroduction => {
             "The devices do not know each other any more.".into()
         }
@@ -233,10 +244,11 @@ pub(crate) const fn network(problem: NetworkProblem) -> &'static str {
     }
 }
 
-/// Anybody can give a network a name with characters that change the text.
+/// Anybody can give a network a name with characters that change the text, or that leave
+/// nothing on the screen.
 pub(crate) fn plain(name: &str) -> String {
-    let letters = name.chars();
-    letters.filter(|letter| !letter.is_control()).collect()
+    let letters = name.chars().filter(|letter| !letter.is_control());
+    with_boxes(&letters.collect::<String>())
 }
 
 pub(crate) fn memory(bytes: u32) -> String {

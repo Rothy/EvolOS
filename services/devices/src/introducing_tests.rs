@@ -1448,8 +1448,22 @@ fn a_new_chat_hears_of_all_after_the_devices() {
         introduction,
         state: KNOWN,
     };
-    let last = crate::Effect::Chat(DevicesEvent::Introduced(info));
-    assert_eq!(effects.last(), Some(&last));
+    let introduced = crate::Effect::Chat(DevicesEvent::Introduced(info));
+    let at = effects.iter().position(|effect| *effect == introduced);
+    let is_device = |effect: &crate::Effect| {
+        let crate::Effect::Chat(event) = effect else {
+            return false;
+        };
+        matches!(
+            event,
+            DevicesEvent::Device(_) | DevicesEvent::Function { .. }
+        )
+    };
+    assert!(effects.iter().rposition(is_device) < at);
+    let rules = effects
+        .iter()
+        .position(|effect| matches!(effect, crate::Effect::Chat(DevicesEvent::WifiRules { .. })));
+    assert!(at < rules, "the rules for the Wi-Fi come behind them");
 }
 
 /// Two devices that answer whatever a test wants.
@@ -1532,6 +1546,8 @@ impl Made {
                     Output::Control { .. } => unreachable!("Automation wants nothing here"),
                     Output::Chat(event) => self.events.push(event),
                     Output::Disconnect(_)
+                    | Output::HangUp(_)
+                    | Output::Keys(_)
                     | Output::Leave { .. }
                     | Output::LeaveLater { .. }
                     | Output::Measured(_) => {}

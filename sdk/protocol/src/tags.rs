@@ -40,14 +40,13 @@ impl Tag {
         is_part(&self.value) && group.is_none_or(|group| is_part(group) && !is_same(group, TYPE))
     }
 
-    /// Whether a person means the same with both.
+    /// Whether a person means the same with both. Large and small letters are no difference.
     pub fn is_like(&self, other: &Tag) -> bool {
-        let is_group = match (&self.group, &other.group) {
-            (Some(one), Some(other)) => is_same(one, other),
-            (None, None) => true,
-            _ => false,
-        };
-        is_group && is_same(&self.value, &other.value)
+        self.replaces(other) && is_same(&self.value, &other.value)
+    }
+
+    pub fn is_in(&self, group: &str) -> bool {
+        self.group.as_deref().is_some_and(|own| is_same(own, group))
     }
 
     /// A device has one value of each group, so it is in one folder only.

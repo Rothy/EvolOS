@@ -28,7 +28,7 @@ pub(super) const CLOSED: &str = "This view is not open any more, so nothing was 
 
 impl App {
     /// Comes before a question in the line. In the chat, it is empty.
-    pub(super) fn sight(&mut self) -> String {
+    pub(crate) fn sight(&mut self) -> String {
         if !self.has_line() {
             return String::new();
         }
@@ -58,6 +58,11 @@ impl App {
             View::Setup if self.setup.section() == Section::Network => {
                 return "The networks of this computer are open. Only the person can see their \
                         names.\n"
+                    .into();
+            }
+            View::Devices if self.devices.shows_networks() => {
+                return "The page with the Wi-Fi of my devices is open. Only the person can see \
+                        the names.\n"
                     .into();
             }
             View::Devices if self.devices.asks_for_wifi() => {

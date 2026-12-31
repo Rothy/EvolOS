@@ -9,7 +9,7 @@ use evolos_device::{
 use evolos_fake_device::{FakeDevice, LIGHT_SENSOR, Place, SCREEN, random};
 use evolos_protocol::{
     ConnectionEvent, DeviceConnectionRequest, DeviceDetails, DeviceInfo, DeviceProblem,
-    DeviceSetup, DevicesEvent, DevicesRequest, Harm, MAX_TEXT, Said,
+    DeviceSetup, DeviceWifiRequest, DevicesEvent, DevicesRequest, Harm, MAX_TEXT, Said,
 };
 
 use crate::{
@@ -24,8 +24,12 @@ const PLACES: usize = 2;
 
 pub(crate) struct Thing {
     pub device: FakeDevice,
-    address: SocketAddr,
+    pub address: SocketAddr,
+    /// It answers there as well.
+    pub inside: Option<SocketAddr>,
     pub is_on: bool,
+    /// What EvolOS sends does not arrive, and nobody notices.
+    pub is_deaf: bool,
     /// How long each of its answers takes.
     pub delay: Duration,
 }
@@ -35,6 +39,8 @@ impl Thing {
         Thing {
             device: FakeDevice::new(&[output("light", PIN)]),
             address: address(&format!("192.168.1.{}:48630", 10 + number)),
+            inside: None,
+            is_deaf: false,
             is_on: true,
             delay: Duration::ZERO,
         }
@@ -59,6 +65,8 @@ pub(crate) struct Home {
     late: Vec<(Duration, Vec<ConnectionEvent>)>,
     pub now: Duration,
     pub events: Vec<DevicesEvent>,
+    /// What the cell `keys` was asked.
+    pub asked: Vec<DeviceWifiRequest>,
     /// Everything that EvolOS gave to the network.
     sent: Vec<Vec<u8>>,
     most_sockets: usize,
@@ -66,6 +74,11 @@ pub(crate) struct Home {
 
 impl Home {
     pub fn new(count: usize) -> Home {
+        Home::prepared(count, |_, _| {})
+    }
+
+    /// `prepare` gets each device before EvolOS reaches it.
+    pub fn prepared(count: usize, mut prepare: impl FnMut(usize, &mut Thing)) -> Home {
         let mut center = Center::new(random);
         load(&mut center, &[], &[]);
         assert!(center.has_key());
@@ -76,11 +89,13 @@ impl Home {
             late: Vec::new(),
             now: Duration::from_secs(100),
             events: Vec::new(),
+            asked: Vec::new(),
             sent: Vec::new(),
             most_sockets: 0,
         };
         for number in 0..count {
             home.own(number);
+            prepare(number, &mut home.things[number]);
             let thing = &home.things[number];
             let (key, place) = (thing.device.key(), thing.address);
             let name = format!("Device {number}");
@@ -116,6 +131,7 @@ impl Home {
                 // Without a unit, there is nothing to say about one.
                 Effect::Units(request) => panic!("{request:?}"),
                 Effect::Chat(event) => self.events.push(event),
+                Effect::Keys(request) => self.asked.push(request),
                 Effect::Note(note) => panic!("{note}"),
                 Effect::Log(line) => panic!("{line}"),
                 Effect::Restart => panic!("nobody wants it"),
@@ -131,7 +147,9 @@ impl Home {
     fn network(&mut self, request: DeviceConnectionRequest) -> Vec<ConnectionEvent> {
         match request {
             DeviceConnectionRequest::Open { id, to } => {
-                let there = |thing: &Thing| thing.is_on && thing.address == to;
+                let there = |thing: &Thing| {
+                    thing.is_on && (thing.address == to || thing.inside == Some(to))
+                };
                 let Some(thing) = self.things.iter().position(there) else {
                     return Vec::new();
                 };
@@ -164,6 +182,9 @@ impl Home {
             return Vec::new();
         };
         let thing = &mut self.things[socket.thing];
+        if thing.is_deaf {
+            return Vec::new();
+        }
         let Some(answer) = thing.device.arrived(&mut socket.place, data) else {
             self.sockets.remove(&id);
             return vec![ConnectionEvent::Closed { id }];
@@ -216,6 +237,18 @@ impl Home {
         self.now = end;
         self.arrive_late();
         let effects = self.center.go_on(self.now);
+        self.follow(effects);
+    }
+
+    /// EvolOS starts with what is on the stick. Nobody on the network notices.
+    pub fn start_again(&mut self) {
+        let saved = self.center.devices.save();
+        self.sockets.clear();
+        self.late.clear();
+        self.center = Center::new(random);
+        load(&mut self.center, &saved, &[]);
+        let mut effects = self.center.chat_connected(self.now);
+        effects.extend(self.center.network_connected(self.now));
         self.follow(effects);
     }
 

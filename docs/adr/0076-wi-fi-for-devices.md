@@ -1,6 +1,6 @@
 # ADR 0076: EvolOS gives devices their Wi-Fi from the file of keys
 
-- **Status:** Proposed. What the maintainer decided on 2026-12-29 is marked, everything else is a proposal
+- **Status:** Proposed. What the maintainer decided on 2026-12-29 and 2026-12-30 is marked, everything else is a proposal
 - **Date:** 2026-12-30
 
 ## Context
@@ -20,11 +20,16 @@ From this and from [issue 101](https://github.com/Rothy/EvolOS/issues/101), thes
 - Somebody without technical knowledge has to be able to use it.
 - After a restart that was ordered from far away, a PC may keep its own password readable for one start. [ADR 0073](0073-operate-another-evolos.md#back-into-the-wi-fi) describes that. Devices never get anything from there.
 
-This decision is about the first part, a device at the cable. [What comes later](#not-built) is below.
+**Decided by the maintainer on 2026-12-30,** with "ja" to two questions:
+
+- The cell `devices` may see the password of a Wi-Fi [for a moment](#the-cell-devices-sees-the-password-for-a-moment).
+- The firmware of devices is to remember two Wi-Fi networks, and to go back to the old one by itself if the new one does not work or EvolOS does not confirm it. This is not built yet.
+
+This decision is about the first part, a device at the cable. [ADR 0077](0077-another-wi-fi-for-a-group.md) is about groups and about moving devices over the network.
 
 ## Decision
 
-All of this is proposed.
+Except for what is marked above, all of this is proposed.
 
 ### EvolOS asks the device before it asks the person
 
@@ -50,7 +55,7 @@ A card can go while a person types a password into it: the device is pulled out,
 
 [ADR 0027](0027-device-management.md#secrets) planned that `keys` encrypts each secret for the key of the device, so that `devices` sees only encrypted bytes. **For Wi-Fi passwords, this is not so.** The firmware takes a readable password, and `devices` is the end of both ways to a device, the cable and the encrypted connection. It already saw each password that a person typed for a device.
 
-We accept this because the damage hardly grows: `devices` signs the firmware of its devices, so whoever takes it over can get the password from them. To change it, the firmware would have to open a secret that only it can read.
+The maintainer accepted this on 2026-12-30, because the damage hardly grows: `devices` signs the firmware of its devices, so whoever takes it over can get the password from them. To change it, the firmware would have to open a secret that only it can read.
 
 ### A device cannot say yes by itself
 
@@ -111,12 +116,13 @@ On a PC, with the code of the real firmware on a board in memory: the talk, each
 
 Not tested: a real device, a real USB port and a real Wi-Fi card. The [scenes for QEMU](../../tests/qemu/arriving.py) are written, but nobody has run them yet.
 
+## Another Wi-Fi for a group
+
+How a group gets another Wi-Fi, and how devices move there over the network, is in [ADR 0077](0077-another-wi-fi-for-a-group.md).
+
 ## Not built
 
-- Another Wi-Fi for a group of devices.
-- Moving devices to another Wi-Fi over the network.
-
-Both are decided by the maintainer as a goal. How they work needs a decision of its own.
+- Firmware that remembers two networks. The maintainer decided it as a goal.
 
 ## Alternatives
 

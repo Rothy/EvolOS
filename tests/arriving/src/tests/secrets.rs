@@ -4,8 +4,8 @@ use super::*;
 use crate::{DevicesEvent, DevicesRequest, home::holds, kernel::kernel};
 
 /// The computers join one unit, so the second one gets a copy of the list.
-fn join(home: &mut Home) {
-    home.second();
+pub fn join(home: &mut Home, stick: Stick) {
+    home.second(stick);
     home.pass(Duration::from_secs(10));
     let ask = |home: &mut Home, pc: usize, request| {
         home.pcs[pc].devices.send(&request).unwrap();
@@ -40,7 +40,7 @@ fn all_ways() -> Home {
     home.types("\n");
     assert!(home.wait(60, |home| home.sensors[other].is_connected()));
     home.pass(Duration::from_secs(20));
-    join(&mut home);
+    join(&mut home, Stick::default());
     home
 }
 

@@ -195,7 +195,7 @@ impl Devices {
             return Err((None, DeviceProblem::Busy));
         }
         for key in [what.asks, what.acts] {
-            if self.updating.has_turn(key) {
+            if self.updating.has_turn(key) || self.moves.is_on(key) {
                 return Err((Some(key), DeviceProblem::Busy));
             }
         }

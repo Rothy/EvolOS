@@ -3,11 +3,12 @@
 
 use alloc::{collections::VecDeque, string::String, vec::Vec};
 use core::time::Duration;
-use evolos_device::PublicKey;
+use evolos_device::{PublicKey, Request};
 use evolos_protocol::{
     ConnectionEvent, ControlEvent, ControlRequest, DeviceConnectionRequest, DeviceListRequest,
-    DevicesEvent, DevicesRequest, PairingProblem, RemoteAnswer, RemoteSide, Saving, SessionEvent,
-    UnitConnectionEvent, UnitConnectionRequest, VISITS_PER_MESSAGE,
+    DeviceWifiEvent, DeviceWifiRequest, DevicesEvent, DevicesRequest, PairingProblem, RemoteAnswer,
+    RemoteSide, Saving, SessionEvent, UnitConnectionEvent, UnitConnectionRequest,
+    VISITS_PER_MESSAGE,
 };
 use evolos_secure::{Identity, Random};
 use evolos_unit::{Act, Answer, Call, Managers, News, Order, Part, PartName, Unit, Unreadable};
@@ -17,7 +18,7 @@ use crate::{
     automation::{Automation, Results},
     devices::{Devices, Input, NotAdded, Output},
     lines::{Lines, Step},
-    pairing::Paired,
+    pairing::{Paired, wipe},
     remote::{self, ForRemote, Here, Rules, There, Wish},
     stick::OnStick,
 };
@@ -27,6 +28,7 @@ pub enum Effect {
     Chat(DevicesEvent),
     Network(DeviceConnectionRequest),
     Units(UnitConnectionRequest),
+    Keys(DeviceWifiRequest),
     /// For the log.
     Note(&'static str),
     /// For the log as well.
@@ -56,6 +58,9 @@ pub struct Center {
     random: Random,
     me: Option<Identity>,
     has_network: bool,
+    /// How often the cell `keys` was asked. A pairing and a move share its channel, so they
+    /// share the numbers.
+    questions: u32,
     /// Carries the messages between two EvolOS in place of the library.
     #[cfg(test)]
     pub(crate) fake: Option<crate::apart_tests::FakeLine>,
@@ -81,6 +86,7 @@ impl Center {
             random,
             me: None,
             has_network: false,
+            questions: 0,
             #[cfg(test)]
             fake: None,
             #[cfg(test)]
@@ -291,7 +297,30 @@ impl Center {
             effects = self.paired(name, paired)?;
             self.devices.expect(paired.key, agreed.functions.clone());
         }
+        self.devices.decide_wifi(paired.key);
         Ok((effects, paired.key))
+    }
+
+    /// The device with this key says something over the cable, or somebody says so in its
+    /// name. What a person does there goes before a move.
+    pub fn at_cable(&mut self, key: PublicKey) {
+        self.devices.decide_wifi(key);
+    }
+
+    /// The number for a new question to the cell `keys`.
+    pub fn next_question(&mut self) -> u32 {
+        self.questions = self.questions.wrapping_add(1);
+        self.questions
+    }
+
+    /// An answer of the cell `keys` that is not for a pairing.
+    pub fn keys(&mut self, event: DeviceWifiEvent, now: Duration) -> Vec<Effect> {
+        let outputs = self.devices.keys_answered(event, now);
+        self.follow_all(outputs, now)
+    }
+
+    pub fn keys_lost(&mut self) {
+        self.devices.keys_lost();
     }
 
     /// Nothing is sent to a device by these.
@@ -306,8 +335,10 @@ impl Center {
                 }
                 Output::Control { number, result } => self.automation.answered(number, result),
                 Output::Measured(device) => self.automation.measured(device),
+                Output::Keys(request) => effects.push(Effect::Keys(request)),
                 Output::Send { .. }
                 | Output::Disconnect(_)
+                | Output::HangUp(_)
                 | Output::Leave { .. }
                 | Output::LeaveLater { .. } => {}
             }
@@ -679,6 +710,9 @@ impl Center {
             self.changed();
             effects.extend(self.follow_all(outputs, now));
         }
+        // None of this is in the list, so nobody else has to hear of it.
+        let outputs = self.devices.go_on_moving(visits, &mut self.questions, now);
+        effects.extend(self.follow_all(outputs, now));
         self.look_at_unit();
         if core::mem::take(&mut self.may_share) {
             let random = self.random;
@@ -856,7 +890,10 @@ impl Center {
 
     fn carry(&mut self, output: Output, effects: &mut Vec<Effect>, now: Duration) -> Vec<Step> {
         match output {
-            output @ (Output::Chat(_) | Output::Control { .. } | Output::Measured(_)) => {
+            output @ (Output::Chat(_)
+            | Output::Control { .. }
+            | Output::Measured(_)
+            | Output::Keys(_)) => {
                 effects.extend(self.told(Vec::from([output])));
                 Vec::new()
             }
@@ -864,7 +901,14 @@ impl Center {
                 device,
                 number,
                 request,
-            } => self.lines.send(device, number, &request, now),
+            } => {
+                let steps = self.lines.send(device, number, &request, now);
+                if let Request::Join(access) = *request {
+                    wipe(access);
+                }
+                steps
+            }
+            Output::HangUp(device) => self.lines.hang_up(device, now),
             Output::Disconnect(device) => self.lines.forget(device),
             Output::Leave { device, number } => self.lines.say_goodbye(device, number, now),
             Output::LeaveLater {

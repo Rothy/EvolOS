@@ -48,6 +48,9 @@ mod list_file;
 #[cfg(test)]
 mod managers_tests;
 mod meeting;
+mod moving;
+#[cfg(test)]
+mod moving_tests;
 #[cfg(test)]
 mod operating_tests;
 mod pairing;
@@ -75,6 +78,7 @@ mod unit_tests;
 mod updating;
 #[cfg(test)]
 mod updating_tests;
+mod wifi_rules;
 mod wire;
 
 pub use evolos_unit::Unreadable;

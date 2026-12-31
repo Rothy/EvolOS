@@ -133,6 +133,8 @@ impl Device {
     /// while it has no line or has to say first what it is.
     pub fn is_free_from(&self) -> Option<Duration> {
         let is_free = self.has_line && self.has_looked && !self.claims && !self.is_asked();
+        // Then it would only get lost.
+        let is_free = is_free && !self.wifi.is_on_turn;
         is_free.then_some(self.asking.due)
     }
 
@@ -223,6 +225,8 @@ impl Device {
     pub(super) fn fail(&mut self, job: &Job, problem: DeviceProblem, outcome: &mut Outcome) {
         if job.wish.is_about_neighbors() {
             self.asking.heard = Some(Err(problem));
+        } else if let Wish::Move(_) = job.wish {
+            self.gave_up_move(problem, outcome);
         } else {
             outcome.fail(job.id, problem);
         }

@@ -12,21 +12,21 @@ use super::*;
 
 const PORT: u32 = 3;
 /// Easy to find, wherever they are.
-const NAME: &str = "Harbour";
-const PASSWORD: &str = "horse battery";
+pub const NAME: &str = "Harbour";
+pub const PASSWORD: &str = "horse battery";
 
 /// What is at the cable, and the cell `keys`.
 pub struct Desk {
     usb: Link<SerialEvent, SerialRequest>,
-    keys: Option<Link<DeviceWifiEvent, DeviceWifiRequest>>,
+    pub keys: Option<Link<DeviceWifiEvent, DeviceWifiRequest>>,
     device: FakeDevice,
     /// What a person let devices have.
     lets: Option<&'static str>,
     /// It is opening its file, and answers nothing.
-    is_slow: bool,
+    pub is_slow: bool,
     /// The keyboard of the device comes right before the answer.
     has_keyboard: bool,
-    asked: Vec<DeviceWifiRequest>,
+    pub asked: Vec<DeviceWifiRequest>,
     is_open: bool,
 }
 
@@ -105,7 +105,7 @@ impl Desk {
     }
 }
 
-fn given(number: u32, password: &str) -> DeviceWifiEvent {
+pub fn given(number: u32, password: &str) -> DeviceWifiEvent {
     let login = WifiLogin {
         name: NAME.into(),
         password: password.into(),
@@ -113,7 +113,7 @@ fn given(number: u32, password: &str) -> DeviceWifiEvent {
     DeviceWifiEvent::Given { number, login }
 }
 
-fn known() -> PairWifi {
+pub fn known() -> PairWifi {
     PairWifi::Known(NAME.into())
 }
 
@@ -127,7 +127,7 @@ fn bus() -> Function {
 
 impl Machine {
     /// With a person who has just plugged in a thermometer.
-    fn with_thermometer() -> Machine {
+    pub fn with_thermometer() -> Machine {
         let mut machine = Machine::with_desk(&[bus()]);
         machine.desk().device.board.plug(THERMOMETER);
         machine.plug_in();
@@ -155,7 +155,7 @@ impl Machine {
         });
     }
 
-    fn desk(&mut self) -> &mut Desk {
+    pub fn desk(&mut self) -> &mut Desk {
         self.desk.as_mut().unwrap()
     }
 
@@ -173,7 +173,7 @@ impl Machine {
         });
     }
 
-    fn wait(&mut self, seconds: u64) {
+    pub fn wait(&mut self, seconds: u64) {
         for _ in 0..seconds {
             self.pass(1);
             self.desk().use_radio();
@@ -193,7 +193,7 @@ impl Machine {
     }
 
     /// The card. Returns the number of the wish.
-    fn say_yes(&mut self, wifi: PairWifi) -> u32 {
+    pub fn say_yes(&mut self, wifi: PairWifi) -> u32 {
         let met = Some(self.met().number);
         self.ask(&DevicesRequest::Pair {
             id: 5,
@@ -215,7 +215,7 @@ impl Machine {
     }
 
     /// What became of the wish with this number.
-    fn outcome(&self, wish: u32) -> Option<Result<PublicKey, PairingProblem>> {
+    pub fn outcome(&self, wish: u32) -> Option<Result<PublicKey, PairingProblem>> {
         self.told.iter().find_map(|event| match event {
             DevicesEvent::Paired { id, device } if *id == wish => Some(Ok(*device)),
             DevicesEvent::NotPaired { id, problem } if *id == wish => Some(Err(problem.clone())),
@@ -234,7 +234,7 @@ impl Machine {
     }
 
     /// Nothing that leaves the cell has the password, except on its way to the device.
-    fn assert_secret(&self) {
+    pub fn assert_secret(&self) {
         let log = kernel(|kernel| kernel.log.join("\n"));
         for secret in [NAME, PASSWORD] {
             assert!(!log.contains(secret), "{log}");

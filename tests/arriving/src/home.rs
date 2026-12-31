@@ -102,6 +102,8 @@ impl Net {
 
 pub struct Home {
     pub pcs: Vec<Pc>,
+    /// The computer in front of which the person sits.
+    pub seat: usize,
     pub sensors: Vec<Sensor>,
     /// What the sensors find.
     pub around: Around,
@@ -121,6 +123,7 @@ impl Home {
         let mut home = Home {
             channels: pc.channels.clone(),
             pcs: vec![pc],
+            seat: 0,
             sensors: Vec::new(),
             around,
             net: Net::default(),
@@ -132,7 +135,7 @@ impl Home {
     }
 
     pub fn pc(&mut self) -> &mut Pc {
-        &mut self.pcs[0]
+        &mut self.pcs[self.seat]
     }
 
     /// One round for everybody. Returns whether there was anything to do.
@@ -223,7 +226,7 @@ impl Home {
 
     #[track_caller]
     pub fn wait_for(&mut self, text: &str, seconds: u64) {
-        self.wait_at(0, text, seconds);
+        self.wait_at(self.seat, text, seconds);
     }
 
     #[track_caller]
@@ -286,6 +289,20 @@ impl Home {
         self.pcs[pc].usb.send(&SerialEvent::Gone { port }).unwrap();
     }
 
+    /// Its power comes from somewhere else now, for example from a socket in the garage.
+    pub fn hang_up(&mut self, sensor: usize) {
+        self.pull(sensor);
+        self.pass(Duration::from_secs(5));
+        self.sensors[sensor].power(true);
+    }
+
+    /// The cell `keys` crashes and starts again.
+    pub fn crash_keys(&mut self) {
+        self.pcs[0].crash_keys();
+        self.channels.extend(&self.pcs[0].channels);
+        self.settle();
+    }
+
     /// Everything this computer knows is gone, except its stick.
     pub fn restart(&mut self) {
         let mut old = self.pcs.remove(0);
@@ -303,8 +320,8 @@ impl Home {
     }
 
     /// Another computer in the same home, without Wi-Fi.
-    pub fn second(&mut self) {
-        let pc = Pc::start(Stick::default(), None);
+    pub fn second(&mut self, stick: Stick) {
+        let pc = Pc::start(stick, None);
         self.channels.extend(&pc.channels);
         self.pcs.push(pc);
         self.settle();
@@ -320,6 +337,19 @@ impl Home {
                 None => (None, ""),
             });
             whose.collect()
+        })
+    }
+}
+
+impl Home {
+    /// How many messages like this a cell sent for a service so far, on all computers.
+    pub fn count_sent(&self, of: Service, by: &str, is_like: fn(&[u8]) -> bool) -> usize {
+        kernel(|kernel| {
+            let sent = kernel.sent.iter().filter(|(end, data)| {
+                let whose = self.channels.get(end);
+                whose.is_some_and(|(service, cell)| *service == of && *cell == by) && is_like(data)
+            });
+            sent.count()
         })
     }
 }

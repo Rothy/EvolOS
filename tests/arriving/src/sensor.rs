@@ -3,11 +3,11 @@
 use std::{
     collections::BTreeMap,
     mem::take,
-    net::{IpAddr, Ipv4Addr},
+    net::{IpAddr, Ipv4Addr, Ipv6Addr},
     time::Duration,
 };
 
-use evolos_device::{Addresses, Function, Kind, NetworkProblem, Request};
+use evolos_device::{Access, Addresses, Function, Kind, NetworkProblem, Password, Request};
 use evolos_fake_device::{FakeDevice, Place, THERMOMETER};
 
 use crate::now;
@@ -25,7 +25,8 @@ pub type Line = (usize, u32);
 
 pub struct Sensor {
     pub device: FakeDevice,
-    pub address: IpAddr,
+    /// The last part of its addresses.
+    number: u8,
     /// The computer and its port.
     pub cable: Option<(usize, u32)>,
     pub is_open: bool,
@@ -33,6 +34,10 @@ pub struct Sensor {
     pub is_on: bool,
     /// The access point lets nobody else reach it.
     pub is_apart: bool,
+    /// Only the one with this name does that.
+    pub apart_in: Option<&'static str>,
+    /// Every network that it tried or was in, one after the other.
+    pub been: Vec<String>,
     /// The number of what it joined, and since when it tries.
     joined: Option<u32>,
     tries: Option<Duration>,
@@ -69,11 +74,13 @@ impl Sensor {
         device.board.warm(COLD);
         Sensor {
             device,
-            address: IpAddr::V4(Ipv4Addr::new(192, 168, 1, 70 + at)),
+            number: 70 + at,
             cable: None,
             is_open: false,
             is_on: false,
             is_apart: false,
+            apart_in: None,
+            been: Vec::new(),
             joined: None,
             tries: None,
             lines: BTreeMap::new(),
@@ -101,6 +108,36 @@ impl Sensor {
         }
     }
 
+    /// It was in this network before this computer knew it.
+    pub fn living_in(mut self, (name, password): (&str, &str)) -> Sensor {
+        self.device.over_cable(Request::Join(Access {
+            name: name.try_into().unwrap(),
+            password: Password(password.try_into().unwrap()),
+        }));
+        // It keeps only a network in which it was.
+        let turn = self.device.node.network().0;
+        let own = self.addresses(name);
+        self.device.node.network_connected(turn, &own, -50);
+        self
+    }
+
+    /// Networks with names of another length give it another address. The one that is only
+    /// for its neighbours always stays the same.
+    fn addresses(&self, network: &str) -> Addresses {
+        let given = Ipv4Addr::new(192, 168, network.len() as u8, self.number);
+        let own = Ipv6Addr::new(0xFE80, 0, 0, 0, 0, 0, 0, self.number.into());
+        Addresses::from_slice(&[IpAddr::V4(given), IpAddr::V6(own)]).unwrap()
+    }
+
+    /// Whether a computer reaches it there now.
+    pub fn is_at(&self, address: IpAddr) -> bool {
+        let network = self
+            .network()
+            .filter(|_| self.is_connected() && !self.is_apart);
+        let network = network.filter(|name| self.apart_in != Some(name.as_str()));
+        network.is_some_and(|name| self.addresses(&name).contains(&address))
+    }
+
     /// As if its flash had lost the Wi-Fi, and nothing else.
     pub fn forget_network(&mut self) {
         self.device.over_cable(Request::Leave);
@@ -114,7 +151,12 @@ impl Sensor {
         self.is_on && self.joined.is_some() && self.joined == Some(self.device.node.network().0)
     }
 
-    /// Name and password of the network that it keeps or tries.
+    /// The network that it keeps or tries.
+    pub fn network(&self) -> Option<String> {
+        Some(self.login()?.0)
+    }
+
+    /// Name and password of it.
     pub fn login(&self) -> Option<(String, String)> {
         let access = self.device.node.network().1?;
         Some((
@@ -128,8 +170,14 @@ impl Sensor {
         if !self.is_on {
             return;
         }
-        let node = &mut self.device.node;
         self.device.board.pass(time);
+        let network = self.device.node.network().1;
+        if let Some(name) = network.map(|access| access.name.as_str().to_owned())
+            && self.been.last() != Some(&name)
+        {
+            self.been.push(name);
+        }
+        let node = &mut self.device.node;
         node.work();
         node.run();
         let (turn, access) = node.network();
@@ -156,8 +204,8 @@ impl Sensor {
                 node.network_failed(turn, NetworkProblem::Password);
             }
             Some(_) => {
-                let own = Addresses::from_slice(&[self.address]).unwrap();
-                node.network_connected(turn, &own, -50);
+                let own = self.addresses(access.name.as_str());
+                self.device.node.network_connected(turn, &own, -50);
                 self.joined = Some(turn);
             }
         }

@@ -882,3 +882,10 @@ fn neither_password_nor_network_is_ever_printed() {
     }
     app.change_thing(ThingChange::Close);
 }
+
+/// Else the card could name a Wi-Fi that looks like one that the person knows.
+#[test]
+fn a_picture_that_no_font_has_is_a_box_in_a_name() {
+    let mut app = asked_about(thermometer(1), &["Harbour\u{1faba}"], KeysState::Open);
+    assert_says(&mut app, "It joins your Wi-Fi \"Harbour\u{25a1}\"");
+}

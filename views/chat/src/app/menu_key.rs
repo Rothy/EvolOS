@@ -181,12 +181,15 @@ mod tests {
         press(&mut app, keys::UP);
         assert_eq!(app.focus, Some(Action::OpenChat), "it is the first one");
         press(&mut app, keys::DOWN);
+        assert_eq!(app.focus, Some(Action::OpenUpcycling), "it is below");
+        press(&mut app, keys::DOWN);
         let first = app.focus;
-        assert_ne!(first, Some(Action::OpenChat));
+        assert_ne!(first, Some(Action::OpenUpcycling));
         press(&mut app, keys::RIGHT);
         assert_ne!(app.focus, first);
         press(&mut app, keys::LEFT);
         assert_eq!(app.focus, first);
+        press(&mut app, keys::UP);
         press(&mut app, keys::UP);
         assert_eq!(app.focus, Some(Action::OpenChat));
         for _ in 0..9 {

@@ -158,6 +158,25 @@ fn what_a_person_connects_goes_to_the_analysis() {
 }
 
 #[test]
+fn the_menu_leads_to_the_old_device() {
+    let mut app = started();
+    app.setup.models.restore(with_eyes());
+    click(&mut app, Action::ToggleCells);
+    click(&mut app, Action::OpenUpcycling);
+    assert_eq!(app.view, View::Analysis);
+    assert!(shows(&mut app, "Which device do you have?"));
+    write(&mut app, "a gateway\n");
+    let begin = tell(AnalysisRequest::Begin("a gateway".into()));
+    assert!(caused(&mut app).contains(&begin));
+    go_to(&mut app, AnalysisStep::Question);
+    app.change_analysis(Change::Close);
+    assert_eq!(app.view, View::Chat);
+    click(&mut app, Action::ToggleCells);
+    click(&mut app, Action::OpenUpcycling);
+    assert!(shows(&mut app, "Write your answer"), "where it was left");
+}
+
+#[test]
 fn an_analysis_waits_on_the_stick() {
     let keep = |text: &str, last| AnalysisEvent::Keep {
         text: text.into(),

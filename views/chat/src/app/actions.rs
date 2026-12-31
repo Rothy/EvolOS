@@ -117,6 +117,7 @@ impl App {
             Action::SeeAlert => self.automation.see_alert(),
             Action::OpenTasks => self.show(View::Tasks),
             Action::OpenMusic => self.open_music(),
+            Action::OpenUpcycling => self.open_analysis(""),
             Action::SelectCell(index) => self.shown = Some(index),
             Action::Open(section) => self.open(section),
             Action::OpenModels => self.open(Section::Model),

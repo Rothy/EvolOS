@@ -139,7 +139,9 @@ fn what_a_person_uses_is_at_the_top_and_what_sets_up_evolos_at_the_bottom() {
         let music = place(&app, Action::OpenMusic);
         assert!(chat.y == tasks.y && chat.y == music.y);
         assert!(chat.x < tasks.x && tasks.x < music.x);
-        assert!(first.x == chat.x && first.y > chat.y);
+        let upcycling = place(&app, Action::OpenUpcycling);
+        assert!(upcycling.x == chat.x && upcycling.y > chat.y);
+        assert!(first.x > upcycling.x && first.y == upcycling.y);
         let setup = place(&app, Action::OpenKept(SETUP));
         let devices = place(&app, Action::OpenDevices);
         let automation = place(&app, Action::OpenAutomation);

@@ -30,7 +30,7 @@ pub use devices::{
 pub use job::{JOBS, Job, JobId, job_wish};
 pub use page::{PAGES, Page, PageId, page_wish};
 pub use plan::{
-    AUTOMATION_ACTIONS, NoWish, PlanWish, StartWish, about_automation, asks_for_answer,
+    AUTOMATION_ACTIONS, NoWish, OneDay, PlanWish, StartWish, about_automation, asks_for_answer,
     is_about_plans, is_only_once, may_be_later, may_be_plan, names_state, plan_wish, wanted_plan,
 };
 pub use reach::{Buttons, Reach};

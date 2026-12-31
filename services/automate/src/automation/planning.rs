@@ -166,10 +166,35 @@ impl Automation {
         self.running.look(can_run, now, &around);
         self.looked_at_plans = now;
         self.take_orders();
+        self.remove_finished(now);
         if self.running.take_news() {
             self.memory.changed();
         }
         self.has_news_of_plans = true;
+    }
+
+    /// What a person wanted a single time is done, so it goes. If they have just changed it,
+    /// that comes first.
+    fn remove_finished(&mut self, now: Duration) {
+        if !self.can_save() {
+            return;
+        }
+        let mut finished = self.running.finished();
+        if finished.is_empty() {
+            return;
+        }
+        let said = self.watching.all_said().planned.plans;
+        let known = self.watching.nets.known().plans;
+        finished.retain(|number| said.get(number) == known.get(number));
+        if finished.is_empty() {
+            return;
+        }
+        for number in finished {
+            self.watching.nets.set_plan(number, None);
+        }
+        self.watching.nets.has_new_plans = false;
+        self.running.follow(self.watching.nets.plans(), now);
+        self.memory.changed();
     }
 
     /// Puts what plans want into the queue of all wishes, and takes back what does not count

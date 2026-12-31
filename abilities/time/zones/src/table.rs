@@ -7,6 +7,7 @@ pub static ZONES: [Zone; 191] = [
     Zone {
         name: "UTC",
         places: "GMT, Universal time",
+        city_at: None,
         standard: 0,
         summer: None,
         exceptions: &[],
@@ -14,6 +15,7 @@ pub static ZONES: [Zone; 191] = [
     Zone {
         name: "Africa/Abidjan",
         places: "Burkina Faso, Côte d'Ivoire, Gambia, Guinea, Guinea-Bissau, Liberia, Mali, Mauritania, St Helena, Sierra Leone, Sao Tome & Principe, Togo, Ivory Coast",
+        city_at: Some((319, -242)),
         standard: 0,
         summer: None,
         exceptions: &[],
@@ -21,6 +23,7 @@ pub static ZONES: [Zone; 191] = [
     Zone {
         name: "Africa/Accra",
         places: "Ghana",
+        city_at: Some((333, -13)),
         standard: 0,
         summer: None,
         exceptions: &[],
@@ -28,6 +31,7 @@ pub static ZONES: [Zone; 191] = [
     Zone {
         name: "Africa/Addis_Ababa",
         places: "Ethiopia",
+        city_at: Some((542, 2322)),
         standard: 180,
         summer: None,
         exceptions: &[],
@@ -35,6 +39,7 @@ pub static ZONES: [Zone; 191] = [
     Zone {
         name: "Africa/Algiers",
         places: "Algeria, Oran",
+        city_at: Some((2207, 183)),
         standard: 60,
         summer: None,
         exceptions: &[],
@@ -42,6 +47,7 @@ pub static ZONES: [Zone; 191] = [
     Zone {
         name: "Africa/Cairo",
         places: "Egypt, Alexandria",
+        city_at: Some((1803, 1875)),
         standard: 120,
         summer: Some(&RULES[0]),
         exceptions: &[],
@@ -49,6 +55,7 @@ pub static ZONES: [Zone; 191] = [
     Zone {
         name: "Africa/Casablanca",
         places: "Western Sahara, Morocco, Rabat, Marrakesh",
+        city_at: Some((2019, -455)),
         standard: 0,
         summer: None,
         exceptions: &[],
@@ -56,6 +63,7 @@ pub static ZONES: [Zone; 191] = [
     Zone {
         name: "Africa/Dakar",
         places: "Senegal",
+        city_at: Some((880, -1046)),
         standard: 0,
         summer: None,
         exceptions: &[],
@@ -63,6 +71,7 @@ pub static ZONES: [Zone; 191] = [
     Zone {
         name: "Africa/Johannesburg",
         places: "Lesotho, Eswatini (Swaziland), South Africa, Cape Town, Pretoria, Durban",
+        city_at: Some((-1575, 1680)),
         standard: 120,
         summer: None,
         exceptions: &[],
@@ -70,6 +79,7 @@ pub static ZONES: [Zone; 191] = [
     Zone {
         name: "Africa/Khartoum",
         places: "Sudan",
+        city_at: Some((936, 1952)),
         standard: 120,
         summer: None,
         exceptions: &[],
@@ -77,6 +87,7 @@ pub static ZONES: [Zone; 191] = [
     Zone {
         name: "Africa/Kinshasa",
         places: "Democratic Republic of the Congo",
+        city_at: Some((-258, 918)),
         standard: 60,
         summer: None,
         exceptions: &[],
@@ -84,6 +95,7 @@ pub static ZONES: [Zone; 191] = [
     Zone {
         name: "Africa/Lagos",
         places: "Angola, Benin, Central African Republic, Republic of the Congo, Cameroon, Gabon, Equatorial Guinea, Niger, Nigeria, Chad, Abuja",
+        city_at: Some((387, 204)),
         standard: 60,
         summer: None,
         exceptions: &[],
@@ -91,6 +103,7 @@ pub static ZONES: [Zone; 191] = [
     Zone {
         name: "Africa/Lubumbashi",
         places: "Democratic Republic of the Congo",
+        city_at: Some((-700, 1648)),
         standard: 120,
         summer: None,
         exceptions: &[],
@@ -98,6 +111,7 @@ pub static ZONES: [Zone; 191] = [
     Zone {
         name: "Africa/Maputo",
         places: "Burundi, Botswana, Malawi, Mozambique, Rwanda, South Sudan, Zambia, Zimbabwe",
+        city_at: Some((-1558, 1955)),
         standard: 120,
         summer: None,
         exceptions: &[],
@@ -105,6 +119,7 @@ pub static ZONES: [Zone; 191] = [
     Zone {
         name: "Africa/Nairobi",
         places: "Djibouti, Eritrea, Kenya, Comoros, Madagascar, Somalia, Tanzania, Uganda, Mayotte, Mombasa",
+        city_at: Some((-77, 2209)),
         standard: 180,
         summer: None,
         exceptions: &[],
@@ -112,6 +127,7 @@ pub static ZONES: [Zone; 191] = [
     Zone {
         name: "Africa/Tripoli",
         places: "Libya",
+        city_at: Some((1974, 791)),
         standard: 120,
         summer: None,
         exceptions: &[],
@@ -119,6 +135,7 @@ pub static ZONES: [Zone; 191] = [
     Zone {
         name: "Africa/Tunis",
         places: "Tunisia",
+        city_at: Some((2208, 611)),
         standard: 60,
         summer: None,
         exceptions: &[],
@@ -126,6 +143,7 @@ pub static ZONES: [Zone; 191] = [
     Zone {
         name: "Africa/Windhoek",
         places: "Namibia",
+        city_at: Some((-1354, 1026)),
         standard: 120,
         summer: None,
         exceptions: &[],
@@ -133,6 +151,7 @@ pub static ZONES: [Zone; 191] = [
     Zone {
         name: "America/Adak",
         places: "United States, USA, Aleutian Islands",
+        city_at: Some((3113, -10599)),
         standard: -600,
         summer: Some(&RULES[1]),
         exceptions: &[],
@@ -140,6 +159,7 @@ pub static ZONES: [Zone; 191] = [
     Zone {
         name: "America/Anchorage",
         places: "United States, USA, Alaska, Juneau",
+        city_at: Some((3673, -8994)),
         standard: -540,
         summer: Some(&RULES[2]),
         exceptions: &[],
@@ -147,6 +167,7 @@ pub static ZONES: [Zone; 191] = [
     Zone {
         name: "America/Argentina/Buenos_Aires",
         places: "Argentina, Córdoba, Rosario",
+        city_at: Some((-2076, -3507)),
         standard: -180,
         summer: None,
         exceptions: &[],
@@ -154,6 +175,7 @@ pub static ZONES: [Zone; 191] = [
     Zone {
         name: "America/Asuncion",
         places: "Paraguay",
+        city_at: Some((-1516, -3460)),
         standard: -180,
         summer: None,
         exceptions: &[],
@@ -161,6 +183,7 @@ pub static ZONES: [Zone; 191] = [
     Zone {
         name: "America/Bogota",
         places: "Colombia, Medellín, Cali",
+        city_at: Some((276, -4445)),
         standard: -300,
         summer: None,
         exceptions: &[],
@@ -168,6 +191,7 @@ pub static ZONES: [Zone; 191] = [
     Zone {
         name: "America/Cancun",
         places: "Mexico",
+        city_at: Some((1265, -5206)),
         standard: -300,
         summer: None,
         exceptions: &[],
@@ -175,6 +199,7 @@ pub static ZONES: [Zone; 191] = [
     Zone {
         name: "America/Caracas",
         places: "Venezuela",
+        city_at: Some((630, -4016)),
         standard: -240,
         summer: None,
         exceptions: &[],
@@ -182,6 +207,7 @@ pub static ZONES: [Zone; 191] = [
     Zone {
         name: "America/Chicago",
         places: "United States, USA, Central time, Texas, Houston, Dallas, Austin, Minneapolis, New Orleans",
+        city_at: Some((2511, -5259)),
         standard: -360,
         summer: Some(&RULES[3]),
         exceptions: &[],
@@ -189,6 +215,7 @@ pub static ZONES: [Zone; 191] = [
     Zone {
         name: "America/Ciudad_Juarez",
         places: "Mexico",
+        city_at: Some((1904, -6389)),
         standard: -420,
         summer: Some(&RULES[4]),
         exceptions: &[],
@@ -196,6 +223,7 @@ pub static ZONES: [Zone; 191] = [
     Zone {
         name: "America/Costa_Rica",
         places: "Belize, Costa Rica, Honduras, Nicaragua, El Salvador, San José",
+        city_at: Some((596, -5045)),
         standard: -360,
         summer: None,
         exceptions: &[],
@@ -203,6 +231,7 @@ pub static ZONES: [Zone; 191] = [
     Zone {
         name: "America/Denver",
         places: "United States, USA, Mountain time, Colorado, Salt Lake City",
+        city_at: Some((2384, -6299)),
         standard: -420,
         summer: Some(&RULES[4]),
         exceptions: &[],
@@ -210,6 +239,7 @@ pub static ZONES: [Zone; 191] = [
     Zone {
         name: "America/Edmonton",
         places: "Canada, Calgary, Alberta",
+        city_at: Some((3213, -6808)),
         standard: -360,
         summer: None,
         exceptions: &[],
@@ -217,6 +247,7 @@ pub static ZONES: [Zone; 191] = [
     Zone {
         name: "America/Guatemala",
         places: "Guatemala",
+        city_at: Some((878, -5431)),
         standard: -360,
         summer: None,
         exceptions: &[],
@@ -224,6 +255,7 @@ pub static ZONES: [Zone; 191] = [
     Zone {
         name: "America/Guayaquil",
         places: "Ecuador, Quito",
+        city_at: Some((-130, -4790)),
         standard: -300,
         summer: None,
         exceptions: &[],
@@ -231,6 +263,7 @@ pub static ZONES: [Zone; 191] = [
     Zone {
         name: "America/Halifax",
         places: "Canada, Nova Scotia",
+        city_at: Some((2679, -3816)),
         standard: -240,
         summer: Some(&RULES[5]),
         exceptions: &[],
@@ -238,6 +271,7 @@ pub static ZONES: [Zone; 191] = [
     Zone {
         name: "America/Havana",
         places: "Cuba",
+        city_at: Some((1388, -4942)),
         standard: -300,
         summer: Some(&RULES[6]),
         exceptions: &[(1793577600, -240), (1825563600, -300)],
@@ -245,6 +279,7 @@ pub static ZONES: [Zone; 191] = [
     Zone {
         name: "America/Hermosillo",
         places: "Mexico, Sonora, Mazatlán, Culiacán",
+        city_at: Some((1744, -6658)),
         standard: -420,
         summer: None,
         exceptions: &[],
@@ -252,6 +287,7 @@ pub static ZONES: [Zone; 191] = [
     Zone {
         name: "America/Jamaica",
         places: "Jamaica, Cayman Islands, Kingston",
+        city_at: Some((1078, -4608)),
         standard: -300,
         summer: None,
         exceptions: &[],
@@ -259,6 +295,7 @@ pub static ZONES: [Zone; 191] = [
     Zone {
         name: "America/La_Paz",
         places: "Bolivia, Guyana",
+        city_at: Some((-990, -4089)),
         standard: -240,
         summer: None,
         exceptions: &[],
@@ -266,6 +303,7 @@ pub static ZONES: [Zone; 191] = [
     Zone {
         name: "America/Lima",
         places: "Peru",
+        city_at: Some((-723, -4623)),
         standard: -300,
         summer: None,
         exceptions: &[],
@@ -273,6 +311,7 @@ pub static ZONES: [Zone; 191] = [
     Zone {
         name: "America/Los_Angeles",
         places: "United States, USA, Pacific time, California, San Francisco, San Diego, Seattle, Las Vegas, Portland",
+        city_at: Some((2043, -7095)),
         standard: -480,
         summer: Some(&RULES[7]),
         exceptions: &[],
@@ -280,6 +319,7 @@ pub static ZONES: [Zone; 191] = [
     Zone {
         name: "America/Manaus",
         places: "Brazil, Amazonas",
+        city_at: Some((-188, -3601)),
         standard: -240,
         summer: None,
         exceptions: &[],
@@ -287,6 +327,7 @@ pub static ZONES: [Zone; 191] = [
     Zone {
         name: "America/Mexico_City",
         places: "Mexico, Guadalajara",
+        city_at: Some((1164, -5949)),
         standard: -360,
         summer: None,
         exceptions: &[],
@@ -294,6 +335,7 @@ pub static ZONES: [Zone; 191] = [
     Zone {
         name: "America/Miquelon",
         places: "St Pierre & Miquelon",
+        city_at: Some((2823, -3380)),
         standard: -180,
         summer: Some(&RULES[8]),
         exceptions: &[],
@@ -301,6 +343,7 @@ pub static ZONES: [Zone; 191] = [
     Zone {
         name: "America/Montevideo",
         places: "Uruguay",
+        city_at: Some((-2095, -3373)),
         standard: -180,
         summer: None,
         exceptions: &[],
@@ -308,6 +351,7 @@ pub static ZONES: [Zone; 191] = [
     Zone {
         name: "America/New_York",
         places: "Bahamas, Haiti, Turks & Caicos Is, United States, USA, Eastern time, Washington, Boston, Philadelphia, Atlanta, Miami, Florida, Detroit",
+        city_at: Some((2443, -4440)),
         standard: -300,
         summer: Some(&RULES[9]),
         exceptions: &[],
@@ -315,6 +359,7 @@ pub static ZONES: [Zone; 191] = [
     Zone {
         name: "America/Noronha",
         places: "Brazil, South Georgia & the South Sandwich Islands",
+        city_at: Some((-231, -1945)),
         standard: -120,
         summer: None,
         exceptions: &[],
@@ -322,6 +367,7 @@ pub static ZONES: [Zone; 191] = [
     Zone {
         name: "America/Nuuk",
         places: "Greenland",
+        city_at: Some((3851, -3104)),
         standard: -120,
         summer: Some(&RULES[10]),
         exceptions: &[],
@@ -329,6 +375,7 @@ pub static ZONES: [Zone; 191] = [
     Zone {
         name: "America/Panama",
         places: "Panama",
+        city_at: Some((538, -4772)),
         standard: -300,
         summer: None,
         exceptions: &[],
@@ -336,6 +383,7 @@ pub static ZONES: [Zone; 191] = [
     Zone {
         name: "America/Phoenix",
         places: "United States, USA, Arizona",
+        city_at: Some((2007, -6724)),
         standard: -420,
         summer: None,
         exceptions: &[],
@@ -343,6 +391,7 @@ pub static ZONES: [Zone; 191] = [
     Zone {
         name: "America/Puerto_Rico",
         places: "Antigua & Barbuda, Anguilla, Aruba, Barbados, St Barthelemy, Caribbean NL, Curaçao, Dominica, Grenada, Guadeloupe, St Kitts & Nevis, St Lucia, St Martin (French), Martinique, Montserrat, Puerto Rico, St Maarten (Dutch), Trinidad & Tobago, St Vincent, British Virgin Islands, US Virgin Islands, San Juan",
+        city_at: Some((1108, -3966)),
         standard: -240,
         summer: None,
         exceptions: &[],
@@ -350,6 +399,7 @@ pub static ZONES: [Zone; 191] = [
     Zone {
         name: "America/Punta_Arenas",
         places: "Chile, Patagonia",
+        city_at: Some((-3189, -4255)),
         standard: -180,
         summer: None,
         exceptions: &[],
@@ -357,6 +407,7 @@ pub static ZONES: [Zone; 191] = [
     Zone {
         name: "America/Rankin_Inlet",
         places: "Canada, Nunavut",
+        city_at: Some((3769, -5525)),
         standard: -360,
         summer: Some(&RULES[3]),
         exceptions: &[],
@@ -364,6 +415,7 @@ pub static ZONES: [Zone; 191] = [
     Zone {
         name: "America/Regina",
         places: "Canada, Saskatchewan",
+        city_at: Some((3024, -6279)),
         standard: -360,
         summer: None,
         exceptions: &[],
@@ -371,6 +423,7 @@ pub static ZONES: [Zone; 191] = [
     Zone {
         name: "America/Rio_Branco",
         places: "Brazil, Acre",
+        city_at: Some((-598, -4068)),
         standard: -300,
         summer: None,
         exceptions: &[],
@@ -378,6 +431,7 @@ pub static ZONES: [Zone; 191] = [
     Zone {
         name: "America/Santiago",
         places: "Chile, Valparaíso",
+        city_at: Some((-2007, -4240)),
         standard: -240,
         summer: Some(&RULES[11]),
         exceptions: &[],
@@ -385,6 +439,7 @@ pub static ZONES: [Zone; 191] = [
     Zone {
         name: "America/Santo_Domingo",
         places: "Dominican Republic",
+        city_at: Some((1108, -4194)),
         standard: -240,
         summer: None,
         exceptions: &[],
@@ -392,6 +447,7 @@ pub static ZONES: [Zone; 191] = [
     Zone {
         name: "America/Sao_Paulo",
         places: "Brazil, Falkland Islands, French Guiana, Suriname, São Paulo, Rio de Janeiro, Brasília, Salvador",
+        city_at: Some((-1412, -2797)),
         standard: -180,
         summer: None,
         exceptions: &[],
@@ -399,6 +455,7 @@ pub static ZONES: [Zone; 191] = [
     Zone {
         name: "America/St_Johns",
         places: "Canada, Newfoundland",
+        city_at: Some((2854, -3163)),
         standard: -210,
         summer: Some(&RULES[12]),
         exceptions: &[],
@@ -406,6 +463,7 @@ pub static ZONES: [Zone; 191] = [
     Zone {
         name: "America/Tijuana",
         places: "Mexico",
+        city_at: Some((1952, -7021)),
         standard: -480,
         summer: Some(&RULES[7]),
         exceptions: &[],
@@ -413,6 +471,7 @@ pub static ZONES: [Zone; 191] = [
     Zone {
         name: "America/Toronto",
         places: "Canada, Ottawa, Montreal, Montréal, Quebec, Ontario",
+        city_at: Some((2619, -4763)),
         standard: -300,
         summer: Some(&RULES[9]),
         exceptions: &[],
@@ -420,6 +479,7 @@ pub static ZONES: [Zone; 191] = [
     Zone {
         name: "America/Vancouver",
         places: "Canada, Victoria, British Columbia",
+        city_at: Some((2956, -7387)),
         standard: -420,
         summer: None,
         exceptions: &[],
@@ -427,6 +487,7 @@ pub static ZONES: [Zone; 191] = [
     Zone {
         name: "America/Winnipeg",
         places: "Canada, Manitoba",
+        city_at: Some((2993, -5829)),
         standard: -300,
         summer: None,
         exceptions: &[],
@@ -434,6 +495,7 @@ pub static ZONES: [Zone; 191] = [
     Zone {
         name: "Antarctica/Troll",
         places: "Antarctica",
+        city_at: Some((-4321, 152)),
         standard: 0,
         summer: Some(&RULES[13]),
         exceptions: &[],
@@ -441,6 +503,7 @@ pub static ZONES: [Zone; 191] = [
     Zone {
         name: "Asia/Almaty",
         places: "Kazakhstan, Astana",
+        city_at: Some((2595, 4617)),
         standard: 300,
         summer: None,
         exceptions: &[],
@@ -448,6 +511,7 @@ pub static ZONES: [Zone; 191] = [
     Zone {
         name: "Asia/Amman",
         places: "Jordan",
+        city_at: Some((1917, 2156)),
         standard: 180,
         summer: None,
         exceptions: &[],
@@ -455,6 +519,7 @@ pub static ZONES: [Zone; 191] = [
     Zone {
         name: "Asia/Baghdad",
         places: "Iraq, Basra",
+        city_at: Some((2001, 2665)),
         standard: 180,
         summer: None,
         exceptions: &[],
@@ -462,6 +527,7 @@ pub static ZONES: [Zone; 191] = [
     Zone {
         name: "Asia/Baku",
         places: "Azerbaijan",
+        city_at: Some((2423, 2991)),
         standard: 240,
         summer: None,
         exceptions: &[],
@@ -469,6 +535,7 @@ pub static ZONES: [Zone; 191] = [
     Zone {
         name: "Asia/Bangkok",
         places: "Christmas Island, Cambodia, Laos, Thailand, Phuket, Chiang Mai",
+        city_at: Some((825, 6031)),
         standard: 420,
         summer: None,
         exceptions: &[],
@@ -476,6 +543,7 @@ pub static ZONES: [Zone; 191] = [
     Zone {
         name: "Asia/Beirut",
         places: "Lebanon",
+        city_at: Some((2033, 2130)),
         standard: 120,
         summer: Some(&RULES[14]),
         exceptions: &[],
@@ -483,6 +551,7 @@ pub static ZONES: [Zone; 191] = [
     Zone {
         name: "Asia/Colombo",
         places: "Sri Lanka",
+        city_at: Some((416, 4791)),
         standard: 330,
         summer: None,
         exceptions: &[],
@@ -490,6 +559,7 @@ pub static ZONES: [Zone; 191] = [
     Zone {
         name: "Asia/Damascus",
         places: "Syria",
+        city_at: Some((2010, 2178)),
         standard: 180,
         summer: None,
         exceptions: &[],
@@ -497,6 +567,7 @@ pub static ZONES: [Zone; 191] = [
     Zone {
         name: "Asia/Dhaka",
         places: "Bangladesh, Bhutan, British Indian Ocean Territory, Kyrgyzstan, Chittagong",
+        city_at: Some((1423, 5425)),
         standard: 360,
         summer: None,
         exceptions: &[],
@@ -504,6 +575,7 @@ pub static ZONES: [Zone; 191] = [
     Zone {
         name: "Asia/Dubai",
         places: "United Arab Emirates, Oman, Réunion, Seychelles, Abu Dhabi, UAE",
+        city_at: Some((1518, 3318)),
         standard: 240,
         summer: None,
         exceptions: &[],
@@ -511,6 +583,7 @@ pub static ZONES: [Zone; 191] = [
     Zone {
         name: "Asia/Gaza",
         places: "Palestine",
+        city_at: Some((1890, 2068)),
         standard: 120,
         summer: Some(&RULES[15]),
         exceptions: &[
@@ -543,6 +616,7 @@ pub static ZONES: [Zone; 191] = [
     Zone {
         name: "Asia/Hebron",
         places: "Palestine, Ramallah, West Bank",
+        city_at: Some((1892, 2106)),
         standard: 120,
         summer: Some(&RULES[15]),
         exceptions: &[
@@ -575,6 +649,7 @@ pub static ZONES: [Zone; 191] = [
     Zone {
         name: "Asia/Ho_Chi_Minh",
         places: "Vietnam, Hanoi, Saigon",
+        city_at: Some((645, 6400)),
         standard: 420,
         summer: None,
         exceptions: &[],
@@ -582,6 +657,7 @@ pub static ZONES: [Zone; 191] = [
     Zone {
         name: "Asia/Hong_Kong",
         places: "Hong Kong",
+        city_at: Some((1337, 6849)),
         standard: 480,
         summer: None,
         exceptions: &[],
@@ -589,6 +665,7 @@ pub static ZONES: [Zone; 191] = [
     Zone {
         name: "Asia/Hovd",
         places: "Mongolia",
+        city_at: Some((2881, 5499)),
         standard: 420,
         summer: None,
         exceptions: &[],
@@ -596,6 +673,7 @@ pub static ZONES: [Zone; 191] = [
     Zone {
         name: "Asia/Irkutsk",
         places: "Russia",
+        city_at: Some((3136, 6260)),
         standard: 480,
         summer: None,
         exceptions: &[],
@@ -603,6 +681,7 @@ pub static ZONES: [Zone; 191] = [
     Zone {
         name: "Asia/Jakarta",
         places: "Indonesia, Bandung, Java, Sumatra",
+        city_at: Some((-370, 6408)),
         standard: 420,
         summer: None,
         exceptions: &[],
@@ -610,6 +689,7 @@ pub static ZONES: [Zone; 191] = [
     Zone {
         name: "Asia/Jayapura",
         places: "Indonesia, Papua",
+        city_at: Some((-152, 8442)),
         standard: 540,
         summer: None,
         exceptions: &[],
@@ -617,6 +697,7 @@ pub static ZONES: [Zone; 191] = [
     Zone {
         name: "Asia/Jerusalem",
         places: "Israel, Tel Aviv, Haifa",
+        city_at: Some((1907, 2113)),
         standard: 120,
         summer: Some(&RULES[16]),
         exceptions: &[],
@@ -624,6 +705,7 @@ pub static ZONES: [Zone; 191] = [
     Zone {
         name: "Asia/Kabul",
         places: "Afghanistan",
+        city_at: Some((2071, 4152)),
         standard: 270,
         summer: None,
         exceptions: &[],
@@ -631,6 +713,7 @@ pub static ZONES: [Zone; 191] = [
     Zone {
         name: "Asia/Kamchatka",
         places: "Russia",
+        city_at: Some((3181, 9519)),
         standard: 720,
         summer: None,
         exceptions: &[],
@@ -638,6 +721,7 @@ pub static ZONES: [Zone; 191] = [
     Zone {
         name: "Asia/Karachi",
         places: "Pakistan, Lahore, Islamabad",
+        city_at: Some((1492, 4023)),
         standard: 300,
         summer: None,
         exceptions: &[],
@@ -645,6 +729,7 @@ pub static ZONES: [Zone; 191] = [
     Zone {
         name: "Asia/Kathmandu",
         places: "Nepal",
+        city_at: Some((1663, 5119)),
         standard: 345,
         summer: None,
         exceptions: &[],
@@ -652,6 +737,7 @@ pub static ZONES: [Zone; 191] = [
     Zone {
         name: "Asia/Kolkata",
         places: "India, Mumbai, Delhi, New Delhi, Bangalore, Chennai, Hyderabad, Calcutta",
+        city_at: Some((1352, 5302)),
         standard: 330,
         summer: None,
         exceptions: &[],
@@ -659,6 +745,7 @@ pub static ZONES: [Zone; 191] = [
     Zone {
         name: "Asia/Krasnoyarsk",
         places: "Russia",
+        city_at: Some((3361, 5570)),
         standard: 420,
         summer: None,
         exceptions: &[],
@@ -666,6 +753,7 @@ pub static ZONES: [Zone; 191] = [
     Zone {
         name: "Asia/Kuala_Lumpur",
         places: "Brunei, Malaysia",
+        city_at: Some((190, 6102)),
         standard: 480,
         summer: None,
         exceptions: &[],
@@ -673,6 +761,7 @@ pub static ZONES: [Zone; 191] = [
     Zone {
         name: "Asia/Magadan",
         places: "Russia",
+        city_at: Some((3574, 9048)),
         standard: 660,
         summer: None,
         exceptions: &[],
@@ -680,6 +769,7 @@ pub static ZONES: [Zone; 191] = [
     Zone {
         name: "Asia/Makassar",
         places: "Indonesia, Bali, Denpasar",
+        city_at: Some((-307, 7164)),
         standard: 480,
         summer: None,
         exceptions: &[],
@@ -687,6 +777,7 @@ pub static ZONES: [Zone; 191] = [
     Zone {
         name: "Asia/Manila",
         places: "Philippines, Cebu",
+        city_at: Some((875, 7258)),
         standard: 480,
         summer: None,
         exceptions: &[],
@@ -694,6 +785,7 @@ pub static ZONES: [Zone; 191] = [
     Zone {
         name: "Asia/Nicosia",
         places: "Cyprus, Limassol",
+        city_at: Some((2110, 2002)),
         standard: 120,
         summer: Some(&RULES[17]),
         exceptions: &[],
@@ -701,6 +793,7 @@ pub static ZONES: [Zone; 191] = [
     Zone {
         name: "Asia/Novosibirsk",
         places: "Russia",
+        city_at: Some((3302, 4975)),
         standard: 420,
         summer: None,
         exceptions: &[],
@@ -708,6 +801,7 @@ pub static ZONES: [Zone; 191] = [
     Zone {
         name: "Asia/Omsk",
         places: "Russia",
+        city_at: Some((3300, 4404)),
         standard: 360,
         summer: None,
         exceptions: &[],
@@ -715,6 +809,7 @@ pub static ZONES: [Zone; 191] = [
     Zone {
         name: "Asia/Pyongyang",
         places: "North Korea",
+        city_at: Some((2341, 7545)),
         standard: 540,
         summer: None,
         exceptions: &[],
@@ -722,6 +817,7 @@ pub static ZONES: [Zone; 191] = [
     Zone {
         name: "Asia/Riyadh",
         places: "Bahrain, Kuwait, Qatar, Saudi Arabia, Yemen, Jeddah, Mecca",
+        city_at: Some((1478, 2803)),
         standard: 180,
         summer: None,
         exceptions: &[],
@@ -729,6 +825,7 @@ pub static ZONES: [Zone; 191] = [
     Zone {
         name: "Asia/Seoul",
         places: "South Korea, Busan",
+        city_at: Some((2253, 7618)),
         standard: 540,
         summer: None,
         exceptions: &[],
@@ -736,6 +833,7 @@ pub static ZONES: [Zone; 191] = [
     Zone {
         name: "Asia/Shanghai",
         places: "China, Macau, Beijing, Shenzhen, Guangzhou, Chengdu",
+        city_at: Some((1874, 7288)),
         standard: 480,
         summer: None,
         exceptions: &[],
@@ -743,6 +841,7 @@ pub static ZONES: [Zone; 191] = [
     Zone {
         name: "Asia/Singapore",
         places: "Singapore",
+        city_at: Some((77, 6231)),
         standard: 480,
         summer: None,
         exceptions: &[],
@@ -750,6 +849,7 @@ pub static ZONES: [Zone; 191] = [
     Zone {
         name: "Asia/Taipei",
         places: "Taiwan, Kaohsiung",
+        city_at: Some((1503, 7290)),
         standard: 480,
         summer: None,
         exceptions: &[],
@@ -757,6 +857,7 @@ pub static ZONES: [Zone; 191] = [
     Zone {
         name: "Asia/Tashkent",
         places: "French S. Terr., Tajikistan, Turkmenistan, Uzbekistan, Samarkand",
+        city_at: Some((2480, 4158)),
         standard: 300,
         summer: None,
         exceptions: &[],
@@ -764,6 +865,7 @@ pub static ZONES: [Zone; 191] = [
     Zone {
         name: "Asia/Tbilisi",
         places: "Georgia",
+        city_at: Some((2503, 2689)),
         standard: 240,
         summer: None,
         exceptions: &[],
@@ -771,6 +873,7 @@ pub static ZONES: [Zone; 191] = [
     Zone {
         name: "Asia/Tehran",
         places: "Iran, Isfahan, Mashhad",
+        city_at: Some((2140, 3086)),
         standard: 210,
         summer: None,
         exceptions: &[],
@@ -778,6 +881,7 @@ pub static ZONES: [Zone; 191] = [
     Zone {
         name: "Asia/Tokyo",
         places: "Japan, Palau, East Timor, Osaka, Kyoto, Yokohama, Nagoya, Sapporo",
+        city_at: Some((2139, 8385)),
         standard: 540,
         summer: None,
         exceptions: &[],
@@ -785,6 +889,7 @@ pub static ZONES: [Zone; 191] = [
     Zone {
         name: "Asia/Ulaanbaatar",
         places: "Mongolia",
+        city_at: Some((2875, 6413)),
         standard: 480,
         summer: None,
         exceptions: &[],
@@ -792,6 +897,7 @@ pub static ZONES: [Zone; 191] = [
     Zone {
         name: "Asia/Vladivostok",
         places: "Russia",
+        city_at: Some((2590, 7916)),
         standard: 600,
         summer: None,
         exceptions: &[],
@@ -799,6 +905,7 @@ pub static ZONES: [Zone; 191] = [
     Zone {
         name: "Asia/Yakutsk",
         places: "Russia",
+        city_at: Some((3720, 7780)),
         standard: 540,
         summer: None,
         exceptions: &[],
@@ -806,6 +913,7 @@ pub static ZONES: [Zone; 191] = [
     Zone {
         name: "Asia/Yangon",
         places: "Cocos (Keeling) Islands, Myanmar, Rangoon, Burma",
+        city_at: Some((1007, 5770)),
         standard: 390,
         summer: None,
         exceptions: &[],
@@ -813,6 +921,7 @@ pub static ZONES: [Zone; 191] = [
     Zone {
         name: "Asia/Yekaterinburg",
         places: "Russia",
+        city_at: Some((3411, 3636)),
         standard: 300,
         summer: None,
         exceptions: &[],
@@ -820,6 +929,7 @@ pub static ZONES: [Zone; 191] = [
     Zone {
         name: "Asia/Yerevan",
         places: "Armenia",
+        city_at: Some((2411, 2670)),
         standard: 240,
         summer: None,
         exceptions: &[],
@@ -827,6 +937,7 @@ pub static ZONES: [Zone; 191] = [
     Zone {
         name: "Atlantic/Azores",
         places: "Portugal, Ponta Delgada",
+        city_at: Some((2264, -1540)),
         standard: -60,
         summer: Some(&RULES[18]),
         exceptions: &[],
@@ -834,6 +945,7 @@ pub static ZONES: [Zone; 191] = [
     Zone {
         name: "Atlantic/Bermuda",
         places: "Bermuda, Hamilton",
+        city_at: Some((1937, -3886)),
         standard: -240,
         summer: Some(&RULES[5]),
         exceptions: &[],
@@ -841,6 +953,7 @@ pub static ZONES: [Zone; 191] = [
     Zone {
         name: "Atlantic/Canary",
         places: "Spain, Las Palmas, Tenerife",
+        city_at: Some((1686, -924)),
         standard: 0,
         summer: Some(&RULES[19]),
         exceptions: &[],
@@ -848,6 +961,7 @@ pub static ZONES: [Zone; 191] = [
     Zone {
         name: "Atlantic/Cape_Verde",
         places: "Cape Verde, Praia",
+        city_at: Some((895, -1411)),
         standard: -60,
         summer: None,
         exceptions: &[],
@@ -855,6 +969,7 @@ pub static ZONES: [Zone; 191] = [
     Zone {
         name: "Atlantic/Faroe",
         places: "Faroe Islands, Tórshavn",
+        city_at: Some((3721, -406)),
         standard: 0,
         summer: Some(&RULES[19]),
         exceptions: &[],
@@ -862,6 +977,7 @@ pub static ZONES: [Zone; 191] = [
     Zone {
         name: "Atlantic/Madeira",
         places: "Portugal, Funchal",
+        city_at: Some((1958, -1014)),
         standard: 0,
         summer: Some(&RULES[19]),
         exceptions: &[],
@@ -869,6 +985,7 @@ pub static ZONES: [Zone; 191] = [
     Zone {
         name: "Atlantic/Reykjavik",
         places: "Iceland",
+        city_at: Some((3849, -1311)),
         standard: 0,
         summer: None,
         exceptions: &[],
@@ -876,6 +993,7 @@ pub static ZONES: [Zone; 191] = [
     Zone {
         name: "Australia/Adelaide",
         places: "Australia, South Australia",
+        city_at: Some((-2095, 8315)),
         standard: 570,
         summer: Some(&RULES[20]),
         exceptions: &[],
@@ -883,6 +1001,7 @@ pub static ZONES: [Zone; 191] = [
     Zone {
         name: "Australia/Brisbane",
         places: "Australia, Queensland, Cairns, Gold Coast",
+        city_at: Some((-1648, 9182)),
         standard: 600,
         summer: None,
         exceptions: &[],
@@ -890,6 +1009,7 @@ pub static ZONES: [Zone; 191] = [
     Zone {
         name: "Australia/Darwin",
         places: "Australia, Northern Territory",
+        city_at: Some((-748, 7850)),
         standard: 570,
         summer: None,
         exceptions: &[],
@@ -897,6 +1017,7 @@ pub static ZONES: [Zone; 191] = [
     Zone {
         name: "Australia/Eucla",
         places: "Australia",
+        city_at: Some((-1903, 7732)),
         standard: 525,
         summer: None,
         exceptions: &[],
@@ -904,6 +1025,7 @@ pub static ZONES: [Zone; 191] = [
     Zone {
         name: "Australia/Hobart",
         places: "Australia, Tasmania",
+        city_at: Some((-2573, 8839)),
         standard: 600,
         summer: Some(&RULES[21]),
         exceptions: &[],
@@ -911,6 +1033,7 @@ pub static ZONES: [Zone; 191] = [
     Zone {
         name: "Australia/Lord_Howe",
         places: "Australia",
+        city_at: Some((-1893, 9545)),
         standard: 630,
         summer: Some(&RULES[22]),
         exceptions: &[],
@@ -918,6 +1041,7 @@ pub static ZONES: [Zone; 191] = [
     Zone {
         name: "Australia/Melbourne",
         places: "Australia, Victoria",
+        city_at: Some((-2269, 8698)),
         standard: 600,
         summer: Some(&RULES[21]),
         exceptions: &[],
@@ -925,6 +1049,7 @@ pub static ZONES: [Zone; 191] = [
     Zone {
         name: "Australia/Perth",
         places: "Australia, Western Australia",
+        city_at: Some((-1917, 6951)),
         standard: 480,
         summer: None,
         exceptions: &[],
@@ -932,6 +1057,7 @@ pub static ZONES: [Zone; 191] = [
     Zone {
         name: "Australia/Sydney",
         places: "Australia, New South Wales, Canberra",
+        city_at: Some((-2032, 9073)),
         standard: 600,
         summer: Some(&RULES[21]),
         exceptions: &[],
@@ -939,6 +1065,7 @@ pub static ZONES: [Zone; 191] = [
     Zone {
         name: "Europe/Amsterdam",
         places: "Netherlands, Rotterdam, The Hague, Holland",
+        city_at: Some((3142, 294)),
         standard: 60,
         summer: Some(&RULES[23]),
         exceptions: &[],
@@ -946,6 +1073,7 @@ pub static ZONES: [Zone; 191] = [
     Zone {
         name: "Europe/Athens",
         places: "Greece, Thessaloniki",
+        city_at: Some((2278, 1423)),
         standard: 120,
         summer: Some(&RULES[17]),
         exceptions: &[],
@@ -953,6 +1081,7 @@ pub static ZONES: [Zone; 191] = [
     Zone {
         name: "Europe/Belgrade",
         places: "Serbia, Novi Sad, Pristina, Kosovo",
+        city_at: Some((2690, 1230)),
         standard: 60,
         summer: Some(&RULES[23]),
         exceptions: &[],
@@ -960,6 +1089,7 @@ pub static ZONES: [Zone; 191] = [
     Zone {
         name: "Europe/Berlin",
         places: "Germany, Munich, München, Hamburg, Cologne, Köln, Frankfurt, Stuttgart, Düsseldorf, Leipzig, Dresden, Deutschland",
+        city_at: Some((3150, 802)),
         standard: 60,
         summer: Some(&RULES[23]),
         exceptions: &[],
@@ -967,6 +1097,7 @@ pub static ZONES: [Zone; 191] = [
     Zone {
         name: "Europe/Bratislava",
         places: "Slovakia, Košice",
+        city_at: Some((2889, 1027)),
         standard: 60,
         summer: Some(&RULES[23]),
         exceptions: &[],
@@ -974,6 +1105,7 @@ pub static ZONES: [Zone; 191] = [
     Zone {
         name: "Europe/Brussels",
         places: "Belgium, Antwerp, Ghent",
+        city_at: Some((3050, 260)),
         standard: 60,
         summer: Some(&RULES[23]),
         exceptions: &[],
@@ -981,6 +1113,7 @@ pub static ZONES: [Zone; 191] = [
     Zone {
         name: "Europe/Bucharest",
         places: "Romania, Cluj",
+        city_at: Some((2666, 1566)),
         standard: 120,
         summer: Some(&RULES[17]),
         exceptions: &[],
@@ -988,6 +1121,7 @@ pub static ZONES: [Zone; 191] = [
     Zone {
         name: "Europe/Budapest",
         places: "Hungary, Debrecen",
+        city_at: Some((2850, 1145)),
         standard: 60,
         summer: Some(&RULES[23]),
         exceptions: &[],
@@ -995,6 +1129,7 @@ pub static ZONES: [Zone; 191] = [
     Zone {
         name: "Europe/Chisinau",
         places: "Moldova",
+        city_at: Some((2820, 1730)),
         standard: 120,
         summer: Some(&RULES[17]),
         exceptions: &[],
@@ -1002,6 +1137,7 @@ pub static ZONES: [Zone; 191] = [
     Zone {
         name: "Europe/Copenhagen",
         places: "Denmark, København, Aarhus",
+        city_at: Some((3340, 755)),
         standard: 60,
         summer: Some(&RULES[23]),
         exceptions: &[],
@@ -1009,6 +1145,7 @@ pub static ZONES: [Zone; 191] = [
     Zone {
         name: "Europe/Dublin",
         places: "Ireland, Cork",
+        city_at: Some((3200, -375)),
         standard: 0,
         summer: Some(&RULES[19]),
         exceptions: &[],
@@ -1016,6 +1153,7 @@ pub static ZONES: [Zone; 191] = [
     Zone {
         name: "Europe/Helsinki",
         places: "Åland Islands, Finland, Espoo, Tampere",
+        city_at: Some((3610, 1498)),
         standard: 120,
         summer: Some(&RULES[17]),
         exceptions: &[],
@@ -1023,6 +1161,7 @@ pub static ZONES: [Zone; 191] = [
     Zone {
         name: "Europe/Istanbul",
         places: "Turkey, Ankara, Izmir, Türkiye",
+        city_at: Some((2461, 1738)),
         standard: 180,
         summer: None,
         exceptions: &[],
@@ -1030,6 +1169,7 @@ pub static ZONES: [Zone; 191] = [
     Zone {
         name: "Europe/Kaliningrad",
         places: "Russia",
+        city_at: Some((3283, 1230)),
         standard: 120,
         summer: None,
         exceptions: &[],
@@ -1037,6 +1177,7 @@ pub static ZONES: [Zone; 191] = [
     Zone {
         name: "Europe/Kyiv",
         places: "Ukraine, Kiev, Kharkiv, Odesa, Lviv",
+        city_at: Some((3026, 1831)),
         standard: 120,
         summer: Some(&RULES[17]),
         exceptions: &[],
@@ -1044,6 +1185,7 @@ pub static ZONES: [Zone; 191] = [
     Zone {
         name: "Europe/Lisbon",
         places: "Portugal, Porto, Lisboa",
+        city_at: Some((2323, -548)),
         standard: 0,
         summer: Some(&RULES[19]),
         exceptions: &[],
@@ -1051,6 +1193,7 @@ pub static ZONES: [Zone; 191] = [
     Zone {
         name: "Europe/Ljubljana",
         places: "Slovenia, Maribor",
+        city_at: Some((2763, 871)),
         standard: 60,
         summer: Some(&RULES[23]),
         exceptions: &[],
@@ -1058,6 +1201,7 @@ pub static ZONES: [Zone; 191] = [
     Zone {
         name: "Europe/London",
         places: "Great Britain, Guernsey, Isle of Man, Jersey, United Kingdom, UK, England, Scotland, Wales, Northern Ireland, Manchester, Birmingham, Edinburgh, Glasgow, Belfast",
+        city_at: Some((3091, -8)),
         standard: 0,
         summer: Some(&RULES[19]),
         exceptions: &[],
@@ -1065,6 +1209,7 @@ pub static ZONES: [Zone; 191] = [
     Zone {
         name: "Europe/Luxembourg",
         places: "Luxembourg",
+        city_at: Some((2976, 369)),
         standard: 60,
         summer: Some(&RULES[23]),
         exceptions: &[],
@@ -1072,6 +1217,7 @@ pub static ZONES: [Zone; 191] = [
     Zone {
         name: "Europe/Madrid",
         places: "Andorra, Spain, Gibraltar, Barcelona, Valencia, Seville, España",
+        city_at: Some((2424, -221)),
         standard: 60,
         summer: Some(&RULES[23]),
         exceptions: &[],
@@ -1079,6 +1225,7 @@ pub static ZONES: [Zone; 191] = [
     Zone {
         name: "Europe/Malta",
         places: "Malta, Valletta",
+        city_at: Some((2154, 871)),
         standard: 60,
         summer: Some(&RULES[23]),
         exceptions: &[],
@@ -1086,6 +1233,7 @@ pub static ZONES: [Zone; 191] = [
     Zone {
         name: "Europe/Minsk",
         places: "Belarus",
+        city_at: Some((3234, 1654)),
         standard: 180,
         summer: None,
         exceptions: &[],
@@ -1093,6 +1241,7 @@ pub static ZONES: [Zone; 191] = [
     Zone {
         name: "Europe/Moscow",
         places: "Russia, Saint Petersburg",
+        city_at: Some((3345, 2257)),
         standard: 180,
         summer: None,
         exceptions: &[],
@@ -1100,6 +1249,7 @@ pub static ZONES: [Zone; 191] = [
     Zone {
         name: "Europe/Oslo",
         places: "Norway, Svalbard & Jan Mayen, Bergen",
+        city_at: Some((3595, 645)),
         standard: 60,
         summer: Some(&RULES[23]),
         exceptions: &[],
@@ -1107,6 +1257,7 @@ pub static ZONES: [Zone; 191] = [
     Zone {
         name: "Europe/Paris",
         places: "France, Monaco, Marseille, Lyon, Toulouse, Nice, Strasbourg",
+        city_at: Some((2932, 140)),
         standard: 60,
         summer: Some(&RULES[23]),
         exceptions: &[],
@@ -1114,6 +1265,7 @@ pub static ZONES: [Zone; 191] = [
     Zone {
         name: "Europe/Podgorica",
         places: "Montenegro",
+        city_at: Some((2546, 1156)),
         standard: 60,
         summer: Some(&RULES[23]),
         exceptions: &[],
@@ -1121,6 +1273,7 @@ pub static ZONES: [Zone; 191] = [
     Zone {
         name: "Europe/Prague",
         places: "Czech Republic, Praha, Brno, Czechia",
+        city_at: Some((3005, 866)),
         standard: 60,
         summer: Some(&RULES[23]),
         exceptions: &[],
@@ -1128,6 +1281,7 @@ pub static ZONES: [Zone; 191] = [
     Zone {
         name: "Europe/Riga",
         places: "Latvia",
+        city_at: Some((3417, 1446)),
         standard: 120,
         summer: Some(&RULES[17]),
         exceptions: &[],
@@ -1135,6 +1289,7 @@ pub static ZONES: [Zone; 191] = [
     Zone {
         name: "Europe/Rome",
         places: "Italy, San Marino, Vatican City, Roma, Milan, Milano, Naples, Turin, Florence, Venice, Italia",
+        city_at: Some((2514, 749)),
         standard: 60,
         summer: Some(&RULES[23]),
         exceptions: &[],
@@ -1142,6 +1297,7 @@ pub static ZONES: [Zone; 191] = [
     Zone {
         name: "Europe/Samara",
         places: "Russia",
+        city_at: Some((3192, 3009)),
         standard: 240,
         summer: None,
         exceptions: &[],
@@ -1149,6 +1305,7 @@ pub static ZONES: [Zone; 191] = [
     Zone {
         name: "Europe/Sarajevo",
         places: "Bosnia & Herzegovina",
+        city_at: Some((2632, 1105)),
         standard: 60,
         summer: Some(&RULES[23]),
         exceptions: &[],
@@ -1156,6 +1313,7 @@ pub static ZONES: [Zone; 191] = [
     Zone {
         name: "Europe/Skopje",
         places: "North Macedonia",
+        city_at: Some((2519, 1286)),
         standard: 60,
         summer: Some(&RULES[23]),
         exceptions: &[],
@@ -1163,6 +1321,7 @@ pub static ZONES: [Zone; 191] = [
     Zone {
         name: "Europe/Sofia",
         places: "Bulgaria, Plovdiv",
+        city_at: Some((2561, 1399)),
         standard: 120,
         summer: Some(&RULES[17]),
         exceptions: &[],
@@ -1170,6 +1329,7 @@ pub static ZONES: [Zone; 191] = [
     Zone {
         name: "Europe/Stockholm",
         places: "Sweden, Gothenburg, Göteborg, Malmö, Sverige",
+        city_at: Some((3560, 1083)),
         standard: 60,
         summer: Some(&RULES[23]),
         exceptions: &[],
@@ -1177,6 +1337,7 @@ pub static ZONES: [Zone; 191] = [
     Zone {
         name: "Europe/Tallinn",
         places: "Estonia",
+        city_at: Some((3565, 1485)),
         standard: 120,
         summer: Some(&RULES[17]),
         exceptions: &[],
@@ -1184,6 +1345,7 @@ pub static ZONES: [Zone; 191] = [
     Zone {
         name: "Europe/Tirane",
         places: "Albania, Tirana",
+        city_at: Some((2480, 1190)),
         standard: 60,
         summer: Some(&RULES[23]),
         exceptions: &[],
@@ -1191,6 +1353,7 @@ pub static ZONES: [Zone; 191] = [
     Zone {
         name: "Europe/Vienna",
         places: "Austria, Wien, Graz, Linz, Salzburg, Innsbruck, Österreich",
+        city_at: Some((2893, 980)),
         standard: 60,
         summer: Some(&RULES[23]),
         exceptions: &[],
@@ -1198,6 +1361,7 @@ pub static ZONES: [Zone; 191] = [
     Zone {
         name: "Europe/Vilnius",
         places: "Lithuania, Kaunas",
+        city_at: Some((3281, 1519)),
         standard: 120,
         summer: Some(&RULES[17]),
         exceptions: &[],
@@ -1205,6 +1369,7 @@ pub static ZONES: [Zone; 191] = [
     Zone {
         name: "Europe/Warsaw",
         places: "Poland, Warszawa, Kraków, Gdańsk, Wrocław, Poznań",
+        city_at: Some((3135, 1260)),
         standard: 60,
         summer: Some(&RULES[23]),
         exceptions: &[],
@@ -1212,6 +1377,7 @@ pub static ZONES: [Zone; 191] = [
     Zone {
         name: "Europe/Zagreb",
         places: "Croatia, Split",
+        city_at: Some((2748, 958)),
         standard: 60,
         summer: Some(&RULES[23]),
         exceptions: &[],
@@ -1219,6 +1385,7 @@ pub static ZONES: [Zone; 191] = [
     Zone {
         name: "Europe/Zurich",
         places: "Switzerland, Liechtenstein, Zürich, Geneva, Genève, Basel, Bern, Lausanne, Schweiz",
+        city_at: Some((2843, 512)),
         standard: 60,
         summer: Some(&RULES[23]),
         exceptions: &[],
@@ -1226,6 +1393,7 @@ pub static ZONES: [Zone; 191] = [
     Zone {
         name: "Indian/Maldives",
         places: "Maldives, Malé",
+        city_at: Some((250, 4410)),
         standard: 300,
         summer: None,
         exceptions: &[],
@@ -1233,6 +1401,7 @@ pub static ZONES: [Zone; 191] = [
     Zone {
         name: "Indian/Mauritius",
         places: "Mauritius, Port Louis",
+        city_at: Some((-1210, 3450)),
         standard: 240,
         summer: None,
         exceptions: &[],
@@ -1240,6 +1409,7 @@ pub static ZONES: [Zone; 191] = [
     Zone {
         name: "Pacific/Apia",
         places: "Samoa",
+        city_at: Some((-830, -10304)),
         standard: 780,
         summer: None,
         exceptions: &[],
@@ -1247,6 +1417,7 @@ pub static ZONES: [Zone; 191] = [
     Zone {
         name: "Pacific/Auckland",
         places: "New Zealand, Wellington, Christchurch",
+        city_at: Some((-2212, 10486)),
         standard: 720,
         summer: Some(&RULES[24]),
         exceptions: &[],
@@ -1254,6 +1425,7 @@ pub static ZONES: [Zone; 191] = [
     Zone {
         name: "Pacific/Bougainville",
         places: "Papua New Guinea",
+        city_at: Some((-373, 9334)),
         standard: 660,
         summer: None,
         exceptions: &[],
@@ -1261,6 +1433,7 @@ pub static ZONES: [Zone; 191] = [
     Zone {
         name: "Pacific/Chatham",
         places: "New Zealand",
+        city_at: Some((-2637, -10593)),
         standard: 765,
         summer: Some(&RULES[25]),
         exceptions: &[],
@@ -1268,6 +1441,7 @@ pub static ZONES: [Zone; 191] = [
     Zone {
         name: "Pacific/Easter",
         places: "Chile",
+        city_at: Some((-1629, -6566)),
         standard: -360,
         summer: Some(&RULES[26]),
         exceptions: &[],
@@ -1275,6 +1449,7 @@ pub static ZONES: [Zone; 191] = [
     Zone {
         name: "Pacific/Fiji",
         places: "Fiji, Marshall Islands, Nauru, Tuvalu, US minor outlying islands, Wallis & Futuna, Suva",
+        city_at: Some((-1088, 10705)),
         standard: 720,
         summer: None,
         exceptions: &[],
@@ -1282,6 +1457,7 @@ pub static ZONES: [Zone; 191] = [
     Zone {
         name: "Pacific/Galapagos",
         places: "Ecuador",
+        city_at: Some((-54, -5376)),
         standard: -360,
         summer: None,
         exceptions: &[],
@@ -1289,6 +1465,7 @@ pub static ZONES: [Zone; 191] = [
     Zone {
         name: "Pacific/Gambier",
         places: "French Polynesia",
+        city_at: Some((-1388, -8097)),
         standard: -540,
         summer: None,
         exceptions: &[],
@@ -1296,6 +1473,7 @@ pub static ZONES: [Zone; 191] = [
     Zone {
         name: "Pacific/Guadalcanal",
         places: "Micronesia, Solomon Islands, Vanuatu",
+        city_at: Some((-572, 9612)),
         standard: 660,
         summer: None,
         exceptions: &[],
@@ -1303,6 +1481,7 @@ pub static ZONES: [Zone; 191] = [
     Zone {
         name: "Pacific/Guam",
         places: "Guam, Northern Mariana Islands",
+        city_at: Some((808, 8685)),
         standard: 600,
         summer: None,
         exceptions: &[],
@@ -1310,6 +1489,7 @@ pub static ZONES: [Zone; 191] = [
     Zone {
         name: "Pacific/Honolulu",
         places: "United States, USA, Hawaii",
+        city_at: Some((1278, -9472)),
         standard: -600,
         summer: None,
         exceptions: &[],
@@ -1317,6 +1497,7 @@ pub static ZONES: [Zone; 191] = [
     Zone {
         name: "Pacific/Kiritimati",
         places: "Kiribati",
+        city_at: Some((112, -9440)),
         standard: 840,
         summer: None,
         exceptions: &[],
@@ -1324,6 +1505,7 @@ pub static ZONES: [Zone; 191] = [
     Zone {
         name: "Pacific/Marquesas",
         places: "French Polynesia",
+        city_at: Some((-540, -8370)),
         standard: -570,
         summer: None,
         exceptions: &[],
@@ -1331,6 +1513,7 @@ pub static ZONES: [Zone; 191] = [
     Zone {
         name: "Pacific/Niue",
         places: "Niue",
+        city_at: Some((-1141, -10195)),
         standard: -660,
         summer: None,
         exceptions: &[],
@@ -1338,6 +1521,7 @@ pub static ZONES: [Zone; 191] = [
     Zone {
         name: "Pacific/Norfolk",
         places: "Norfolk Island",
+        city_at: Some((-1743, 10078)),
         standard: 660,
         summer: Some(&RULES[27]),
         exceptions: &[],
@@ -1345,6 +1529,7 @@ pub static ZONES: [Zone; 191] = [
     Zone {
         name: "Pacific/Noumea",
         places: "New Caledonia",
+        city_at: Some((-1336, 9987)),
         standard: 660,
         summer: None,
         exceptions: &[],
@@ -1352,6 +1537,7 @@ pub static ZONES: [Zone; 191] = [
     Zone {
         name: "Pacific/Pago_Pago",
         places: "American Samoa",
+        city_at: Some((-856, -10242)),
         standard: -660,
         summer: None,
         exceptions: &[],
@@ -1359,6 +1545,7 @@ pub static ZONES: [Zone; 191] = [
     Zone {
         name: "Pacific/Pitcairn",
         places: "Pitcairn",
+        city_at: Some((-1504, -7805)),
         standard: -480,
         summer: None,
         exceptions: &[],
@@ -1366,6 +1553,7 @@ pub static ZONES: [Zone; 191] = [
     Zone {
         name: "Pacific/Port_Moresby",
         places: "Papua New Guinea",
+        city_at: Some((-570, 8830)),
         standard: 600,
         summer: None,
         exceptions: &[],
@@ -1373,6 +1561,7 @@ pub static ZONES: [Zone; 191] = [
     Zone {
         name: "Pacific/Tahiti",
         places: "Cook Islands, French Polynesia, Papeete",
+        city_at: Some((-1052, -8974)),
         standard: -600,
         summer: None,
         exceptions: &[],
@@ -1380,6 +1569,7 @@ pub static ZONES: [Zone; 191] = [
     Zone {
         name: "Pacific/Tarawa",
         places: "Kiribati",
+        city_at: Some((85, 10380)),
         standard: 720,
         summer: None,
         exceptions: &[],
@@ -1387,6 +1577,7 @@ pub static ZONES: [Zone; 191] = [
     Zone {
         name: "Pacific/Tongatapu",
         places: "Tokelau, Tonga",
+        city_at: Some((-1268, -10512)),
         standard: 780,
         summer: None,
         exceptions: &[],

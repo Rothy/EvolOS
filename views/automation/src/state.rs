@@ -1,6 +1,6 @@
 //! What the view knows and what a person does in it, without drawing it.
 
-use alloc::{string::String, vec::Vec};
+use alloc::{collections::BTreeMap, string::String, vec::Vec};
 use core::{mem::take, time::Duration};
 use evolos_actions::Layout;
 use evolos_elements::{
@@ -17,10 +17,10 @@ use evolos_protocol::{
 use evolos_setup::keyboard;
 
 use crate::{
-    alerts::{Over, Seen},
+    alerts::{Cause, Over, Seen},
     apart::Runs,
     groups::{GroupStep, Groups},
-    net::{NetView, Step},
+    net::{NetView, Step, Told},
     nets::{About, Nets},
     rooms::Shown,
     sensors::Sensors,
@@ -129,6 +129,10 @@ pub struct Automation {
     pub(crate) seen: Vec<Seen>,
     /// The alerts that ended before a person saw them.
     pub(crate) over: Vec<Over>,
+    /// What automations have told the person, and the person has seen.
+    pub(crate) told_seen: BTreeMap<u32, Told>,
+    /// The last alert that the person has seen, so that they can look at its reason.
+    pub(crate) seen_last: Option<Cause>,
     /// `None` after a change, until somebody looks at the list.
     pub(crate) shown: Option<Shown>,
     pub(crate) devices: DevicesState,
@@ -174,6 +178,8 @@ impl Default for Automation {
             groups: Groups::default(),
             seen: Vec::new(),
             over: Vec::new(),
+            told_seen: BTreeMap::new(),
+            seen_last: None,
             shown: None,
             devices: DevicesState::Missing,
             active_since: None,
@@ -337,6 +343,7 @@ impl Automation {
             AutomationEvent::PlanGone(number) => {
                 self.follow_gone_plan(number);
                 self.nets.remove_plan(number);
+                self.told_seen.remove(&number);
                 self.net.asked.take_if(|asked| *asked == number);
                 self.net.changed();
             }

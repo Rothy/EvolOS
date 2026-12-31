@@ -20,7 +20,7 @@ use evolos_protocol::{PlanDoes, PlanStart, Side};
 
 use super::{
     choices::{Row, why_not},
-    dials::{draw_between, draw_long, draw_other_start, draw_time},
+    dials::{Known, draw_between, draw_long, draw_other_start, draw_time, draw_words},
     draft::{Dial, Draft, DraftStep},
     kind::Kind,
     paths::Names,
@@ -220,14 +220,28 @@ impl Automation {
         match part {
             Part::Start => self.draw_starts(scene, at, draft, max),
             Part::Target => self.draw_list_of(scene, at, draft, max),
-            Part::Time | Part::Days => draw_time(scene, narrow, draft),
+            Part::Time | Part::Days => {
+                let today = match draft.start {
+                    Some(PlanStart::Sun { sets, after, .. }) => {
+                        let day = self.today();
+                        day.and_then(|day| self.by_sun(day, sets, after))
+                    }
+                    _ => None,
+                };
+                let known = Known {
+                    has_clock: self.today().is_some(),
+                    has_sun: self.has_sun(),
+                    today: today.map(|(_, minute)| minute),
+                };
+                draw_time(scene, narrow, draft, &known)
+            }
             Part::On => {
                 let on = matches!(draft.start, Some(PlanStart::Contact { on: true, .. }));
                 self.draw_on(scene, narrow, draft, on)
             }
             Part::Limit => self.draw_limit(scene, narrow, draft),
             Part::Does => {
-                let is_time = matches!(draft.start, Some(PlanStart::At { .. }));
+                let is_time = draft.start.as_ref().is_some_and(PlanStart::is_time);
                 let all = [
                     PlanDoes::TurnsOn,
                     PlanDoes::TurnsOff,
@@ -252,6 +266,7 @@ impl Automation {
                 scene.radio(at, words::WHAT_DOES, &choices, selected)
             }
             Part::For => draw_long(scene, narrow, draft),
+            Part::Words => draw_words(scene, narrow, draft),
             Part::Between => draw_between(scene, narrow, draft),
         }
     }
@@ -401,6 +416,13 @@ impl Automation {
         let is_target = draft.open == Some(Part::Target);
         let (step, name, about, no, is_chosen) = match row {
             Row::Title(_) => return false,
+            Row::You => (
+                DraftStep::You,
+                words::TELL_ME.into(),
+                words::TELL_ME_WHERE.into(),
+                None,
+                matches!(draft.target, Some(Target::You(_))),
+            ),
             Row::Group(number) => {
                 let name = self.groups.get(*number).map(|known| &known.group.name);
                 let no = (!self.is_group_harmless(*number)).then_some(words::GROUP_MAY_HARM);
@@ -572,12 +594,15 @@ impl Automation {
             ),
         ];
         flow.add(|at| centered_buttons(scene, at, &buttons));
-        let is_time = matches!(draft.start, Some(PlanStart::At { .. }));
-        let note = match why_not {
+        let note = match (why_not, &draft.start) {
             _ if is_saving => words::SAVING,
-            Some(why) => why,
-            None if is_time => words::WHILE_ON,
-            None => words::WHILE_ON_SLOW,
+            (Some(why), _) => why,
+            (None, Some(PlanStart::Once { .. })) if draft.does == PlanDoes::Tells => {
+                words::TELLS_ONCE
+            }
+            (None, Some(PlanStart::Once { .. })) => words::ONCE_ON,
+            (None, Some(PlanStart::At { .. } | PlanStart::Sun { .. })) => words::WHILE_ON,
+            (None, _) => words::WHILE_ON_SLOW,
         };
         flow.near(|at| centered(scene, at, SMALL, Face::Regular, MUTED, note));
         flow.height()

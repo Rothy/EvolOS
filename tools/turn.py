@@ -20,6 +20,8 @@ PLACES = tuple(HOME / name for name in ("evolos-turn.lock", "evolos-turn-2.lock"
 WAITING = HOME / "evolos-turn"
 # Whoever has the turn passes this on, so that a build inside of it does not wait for itself.
 HELD = "EVOLOS_TURN"
+# Only for the test agent, whose rounds many others wait for. Its builds are next after those that run.
+FIRST = "EVOLOS_TURN_FIRST"
 # So many processors stay free for the person at the PC.
 FREE = 4
 LOOK_AGAIN = 0.5
@@ -73,7 +75,9 @@ def say_who_builds() -> None:
 def wait_for_place() -> tuple[int, Path]:
     """Returns the open file of the place, and the place."""
     WAITING.mkdir(parents=True, exist_ok=True)
-    own = WAITING / f"{time.time_ns():020}-{os.getpid()}"
+    # Before all digits, also for older copies of this file.
+    before = "-" if FIRST in os.environ else ""
+    own = WAITING / f"{before}{time.time_ns():020}-{os.getpid()}"
     ticket = try_lock(own)
     begin, has_said = time.monotonic(), False
     try:

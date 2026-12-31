@@ -1619,6 +1619,7 @@ dependencies = [
  "evolos-elements",
  "evolos-protocol",
  "evolos-setup",
+ "evolos-zones",
 ]
 
 [[package]]
@@ -1840,7 +1841,7 @@ dependencies = [
 
 [[package]]
 name = "evolos-espressif"
-version = "0.9.1"
+version = "0.10.0"
 dependencies = [
  "embassy-executor",
  "embassy-futures",
@@ -2458,6 +2459,9 @@ dependencies = [
 [[package]]
 name = "evolos-zones"
 version = "0.2.0"
+dependencies = [
+ "libm",
+]
 
 [[package]]
 name = "extended"

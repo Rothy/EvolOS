@@ -15,6 +15,7 @@ use super::{
 mod helper;
 mod managers;
 mod neighbors;
+mod networks;
 mod rules;
 
 const ROOM: usize = 8 * PART;
@@ -33,6 +34,8 @@ struct World {
     forced: BTreeMap<u8, bool>,
     /// Bytes until the power is cut while saving.
     power: Option<usize>,
+    /// The power went away in the middle of a slot. Nothing reaches the others.
+    is_cut: bool,
     choices: [Entry; 2],
     firmwares: [Vec<u8>; 2],
     running: usize,
@@ -94,6 +97,7 @@ impl Fake {
             pins: BTreeMap::new(),
             forced: BTreeMap::new(),
             power: None,
+            is_cut: false,
             choices: [BLANK; 2],
             firmwares: [vec![1; ROOM], vec![0xFF; ROOM]],
             running: 0,
@@ -119,6 +123,7 @@ impl Fake {
         world.pins.clear();
         world.wires = None;
         world.power = None;
+        world.is_cut = false;
         world.uptime = 3;
         world.milliseconds = 0;
         world.running = boot(&mut world.choices);
@@ -216,10 +221,16 @@ impl Board for Fake {
 
     fn save(&mut self, slot: usize, data: &[u8; MAX_KEPT]) -> bool {
         let mut world = self.0.borrow_mut();
-        let written = world.power.unwrap_or(MAX_KEPT);
+        let left = world.power.unwrap_or(usize::MAX);
+        if left == 0 && world.is_cut {
+            return false;
+        }
+        let written = left.min(MAX_KEPT);
         world.slots[slot].fill(0xFF);
         world.slots[slot][..written].copy_from_slice(&data[..written]);
-        written == MAX_KEPT
+        world.power = world.power.map(|left| left - written);
+        world.is_cut = written < MAX_KEPT;
+        !world.is_cut
     }
 
     fn running(&mut self) -> Option<usize> {

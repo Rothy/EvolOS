@@ -26,8 +26,11 @@ impl Automation {
         matches!(
             self.focus,
             Some(Action::Net(
-                Step::Draft(DraftStep::Search | DraftStep::Dial(Dial::Long | Dial::Limit))
-                    | Step::Edit(EditStep::Name)
+                Step::Draft(
+                    DraftStep::Search
+                        | DraftStep::Words
+                        | DraftStep::Dial(Dial::Long | Dial::Limit)
+                ) | Step::Edit(EditStep::Name)
             ))
         )
     }
@@ -38,6 +41,8 @@ impl Automation {
         key: Pressed,
         layout: Layout,
     ) -> Option<Action> {
+        // Something can be gone since the last picture.
+        self.refresh_net();
         let (writes, dial) = (self.is_writing(), self.dial());
         match key.usage {
             keys::ESCAPE if self.can_go_back() => return Some(Action::Net(Step::Back)),
@@ -98,6 +103,10 @@ impl Automation {
                 draft.search.edit(fonts, edit);
                 (draft.rows, draft.scroll) = (None, Scroll::default());
             }
+            Step::Draft(DraftStep::Words) => {
+                draft.edit_words(fonts, edit);
+                self.net.changed();
+            }
             Step::Draft(DraftStep::Dial(Dial::Long | Dial::Limit)) => {
                 let is_number = |letter: char| letter.is_ascii_digit() || ".,-".contains(letter);
                 if !matches!(edit, Edit::Insert(letter) if !is_number(letter)) {
@@ -141,11 +150,11 @@ impl Automation {
 
     /// The focus is in a list that has a search.
     fn can_search(&self) -> bool {
-        use DraftStep::{Contact, Group, Output, Search, Value};
+        use DraftStep::{Contact, Group, Output, Search, Value, You};
         let is_row = matches!(
             self.focus,
             Some(Action::Net(Step::Draft(
-                Contact(_) | Value(_) | Output(_) | Group(_)
+                Contact(_) | Value(_) | Output(_) | Group(_) | You
             )))
         );
         let search = Action::Net(Step::Draft(Search));
@@ -158,14 +167,14 @@ impl Automation {
             Some(Action::Net(Step::Draft(DraftStep::Search))) => {
                 // The first that fits.
                 let is_row = |stop: &&Stop<Action>| {
-                    use DraftStep::{Contact, Group, Output, Value};
+                    use DraftStep::{Contact, Group, Output, Value, You};
                     let row = Step::Draft(match stop.action {
                         Action::Net(Step::Draft(did)) => did,
                         _ => return false,
                     });
                     matches!(
                         row,
-                        Step::Draft(Contact(_) | Value(_) | Output(_) | Group(_))
+                        Step::Draft(Contact(_) | Value(_) | Output(_) | Group(_) | You)
                     )
                 };
                 let first = self.stops.iter().find(is_row).copied();
@@ -190,6 +199,7 @@ impl Automation {
         let (draft, edit) = (self.net.draft.as_mut(), self.net.edit.as_mut());
         let editor: Option<&mut Editor> = match step {
             Step::Draft(DraftStep::Search) => draft.map(|draft| &mut draft.search),
+            Step::Draft(DraftStep::Words) => draft.map(|draft| &mut draft.words),
             Step::Draft(DraftStep::Dial(Dial::Long | Dial::Limit)) => {
                 draft.map(|draft| &mut draft.number)
             }

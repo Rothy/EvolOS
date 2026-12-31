@@ -42,6 +42,15 @@ fn at(minute: u16, does: PlanDoes) -> Plan {
     }
 }
 
+/// Today at this minute.
+fn once(minute: u16, does: PlanDoes) -> Plan {
+    let day = (MONDAY / (24 * 60 * 60)) as u32;
+    Plan {
+        start: PlanStart::Once { day, minute },
+        ..door(does)
+    }
+}
+
 fn warm() -> Plan {
     Plan {
         start: PlanStart::Value {
@@ -318,6 +327,36 @@ fn a_time_of_day_switches_and_the_zone_is_saved() {
 }
 
 #[test]
+fn a_plan_with_the_sun_needs_a_place_and_comes_back_after_a_restart() {
+    quiet_and_busy(|| {
+        let mut home = Home::with_door(None);
+        let start = PlanStart::Sun {
+            sets: false,
+            after: 0,
+            days: EVERY_DAY,
+        };
+        home.make_plan(&Plan {
+            start,
+            ..at(0, PlanDoes::TurnsOn)
+        });
+        home.set_clock(MONDAY);
+        assert_eq!(home.state_of(1), PlanState::Ready);
+        // UTC is a time, but no place.
+        home.ask(AutomationRequest::Zone("UTC".into()));
+        assert_eq!(home.state_of(1), PlanState::NoTime);
+        home.ask(AutomationRequest::Zone("Europe/Berlin".into()));
+        let state = home.kept.pop().unwrap();
+
+        let mut home = Home::with_door(Some(&state));
+        home.set_clock(MONDAY);
+        assert_eq!(home.state_of(1), PlanState::Ready);
+        // The sun rises at 08:12 there.
+        assert_eq!(home.pass(2 * 3600), []);
+        assert_eq!(home.pass(1800), lamp(true));
+    });
+}
+
+#[test]
 fn the_zone_is_saved_with_the_first_plan_and_not_before() {
     quiet_and_busy(|| {
         let zone = "Europe/Berlin";
@@ -345,6 +384,71 @@ fn the_zone_is_saved_with_the_first_plan_and_not_before() {
                 .any(|part| part == zone.as_bytes())
         };
         assert!(has_zone(&state));
+    });
+}
+
+#[test]
+fn a_single_time_goes_once_it_has_worked() {
+    quiet_and_busy(|| {
+        let mut home = Home::with_door(None);
+        home.set_clock(MONDAY);
+        home.make_plan(&once(6 * 60 + 30, PlanDoes::TurnsOn));
+        home.make_plan(&at(6 * 60 + 40, PlanDoes::TurnsOff));
+        assert_eq!(home.state_of(1), PlanState::Ready);
+        let before = home.kept.last().unwrap().clone();
+        assert_eq!(home.pass(30 * 60), lamp(true));
+        assert_eq!(
+            home.plans.keys().collect::<Vec<_>>(),
+            [&2],
+            "the chat knows"
+        );
+        assert_eq!(home.pass(20 * 60), lamp(false));
+        let after = home.kept.pop().unwrap();
+
+        // It does not come back, and the number is not given again.
+        let mut home = Home::with_door(Some(&after));
+        home.set_clock(MONDAY + 3600);
+        assert_eq!(home.plans.keys().collect::<Vec<_>>(), [&2]);
+        assert_eq!(home.make_plan(&door(PlanDoes::TurnsOn)), 3);
+
+        // The power was gone at that time.
+        let mut home = Home::with_door(Some(&before));
+        assert_eq!(home.state_of(1), PlanState::NoTime);
+        home.set_clock(MONDAY + 3600);
+        assert_eq!(home.state_of(1), PlanState::Missed);
+        assert_eq!(home.pass(3600), []);
+        // Another time, and then it works.
+        assert_eq!(
+            home.save_plan(71, Some(1), &once(8 * 60 + 5, PlanDoes::TurnsOn)),
+            None
+        );
+        home.save(true);
+        assert_eq!(home.state_of(1), PlanState::Ready);
+        assert_eq!(home.pass(300), lamp(true));
+        assert_eq!(home.plans.keys().collect::<Vec<_>>(), [&2]);
+    });
+}
+
+/// It needs no device, so nothing about one stands in its way.
+#[test]
+fn what_a_person_wants_to_hear_stays_until_they_remove_it() {
+    quiet_and_busy(|| {
+        let mut home = Home::with_door(None);
+        home.set_clock(MONDAY);
+        let oven = Plan {
+            target: Target::You("Look at the oven".into()),
+            ..once(6 * 60 + 30, PlanDoes::Tells)
+        };
+        home.make_plan(&oven);
+        assert_eq!(home.state_of(1), PlanState::Ready);
+        assert_eq!(home.pass(3600), []);
+        assert_eq!(home.state_of(1), PlanState::Ready);
+        assert!(home.plans[&1].last.is_some());
+        let kept = home.kept.last().unwrap().clone();
+        let mut home = Home::with_door(Some(&kept));
+        home.set_clock(MONDAY + 7200);
+        assert_eq!(home.state_of(1), PlanState::Missed);
+        assert_eq!(home.plans[&1].plan, oven);
     });
 }
 
@@ -767,6 +871,9 @@ fn what_is_saved_of_nets_keeps_its_form() {
     data.extend([7; 16]);
     data.extend(b"\x04lamp\x03\xD8\x04\x01\x01\x0DEurope/Berlin\x00");
     assert_eq!(state, data);
+    // The fourth kind of start, on day 20829 at 06:30.
+    let start = postcard::to_allocvec(&once(390, PlanDoes::TurnsOn).start);
+    assert_eq!(start.unwrap(), [3, 0xDD, 0xA2, 0x01, 0x86, 0x03]);
 
     let still = Still {
         plan: 1,

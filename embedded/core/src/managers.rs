@@ -42,6 +42,7 @@ fn only_reads(request: &Request) -> bool {
             | Request::Functions
             | Request::Read { .. }
             | Request::Network
+            | Request::Networks
             | Request::Owners
             | Request::Publishers
             | Request::Search

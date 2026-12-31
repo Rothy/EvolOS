@@ -15,6 +15,8 @@ const FEW: usize = 12;
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) enum Row {
     Title(String),
+    /// The person, who wants to hear of it.
+    You,
     Group(u32),
     Thing(u32),
     Value(u32),
@@ -45,6 +47,9 @@ impl Automation {
                 return rows;
             }
             (Some(Part::Target), _) => {
+                if fits(&[words::TELL_ME, words::YOU]) {
+                    rows.push(Row::You);
+                }
                 self.add_groups(&mut rows, &fits);
                 ThingKind::Output
             }

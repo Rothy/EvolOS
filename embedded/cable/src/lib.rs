@@ -18,4 +18,4 @@ pub use managers::{list, managers};
 pub use neighbors::{events, permits, targets};
 pub use owners::{key, owners, publishers, rights};
 pub use rules::{rule, rules, status};
-pub use words::{about, health, network, part, picture, refusal, task};
+pub use words::{about, health, network, networks, part, picture, refusal, task};

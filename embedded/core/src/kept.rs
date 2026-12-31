@@ -77,7 +77,7 @@ pub fn save<T: Serialize + DeserializeOwned>(
 
 /// `more` goes behind the content, where a firmware that does not know it sees
 /// nothing. So it can still read the content after going back.
-fn save_with<T: Serialize + DeserializeOwned>(
+pub fn save_with<T: Serialize + DeserializeOwned>(
     board: &mut impl Board,
     place: Place,
     content: &T,

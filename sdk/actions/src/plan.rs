@@ -5,6 +5,9 @@
 mod later;
 mod parts;
 mod plain;
+mod single;
+mod sun;
+mod tells;
 mod when;
 
 use alloc::{
@@ -18,6 +21,7 @@ use crate::{Action, Arguments, Choice, Kind, Parameter, written};
 pub use later::{is_only_once, may_be_later};
 use parts::{days, is_about_the_sun, limit, minute, minute_of_end, opening, seconds, state};
 pub use plain::{asks_for_answer, is_about_plans, may_be_plan, names_state, wanted_plan};
+use sun::{by_sun, sun_does};
 
 pub(crate) const MAKE_AUTOMATION: &str = "make_automation";
 pub(crate) const CHANGE_AUTOMATION: &str = "change_automation";
@@ -26,12 +30,40 @@ pub(crate) const REMOVE_AUTOMATION: &str = "remove_automation";
 /// Bytes in the name of a thing, also with the device that it belongs to.
 const LONGEST_NAME: usize = 100;
 
+/// The day of a single time, as people say it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum OneDay {
+    /// So many days after today.
+    Ahead(u8),
+    /// The next one with this name. Monday is 0.
+    Next(u8),
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum StartWish {
     /// As in [`evolos_protocol::PlanStart::At`].
     At {
         minute: u16,
         days: u8,
+    },
+    /// A single time.
+    Once {
+        minute: u16,
+        day: OneDay,
+    },
+    /// Minutes from now, also a single time.
+    Soon(u32),
+    /// As in [`evolos_protocol::PlanStart::Sun`].
+    Sun {
+        sets: bool,
+        after: i16,
+        days: u8,
+    },
+    /// The same a single time.
+    SunOnce {
+        sets: bool,
+        after: i16,
+        day: OneDay,
     },
     Contact {
         name: String,
@@ -55,7 +87,8 @@ pub enum StartWish {
 pub struct PlanWish {
     pub start: StartWish,
     pub between: Option<(u16, u16)>,
-    /// An output or a group.
+    /// An output or a group. With [`PlanDoes::Tells`], the words that the person wants to
+    /// read, or nothing.
     pub target: String,
     pub does: PlanDoes,
 }
@@ -65,7 +98,7 @@ pub struct PlanWish {
 pub enum NoWish {
     /// What starts it.
     Start,
-    /// Sunrise and sunset, which are no start yet.
+    /// Something about the sun, but not when it rises or sets.
     Sun,
     /// How the contact or the value has to be.
     State,
@@ -84,6 +117,8 @@ pub enum NoWish {
     OnlyOnForAWhile,
     /// A time of day is over at once.
     WhileATime,
+    /// What EvolOS should tell is too long, or nobody can read it.
+    Words,
 }
 
 const DOES: &[Choice] = &[
@@ -107,12 +142,16 @@ const DOES: &[Choice] = &[
         value: "while",
         words: &["while", "on while"],
     },
+    Choice {
+        value: "tell",
+        words: &["tell", "tells", "tell me", "remind", "remind me", "notify"],
+    },
 ];
 
 const PLAN: &[Parameter] = &[
     Parameter {
         name: "when",
-        description: "What starts it: a time such as 22:00, or the name of a contact or value",
+        description: "What starts it: a time such as 22:00, in 10 minutes, sunset, 30 minutes before sunrise, or the name of a contact or value",
         kind: Kind::Text,
         required: true,
     },
@@ -124,7 +163,7 @@ const PLAN: &[Parameter] = &[
     },
     Parameter {
         name: "days",
-        description: "Only with a time: every day, workdays, weekends, or such as Mon, Wed",
+        description: "Only with a time: every day, workdays, weekends, or such as Mon, Wed. For a single time today or tomorrow",
         kind: Kind::Loose,
         required: false,
     },
@@ -142,13 +181,13 @@ const PLAN: &[Parameter] = &[
     },
     Parameter {
         name: "what",
-        description: "The name of the output or group",
+        description: "The name of the output or group. With tell: the words that the user wants to read, or empty",
         kind: Kind::Text,
         required: true,
     },
     Parameter {
         name: "does",
-        description: "on_for needs minutes. while: on as long as the contact or value is so",
+        description: "on_for needs minutes. while: on as long as the contact or value is so. tell: only tells or reminds the user",
         kind: Kind::Choice(DOES),
         required: true,
     },
@@ -163,8 +202,8 @@ const PLAN: &[Parameter] = &[
 pub const AUTOMATION_ACTIONS: [Action; 3] = [
     Action {
         name: MAKE_AUTOMATION,
-        description: "Proposes an automation: something happens by itself at a time, or when \
-                      something else happens. The user sees it and saves it",
+        description: "Proposes an automation or a reminder: something happens by itself at a \
+                      time, or when something else happens. The user sees it and saves it",
         parameters: PLAN,
     },
     Action {
@@ -203,16 +242,41 @@ pub fn plan_wish(answer: &str) -> Option<Result<PlanWish, NoWish>> {
 
 fn read(all: &Arguments) -> Result<PlanWish, NoWish> {
     let when = text(all, "when", NoWish::Start)?.ok_or(NoWish::Start)?;
-    let is = text(all, "is", NoWish::State)?;
+    let mut is = text(all, "is", NoWish::State)?;
     let on_days = text(all, "days", NoWish::Days)?;
     let from = text(all, "only_from", NoWish::Between)?;
     let to = text(all, "only_to", NoWish::Between)?;
 
+    let soon = when.strip_prefix("in ").and_then(single::from_now);
     let time = minute(&when);
-    let start = if let Some(minute) = time {
-        if is.is_some() || from.is_some() || to.is_some() {
-            return Err(NoWish::OnlyWithoutTime);
+    let does = |is: &String| sun_does(&format!("{when} {is}").to_lowercase());
+    let sun = match is.as_ref().and_then(does) {
+        Some(sun) => {
+            is = None;
+            Some(sun)
         }
+        None => by_sun(&when).or_else(|| sun_does(&when.to_lowercase())),
+    };
+    let is_time = soon.is_some() || time.is_some() || sun.is_some();
+    if is_time && (is.is_some() || from.is_some() || to.is_some()) {
+        return Err(NoWish::OnlyWithoutTime);
+    }
+    let one_day = on_days.as_deref().and_then(single::day_of_model);
+    let start = if let Some(minutes) = soon {
+        StartWish::Soon(minutes)
+    } else if let Some((minute, day)) = time.zip(one_day) {
+        StartWish::Once { minute, day }
+    } else if let Some((sun, day)) = sun.zip(one_day) {
+        let (sets, after) = (sun.sets, sun.after);
+        StartWish::SunOnce { sets, after, day }
+    } else if let Some(sun) = sun {
+        let days = on_days.map_or(Some(EVERY_DAY), |text| days(&text));
+        StartWish::Sun {
+            sets: sun.sets,
+            after: sun.after,
+            days: days.ok_or(NoWish::Days)?,
+        }
+    } else if let Some(minute) = time {
         let days = on_days.map_or(Some(EVERY_DAY), |text| days(&text));
         StartWish::At {
             minute,
@@ -256,16 +320,29 @@ fn read(all: &Arguments) -> Result<PlanWish, NoWish> {
     };
 
     let target = text(all, "what", NoWish::Target)?;
+    let does = text(all, "does", NoWish::Does)?;
+    let does = does.map(|does| does.to_lowercase().replace(['_', '-'], " "));
+    let is_it = |one: &&Choice| {
+        does.as_deref()
+            .is_some_and(|does| one.words.contains(&does))
+    };
+    let does = DOES.iter().find(is_it);
+    if does.is_some_and(|does| does.value == "tell") {
+        let target = words_of_model(&target.unwrap_or_default()).ok_or(NoWish::Words)?;
+        return Ok(PlanWish {
+            start,
+            between,
+            target,
+            does: PlanDoes::Tells,
+        });
+    }
     let target = target.and_then(|text| name(&text)).ok_or(NoWish::Target)?;
-    let does = text(all, "does", NoWish::Does)?.ok_or(NoWish::Does)?;
-    let does = does.to_lowercase().replace(['_', '-'], " ");
-    let does = DOES.iter().find(|one| one.words.contains(&does.as_str()));
     let long = text(all, "minutes", NoWish::Long)?.filter(|text| text != "0");
     let does = match (does.ok_or(NoWish::Does)?.value, long) {
         ("on" | "on_for", Some(long)) => PlanDoes::OnFor(seconds(&long).ok_or(NoWish::Long)?),
         ("on_for", None) => return Err(NoWish::Long),
         (_, Some(_)) => return Err(NoWish::OnlyOnForAWhile),
-        ("while", None) if time.is_some() => return Err(NoWish::WhileATime),
+        ("while", None) if is_time => return Err(NoWish::WhileATime),
         ("on", None) => PlanDoes::TurnsOn,
         ("off", None) => PlanDoes::TurnsOff,
         ("change", None) => PlanDoes::Turns,
@@ -297,6 +374,13 @@ fn text(all: &Arguments, name: &str, problem: NoWish) -> Result<Option<String>, 
         Some(Value::Object(_)) => return Err(problem),
     };
     Ok((!text.is_empty()).then_some(text))
+}
+
+/// Can be empty. `None` if it is too long.
+fn words_of_model(text: &str) -> Option<String> {
+    let words = text.trim_matches(|letter: char| letter == '"' || letter.is_whitespace());
+    let is_good = words.chars().count() <= tells::MOST && !words.contains(char::is_control);
+    is_good.then(|| words.into())
 }
 
 fn name(text: &str) -> Option<String> {

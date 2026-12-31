@@ -15,6 +15,11 @@ use super::{kind::Kind, sentence::Said};
 pub(crate) enum Key {
     /// In minutes since midnight, and the days as in [`evolos_protocol::PlanStart::At`].
     Time(u16, u8),
+    /// A single time: the day and the minute, as in [`evolos_protocol::PlanStart::Once`].
+    Once(u32, u16),
+    /// Whether the sun sets, the minutes after that, and the days, as in
+    /// [`evolos_protocol::PlanStart::Sun`].
+    Sun(bool, i16, u8),
     Contact(ThingId),
     Value(ThingId, Side, i32),
     /// The same without any limit.
@@ -107,6 +112,8 @@ pub(crate) struct End {
     /// The worst one of its paths.
     pub state: State,
     pub paths: usize,
+    /// When the sun does it today, in minutes since midnight.
+    pub by_sun: Option<u16>,
 }
 
 #[derive(Clone, Debug)]
@@ -210,16 +217,31 @@ impl End {
             place: 0,
             state: State::Works,
             paths: 0,
+            by_sun: None,
         }
     }
 
-    /// Clock times first, by the time of day. The most days come first.
+    /// The minute of the day and the days, if it comes again and again.
+    fn time(&self) -> Option<(u16, u8)> {
+        match self.key {
+            Key::Time(minute, days) => Some((minute, days)),
+            Key::Sun(_, _, days) => Some((self.by_sun.unwrap_or(u16::MAX), days)),
+            _ => None,
+        }
+    }
+
+    /// Clock times first. What comes only once stands above the others, which follow by the
+    /// time of day. The most days come first.
     pub fn compare(&self, other: &End) -> Ordering {
         let kinds = self.kind.cmp(&other.kind);
-        let times = match (&self.key, &other.key) {
-            (Key::Time(one, days), Key::Time(two, others)) => {
-                one.cmp(two).then_with(|| others.cmp(days))
+        let is_once = |end: &End| matches!(end.key, Key::Once(..));
+        let times = match (self.time(), other.time()) {
+            (Some((one, days)), Some((two, others))) => {
+                one.cmp(&two).then_with(|| others.cmp(&days))
             }
+            (None, Some(_)) if is_once(self) => Ordering::Less,
+            (Some(_), None) if is_once(other) => Ordering::Greater,
+            _ if is_once(self) && is_once(other) => self.key.cmp(&other.key),
             _ => Ordering::Equal,
         };
         let names = || in_order(&self.name, &other.name);
@@ -311,10 +333,8 @@ impl Model {
         // It happens where something changes. If nobody said where that is, the start tells.
         let first = if has_room(&to) { &to } else { &from };
         let place = match first[..] {
-            // As long as nobody chose what it switches, it has no place yet.
-            [] if new.source == Source::Draft && to.is_empty() => {
-                self.place(&Key::Open).unwrap_or(no_room)
-            }
+            // As long as nobody chose what it does, it has no place yet.
+            [] if new.effect.key == Key::NoEffect => self.place(&Key::Open).unwrap_or(no_room),
             [] => no_room,
             [one] => one,
             _ => self.place(&Key::Several).unwrap_or(no_room),

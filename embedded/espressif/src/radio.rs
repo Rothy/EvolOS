@@ -8,9 +8,9 @@ use embassy_time::{Duration, Instant, Timer, with_timeout};
 use esp_hal::efuse;
 use esp_radio::wifi::{
     AuthenticationMethodConfig, Config, ConnectionError, DisconnectReason, WifiController,
-    WifiError, sta::StationConfig,
+    WifiError, scan::ScanConfig, sta::StationConfig,
 };
-use evolos_device::{Access, NetworkProblem};
+use evolos_device::{Access, NetworkName, NetworkProblem};
 use evolos_embedded::Node;
 
 use crate::board::Chip;
@@ -25,6 +25,8 @@ const LOOK: Duration = Duration::from_millis(200);
 /// So that the answer to the wish for another network still gets out.
 const FAREWELL: Duration = Duration::from_millis(500);
 const MEASURE: Duration = Duration::from_secs(2);
+/// How long the radio may listen for another network.
+const LISTEN: Duration = Duration::from_secs(10);
 /// The strongest transmit power that is allowed, in steps of 0.25 dBm: 20, 15
 /// and 8.5 dBm. Some boards cannot sign in with full power, see `SOURCES.md`.
 const POWERS: [i8; 3] = [80, 60, 34];
@@ -126,12 +128,27 @@ async fn stay(
             let signal = radio.rssi().unwrap_or(0).clamp(-128, 0) as i8;
             node.borrow_mut()
                 .network_connected(turn, &addresses, signal);
+            let looks_for = node.borrow().looks_for();
+            if let Some(name) = looks_for {
+                let is_there = hears(radio, &name).await;
+                node.borrow_mut().network_heard(turn, is_there);
+            }
             select(Timer::after(MEASURE), radio.wait_for_disconnect_async()).await;
         } else {
             Timer::after(LOOK).await;
         }
     }
     NetworkProblem::Other
+}
+
+/// Listens for a network and stays connected.
+async fn hears(radio: &mut WifiController<'_>, name: &NetworkName) -> bool {
+    let Ok(ssid) = name.as_str().try_into() else {
+        return false;
+    };
+    let config = ScanConfig::default().with_ssid(ssid).with_max(1);
+    let found = with_timeout(LISTEN, radio.scan_async(&config)).await;
+    matches!(found, Ok(Ok(found)) if !found.is_empty())
 }
 
 fn config(access: &Access) -> Result<Config, WifiError> {

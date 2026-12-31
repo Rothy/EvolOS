@@ -24,6 +24,7 @@ mod state;
 mod tell;
 #[cfg(test)]
 mod tests;
+mod told;
 mod view;
 mod words;
 
@@ -35,4 +36,5 @@ pub use sentence::Part;
 pub use state::Step;
 
 pub(crate) use state::NetView;
+pub(crate) use told::Told;
 pub(crate) use words::TO_NET;

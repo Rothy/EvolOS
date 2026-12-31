@@ -76,6 +76,27 @@ fn a_model_makes_an_automation() {
 }
 
 #[test]
+fn a_model_makes_a_reminder() {
+    let words = |arguments| wish(arguments).map(|wish| (wish.target, wish.does));
+    for (arguments, expected) in [
+        (
+            r#"{"when": "7:00", "days": "tomorrow", "what": "\"Take the bins out\"", "does": "tell"}"#,
+            "Take the bins out",
+        ),
+        (r#"{"when": "Door", "is": "open", "does": "tell_me"}"#, ""),
+        (
+            r#"{"when": "in 10 minutes", "what": "", "does": "remind", "minutes": 10}"#,
+            "",
+        ),
+    ] {
+        assert_eq!(words(arguments), Ok((expected.into(), PlanDoes::Tells)));
+    }
+    let long = "x".repeat(81);
+    let long = format!(r#"{{"when": "7:00", "what": "{long}", "does": "tell"}}"#);
+    assert_eq!(wish(&long), Err(NoWish::Words));
+}
+
+#[test]
 fn what_is_wrong_is_named_and_never_invented() {
     for (arguments, expected) in [
         ("{}", NoWish::Start),
@@ -93,8 +114,32 @@ fn what_is_wrong_is_named_and_never_invented() {
             NoWish::Start,
         ),
         (
-            r#"{"when": "sunset", "what": "Pump", "does": "on"}"#,
+            r#"{"when": "dusk", "what": "Pump", "does": "on"}"#,
             NoWish::Sun,
+        ),
+        (
+            r#"{"when": "4 hours before sunset", "what": "Pump", "does": "on"}"#,
+            NoWish::Sun,
+        ),
+        (
+            r#"{"when": "until sunset", "what": "Pump", "does": "on"}"#,
+            NoWish::Sun,
+        ),
+        (
+            r#"{"when": "sunset", "days": "sometimes", "what": "Pump", "does": "on"}"#,
+            NoWish::Days,
+        ),
+        (
+            r#"{"when": "sunset", "is": "on", "what": "Pump", "does": "on"}"#,
+            NoWish::OnlyWithoutTime,
+        ),
+        (
+            r#"{"when": "sunset", "only_from": "8:00", "only_to": "22:00", "what": "Pump", "does": "on"}"#,
+            NoWish::OnlyWithoutTime,
+        ),
+        (
+            r#"{"when": "sunset", "what": "Pump", "does": "while"}"#,
+            NoWish::WhileATime,
         ),
         (
             r#"{"when": "Door", "what": "Pump", "does": "on"}"#,
@@ -562,6 +607,401 @@ fn plain_sentences_need_no_model() {
 }
 
 #[test]
+fn a_single_time_needs_no_model() {
+    use OneDay::{Ahead, Next};
+    let (on, off) = (PlanDoes::TurnsOn, PlanDoes::TurnsOff);
+    let once = |minute, day| StartWish::Once { minute, day };
+    for (text, start, target, does) in [
+        (
+            "Turn the lamp off in 10 minutes",
+            StartWish::Soon(10),
+            "lamp",
+            off,
+        ),
+        (
+            "In 10min turn the lamp off",
+            StartWish::Soon(10),
+            "lamp",
+            off,
+        ),
+        (
+            "In half an hour, turn the lamp on",
+            StartWish::Soon(30),
+            "lamp",
+            on,
+        ),
+        (
+            "Turn off the lamp in an hour",
+            StartWish::Soon(60),
+            "lamp",
+            off,
+        ),
+        (
+            "Turn off the lamp in an hour and a half",
+            StartWish::Soon(90),
+            "lamp",
+            off,
+        ),
+        (
+            "Turn off the lamp in two hours",
+            StartWish::Soon(120),
+            "lamp",
+            off,
+        ),
+        (
+            "Turn the light in the hall on in 5 minutes for 10 minutes",
+            StartWish::Soon(5),
+            "light in the hall",
+            PlanDoes::OnFor(600),
+        ),
+        (
+            "Schalte die Lampe in 10 Minuten aus",
+            StartWish::Soon(10),
+            "Lampe",
+            off,
+        ),
+        (
+            "Mach in einer halben Stunde die Lampe an",
+            StartWish::Soon(30),
+            "Lampe",
+            on,
+        ),
+        (
+            "Schalte die Lampe in einer Stunde aus",
+            StartWish::Soon(60),
+            "Lampe",
+            off,
+        ),
+        (
+            "Schalte die Lampe in zwei Stunden aus",
+            StartWish::Soon(120),
+            "Lampe",
+            off,
+        ),
+        (
+            "Schalte die Lampe in einer Viertelstunde aus",
+            StartWish::Soon(15),
+            "Lampe",
+            off,
+        ),
+        (
+            "Turn the lamp on at 22:00 today",
+            once(1320, Ahead(0)),
+            "lamp",
+            on,
+        ),
+        (
+            "Turn the lamp on at 22:00 tomorrow",
+            once(1320, Ahead(1)),
+            "lamp",
+            on,
+        ),
+        (
+            "Tomorrow turn the lamp on at 22:00",
+            once(1320, Ahead(1)),
+            "lamp",
+            on,
+        ),
+        (
+            "Tomorrow at 7:00, turn the lamp on",
+            once(420, Ahead(1)),
+            "lamp",
+            on,
+        ),
+        (
+            "Turn the lamp off tomorrow morning at 7",
+            once(420, Ahead(1)),
+            "lamp",
+            off,
+        ),
+        (
+            "Turn the lamp off tonight at 8",
+            once(1200, Ahead(0)),
+            "lamp",
+            off,
+        ),
+        (
+            "Turn the lamp off tonight at 8:30",
+            once(1230, Ahead(0)),
+            "lamp",
+            off,
+        ),
+        (
+            "Turn the lamp off tonight at 10 pm",
+            once(1320, Ahead(0)),
+            "lamp",
+            off,
+        ),
+        (
+            "Turn the lamp off this afternoon at 3",
+            once(900, Ahead(0)),
+            "lamp",
+            off,
+        ),
+        (
+            "Turn the lamp off the day after tomorrow at 7:00",
+            once(420, Ahead(2)),
+            "lamp",
+            off,
+        ),
+        (
+            "Turn the lamp off on Monday at 22:00",
+            once(1320, Next(0)),
+            "lamp",
+            off,
+        ),
+        (
+            "Turn the lamp on on Sunday at 22:00",
+            once(1320, Next(6)),
+            "lamp",
+            on,
+        ),
+        (
+            "On Friday evening at 9, turn the lamp off",
+            once(1260, Next(4)),
+            "lamp",
+            off,
+        ),
+        (
+            "Schalte die Lampe morgen um 7 Uhr an",
+            once(420, Ahead(1)),
+            "Lampe",
+            on,
+        ),
+        (
+            "Schalte die Lampe morgen früh um 7 an",
+            once(420, Ahead(1)),
+            "Lampe",
+            on,
+        ),
+        (
+            "Schalte die Lampe heute Abend um 8 aus",
+            once(1200, Ahead(0)),
+            "Lampe",
+            off,
+        ),
+        (
+            "Schalte die Lampe übermorgen um 7 Uhr aus",
+            once(420, Ahead(2)),
+            "Lampe",
+            off,
+        ),
+        (
+            "Schalte die Lampe am Montag um 22 Uhr aus",
+            once(1320, Next(0)),
+            "Lampe",
+            off,
+        ),
+        (
+            "Mach am Freitag um 22 Uhr die Lampe an",
+            once(1320, Next(4)),
+            "Lampe",
+            on,
+        ),
+    ] {
+        let expected = PlanWish {
+            start,
+            between: None,
+            target: target.into(),
+            does,
+        };
+        assert_eq!(wanted_plan(text), Some(expected), "{text}");
+        assert!(is_about_plans(text) && may_be_later(text), "{text}");
+    }
+}
+
+#[test]
+fn a_model_can_say_a_single_time() {
+    let start = |when: &str, days: &str| {
+        let arguments =
+            format!(r#"{{"when": "{when}", "days": "{days}", "what": "Pump", "does": "on"}}"#);
+        wish(&arguments).map(|wish| wish.start)
+    };
+    let once = |minute, ahead| {
+        let day = OneDay::Ahead(ahead);
+        Ok(StartWish::Once { minute, day })
+    };
+    assert_eq!(start("in 10 minutes", ""), Ok(StartWish::Soon(10)));
+    assert_eq!(start("22:00", "today"), once(1320, 0));
+    assert_eq!(start("7:00", "tomorrow"), once(420, 1));
+    assert_eq!(start("7:00", "morgen"), once(420, 1));
+    let monday = StartWish::At {
+        minute: 420,
+        days: 1,
+    };
+    assert_eq!(start("7:00", "Monday"), Ok(monday));
+    let both = r#"{"when": "in 10 minutes", "is": "on", "what": "Pump", "does": "on"}"#;
+    assert_eq!(wish(both), Err(NoWish::OnlyWithoutTime));
+    let lasts = r#"{"when": "in 10 minutes", "what": "Pump", "does": "while"}"#;
+    assert_eq!(wish(lasts), Err(NoWish::WhileATime));
+}
+
+fn by_sun(sets: bool, after: i16, days: u8) -> StartWish {
+    StartWish::Sun { sets, after, days }
+}
+
+fn sun_once(sets: bool, after: i16, day: OneDay) -> StartWish {
+    StartWish::SunOnce { sets, after, day }
+}
+
+#[test]
+fn sunrise_and_sunset_are_read_as_people_say_them() {
+    let today = OneDay::Ahead(0);
+    let tomorrow = OneDay::Ahead(1);
+    for (text, start) in [
+        ("Turn the lamp on at sunset", by_sun(true, 0, EVERY_DAY)),
+        ("At sunrise turn on the lamp", by_sun(false, 0, EVERY_DAY)),
+        ("Turn the lamp on at the sunset", by_sun(true, 0, EVERY_DAY)),
+        (
+            "Turn the lamp on every day at sunset.",
+            by_sun(true, 0, EVERY_DAY),
+        ),
+        (
+            "Turn on the lamp on weekdays at sunset",
+            by_sun(true, 0, WORKDAYS),
+        ),
+        (
+            "Turn the lamp on 30 minutes before sunset",
+            by_sun(true, -30, EVERY_DAY),
+        ),
+        (
+            "Half an hour before sunset, turn the lamp on",
+            by_sun(true, -30, EVERY_DAY),
+        ),
+        (
+            "Turn the lamp on an hour after the sunrise",
+            by_sun(false, 60, EVERY_DAY),
+        ),
+        (
+            "Turn the lamp on an hour and a half after sunset",
+            by_sun(true, 90, EVERY_DAY),
+        ),
+        (
+            "When the sun sets, turn the lamp on",
+            by_sun(true, 0, EVERY_DAY),
+        ),
+        (
+            "Turn the lamp on every day when the sun goes down",
+            by_sun(true, 0, EVERY_DAY),
+        ),
+        (
+            "Turn the lamp on when the sun rises on weekends",
+            by_sun(false, 0, WEEKEND),
+        ),
+        (
+            "Turn the lamp on tonight at sunset",
+            sun_once(true, 0, today),
+        ),
+        (
+            "Turn the lamp on tomorrow at sunrise",
+            sun_once(false, 0, tomorrow),
+        ),
+        (
+            "Schalte bei Sonnenuntergang die Lamp an",
+            by_sun(true, 0, EVERY_DAY),
+        ),
+        (
+            "Mach die Lamp eine halbe Stunde vor Sonnenuntergang an",
+            by_sun(true, -30, EVERY_DAY),
+        ),
+        (
+            "Schalte die Lamp an eine Stunde nach dem Sonnenaufgang",
+            by_sun(false, 60, EVERY_DAY),
+        ),
+        (
+            "Schalte die Lamp werktags zum Sonnenaufgang an",
+            by_sun(false, 0, WORKDAYS),
+        ),
+        (
+            "Schalte morgen bei Sonnenuntergang die Lamp an",
+            sun_once(true, 0, tomorrow),
+        ),
+        (
+            "Wenn die Sonne untergeht, schalte die Lamp an",
+            by_sun(true, 0, EVERY_DAY),
+        ),
+        (
+            "Sobald die Sonne aufgeht, soll die Lamp angehen",
+            by_sun(false, 0, EVERY_DAY),
+        ),
+        (
+            "Bei Sonnenuntergang soll die Lamp angehen",
+            by_sun(true, 0, EVERY_DAY),
+        ),
+    ] {
+        let wish = wanted_plan(text).unwrap_or_else(|| panic!("{text}"));
+        assert_eq!(wish.start, start, "{text}");
+        assert_eq!(wish.target.to_lowercase(), "lamp", "{text}");
+        assert_eq!(
+            (wish.does, wish.between),
+            (PlanDoes::TurnsOn, None),
+            "{text}"
+        );
+        assert!(is_about_plans(text), "{text}");
+    }
+    let wish = wanted_plan("Turn the lamp on for 10 minutes at sunset").unwrap();
+    assert_eq!(wish.start, by_sun(true, 0, EVERY_DAY));
+    assert_eq!(wish.does, PlanDoes::OnFor(600));
+    for text in [
+        "Turn the lamp on until sunset",
+        "Turn the lamp on from sunset to 23:00",
+        "Turn the lamp on after sunset",
+        "Turn the lamp on shortly before sunset",
+        "Turn the lamp on 4 hours before sunset",
+        "Turn the lamp on for 10 minutes before sunset",
+        "Turn the lamp on in 10 minutes after sunset",
+        "Turn the lamp on at sunset and sunrise",
+        "Turn the lamp on at sunset and off at sunrise",
+        "Turn the lamp on at sunset at 22:00",
+        "Turn the lamp on at sunset between 18:00 and 20:00",
+        "Turn the lamp on at sunset when the door opens",
+        "Turn the lamp on tomorrow morning at sunset",
+        "Turn the lamp on at dusk",
+        "Do not turn the lamp on at sunset",
+        "Keep the lamp on while the sun sets",
+        "When the sun shines, turn the lamp on",
+        "When the sun sets and the door opens, turn the lamp on",
+        "Schalte die Lampe bis Sonnenaufgang an",
+        "Schalte die Lampe kurz vor Sonnenuntergang an",
+        "Wenn die Sonne scheint, schalte die Lampe an",
+        "Solange die Sonne aufgeht, schalte die Lampe an",
+    ] {
+        assert_eq!(wanted_plan(text), None, "{text}");
+    }
+}
+
+#[test]
+fn a_model_says_sunrise_and_sunset() {
+    for (arguments, expected) in [
+        (r#""when": "sunset""#, by_sun(true, 0, EVERY_DAY)),
+        (
+            r#""when": "At Sunrise", "is": "", "days": "Mon-Fri""#,
+            by_sun(false, 0, WORKDAYS),
+        ),
+        (
+            r#""when": "30 minutes before sunset", "days": "every day""#,
+            by_sun(true, -30, EVERY_DAY),
+        ),
+        (
+            r#""when": "1 hour after the sunrise", "days": ["Sat", "Sun"]"#,
+            by_sun(false, 60, WEEKEND),
+        ),
+        (
+            r#""when": "The sun", "is": "sets""#,
+            by_sun(true, 0, EVERY_DAY),
+        ),
+        (
+            r#""when": "Sonnenuntergang", "days": "tomorrow""#,
+            sun_once(true, 0, OneDay::Ahead(1)),
+        ),
+    ] {
+        let arguments = format!(r#"{{{arguments}, "what": "Pump", "does": "on"}}"#);
+        let wish = wish(&arguments).map(|wish| wish.start);
+        assert_eq!(wish, Ok(expected), "{arguments}");
+    }
+}
+
+#[test]
 fn everything_else_is_for_a_model() {
     for text in [
         "",
@@ -578,25 +1018,51 @@ fn everything_else_is_for_a_model() {
         "Turn the light and the pump on at 22:00",
         "Turn the light, the pump on at 22:00",
         "Turn the light on at 22:00 and 23:00",
-        "Turn the light on at 22:00 tomorrow",
-        "Tomorrow turn the light on at 22:00",
-        "Turn the light off on Monday at 22:00",
         "Turn the light on every other day at 22:00",
         "Turn the light on at 22:00 until 23:00",
         "Turn the light off for 10 minutes at 22:00",
         "Turn the light on for a while at 22:00",
         "Turn the light on at 22:00. Then lock the door",
-        "Turn the light on at sunset",
         "Turn the pump on every day and Sunday at 6:30",
         "Turn the pump on every day except Sunday at 6:30",
         "Turn the pump on workdays, Monday at 6:30",
         "Schalte das Licht um 22 Uhr nicht aus",
         "Schalte um 22 Uhr niemals das Licht aus",
-        "Schalte das Licht am Montag um 22 Uhr aus",
-        "Schalte das Licht morgen um 22 Uhr aus",
         "Schalte das Licht um 7 Uhr abends an",
         "Write a poem at 22:00",
         "ß İ at 22:00 \u{202e} on",
+    ] {
+        assert_eq!(wanted_plan(text), None, "{text}");
+    }
+    // A single time that is not clear.
+    for text in [
+        "Turn the light on tomorrow",
+        "Turn the light on tonight",
+        "Turn the light on tomorrow at 7",
+        "Turn the light on tonight at 2",
+        "Turn the light on tonight at 7 am",
+        "Turn the light on this morning at 22:00",
+        "Turn the light on today and tomorrow at 22:00",
+        "Turn the light on on Monday and Friday at 22:00",
+        "Turn the light on every day tomorrow at 22:00",
+        "Turn the light on in 2 rooms",
+        "Turn the light on in 10",
+        "Turn the light on in 30 seconds",
+        "Turn the light on in 2 days",
+        "Turn the light on in 10 minutes at 22:00",
+        "Turn the light on in 10 minutes tomorrow",
+        "Turn the light on in an hour and a bit",
+        "Turn the light on in 10 minutes if it is dark",
+        "Turn the light on in 10 minutes between 8:00 and 9:00",
+        "When the door opens, turn the light off in 10 minutes",
+        "Do not turn the light on in 10 minutes",
+        "Schalte das Licht am Morgen um 7 Uhr an",
+        "Schalte das Licht jeden Morgen um 7 Uhr an",
+        "Schalte das Licht heute und morgen um 7 Uhr an",
+        "Schalte das Licht heute Nacht um 1 Uhr an",
+        "Schalte heute Nacht das Licht um 1 Uhr an",
+        "Schalte das Licht in der Küche an",
+        "Schalte das Licht nicht morgen um 7 Uhr an",
     ] {
         assert_eq!(wanted_plan(text), None, "{text}");
     }

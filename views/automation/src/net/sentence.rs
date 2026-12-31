@@ -18,6 +18,8 @@ pub enum Part {
     /// The value, and its side.
     Limit,
     Target,
+    /// What EvolOS tells the person.
+    Words,
     Does,
     For,
     /// Only at some time of day.
@@ -46,6 +48,8 @@ pub(super) struct Said {
     pub sun: String,
     pub value: String,
     pub target: Option<String>,
+    /// The own words of the person, or nothing.
+    pub words: String,
     pub does: PlanDoes,
     pub between: Option<(u16, u16)>,
 }
@@ -67,6 +71,10 @@ impl Said {
                 let text = text.unwrap_or_else(|| words::CHOOSE_TARGET.into());
                 return (Some(Part::Target), text, is_open);
             }
+            "words" if self.words.is_empty() => {
+                return (Some(Part::Words), words::CHOOSE_WORDS.into(), true);
+            }
+            "words" => (Part::Words, self.words.clone()),
             "time" => (Part::Time, words::time(self.minute)),
             "days" => (Part::Days, words::days_in_sentence(self.days)),
             "day" => (Part::Days, self.day.clone()),
@@ -96,6 +104,8 @@ impl Said {
                         "on" => Part::On,
                         "limit" => Part::Limit,
                         "between" => Part::Between,
+                        "you" => Part::Target,
+                        "words" => Part::Words,
                         _ => Part::Does,
                     };
                     (Some(part), text.into(), false)
@@ -120,6 +130,19 @@ impl Said {
             self.begins,
             Begins::Time | Begins::Once | Begins::Sun | Begins::Nothing
         );
+        // With a time, they stand in the first sentence.
+        let is_at_time = matches!(self.begins, Begins::Time | Begins::Once | Begins::Sun);
+        if self.does == PlanDoes::Tells && !is_at_time {
+            let says = match self.words.is_empty() {
+                false => words::SAYS,
+                true if asks => words::SAYS_WHAT,
+                true => "",
+            };
+            if !says.is_empty() {
+                push(&mut pieces, " ");
+                self.fill(says, &mut pieces);
+            }
+        }
         if self.between.is_some() {
             push(&mut pieces, " ");
             self.fill(words::ONLY_FROM, &mut pieces);
@@ -167,12 +190,13 @@ mod tests {
         Begins::Above,
         Begins::Below,
     ];
-    const DOES: [PlanDoes; 5] = [
+    const DOES: [PlanDoes; 6] = [
         PlanDoes::TurnsOn,
         PlanDoes::TurnsOff,
         PlanDoes::Turns,
         PlanDoes::OnFor(600),
         PlanDoes::While,
+        PlanDoes::Tells,
     ];
 
     fn said(begins: Begins, does: PlanDoes) -> Said {
@@ -185,6 +209,7 @@ mod tests {
             sun: words::by_sun(true, 0),
             value: "25 °C".into(),
             target: Some("Garden lights".into()),
+            words: "Garden lights!".into(),
             does,
             between: None,
         }
@@ -228,6 +253,28 @@ mod tests {
             text(Begins::Above, PlanDoes::While),
             "While the door is above 25 °C, EvolOS keeps Garden lights on."
         );
+    }
+
+    #[test]
+    fn a_person_reads_what_they_will_be_told() {
+        let night = Said {
+            between: Some((22 * 60, 6 * 60)),
+            words: "Who is there?".into(),
+            ..said(Begins::Opens, PlanDoes::Tells)
+        };
+        assert_eq!(
+            night.text(),
+            "When the door opens, EvolOS tells you. EvolOS says \"Who is there?\". EvolOS does \
+             this only from 22:00 to 06:00."
+        );
+        let empty = |begins| Said {
+            words: String::new(),
+            ..said(begins, PlanDoes::Tells)
+        };
+        let door = empty(Begins::Opens);
+        assert_eq!(door.text(), "When the door opens, EvolOS tells you.");
+        let is_open = |said: Said| said.pieces(true).iter().any(|piece| piece.is_open);
+        assert!(!is_open(door) && is_open(empty(Begins::Time)));
     }
 
     #[test]

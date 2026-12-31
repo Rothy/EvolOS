@@ -9,7 +9,7 @@ use evolos_elements::{
     scene::{Button, Look},
     style::{AMBER, BODY, GAP, INSET, LINE, MARGIN, MUTED, RADIUS, RAISED_MORE, RED, SMALL, TEXT},
 };
-use evolos_protocol::{PlanStart, PlanState};
+use evolos_protocol::{PlanDoes, PlanStart, PlanState};
 
 use super::{
     draft::Draft,
@@ -335,7 +335,10 @@ impl Automation {
                 next.map(|(next, today)| words::next(next, today))
             }
             PlanStart::Once { .. } if why_not.is_none() && last.is_none() => {
-                Some(words::ONCE_ON.into())
+                Some(match known.plan.does {
+                    PlanDoes::Tells => words::TELLS_ONCE.into(),
+                    _ => words::ONCE_ON.into(),
+                })
             }
             _ => None,
         };

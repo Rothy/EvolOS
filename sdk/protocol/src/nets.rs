@@ -20,6 +20,8 @@ pub const MAX_NET_NAME: usize = 64;
 pub const MAX_JOINED: usize = 16;
 /// The first net. A person can give it another name.
 pub const FIRST_NET: &str = "All";
+/// Bytes in what a plan tells a person.
+pub const MAX_TOLD: usize = 320;
 /// Seconds that something stays on by itself, at most a day.
 pub const LONGEST: u32 = 24 * 60 * 60;
 pub const MINUTES_OF_DAY: u16 = 24 * 60;
@@ -159,6 +161,9 @@ pub enum Target {
     Output(ThingId),
     /// All outputs of the group with this number.
     Group(u32),
+    /// The person, with the words that they want to read. Without any, they read what
+    /// happened, so a time always needs some. Only with [`PlanDoes::Tells`].
+    You(String),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
@@ -172,6 +177,8 @@ pub enum PlanDoes {
     /// On as long as the contact or the value is that way, and off afterwards. Not for a
     /// time of day.
     While,
+    /// Only for [`Target::You`].
+    Tells,
 }
 
 /// One automation: when this happens, that does it.
@@ -200,6 +207,10 @@ pub enum Senseless {
     /// A time of day only between other ones.
     Between,
     Name,
+    /// There are none, they are too many, or nobody can read them.
+    Words,
+    /// Only a person can be told something, and nobody can turn them on.
+    Together,
 }
 
 impl Plan {
@@ -241,8 +252,16 @@ impl Plan {
             PlanDoes::While if is_at_time => return Err(Senseless::WhileAMoment),
             _ => {}
         }
-        match &self.target {
-            Target::Output(id) if !is_name(id) => Err(Senseless::Name),
+        match (&self.target, self.does) {
+            (Target::You(words), PlanDoes::Tells) => {
+                let is_good = words.len() <= MAX_TOLD
+                    && words.trim() == words
+                    && !words.contains(char::is_control)
+                    && !(is_at_time && words.is_empty());
+                is_good.then_some(()).ok_or(Senseless::Words)
+            }
+            (Target::You(_), _) | (_, PlanDoes::Tells) => Err(Senseless::Together),
+            (Target::Output(id), _) if !is_name(id) => Err(Senseless::Name),
             _ => Ok(()),
         }
     }
@@ -273,7 +292,8 @@ pub enum PlanState {
     MayHarm,
     /// The rights of the device do not allow it.
     NotAllowed,
-    /// Its single time is over, and as far as Automation knows it did not start then.
+    /// Its single time is over, and as far as Automation knows it did not start then. One
+    /// that tells something can still do so.
     Missed,
 }
 
@@ -387,13 +407,20 @@ mod tests {
             does: PlanDoes::OnFor(LONGEST),
             runs: true,
         };
-        assert_eq!(plan.check(), Ok(()));
-        let request = AutomationRequest::SavePlan {
-            id: u32::MAX,
-            number: Some(u32::MAX),
-            plan,
+        let tells = Plan {
+            target: Target::You("x".repeat(MAX_TOLD)),
+            does: PlanDoes::Tells,
+            ..plan.clone()
         };
-        assert!(link::encode(&request).len() <= MAX_MESSAGE);
+        for plan in [plan, tells] {
+            assert_eq!(plan.check(), Ok(()));
+            let request = AutomationRequest::SavePlan {
+                id: u32::MAX,
+                number: Some(u32::MAX),
+                plan,
+            };
+            assert!(link::encode(&request).len() <= MAX_MESSAGE);
+        }
     }
 
     #[test]
@@ -488,5 +515,41 @@ mod tests {
             ..at(0, WEEKEND)
         };
         assert_eq!(time.check(), Err(Senseless::Between));
+    }
+
+    #[test]
+    fn a_person_can_be_told_something_that_they_can_read() {
+        let door = PlanStart::Contact {
+            thing: ThingId {
+                owner: [1; 16],
+                name: "door".into(),
+            },
+            on: true,
+        };
+        let tells = |start: &PlanStart, words: &str| Plan {
+            start: start.clone(),
+            target: Target::You(words.into()),
+            does: PlanDoes::Tells,
+            ..at(0, EVERY_DAY)
+        };
+        let time = at(0, EVERY_DAY).start;
+        assert_eq!(tells(&door, "").check(), Ok(()), "that it opened");
+        assert_eq!(tells(&time, "").check(), Err(Senseless::Words));
+        for start in [&door, &time] {
+            assert_eq!(tells(start, "Der Müll ist dran!").check(), Ok(()));
+            for bad in [" ", " a", "a\nb", &"x".repeat(MAX_TOLD + 1)] {
+                assert_eq!(tells(start, bad).check(), Err(Senseless::Words), "{bad:?}");
+            }
+        }
+        let on = Plan {
+            does: PlanDoes::TurnsOn,
+            ..tells(&door, "")
+        };
+        let lamp = Plan {
+            target: output(),
+            ..tells(&door, "")
+        };
+        assert_eq!(on.check(), Err(Senseless::Together));
+        assert_eq!(lamp.check(), Err(Senseless::Together));
     }
 }

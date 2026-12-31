@@ -76,6 +76,27 @@ fn a_model_makes_an_automation() {
 }
 
 #[test]
+fn a_model_makes_a_reminder() {
+    let words = |arguments| wish(arguments).map(|wish| (wish.target, wish.does));
+    for (arguments, expected) in [
+        (
+            r#"{"when": "7:00", "days": "tomorrow", "what": "\"Take the bins out\"", "does": "tell"}"#,
+            "Take the bins out",
+        ),
+        (r#"{"when": "Door", "is": "open", "does": "tell_me"}"#, ""),
+        (
+            r#"{"when": "in 10 minutes", "what": "", "does": "remind", "minutes": 10}"#,
+            "",
+        ),
+    ] {
+        assert_eq!(words(arguments), Ok((expected.into(), PlanDoes::Tells)));
+    }
+    let long = "x".repeat(81);
+    let long = format!(r#"{{"when": "7:00", "what": "{long}", "does": "tell"}}"#);
+    assert_eq!(wish(&long), Err(NoWish::Words));
+}
+
+#[test]
 fn what_is_wrong_is_named_and_never_invented() {
     for (arguments, expected) in [
         ("{}", NoWish::Start),

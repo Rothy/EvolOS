@@ -50,6 +50,8 @@ pub(crate) struct Nets {
     open: Option<u32>,
     changes: Vec<Change>,
     trial: Option<Trial>,
+    /// The plan that a person tried last, and when it ran.
+    tried: Option<(u32, Duration)>,
     not_saved: Option<About>,
     zone: Option<&'static str>,
     /// There was something that makes no sense, or too much.
@@ -123,6 +125,10 @@ impl Nets {
         self.plans.len() >= MAX_PLANS
     }
 
+    pub fn plans(&self) -> impl Iterator<Item = &KnownPlan> {
+        self.plans.values()
+    }
+
     pub fn plans_of(&self, net: u32) -> impl Iterator<Item = &KnownPlan> {
         let all = self.plans.values();
         all.filter(move |known| known.plan.net == net)
@@ -163,7 +169,9 @@ impl Nets {
             return false;
         }
         let is_over = |trial: &mut Trial| trial.number == number && trial.before != known.last;
-        self.trial.take_if(is_over);
+        if self.trial.take_if(is_over).is_some() {
+            self.tried = known.last.map(|last| (number, last.at));
+        }
         let old = self.plans.insert(number, known);
         // It was saved after all.
         let is_other = old.is_none_or(|old| old.plan != self.plans[&number].plan);
@@ -240,6 +248,11 @@ impl Nets {
     pub fn begin_trial(&mut self, number: u32, at: Duration) {
         let before = self.plan(number).and_then(|known| known.last);
         self.trial = Some(Trial { number, before, at });
+    }
+
+    /// Whether the run at this time was only a trial, so that nothing has happened.
+    pub fn was_tried(&self, number: u32, at: Duration) -> bool {
+        self.tried == Some((number, at))
     }
 
     pub fn is_tried(&self, number: u32) -> bool {

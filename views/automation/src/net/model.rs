@@ -333,10 +333,8 @@ impl Model {
         // It happens where something changes. If nobody said where that is, the start tells.
         let first = if has_room(&to) { &to } else { &from };
         let place = match first[..] {
-            // As long as nobody chose what it switches, it has no place yet.
-            [] if new.source == Source::Draft && to.is_empty() => {
-                self.place(&Key::Open).unwrap_or(no_room)
-            }
+            // As long as nobody chose what it does, it has no place yet.
+            [] if new.effect.key == Key::NoEffect => self.place(&Key::Open).unwrap_or(no_room),
             [] => no_room,
             [one] => one,
             _ => self.place(&Key::Several).unwrap_or(no_room),

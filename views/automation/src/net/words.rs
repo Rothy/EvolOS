@@ -19,6 +19,12 @@ pub(super) const NOT_CHOSEN: &str = "...";
 pub(super) const YOU: &str = "You";
 /// In a sentence for a model.
 pub(super) const TELLS: &str = "tells you";
+/// Among what an automation can do.
+pub(super) const TELL_ME: &str = "Tell me";
+pub(super) const TELL_ME_WHERE: &str = "EvolOS shows it above every view";
+pub(super) const YOUR_WORDS: &str = "What should EvolOS say?";
+/// What it says if somebody only wants to be reminded.
+pub(super) const REMINDER: &str = "This is your reminder";
 
 pub(super) const NEW: &str = "New automation";
 pub(super) const CHANGE: &str = "Change";
@@ -58,12 +64,16 @@ pub(super) const NOT_SAVED_YET: &str =
 pub(super) const WHILE_ON: &str = "It works while EvolOS runs.";
 /// The same for a single time, also below the one that is saved.
 pub(super) const ONCE_ON: &str = "EvolOS has to be running then. Afterwards, this goes by itself.";
+/// The same for a single time that tells something.
+pub(super) const TELLS_ONCE: &str =
+    "If EvolOS is off then, it tells you later. Once you have seen it, this goes by itself.";
 pub(super) const WHILE_ON_SLOW: &str =
     "It works while EvolOS runs. After a contact or a value changes, it can take a minute.";
 pub(super) const TOO_LONG: &str = "Write a time of at most 24 hours.";
 pub(super) const NO_NUMBER: &str = "Write a number.";
 
 pub(super) const NOT_WHOLE: &str = "Something is still missing in this sentence.";
+pub(super) const NO_WORDS: &str = "Write what EvolOS should say.";
 pub(super) const NO_DAY: &str = "Choose at least one day.";
 pub(super) const IS_OVER: &str = "This time is over. Choose another one.";
 pub(super) const SAME_TIME: &str = "Both times are the same. Choose another one.";
@@ -142,6 +152,7 @@ pub(super) const LENGTHS: [(u32, &str); 8] = [
 /// The first part of a sentence that a person has not chosen yet.
 pub(super) const CHOOSE_START: &str = "Choose what starts it";
 pub(super) const CHOOSE_TARGET: &str = "choose something";
+pub(super) const CHOOSE_WORDS: &str = "your words";
 
 /// How the sentence of an automation begins.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -164,7 +175,7 @@ pub(super) enum Begins {
 /// A whole sentence for each combination, so that each can be translated. EvolOS is the one
 /// who acts, so that each name fits, also "Garden lights".
 pub(super) const fn sentence(begins: Begins, does: PlanDoes) -> &'static str {
-    use PlanDoes::{OnFor, Turns, TurnsOff, TurnsOn, While};
+    use PlanDoes::{OnFor, Tells, Turns, TurnsOff, TurnsOn, While};
     match (begins, does) {
         (Begins::Nothing, TurnsOn) => "{start}, then EvolOS turns {target} {does|on}.",
         (Begins::Nothing, TurnsOff) => "{start}, then EvolOS turns {target} {does|off}.",
@@ -266,10 +277,27 @@ pub(super) const fn sentence(begins: Begins, does: PlanDoes) -> &'static str {
         (Begins::Below, While) => {
             "While {start} {limit|is below} {value}, EvolOS keeps {target} {does|on}."
         }
+        (Begins::Nothing, Tells) => "{start}, then EvolOS tells {you|you}.",
+        (Begins::Time, Tells) => "{days} at {time}, EvolOS tells {you|you} \"{words}\".",
+        (Begins::Once, Tells) => "{day} at {time}, EvolOS tells {you|you} \"{words}\".",
+        (Begins::Sun, Tells) => "{days} {sun}, EvolOS tells {you|you} \"{words}\".",
+        (Begins::GoesOn, Tells) => "When {start} {on|goes on}, EvolOS tells {you|you}.",
+        (Begins::GoesOff, Tells) => "When {start} {on|goes off}, EvolOS tells {you|you}.",
+        (Begins::Opens, Tells) => "When {start} {on|opens}, EvolOS tells {you|you}.",
+        (Begins::Closes, Tells) => "When {start} {on|closes}, EvolOS tells {you|you}.",
+        (Begins::Above, Tells) => {
+            "When {start} {limit|rises above} {value}, EvolOS tells {you|you}."
+        }
+        (Begins::Below, Tells) => {
+            "When {start} {limit|falls below} {value}, EvolOS tells {you|you}."
+        }
     }
 }
 
-/// The second sentence.
+/// After a sentence that tells what happened. A person can add their own words.
+pub(super) const SAYS: &str = "EvolOS says \"{words}\".";
+pub(super) const SAYS_WHAT: &str = "{words|EvolOS says what happened.}";
+/// The last sentence.
 pub(super) const ONLY_FROM: &str = "EvolOS does this only from {from} to {to}.";
 pub(super) const ALWAYS: &str = "{between|EvolOS does this at any time of day.}";
 
@@ -281,6 +309,7 @@ pub(super) const fn choice_of(does: PlanDoes) -> &'static str {
         PlanDoes::Turns => "Turn it on if it was off, and off if it was on",
         PlanDoes::OnFor(_) => "Turn it on for some time, then off again",
         PlanDoes::While => "Keep it on as long as the start lasts",
+        PlanDoes::Tells => TELL_ME,
     }
 }
 
@@ -301,7 +330,45 @@ pub(super) fn does(does: PlanDoes) -> String {
         PlanDoes::Turns => "turns on or off".into(),
         PlanDoes::OnFor(seconds) => format!("on for {}", span(seconds)),
         PlanDoes::While => "on as long as it lasts".into(),
+        PlanDoes::Tells => TELLS.into(),
     }
+}
+
+/// What has started something, once it was so. `None` with a time.
+pub(super) fn happened(begins: Begins, name: Option<&str>, value: &str) -> Option<String> {
+    let name = name?;
+    Some(match begins {
+        Begins::Nothing | Begins::Time | Begins::Once | Begins::Sun => return None,
+        Begins::GoesOn => format!("{name} went on"),
+        Begins::GoesOff => format!("{name} went off"),
+        Begins::Opens => format!("{name} opened"),
+        Begins::Closes => format!("{name} closed"),
+        Begins::Above => capital(&format!("{name} rose above {value}")),
+        Begins::Below => capital(&format!("{name} fell below {value}")),
+    })
+}
+
+/// Below the own words of a person: why they read them, and since when.
+pub(super) fn because(happened: &str, when: &str) -> String {
+    format!("{happened}. {when}")
+}
+
+pub(super) const WAS_TRIED: &str = "You tried it. This is how EvolOS tells you.";
+
+/// In an alert.
+pub(super) fn told_at(at: Duration, clock: &Clock) -> String {
+    match clock.at(at) {
+        Moment::Today(time) => format!("Today at {time}."),
+        Moment::Yesterday(time) => format!("Yesterday at {time}."),
+        Moment::Ago(span) => format!("{span} ago."),
+        Moment::JustNow => "Just now.".into(),
+    }
+}
+
+/// The same for a time at which EvolOS was off.
+pub(super) fn was_for(day: u32, minute: u16, today: Option<u32>) -> String {
+    let (day, time) = (self::day(day, today), time(minute));
+    format!("This was for {day} at {time}.")
 }
 
 /// On a line to a type of effects, where nobody sees which one is meant.

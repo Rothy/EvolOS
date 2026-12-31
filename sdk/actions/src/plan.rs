@@ -7,6 +7,7 @@ mod parts;
 mod plain;
 mod single;
 mod sun;
+mod tells;
 mod when;
 
 use alloc::{
@@ -86,7 +87,8 @@ pub enum StartWish {
 pub struct PlanWish {
     pub start: StartWish,
     pub between: Option<(u16, u16)>,
-    /// An output or a group.
+    /// An output or a group. With [`PlanDoes::Tells`], the words that the person wants to
+    /// read, or nothing.
     pub target: String,
     pub does: PlanDoes,
 }
@@ -115,6 +117,8 @@ pub enum NoWish {
     OnlyOnForAWhile,
     /// A time of day is over at once.
     WhileATime,
+    /// What EvolOS should tell is too long, or nobody can read it.
+    Words,
 }
 
 const DOES: &[Choice] = &[
@@ -137,6 +141,10 @@ const DOES: &[Choice] = &[
     Choice {
         value: "while",
         words: &["while", "on while"],
+    },
+    Choice {
+        value: "tell",
+        words: &["tell", "tells", "tell me", "remind", "remind me", "notify"],
     },
 ];
 
@@ -173,13 +181,13 @@ const PLAN: &[Parameter] = &[
     },
     Parameter {
         name: "what",
-        description: "The name of the output or group",
+        description: "The name of the output or group. With tell: the words that the user wants to read, or empty",
         kind: Kind::Text,
         required: true,
     },
     Parameter {
         name: "does",
-        description: "on_for needs minutes. while: on as long as the contact or value is so",
+        description: "on_for needs minutes. while: on as long as the contact or value is so. tell: only tells or reminds the user",
         kind: Kind::Choice(DOES),
         required: true,
     },
@@ -194,8 +202,8 @@ const PLAN: &[Parameter] = &[
 pub const AUTOMATION_ACTIONS: [Action; 3] = [
     Action {
         name: MAKE_AUTOMATION,
-        description: "Proposes an automation: something happens by itself at a time, or when \
-                      something else happens. The user sees it and saves it",
+        description: "Proposes an automation or a reminder: something happens by itself at a \
+                      time, or when something else happens. The user sees it and saves it",
         parameters: PLAN,
     },
     Action {
@@ -312,10 +320,23 @@ fn read(all: &Arguments) -> Result<PlanWish, NoWish> {
     };
 
     let target = text(all, "what", NoWish::Target)?;
+    let does = text(all, "does", NoWish::Does)?;
+    let does = does.map(|does| does.to_lowercase().replace(['_', '-'], " "));
+    let is_it = |one: &&Choice| {
+        does.as_deref()
+            .is_some_and(|does| one.words.contains(&does))
+    };
+    let does = DOES.iter().find(is_it);
+    if does.is_some_and(|does| does.value == "tell") {
+        let target = words_of_model(&target.unwrap_or_default()).ok_or(NoWish::Words)?;
+        return Ok(PlanWish {
+            start,
+            between,
+            target,
+            does: PlanDoes::Tells,
+        });
+    }
     let target = target.and_then(|text| name(&text)).ok_or(NoWish::Target)?;
-    let does = text(all, "does", NoWish::Does)?.ok_or(NoWish::Does)?;
-    let does = does.to_lowercase().replace(['_', '-'], " ");
-    let does = DOES.iter().find(|one| one.words.contains(&does.as_str()));
     let long = text(all, "minutes", NoWish::Long)?.filter(|text| text != "0");
     let does = match (does.ok_or(NoWish::Does)?.value, long) {
         ("on" | "on_for", Some(long)) => PlanDoes::OnFor(seconds(&long).ok_or(NoWish::Long)?),
@@ -353,6 +374,13 @@ fn text(all: &Arguments, name: &str, problem: NoWish) -> Result<Option<String>, 
         Some(Value::Object(_)) => return Err(problem),
     };
     Ok((!text.is_empty()).then_some(text))
+}
+
+/// Can be empty. `None` if it is too long.
+fn words_of_model(text: &str) -> Option<String> {
+    let words = text.trim_matches(|letter: char| letter == '"' || letter.is_whitespace());
+    let is_good = words.chars().count() <= tells::MOST && !words.contains(char::is_control);
+    is_good.then(|| words.into())
 }
 
 fn name(text: &str) -> Option<String> {

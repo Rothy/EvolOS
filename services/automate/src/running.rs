@@ -508,6 +508,12 @@ impl Running {
         }
         one.switched_at = Some(now);
         let does = one.plan.does;
+        if does == PlanDoes::Tells {
+            // The chat sees in the last run that there is something to tell.
+            self.begin(number, now);
+            self.note(Note::PlanTells(number));
+            return;
+        }
         let outputs = world.outputs(&one.plan);
         let is_on = |thing: &ThingId| {
             let output = world.output(thing);
@@ -517,6 +523,7 @@ impl Running {
             PlanDoes::TurnsOn | PlanDoes::OnFor(_) | PlanDoes::While => true,
             PlanDoes::TurnsOff => false,
             PlanDoes::Turns => !outputs.iter().any(is_on),
+            PlanDoes::Tells => return,
         };
         let run = self.begin(number, now);
         let mut count = 0;
@@ -664,10 +671,12 @@ impl Running {
         })
     }
 
-    /// Plans for a single time that have worked, so nobody needs them any more.
+    /// Plans for a single time that have worked, so nobody needs them any more. One that
+    /// tells something waits until the person has seen it, and they remove it.
     pub fn finished(&self) -> Vec<u32> {
         let is_finished = |(number, one): &(&u32, &One)| {
-            self.was_at(one).is_some_and(|at| {
+            let tells = one.plan.does == PlanDoes::Tells;
+            self.was_at(one).filter(|_| !tells).is_some_and(|at| {
                 let has_worked = match &one.run {
                     Some(run) if run.at >= at => {
                         run.open == 0 && run.problem.or(run.late).is_none()

@@ -2036,7 +2036,7 @@ SCENES = [
         "carries out what a person wrote, at a time and when a window opens",
         carry_out,
         None,
-        lambda: FakeNetwork(device=FakeDevice(has_window=True)),
+        lambda: FakeNetwork(device=FakeDevice(parts="window")),
     ),
     (
         "is safe from an Automation that somebody has taken over",

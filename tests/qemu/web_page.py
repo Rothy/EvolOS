@@ -62,7 +62,10 @@ def end_view(guest: Guest, person: Person) -> None:
     person.click(*EVOLOS)
     person.wait("the cells", lambda now: now.shows_menu())
     person.move(SERVICES, 500)
+    top = last_service(person.look())
     guest.wheel_down(20)
+    # A busy PC rests before it scrolls, and the click would miss the cell.
+    person.wait("the end of the list", lambda now: last_service(now) != top)
     person.click(*last_service(person.look()))
     guest.wheel_down(20)
     person.look()

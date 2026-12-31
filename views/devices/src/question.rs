@@ -21,6 +21,7 @@ impl Devices {
                 key_of(&(question, device, name.map(|one| &one.function.name)))
             }
             Question::EndUse => key_of(&(question, device, self.draft.uses.ending())),
+            Question::Wifi(_) => key_of(&(question, self.key_of_wifi())),
             _ => key_of(&(question, device)),
         })
     }
@@ -39,7 +40,7 @@ impl Devices {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{Action, tests::*};
+    use crate::{Action, tests::*, wifi::Step};
     use evolos_device::PublicKey;
     use evolos_protocol::DevicesEvent;
     use std::{collections::BTreeSet, time::Duration};
@@ -70,7 +71,15 @@ mod tests {
             Some(Question::Use) => Question::EndUse,
             Some(Question::EndUse) => Question::Pair(1),
             Some(Question::Pair(_)) => Question::Visits,
-            Some(Question::Visits) => return None,
+            Some(Question::Visits) => Question::Wifi(Step::Group),
+            Some(Question::Wifi(step)) => Question::Wifi(match step {
+                Step::Group => Step::Network,
+                Step::Network => Step::Type,
+                Step::Type => Step::Unlock,
+                Step::Unlock => Step::Agree,
+                Step::Agree => Step::Remove,
+                Step::Remove => return None,
+            }),
         })
     }
 

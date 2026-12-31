@@ -23,7 +23,7 @@ use evolos_elements::{
 use evolos_protocol::{DeviceInfo, DeviceKind, MAX_FOLDERS, Standing, tags_text};
 
 use crate::{
-    Action, Devices, Field, Show, board, firmware,
+    Action, Devices, Field, Show, WifiAct, board, firmware,
     folders::Folder,
     state::{Device, Question},
     words::{self, kind_name, right_name, right_text, since, version, wiring},
@@ -33,8 +33,8 @@ type Scene<'a> = AnyScene<'a, Action>;
 
 /// From this width on, the list has columns.
 const WIDE: i32 = 720;
-const LIST: i32 = 1040;
-const STRIP: i32 = 60;
+pub(crate) const LIST: i32 = 1040;
+pub(crate) const STRIP: i32 = 60;
 const SHOWS: [(Show, &str); 4] = [
     (Show::All, "All"),
     (Show::NeedsYou, "Needs you"),
@@ -70,7 +70,10 @@ impl Devices {
         (scene.focus, scene.hover, scene.pressed) = (self.focus, self.hover, self.pressed);
         scene.fill(whole, 0, GROUND);
         match self.selected {
-            _ if !self.has_any() => draw_nothing(&mut scene, whole, self.unit_button()),
+            None if self.wifi.is_open => self.draw_wifi(&mut scene, whole),
+            _ if !self.has_any() => {
+                draw_nothing(&mut scene, whole, [self.wifi_button(), self.unit_button()]);
+            }
             _ if self.all.is_empty() => self.draw_only_plugged(&mut scene, whole),
             Some(_) => self.draw_page(&mut scene, whole),
             None => self.draw_overview(&mut scene, whole),
@@ -152,7 +155,10 @@ impl Devices {
                         cable.";
             flow.add(|at| scene.note(at, text));
             let outside = |at: At| At::new(at.x - INSET, at.y, at.width + INSET);
-            flow.add(|at| scene.buttons(outside(at), &[self.unit_button()]));
+            flow.add(|at| {
+                let buttons = [self.wifi_button(), self.unit_button()];
+                scene.buttons(outside(at), &buttons)
+            });
             flow.height()
         });
         self.list = scroll;
@@ -188,9 +194,19 @@ impl Devices {
             let button = Button::new(Some(Action::Tag(label)), text, Look::Outlined);
             buttons.push(button.icon(Icon::Close));
         }
+        let filter = self.filter_labels();
+        if let Some((label, turn, other)) = &filter {
+            let end = Action::Wifi(WifiAct::EndFilter);
+            let end = Button::new(Some(end), label, Look::Outlined);
+            buttons.push(end.icon(Icon::Close));
+            if !other.is_empty() {
+                buttons.push(Button::new(Some(Action::Wifi(*turn)), other, Look::Quiet));
+            }
+        }
         if !more.is_empty() && !is_passive {
             buttons.push(ask(Action::AskMore, &more, Icon::Tag));
         }
+        buttons.push(self.wifi_button());
         buttons.push(self.unit_button());
         scene.buttons(at, &buttons)
     }
@@ -613,6 +629,7 @@ impl Devices {
             Some(Question::Changing) => return self.draw_changing(scene),
             Some(Question::RunThere(key)) => return self.draw_run_there(scene, key),
             Some(Question::MoreTags) => return self.draw_more_tags(scene),
+            Some(Question::Wifi(step)) => return self.draw_wifi_dialog(scene, step),
             Some(Question::Use) => return self.draw_use_dialog(scene),
             Some(
                 question @ (Question::Name
@@ -800,16 +817,16 @@ fn draw_changed(scene: &mut Scene, at: At, functions: &[Function], is_new: bool)
     flow.height() + GAP
 }
 
-fn draw_nothing(scene: &mut Scene, whole: Rect, unit: Button<Action>) {
+fn draw_nothing(scene: &mut Scene, whole: Rect, buttons: [Button<Action>; 2]) {
     let width = 480.min(whole.width - 2 * MARGIN).max(1);
     let at = At::new((whole.width - width) / 2, whole.height * 3 / 10, width);
     let text = "Connect a microcontroller with EvolOS Embedded to this PC by USB. It appears here, \
                 and you can pair it.";
-    let unit = Button {
+    let buttons = buttons.map(|button| Button {
         look: Look::Outlined,
-        ..unit
-    };
-    scene.empty(at, "No devices yet", text, &[unit]);
+        ..button
+    });
+    scene.empty(at, "No devices yet", text, &buttons);
 }
 
 fn draw_close(scene: &mut Scene, whole: Rect) {

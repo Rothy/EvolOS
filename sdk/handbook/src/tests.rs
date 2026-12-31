@@ -59,6 +59,15 @@ fn questions_about_this_computer_find_their_topic() {
         ("Does it have wifi?", "network"),
         ("I have a new router. What about my sensors?", "device-wifi"),
         ("Mein Sensor findet das WLAN nicht mehr", "device-wifi"),
+        (
+            "How do I move my devices to another wifi?",
+            "wifi-of-groups",
+        ),
+        (
+            "Kann ich ein WLAN für alle Geräte festlegen?",
+            "wifi-of-groups",
+        ),
+        ("Can I set another Wi-Fi for the garage?", "wifi-of-groups"),
         ("How do I set a static IP?", "network"),
         ("How do I pair a device?", "devices"),
         ("Wie kann ich ein Gerät koppeln?", "devices"),

@@ -25,6 +25,9 @@ use evolos_protocol::{
     UpdateState, UpdateWait, Updates, What, read_tags,
 };
 
+#[path = "preview/wifi.rs"]
+mod wifi;
+
 const NOW: Duration = Duration::from_secs(4000);
 const SAFE_OFF: Kind = Kind::Output {
     active_low: true,
@@ -770,6 +773,7 @@ fn main() {
     save_joining(&folder);
     save_apart(&folder);
     save_computers(&folder);
+    wifi::save_all(&folder);
     let mut first = Devices::default();
     plug(&mut first);
     save(&mut first, &folder, "19-only-usb", usual);

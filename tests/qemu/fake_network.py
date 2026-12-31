@@ -68,6 +68,7 @@ class FakeNetwork:
         server: ModelServer | None = None,
         device: FakeDevice | None = None,
         second_device: FakeDevice | None = None,
+        third_device: FakeDevice | None = None,
         clock: str | None = None,
         has_random: bool = True,
         more: tuple[str, ...] = (),
@@ -85,7 +86,7 @@ class FakeNetwork:
         self.server = server
         # Only this one has IPv6 and can have a cable.
         self.device = device
-        self.all_devices = tuple(one for one in (device, second_device) if one)
+        self.all_devices = tuple(one for one in (device, second_device, third_device) if one)
         others = (*((server,) if server else ()), *self.all_devices)
         self.others = {packed(other.address): other for other in others}
         # The date at which the clock of the PC starts.

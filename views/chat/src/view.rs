@@ -151,7 +151,12 @@ impl App {
                 };
                 self.setup.view(fonts, size, &known)
             }
-            View::Devices => self.devices.view(fonts, size),
+            View::Devices => {
+                self.tell_page_of_networks();
+                let items = self.devices.view(fonts, size);
+                self.wifi_dialog_is_drawn();
+                items
+            }
             View::Automation => {
                 self.automation.set_paired(self.paired());
                 self.automation.set_runs(self.runs());

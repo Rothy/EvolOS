@@ -41,6 +41,7 @@ mod view;
 mod visits;
 #[cfg(test)]
 mod visits_tests;
+mod wifi;
 #[cfg(test)]
 mod wifi_tests;
 mod words;
@@ -50,4 +51,5 @@ pub use setup::{Choose, Sort, access};
 pub use state::{Action, Devices, Field, Known, Show};
 pub use unit::manager_name;
 pub use view::keeps_wifi;
+pub use wifi::{Act as WifiAct, KeysWish, Networks};
 pub use words::explain;

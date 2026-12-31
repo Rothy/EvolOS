@@ -7,6 +7,7 @@ extern crate alloc;
 
 mod answers;
 mod cameras;
+mod chosen_parts;
 mod grants;
 mod inner_disks;
 mod listed_drivers;
@@ -34,6 +35,7 @@ use evolos_manager::{
     boot_info::BootInfo,
     hardware::{About, Hardware, pci_kind},
     health::Health,
+    installed::first_state,
     manifest::{
         CELLS, CONNECTIONS, Driver, Grant, INSTALLER, INTERPRETER, Match, PROGRAM_MEMORY, TRIAL,
         driver_for, may_restart, neighbours, program,
@@ -279,13 +281,14 @@ fn main() {
         from_afar: FromAfar::default(),
         cells: CELLS
             .iter()
-            .map(|_| Cell {
-                state: CellState::Restarting,
+            .map(|manifest| first_state(manifest.name))
+            .map(|state| Cell {
+                state,
                 restarts: 0,
                 crashes: Policy::CRASHES,
                 requests: Policy::REQUESTS,
                 health: Health::default(),
-                due: Some(Duration::ZERO),
+                due: (state != CellState::NotInstalled).then_some(Duration::ZERO),
                 ended_by_request: false,
                 needs_notice: false,
                 handle: None,
@@ -630,6 +633,7 @@ impl Manager {
                 ToManager::OpenRemote(what) => self.open_remote(what),
                 ToManager::CloseRemote => self.close_remote(),
                 ToManager::StopRemote => self.stop_remote(),
+                ToManager::Part { part, is_here } => self.set_part(part, is_here),
             }
         }
     }
@@ -638,6 +642,10 @@ impl Manager {
         let Some(cell) = self.cells.get_mut(target) else {
             return;
         };
+        // Only installing its part starts it.
+        if cell.state == CellState::NotInstalled {
+            return;
+        }
         if let Some(handle) = &cell.handle {
             cell.ended_by_request = true;
             let _ = handle.kill();
@@ -700,6 +708,10 @@ impl Manager {
             return self.view_ended(index, ending);
         }
         let cell = &mut self.cells[index];
+        if cell.state == CellState::NotInstalled {
+            cell.ended_by_request = false;
+            return;
+        }
         if CELLS[index].is_for_a_person() {
             let is_fine = cell.ended_by_request || ending == ExitReason::Exited(0);
             let state = if is_fine || index == TRIAL {

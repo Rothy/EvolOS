@@ -52,7 +52,7 @@ impl Trial {
             let may_fail = self.without.iter().any(|without| without == name);
             works &= match state {
                 CellState::Running => true,
-                CellState::NotNeeded => !NEEDED.contains(&name),
+                CellState::NotNeeded | CellState::NotInstalled => !NEEDED.contains(&name),
                 CellState::Failed if !may_fail => return Some(Verdict::Fails),
                 CellState::Restarting | CellState::Failed => may_fail,
             };
@@ -122,6 +122,32 @@ mod tests {
         assert_eq!(look(&mut trial, &GOOD, 32), None);
         assert_eq!(trial.due(), Duration::from_secs(33));
         assert_eq!(look(&mut trial, &GOOD, 33), Some(Verdict::Works));
+    }
+
+    /// Nobody installed it here, so it says nothing about the version. Installed in the
+    /// middle of the trial, it has to work like the others.
+    #[test]
+    fn a_part_that_is_not_installed_is_no_fault() {
+        let mut trial = Trial::new("", Duration::ZERO);
+        let without = with("player", CellState::NotInstalled);
+        assert_eq!(look(&mut trial, &without, 0), None);
+        assert_eq!(look(&mut trial, &without, 30), Some(Verdict::Works));
+
+        let mut trial = Trial::new("", Duration::ZERO);
+        look(&mut trial, &without, 0);
+        look(&mut trial, &with("player", Restarting), 20);
+        look(&mut trial, &with("player", Running), 21);
+        assert_eq!(look(&mut trial, &with("player", Running), 30), None);
+        assert_eq!(look(&mut trial, &without, 31), None, "removed again");
+        let verdict = look(&mut trial, &with("player", Failed), 40);
+        assert_eq!(verdict, Some(Verdict::Fails));
+
+        for name in NEEDED {
+            let mut trial = Trial::new("", Duration::ZERO);
+            let cells = with(name, CellState::NotInstalled);
+            look(&mut trial, &cells, 0);
+            assert_eq!(look(&mut trial, &cells, 40), None, "{name}");
+        }
     }
 
     #[test]

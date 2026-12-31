@@ -43,6 +43,7 @@ mod settings;
 mod sharing;
 mod show;
 mod sound;
+mod system_parts;
 mod tags;
 mod tasks;
 mod time;
@@ -158,6 +159,7 @@ pub use sound::{
     MixerRequest, MixerState, SOUND_FRAMES, SOUND_RATE, SoundEvent, SoundRequest, SpeakerEvent,
     SpeakerRequest,
 };
+pub use system_parts::SystemPart;
 pub use tags::{MAX_TAG, MAX_TAGS, TYPE, Tag, add_tag, read_tags, tags_text};
 pub use tasks::{
     MAX_LIVE_TASKS, MAX_PAST_TASKS, MAX_TASK_KEY, MAX_TASK_PARTS, MAX_TASK_STEP, MAX_TASK_TEXT,
@@ -517,6 +519,11 @@ pub enum FromManager {
     /// For the cell `devices`: a person here stopped the session. It comes before the
     /// cell `remote` ends. So whoever sees that end finds this message here already.
     RemoteStopped,
+    /// For the chat: how large the files of this part are, if somebody can remove it.
+    PartSize {
+        part: SystemPart,
+        bytes: u64,
+    },
 }
 
 /// How to find the files that EvolOS may write.
@@ -643,6 +650,12 @@ pub enum ToManager {
     /// Only from the display: a person here stopped the session. `devices` hears
     /// [`FromManager::RemoteStopped`], and then the cell `remote` ends.
     StopRemote,
+    /// Whether a person wants this part of EvolOS on this PC. Its cells do not start before
+    /// the chat says so. The chat says it after each of its starts, and after each change.
+    Part {
+        part: SystemPart,
+        is_here: bool,
+    },
 }
 
 /// The cells for the drivers that a person keeps.
@@ -679,6 +692,9 @@ pub enum CellState {
     Failed,
     /// It found nothing to do on this PC.
     NotNeeded,
+    /// It belongs to a part of EvolOS that nobody installed on this PC, or nobody said
+    /// yet whether it is. That is no fault.
+    NotInstalled,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

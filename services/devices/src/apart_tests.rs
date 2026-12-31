@@ -130,6 +130,9 @@ impl Mind {
                 self.answers.push(result);
                 assert!(self.answers.len() <= self.wanted.len(), "nobody asked");
             }
+            ControlEvent::Device(_) | ControlEvent::DeviceGone(_) => {
+                unreachable!("`devices` does not tell this yet")
+            }
             ControlEvent::Away => {
                 assert!(self.parts.is_empty(), "half a state");
                 self.active = None;

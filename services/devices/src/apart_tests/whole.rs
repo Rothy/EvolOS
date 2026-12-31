@@ -111,7 +111,14 @@ impl Whole {
             match event {
                 AutomationEvent::Devices(_)
                 | AutomationEvent::Waiting { .. }
-                | AutomationEvent::Unreadable(_) => {}
+                | AutomationEvent::Unreadable(_)
+                // No test here looks at the nets.
+                | AutomationEvent::Net { .. }
+                | AutomationEvent::NetGone(_)
+                | AutomationEvent::Plan(_)
+                | AutomationEvent::PlanGone(_)
+                | AutomationEvent::NetDevice(_)
+                | AutomationEvent::NetDeviceGone(_) => {}
                 AutomationEvent::Thing(thing) => {
                     self.lists[at].insert(thing.id.clone(), thing);
                 }

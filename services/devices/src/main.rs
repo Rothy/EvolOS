@@ -39,7 +39,7 @@ struct Cell {
     manager: Link<ToManager, FromManager>,
     chat: Option<Link<DevicesEvent, DevicesRequest>>,
     /// Until then, it may still say more because of the same click.
-    chat_speaks_until: Duration,
+    chat_speaks_until: Option<Duration>,
     /// For the chat. A list of hundreds of devices is longer than a channel.
     events: Queue,
     storage: Option<Link<DeviceListRequest, DeviceListEvent>>,
@@ -94,7 +94,7 @@ fn main() {
         center: Center::new(evolos_random::fill),
         manager: Link::new(Handle::given(MANAGER)),
         chat: None,
-        chat_speaks_until: Duration::ZERO,
+        chat_speaks_until: None,
         events: Queue::default(),
         storage: None,
         ports: Ports::default(),
@@ -729,7 +729,7 @@ impl Cell {
             }
             match self.chat.as_mut().map(Link::receive) {
                 Some(Ok(Some((request, _)))) => {
-                    self.chat_speaks_until = now() + SAME_CLICK;
+                    self.chat_speaks_until = Some(now() + SAME_CLICK);
                     self.asked(request);
                     self.tell_chat();
                 }
@@ -943,9 +943,12 @@ impl Cell {
     fn tell_chat(&mut self) {
         let Some(chat) = &mut self.chat else {
             self.events.clear();
+            self.chat_speaks_until = None;
             return;
         };
-        let is_silent = now() >= self.chat_speaks_until;
+        // While it is there, `sleep` wakes up for what waits here.
+        self.chat_speaks_until = self.chat_speaks_until.filter(|until| *until > now());
+        let is_silent = self.chat_speaks_until.is_none();
         let mut result = chat.flush();
         while result.is_ok()
             && !chat.is_behind()
@@ -1012,8 +1015,7 @@ impl Cell {
             let installing = self.installing.as_ref();
             let installing = installing.map(|one| one.deadline(now()));
             let devices = self.center.deadline(now());
-            let until = self.chat_speaks_until;
-            let chat = (until > now()).then_some(until);
+            let chat = self.chat_speaks_until;
             let all = [devices, ports, arrivals, pairing, probing, installing, chat];
             let deadline = all.into_iter().flatten().min();
             let limit = deadline.map(|deadline| deadline.saturating_sub(now()));

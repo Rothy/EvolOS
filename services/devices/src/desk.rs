@@ -489,6 +489,29 @@ fn relies_on(request: &DevicesRequest) -> Vec<Thing> {
     }
 }
 
+/// Takes the yes of a person out of the request if they said it to something else.
+fn check_seen(
+    request: &mut DevicesRequest,
+    has_seen: impl Fn(Thing) -> bool,
+    devices: &Devices,
+) -> Option<DeviceProblem> {
+    if relies_on(request).into_iter().all(has_seen) {
+        return None;
+    }
+    match request {
+        DevicesRequest::Switch {
+            device,
+            function,
+            agreed,
+            ..
+        } if !devices.needs_consent(*device, function) => {
+            *agreed = false;
+            None
+        }
+        _ => Some(DeviceProblem::ChangedMeanwhile),
+    }
+}
+
 /// What the answer is about.
 fn about(request: &DevicesRequest) -> Option<Old> {
     match request {
@@ -723,7 +746,7 @@ impl Desk {
         Ok(Step::Ask(request))
     }
 
-    /// Takes the yes of a person out of the request if they said it to something else.
+    /// Why this is not done. See [`check_seen`].
     fn problem(
         &self,
         who: PublicKey,
@@ -748,23 +771,26 @@ impl Desk {
         {
             return Some(DeviceProblem::Passive);
         }
-        let has_seen = |thing: Thing| {
-            let is_it = |one: &Describing| Thing::Device(one.device.0) == thing;
-            let mut others = self.describing.iter().filter(|one| one.who != Some(who));
-            visit.has_seen(thing, seen) && !others.any(is_it)
-        };
-        if !relies_on(request).into_iter().all(has_seen) {
-            match request {
-                DevicesRequest::Switch {
-                    device,
-                    function,
-                    agreed,
-                    ..
-                } if !devices.needs_consent(*device, function) => *agreed = false,
-                _ => return Some(DeviceProblem::ChangedMeanwhile),
-            }
-        }
-        devices.objection(request)
+        let has_seen = |thing| visit.has_seen(thing, seen) && !self.is_described(Some(who), thing);
+        check_seen(request, has_seen, devices).or_else(|| devices.objection(request))
+    }
+
+    /// The same for the chat here. It sees every change at once, but not what a device
+    /// still has to take.
+    pub fn own_problem(
+        &self,
+        request: &mut DevicesRequest,
+        devices: &Devices,
+    ) -> Option<DeviceProblem> {
+        let has_seen = |thing| !self.is_described(None, thing);
+        check_seen(request, has_seen, devices).or_else(|| devices.objection(request))
+    }
+
+    /// Whether somebody else than `who` wrote something for this device that it still has
+    /// to take.
+    fn is_described(&self, who: Option<PublicKey>, thing: Thing) -> bool {
+        let mut others = self.describing.iter().filter(|one| one.who != who);
+        others.any(|one| Thing::Device(one.device.0) == thing)
     }
 
     /// What became of the device that this manager paired. It gets the device first.

@@ -979,10 +979,10 @@ fn what_no_list_can_have_is_dropped() {
     }
     let functions = vec![output("light", 1), output("Light", 2)];
     let device = device(1);
-    let picture = |width, start, dots| DevicesEvent::Picture {
+    let picture = |width, height, start, dots| DevicesEvent::Picture {
         device,
         width,
-        height: 64,
+        height,
         start,
         dots: vec![0; dots],
     };
@@ -994,8 +994,8 @@ fn what_no_list_can_have_is_dropped() {
         tagged,
         function,
         DevicesEvent::Changed { device, functions },
-        picture(65, 0, 1),
-        picture(1, 60, 5),
+        picture(257, 128, 0, 1),
+        picture(1, 64, 60, 5),
         DevicesEvent::Introduced(IntroductionInfo {
             introduction: other,
             state,
@@ -1010,7 +1010,14 @@ fn what_no_list_can_have_is_dropped() {
     }
     desk.go_on();
     assert_eq!((desk.news(), desk.heard()), (vec![], count));
-    for fine in [picture(64, 0, 512), picture(0, 0, 0), picture(1, 60, 4)] {
+    // Usual screens have 128 times 64 dots, and the largest one has 256 times 128.
+    let fine = [
+        picture(128, 64, 512, 512),
+        picture(256, 128, 0, 512),
+        picture(0, 0, 0, 0),
+        picture(1, 64, 60, 4),
+    ];
+    for fine in fine {
         desk.event(fine.clone());
         assert_eq!(desk.front.next(), Some(fine));
     }

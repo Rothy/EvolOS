@@ -889,7 +889,7 @@ impl Center {
 
     /// What the person here wants from the computer that keeps the list. The front hears of
     /// another one only with the next [`Center::go_on`], so it does not decide this.
-    fn wanted(&mut self, request: DevicesRequest, now: Duration) -> Vec<Effect> {
+    fn wanted(&mut self, mut request: DevicesRequest, now: Duration) -> Vec<Effect> {
         if self.devices.is_passive() {
             let answers = self.front.ask(request);
             return answers.into_iter().map(Effect::Chat).collect();
@@ -897,7 +897,7 @@ impl Center {
         let problem = match self.devices.is_fixed() {
             // The list is changing hands.
             true => Some(DeviceProblem::NotReached),
-            false => self.devices.objection(&request),
+            false => self.desk.own_problem(&mut request, &self.devices),
         };
         if let Some(problem) = problem {
             let answer = refused(&request, problem);

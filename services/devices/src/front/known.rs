@@ -100,7 +100,7 @@ pub(super) fn is_possible(event: &DevicesEvent) -> bool {
             ..
         } => {
             // Without a screen, there are none.
-            let size = usize::from(*width) * usize::from(*height);
+            let size = usize::from(*width).div_ceil(8) * usize::from(*height);
             size <= MAX_DOTS && usize::from(*start) + dots.len() <= size
         }
         _ => true,

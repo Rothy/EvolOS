@@ -21,6 +21,30 @@ Many devices still work, but are too old, or the cloud service behind them is go
 
 Five questions lead to the way: Can we support the chip? Is the bootloader open? Is there a way back? Do we know every part that matters? Can somebody get hurt? **A locked bootloader is an answer.** EvolOS breaks no protection, as [ADR 0053](0053-get-to-know-a-device.md#six-stages) says.
 
+A device is a PC inside more often than it looks: thin clients, mini PCs, media players and network storages. With a 64-bit processor of Intel or AMD, UEFI and enough memory, EvolOS itself starts there from its stick.
+
+### How software gets onto a device
+
+> "reviewe was da am besten rein sollte, vielleicht aiuch noch mehr möglichkeiten, um diese Geräte mit evolOS bespielen zu können und füge es bitte ein"
+
+In English: review what fits best there, perhaps also more ways to put EvolOS onto these devices, and add it. The maintainer asked for this on 2026-12-31. The order below is proposed. It begins with what costs a person the least, and the AI takes the first one that is open:
+
+| | Way in | Needs |
+|---|---|---|
+| 1 | The maker allows it: a setting, a mode for developers, an official way to unlock it | Nothing |
+| 2 | The page for updates, or an update from a stick or a card. Open firmware of others for exactly this model shows what is possible | Nothing |
+| 3 | Starting from a stick, a card or the network, as [U-Boot](https://docs.u-boot.org/en/latest/develop/distro.html) does on many small computers. The [Connector 2](../../upcycling/raumfeld/connector-2/README.md) takes this way | A stick |
+| 4 | The loader in the chip itself. An [ESP32-C3](https://docs.espressif.com/projects/esptool/en/latest/esp32c3/advanced-topics/boot-mode-selection.html) starts it if one pin is low at the start, and an [STM32](https://www.st.com/resource/en/application_note/an2606-stm32-microcontroller-system-memory-boot-mode-stmicroelectronics.pdf) has one too | Often an open case |
+| 5 | A serial port on the board, which names the chip and its loader | The [helper](0071-one-helper-for-old-devices.md) |
+| 6 | Exchanging a memory card or module in a socket | A second card |
+
+If none of them is open, an ESP32 takes the place of the old computer inside, or sits in front of the device.
+
+- **USB comes before the helper.** The AI can ask the person to connect the old device to the PC. The page shows what appears, and the AI gets it after a click: name, numbers and kinds, and nothing that was there before. The device stays closed. EvolOS only reads what each USB device says about itself, which is the stage "Recognized" of [ADR 0053](0053-get-to-know-a-device.md#six-stages).
+- **The AI proposes the helper by itself** if 1 to 3 lead nowhere or nobody can tell without the contacts, and says why in one sentence.
+- **The way back comes first.** Before the old software is replaced, the AI looks for a file of the maker or a copy of the old content, and says so if there is none.
+- **EvolOS itself writes only to an ESP32-C3 so far.** For the other ways, the AI says what a person needs.
+
 ### Safety
 
 **Devices with mains voltage inside are never opened. Decided.** EvolOS only helps with a device that gets a low direct voltage from outside. We propose 24 V as the limit, because direct voltage can kill too: the cables of a solar system carry several hundred volts. Before opening, the device is unplugged. A swollen or damaged battery ends the analysis.
@@ -81,7 +105,7 @@ It is a box, and it is ticked at first, because [sharing is on](0024-sharing.md#
 
 - A device like the Connector 2 is more than a microcontroller and less than a PC. It gets EvolOS Embedded, and no level between both.
 - Each new processor needs its own start, network and drivers. This is most of the work.
-- **Tried once with a real model,** on 2026-12-29 in QEMU: Claude Sonnet 5.6 and photos of an [IKEA gateway](../../upcycling/ikea/tradfri-gateway-e1526/README.md). It named the main module and its processor correctly, offered three ways and began to lead through one. It offered the ways before it had read the main chip, so the rules now ask for that first. These new rules have not been tried with a real model. Nobody has followed the steps at a device yet.
+- **Tried once with a real model,** on 2026-12-29 in QEMU: Claude Sonnet 5.6 and photos of an [IKEA gateway](../../upcycling/ikea/tradfri-gateway-e1526/README.md). It named the main module and its processor correctly, offered three ways and began to lead through one. It offered the ways before it had read the main chip, so the rules now ask for that first. These new rules, and those about the ways in, have not been tried with a real model. Nobody has followed the steps at a device yet.
 
 ## Open
 

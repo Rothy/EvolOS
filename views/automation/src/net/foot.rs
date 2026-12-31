@@ -158,7 +158,14 @@ impl Automation {
         let mut flow = Flow::new(at);
         let text = match self.selected_end() {
             Some(end) => words::unused(&end.name),
-            None if model.paths.is_empty() => words::NOTHING.into(),
+            None if model.paths.is_empty() => {
+                let has_things = model.places.iter().any(|place| place.has_things);
+                if has_things {
+                    words::NOTHING.into()
+                } else {
+                    words::NOTHING_IN_NET.into()
+                }
+            }
             None if !model.paths.iter().any(|path| self.net.shows(path)) => {
                 words::NOTHING_HERE.into()
             }

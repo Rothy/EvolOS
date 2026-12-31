@@ -198,10 +198,11 @@ impl App {
         self.view == View::Analysis && self.question.is_none()
     }
 
-    /// Whether the person sees the page that measures or listens.
-    pub(crate) fn asks_for_helper(&self) -> bool {
+    /// Whether the person sees a page that waits for something at USB.
+    pub(crate) fn asks_for_usb(&self) -> bool {
+        use AnalysisStep as Step;
         let step = self.analysis.step();
-        self.view == View::Analysis && matches!(step, AnalysisStep::Measure | AnalysisStep::Listen)
+        self.view == View::Analysis && matches!(step, Step::Measure | Step::Listen | Step::Usb)
     }
 
     /// Whether what the person wrote is for the analysis, which is open.

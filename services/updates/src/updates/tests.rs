@@ -363,3 +363,14 @@ fn a_version_that_takes_over_says_when_it_stays() {
         assert_eq!(order(&mut updates, message), [Output::Chat(state)]);
     }
 }
+
+#[test]
+fn only_a_build_for_a_test_pc_follows_a_channel() {
+    assert_eq!(CHANNEL, None);
+    assert_eq!(list_address(None), LIST_ADDRESS);
+    assert_eq!(file_address(None, "0.3.0", "CLOCK.ELF"), CLOCK_ADDRESS);
+    let channel = "https://github.com/Rothy/EvolOS/releases/download/test";
+    assert_eq!(list_address(Some("test")), format!("{channel}/EVOLOS.LST"));
+    let clock = file_address(Some("test"), "0.3.0-test.1", "CLOCK.ELF");
+    assert_eq!(clock, format!("{channel}/CLOCK.ELF"));
+}

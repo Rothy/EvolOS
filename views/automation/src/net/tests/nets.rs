@@ -58,6 +58,21 @@ fn tag(view: &Automation, text: &str) -> EditStep {
 }
 
 #[test]
+fn an_empty_net_says_that_there_is_nothing_in_it() {
+    const NOTHING: &str = "Nothing in this net can be switched or measured yet.";
+    let mut view = empty_home();
+    learn_net(&mut view, 2, &garden());
+    assert!(!says(&mut view, NOTHING), "the first net has all things");
+    act(&mut view, Step::Net(2));
+    assert!(says(&mut view, NOTHING));
+    assert!(!says(&mut view, "select a room"), "there is none");
+    let tag = |tags| AutomationEvent::NetDevice(device(1, "Board 1", tags));
+    view.event(tag(&["Outside"]));
+    assert!(!says(&mut view, NOTHING));
+    assert!(says(&mut view, "select a room"));
+}
+
+#[test]
 fn a_person_makes_a_net_with_a_tag() {
     let mut view = with_devices();
     act(&mut view, Step::NewNet);

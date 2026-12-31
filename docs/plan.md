@@ -464,7 +464,7 @@ The rules for coding agents are in [AGENTS.md](../AGENTS.md).
 11. [Automation](adr/0052-automation.md): plug something in, answer one question, and it works, with a card and alerts that nobody finds annoying. Not a list of rules. Automation is [a part of its own beside device management](adr/0056-automation-beside-devices.md). Its first step is one list of all outputs and contacts, where a person switches them, and it works in QEMU. Later, it shows itself [as a net](adr/0057-the-net-of-automations.md) and brings [views to other devices](adr/0058-views-on-devices.md). It also [notices what has gone silent](adr/0059-monitoring-and-tasks.md) and makes tasks of it.
 12. After that, [other centers](adr/0048-home-automation.md) such as Home Assistant, ioBroker and FHEM: EvolOS connects them, shows and switches their things, shows their rules next to its own, and moves them one at a time. The community can write [adapters](adr/0056-automation-beside-devices.md#connecting-other-systems) for more systems.
 13. [Sound](adr/0074-sound.md): a first tone, then one mixer that stays simple with one headset and is enough for a broadcast. After that, a player for music and films.
-14. [Parts that come when somebody needs them](adr/0080-parts-that-come-when-needed.md): a small base, and a section in Setup that installs and removes the rest. The AI can do the same. The player comes first, as the proof.
+14. [Parts that come when somebody needs them](adr/0080-parts-that-come-when-needed.md): a small base, and a section in Setup that installs and removes the rest. Later, the AI can do the same. The player is the first part, and it works in the tests on a PC. Next is the AI, then the files.
 
 ## 11. Repository structure
 

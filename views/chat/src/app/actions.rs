@@ -20,6 +20,9 @@ use evolos_setup::{Section, clock, models, network};
 
 impl App {
     pub fn act(&mut self, action: Action) {
+        if let Some(part) = self.missing_part(action) {
+            return self.offer_part(part, action);
+        }
         match action {
             Action::Send => self.send(),
             Action::Stop => self.ask_model(ModelRequest::Stop),
@@ -45,6 +48,7 @@ impl App {
                     Some(Question::Group) => self.cancel_group(),
                     Some(Question::Remote) => self.answer_manager(false),
                     Some(Question::Stopped) => self.close_stopped(),
+                    Some(Question::Part(_)) => self.wanted_part = None,
                     _ => {}
                 }
                 self.web.asked = None;
@@ -176,7 +180,10 @@ impl App {
                 self.answer_manager(true);
             }
             Action::Agree if self.question == Some(Question::Device) => self.agree_to_arrival(),
-            Action::Agree => self.agree(),
+            Action::Agree => match self.question {
+                Some(Question::Part(part)) => self.agree_to_part(part),
+                _ => self.agree(),
+            },
             Action::OpenAgain => self.open_again(),
             Action::FollowMove => self.follow_move(),
             Action::PreviousPage => self.previous_page(),
@@ -450,6 +457,9 @@ fn command(text: &str) -> Option<Action> {
         "models" | "show models" => Some(Action::Open(Section::Model)),
         "sound" | "show sound" | "volume" | "test sound" | "test the sound" => {
             Some(Action::Open(Section::Sound))
+        }
+        "install" | "parts" | "show parts" | "install parts" | "remove parts" => {
+            Some(Action::Open(Section::Parts))
         }
         "sharing" | "show sharing" => Some(Action::Open(Section::Sharing)),
         "updates" | "show updates" | "check for updates" => Some(Action::Open(Section::Updates)),

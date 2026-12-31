@@ -156,7 +156,7 @@ impl App {
     /// The same card can be about something else.
     pub(crate) fn content_of(&self, question: Question) -> u64 {
         match question {
-            Question::Power | Question::NewChat | Question::Call(_) => 0,
+            Question::Power | Question::NewChat | Question::Call(_) | Question::Part(_) => 0,
             Question::Remote => self.number_of_manager().map_or(0, Into::into),
             Question::Automation => self.number_of_automation().map_or(0, Into::into),
             Question::Group => self.key_of_group(),
@@ -190,7 +190,13 @@ impl App {
             Some(Question::Device) => self.arriving.asks(),
             Some(Question::Call(_)) => self.model_wants,
             Some(Question::Sites) => self.web.asked.as_ref().is_some_and(|it| it.is_of_page()),
-            Some(Question::Power | Question::NewChat | Question::Share | Question::Group)
+            Some(
+                Question::Power
+                | Question::NewChat
+                | Question::Share
+                | Question::Group
+                | Question::Part(_),
+            )
             | None => false,
         };
         let of_view = match self.view {

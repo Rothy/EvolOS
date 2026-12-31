@@ -16,5 +16,5 @@ buttons!(Action {
     Reach::Missing => Open(_), CheckTime, Load(_), Recommended, StopLoading, Next(_), Remove(_),
         UseModel(_), RemoveModel(_), UseThisPc, LookAgain, Update(_), FindUpdate, InstallUpdate,
         StopUpdate, TrySound, Install(_), Build(_), StartAgain(_), LookForDriver(_),
-        LoadDriver(_), RemoveDriver(_), ChooseWifi(_), LookForWifi, LeaveWifi;
+        LoadDriver(_), RemoveDriver(_), ChooseWifi(_), LookForWifi, LeaveWifi, Part(_);
 });

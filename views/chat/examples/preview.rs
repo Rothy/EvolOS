@@ -16,9 +16,9 @@ use evolos_protocol::{
     NetworkStage, NetworkState, Offers, OwnFile, OwnFilesEvent, Paper, PcOrder, PciRange,
     PlayerProblem, PlayerState, Playing, Question, RemoteModel, RemoteQuestion, RemoteWish, Safety,
     Said, Saving, Sensor, Server, SettingsEvent, SharingEvent, SharingProblem, Side, SignIn, Speed,
-    Step, Tag, Thing, ThingId, ThingKind, TimeEvent, TimeSource, UpdateProblem, UpdateState,
-    UsbDevice, UsbEndpoint, UsbKind, Use, Watched, WifiEvent, WifiNetwork, WifiProblem, WifiState,
-    WindowEvent, WorkshopEvent, WorkshopState, keys,
+    Step, SystemPart, Tag, Thing, ThingId, ThingKind, TimeEvent, TimeSource, UpdateProblem,
+    UpdateState, UsbDevice, UsbEndpoint, UsbKind, Use, Watched, WifiEvent, WifiNetwork,
+    WifiProblem, WifiState, WindowEvent, WorkshopEvent, WorkshopState, keys,
 };
 use evolos_setup::{Action as Change, Section};
 use evolos_workshop_view::Action as WorkshopChange;
@@ -340,6 +340,10 @@ fn start(app: &mut App) {
         };
         app.manager(FromManager::Cell { index, cell });
     }
+    app.manager(FromManager::PartSize {
+        part: SystemPart::Music,
+        bytes: 1_900_000,
+    });
     app.manager(FromManager::Computer(Computer {
         version: "0.2.0".into(),
         processor: "Example Processor 3.00 GHz".into(),
@@ -1228,7 +1232,12 @@ fn music(all: &mut Pictures) {
         ..MixerState::default()
     });
     all.app.own_files_connected();
+    all.section(Section::Parts, "parts", USUAL);
+    all.save("parts-small", SMALL);
+    all.app.act(Action::OpenChat);
     all.app.act(Action::OpenMusic);
+    all.save("part-offer", USUAL);
+    all.app.act(Action::Agree);
     all.app.take_effects();
     all.app.own_files(OwnFilesEvent::Begin);
     all.app.own_files(OwnFilesEvent::End { is_all: true });

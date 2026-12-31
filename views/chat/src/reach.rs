@@ -17,9 +17,9 @@ buttons!(Action {
     Reach::Action("show_devices") => OpenDevices;
     // They answer an open question, give something away, or give a page more rights.
     Reach::Person => ForgetChat, Agree, ShareView(_), ChooseOffer(_), ChoosePart(..), Share,
-        AskForFiles, ToggleScripts, ToggleCookies;
+        SeeAlert, AskForFiles, ToggleScripts, ToggleCookies;
     Reach::Missing => NewChat, ToggleCells, EndCell(_), Open(_), OpenModels, OpenKeys, Crash,
-        TryAgain, BuildAnyway, OpenAutomation, OpenThings, ShowAlert, SeeAlert, OpenTasks,
+        TryAgain, BuildAnyway, OpenAutomation, OpenThings, ShowAlert, OpenTasks,
         OpenMusic, OpenUpcycling, ShowViews, OpenAgain, FollowMove, PreviousPage, AskHere, AllowNothing;
 });
 

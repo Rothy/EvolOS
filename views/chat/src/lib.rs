@@ -19,6 +19,7 @@ mod line;
 mod listed;
 mod made;
 mod music;
+mod parts;
 mod reach;
 mod remote;
 pub mod scene;

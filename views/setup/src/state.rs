@@ -16,7 +16,7 @@ use evolos_elements::{
 use evolos_protocol::{
     Addressing, Computer, DeviceIds, DiskInfo, FetchEvent, FetchRequest, KeysEvent, KeysState,
     LibraryEvent, MAX_PASSPHRASE, ModelList, ModelOffer, ModelsEvent, NetworkRequest, NetworkStage,
-    NetworkState, RemoteModel, Saving, SettingsEvent, TextJoin,
+    NetworkState, RemoteModel, Saving, SettingsEvent, SystemPart, TextJoin,
 };
 use evolos_zones::{ZONES, Zone, search};
 
@@ -31,6 +31,7 @@ use crate::{
     models::Models,
     network::Probe,
     other_keys::OtherKeys,
+    parts::Parts,
     settings::{Setting, Settings},
     sound::Sound,
     updates::Updates,
@@ -61,6 +62,8 @@ pub(crate) enum Question {
     RemoveDriver(DeviceIds),
     /// Whether to load the driver of the list for these numbers.
     LoadDriver(DeviceIds),
+    /// Whether to install this part of EvolOS, or to remove it.
+    Part(SystemPart, bool),
 }
 
 pub struct Setup {
@@ -90,6 +93,7 @@ pub struct Setup {
     pub consents: Consents,
     pub(crate) updates: Updates,
     pub(crate) sound: Sound,
+    pub(crate) parts: Parts,
     /// The user was done with Setup, now or before an earlier start.
     pub is_finished: bool,
     /// What was chosen is not saved.
@@ -167,6 +171,7 @@ impl Default for Setup {
             consents: Consents::default(),
             updates: Updates::default(),
             sound: Sound::default(),
+            parts: Parts::default(),
             is_finished: false,
             cannot_save: false,
             section: Section::Keyboard,
@@ -205,6 +210,7 @@ impl Default for Setup {
 
 impl Setup {
     pub fn take_effects(&mut self) -> Vec<Effect> {
+        self.tell_parts();
         core::mem::take(&mut self.effects)
     }
 
@@ -370,6 +376,9 @@ impl Setup {
             SettingsEvent::Value { name, value } => (name, value),
             SettingsEvent::Saving(saving) => {
                 self.cannot_save = saving == Saving::Fails;
+                if saving == Saving::Done {
+                    self.save_new_parts();
+                }
                 return;
             }
             SettingsEvent::ReportSaved(is_saved) => {
@@ -392,8 +401,12 @@ impl Setup {
                 self.other_keys.copied(is_done);
                 return self.check_keys_question();
             }
-            SettingsEvent::AllSent | SettingsEvent::KeepsWifi(_) => return,
+            SettingsEvent::AllSent => return self.parts.is_known(),
+            SettingsEvent::KeepsWifi(_) => return,
         };
+        if !self.settings.was_set(&name) {
+            self.parts.was_used();
+        }
         match self.settings.read(&name, &value) {
             Some(Setting::Keyboard(layout)) => self.layout = layout,
             Some(Setting::Address(addressing, card)) => self.use_addressing(addressing, card),
@@ -403,6 +416,7 @@ impl Setup {
             Some(Setting::Share(part, consent)) => self.consents.set(part, consent),
             Some(Setting::Updates(mode)) => self.set_update_mode(mode, false),
             Some(Setting::Sound(loudness)) => self.restore_loudness(loudness),
+            Some(Setting::Part(part, is_here)) => self.parts.restore(part, is_here),
             Some(Setting::DriverList(number)) => self.updates.driver_list = number,
             None => {}
         }

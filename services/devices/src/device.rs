@@ -18,11 +18,14 @@ use evolos_device::{
 };
 use evolos_protocol::{
     DeviceDetails, DeviceInfo, DeviceKind, DeviceProblem, DeviceSetup, DevicesEvent, FIRST_RIGHTS,
-    FunctionInfo, MAX_SAID, MAX_TAGS, Offers, PartInfo, Said, Standing, Tag, ThingId, Update,
+    FunctionInfo, Harm, MAX_SAID, MAX_TAGS, Offers, PartInfo, Said, Standing, Tag, ThingId, Update,
     Updates, add_tag, can_change_wifi,
 };
 
-use crate::{pairing::places, saved::SavedDevice};
+use crate::{
+    pairing::{places, wipe},
+    saved::SavedDevice,
+};
 use introducing::Asking;
 use leading::Lead;
 use sensing::Sensing;
@@ -90,6 +93,13 @@ pub enum Wish {
 }
 
 impl Wish {
+    /// Nobody does it, so its password goes at once.
+    pub fn forget(self) {
+        if let Wish::Setup(DeviceSetup::Join(access)) = self {
+            wipe(access);
+        }
+    }
+
     /// Whether it depends on what is connected, so that this is compared first.
     fn needs_functions(&self) -> bool {
         !matches!(
@@ -612,8 +622,10 @@ impl Device {
         let id = Some(asker);
         let mut outcome = Outcome::default();
         if let Err(problem) = self.check(&wish) {
+            wish.forget();
             outcome.fail(id, problem);
         } else if self.jobs.len() >= MOST_JOBS {
+            wish.forget();
             outcome.fail(id, DeviceProblem::Busy);
         } else {
             self.add(id, wish, now);
@@ -828,7 +840,7 @@ impl Device {
                 if !matches!(known.function.kind, Kind::Output { .. }) {
                     return Err(DeviceProblem::NotAnOutput);
                 }
-                let is_harmless = known.said.harm == evolos_protocol::Harm::Harmless;
+                let is_harmless = known.said.harm == Harm::Harmless;
                 (is_harmless || *agreed)
                     .then_some(())
                     .ok_or(DeviceProblem::Consent)
@@ -836,6 +848,12 @@ impl Device {
             Wish::Permit(permit) => self.output(&permit.function).map(|_| ()),
             _ => Ok(()),
         }
+    }
+
+    /// Whether a person has to say yes before this is switched.
+    pub fn needs_consent(&self, function: &str) -> bool {
+        let known = self.find(function);
+        known.is_ok_and(|known| known.said.harm != Harm::Harmless)
     }
 
     fn find(&self, name: &str) -> Result<&Known, DeviceProblem> {

@@ -1,8 +1,8 @@
 //! The list of all paired devices, and who gets which message.
 
 use alloc::{boxed::Box, format, rc::Rc, string::String, vec::Vec};
-use core::{iter, net::SocketAddr, time::Duration};
-use evolos_device::{Function, Functions, PublicKey, Reply, Request};
+use core::{net::SocketAddr, time::Duration};
+use evolos_device::{Function, Functions, MAX_NAME, PublicKey, Reply, Request};
 use evolos_protocol::{
     DeviceProblem, DeviceSetup, DeviceWifiRequest, DevicesEvent, DevicesRequest, MAX_DEVICES,
     MAX_FOLDERS, Tag,
@@ -314,6 +314,11 @@ impl Devices {
         self.is_watched(key) || self.introducing.is_running_on(key)
     }
 
+    /// Whether this one has the page of this device open.
+    pub fn is_watched_by(&self, who: Watcher, key: PublicKey) -> bool {
+        self.watched.contains(&(who, key))
+    }
+
     fn is_watched(&self, key: PublicKey) -> bool {
         self.watched.iter().any(|(_, device)| *device == key)
     }
@@ -348,11 +353,24 @@ impl Devices {
 
     /// This name, or the first one with a number behind it that no device has.
     pub fn free_name(&self, wish: &str) -> String {
-        let is_taken = |name: &String| self.all.iter().any(|device| is_same(&device.name, name));
-        let numbered = (2_u32..).map(|number| format!("{wish} {number}"));
-        let mut names = iter::once(String::from(wish)).chain(numbered);
-        // There are more names than devices.
-        names.find(|name| !is_taken(name)).unwrap_or_default()
+        first_free(wish, |name| {
+            self.all.iter().all(|device| !is_same(&device.name, name))
+        })
+    }
+
+    /// The name of a device that was just paired. It belongs to this EvolOS already, so a
+    /// name never stops it. One that is in the list keeps its own if nobody typed another.
+    pub fn name_for(&self, key: PublicKey, wish: &str, is_typed: bool) -> String {
+        match self.name(key).filter(|_| !is_typed) {
+            Some(own) => own.into(),
+            None => first_free(wish, |name| self.is_free(name, key)),
+        }
+    }
+
+    /// Whether a person has to say yes before this is switched.
+    pub fn needs_consent(&self, key: PublicKey, function: &str) -> bool {
+        let device = self.all.iter().find(|device| device.key == key);
+        device.is_some_and(|device| device.needs_consent(function))
     }
 
     /// A person was shown what this device measures, and wants to use it. If it
@@ -562,10 +580,13 @@ impl Devices {
     fn request(&mut self, request: DevicesRequest, now: Duration) -> Vec<Output> {
         if self.is_fixed() {
             return match request {
+                DevicesRequest::Setup { id, setup, .. } => {
+                    Wish::Setup(setup).forget();
+                    failed(id, DeviceProblem::Passive)
+                }
                 DevicesRequest::Read { id, .. }
                 | DevicesRequest::Switch { id, .. }
                 | DevicesRequest::Describe { id, .. }
-                | DevicesRequest::Setup { id, .. }
                 | DevicesRequest::Update { id, .. }
                 | DevicesRequest::EndIntroduction { id, .. }
                 | DevicesRequest::SetWifi { id, .. }
@@ -756,6 +777,7 @@ impl Devices {
 
     fn wish(&mut self, id: u32, key: PublicKey, wish: Wish, now: Duration) -> Vec<Output> {
         if self.all.iter().all(|device| device.key != key) {
+            wish.forget();
             return failed(id, DeviceProblem::UnknownDevice);
         }
         self.with(key, |device| device.wish(id, wish, now))
@@ -895,6 +917,32 @@ impl Part for Devices {
         owners.peek()?;
         Some(owners.filter(|all| all.contains(&manager)).count() as u16)
     }
+}
+
+/// Nobody does this, so its password goes at once.
+pub(crate) fn forget(request: DevicesRequest) {
+    if let DevicesRequest::Setup { setup, .. } = request {
+        Wish::Setup(setup).forget();
+    }
+}
+
+/// The first one of `wish`, `wish 2`, `wish 3` and so on. A number that stands there already
+/// goes on.
+fn first_free(wish: &str, is_free: impl Fn(&str) -> bool) -> String {
+    let wish = if is_name(wish) { wish } else { "Device" };
+    if is_free(wish) {
+        return wish.into();
+    }
+    let split = wish.rsplit_once(' ');
+    let split = split.and_then(|(base, last)| Some((base, last.parse::<u16>().ok()?)));
+    let (base, last) = split.unwrap_or((wish, 1));
+    let mut numbered = (u32::from(last) + 1..).map(|number| {
+        let number = format!(" {number}");
+        let end = base.floor_char_boundary(MAX_NAME - number.len());
+        format!("{}{number}", base[..end].trim_end())
+    });
+    // There are more names than devices.
+    numbered.find(|name| is_free(name)).unwrap_or_default()
 }
 
 /// Whether these groups of tags can make the folders.

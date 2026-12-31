@@ -58,6 +58,11 @@ impl Devices {
 
     pub(crate) fn save_unit(&mut self) -> Result<(), String> {
         let name = unit_name(&self.draft.unit.text()).ok_or(NAME_RULE)?;
+        if self.unit.as_ref().is_some_and(|unit| unit.name == name) {
+            // Nothing changes, so another computer would send no unit that ends the waiting.
+            self.close_dialog();
+            return Ok(());
+        }
         self.effects.push(match self.unit {
             Some(_) => DevicesRequest::RenameUnit(name),
             None => DevicesRequest::StartUnit(name),
@@ -177,7 +182,10 @@ impl Devices {
                     scene.buttons(at, &[page.icon(Icon::Wifi)])
                 });
             }
-            flow.add(|at| scene.body(at, text));
+            if self.can_change() {
+                flow.add(|at| scene.body(at, text));
+            }
+            flow.add(|at| self.draw_why_not(scene, at));
             flow.add(|at| self.draw_desk_in_unit(scene, at));
             if !draft.problem.is_empty() {
                 flow.add(|at| scene.alert(at, Tone::Warning, "", &draft.problem));
@@ -292,9 +300,7 @@ impl Devices {
 
     /// What helps while the computer with the list is away.
     fn draw_desk_in_unit(&self, scene: &mut Scene, at: At) -> i32 {
-        let keeper = self.manager(|one| one.is_active && !one.is_me);
-        let is_refused = keeper.is_some_and(|one| one.contact == Contact::Refused);
-        if self.desk() != DeskState::Away || is_refused {
+        if self.desk() != DeskState::Away || self.is_removed() {
             return 0;
         }
         let text = match self.keeper() {

@@ -25,6 +25,8 @@ const MOST_NAMES: usize = 20;
 pub(crate) struct Ordered {
     id: u32,
     function: DeviceFunction,
+    /// It measures and changes nothing.
+    is_reading: bool,
     /// The answer in the chat that tells the result, and what was asked. An
     /// order that needed no model has its result below the text field.
     message: Option<(usize, String)>,
@@ -74,7 +76,7 @@ impl App {
             } => return self.restart_for_manager(*number, from.clone(), *seconds),
             DevicesEvent::Away { id, state } => return self.screen_news(*id, state.clone()),
             DevicesEvent::State { id, on } => (*id, Ok(*on)),
-            DevicesEvent::Failed { id, problem } => (*id, Err(explain(problem))),
+            DevicesEvent::Failed { id, problem } => (*id, Err(problem.clone())),
             _ => {
                 self.notice(&event);
                 if let DevicesEvent::Session(session) = &event {
@@ -105,10 +107,10 @@ impl App {
         };
         let order = self.ordered.remove(place);
         let is_warning = result.is_err();
-        let text = result.map_or_else(
-            |problem| problem,
-            |on| format!("{} is {}.", quoted(&order.function), state(on)),
-        );
+        let text = match result {
+            Ok(on) => format!("{} is {}.", quoted(&order.function), state(on)),
+            Err(problem) => self.devices.explain_order(&problem, order.is_reading),
+        };
         self.report(&order, text, is_warning);
     }
 
@@ -328,6 +330,7 @@ impl App {
         self.ordered.push(Ordered {
             id,
             function,
+            is_reading: on.is_none(),
             message,
         });
         self.effects.push(Effect::Devices(request));

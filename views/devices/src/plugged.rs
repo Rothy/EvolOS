@@ -120,6 +120,9 @@ impl Devices {
                 let had_step = !take(&mut self.draft.step).is_empty();
                 self.draft.problem = match problem {
                     PairingProblem::Away if had_step => READY_WITHOUT_LIST.into(),
+                    PairingProblem::Away if let Some(reason) = self.lasting_reason() => {
+                        reason.into()
+                    }
                     problem => not_paired(&problem),
                 };
             }

@@ -578,6 +578,10 @@ impl Devices {
         let mut scroll = take(&mut self.dialog);
         scene.dialog(title, &mut scroll, |scene, at| {
             let mut flow = Flow::new(at);
+            flow.add(|at| self.draw_why_not(scene, at));
+            if !self.draft.problem.is_empty() {
+                flow.add(|at| scene.alert(at, Tone::Warning, "", &self.draft.problem));
+            }
             flow.add(|at| scene.body(at, text));
             flow.add(|at| scene.list(at, entries));
             flow.add(|at| {
@@ -603,7 +607,7 @@ impl Devices {
         let entry = |(group, title, level, trailing): &'_ (_, String, Option<usize>, String)| {
             let can = level.is_some() || !is_full;
             (
-                can.then_some(Action::Level(*group)),
+                self.if_may(Action::Level(*group)).filter(|_| can),
                 title.clone(),
                 level.is_some(),
                 trailing.clone(),

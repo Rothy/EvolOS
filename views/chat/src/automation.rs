@@ -129,7 +129,9 @@ impl App {
             let back = match (me.is_active, me.can_run_automation) {
                 (true, true) => Return::Now,
                 (true, false) => Return::NotYet,
-                (false, _) => Return::OnActive,
+                (false, _) => Return::OnActive {
+                    can_change: self.devices.can_change(),
+                },
             };
             Runs::Elsewhere { on, back }
         }

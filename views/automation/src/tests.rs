@@ -1192,19 +1192,28 @@ fn it_does_not_come_back_while_the_stick_would_forget_that() {
 #[test]
 fn another_computer_says_where_automation_runs_and_shows_the_devices() {
     for mut view in two_views(DevicesState::Passive) {
-        view.set_runs(elsewhere(Return::OnActive));
-        for text in [
-            APART,
-            "See and switch your things there, or open the page of a device here. To change where \
-             it runs, open the unit on the computer that keeps your list.",
-            "Runs on Kitchen",
+        for (can_change, way) in [
+            (
+                true,
+                "See and switch your things there, or open the page of a device here. To change \
+                 where it runs, open the unit on the computer that keeps your list.",
+            ),
+            // The page says why nothing can be changed.
+            (
+                false,
+                "See and switch your things there. To change where it runs, open the unit on the \
+                 computer that keeps your list.",
+            ),
         ] {
-            assert!(says(&mut view, text), "{text}");
-        }
-        assert!(!says(&mut view, "Run it here"));
-        for size in [SIZE, NARROW] {
-            assert!(!has(&mut view, Action::RunHere, size), "{size:?}");
-            assert!(has(&mut view, Action::ShowDevices, size), "{size:?}");
+            view.set_runs(elsewhere(Return::OnActive { can_change }));
+            for text in [APART, way, "Runs on Kitchen"] {
+                assert!(says(&mut view, text), "{text}");
+            }
+            assert!(!says(&mut view, "Run it here"));
+            for size in [SIZE, NARROW] {
+                assert!(!has(&mut view, Action::RunHere, size), "{size:?}");
+                assert!(has(&mut view, Action::ShowDevices, size), "{size:?}");
+            }
         }
     }
 }
@@ -1219,7 +1228,8 @@ fn no_text_has_a_word_of_the_code_for_a_role() {
         with_cellar(Contact::Refused),
         elsewhere(Return::Now),
         elsewhere(Return::NotYet),
-        elsewhere(Return::OnActive),
+        elsewhere(Return::OnActive { can_change: true }),
+        elsewhere(Return::OnActive { can_change: false }),
     ];
     for state in [
         DevicesState::Active,

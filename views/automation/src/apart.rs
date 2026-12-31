@@ -34,8 +34,11 @@ pub enum Return {
     /// The devices change hands just now, or the stick here would forget it with a
     /// restart.
     NotYet,
-    /// Only the computer that keeps the list of devices can change it.
-    OnActive,
+    /// Only the computer that keeps the list of devices can change it. `can_change`: the
+    /// pages of the devices work here, because it answers.
+    OnActive {
+        can_change: bool,
+    },
 }
 
 const ELSEWHERE: &str = "Automation runs on another EvolOS";
@@ -77,9 +80,13 @@ impl Return {
                 "See and switch your things there. Automation cannot run here again right now. If \
                  this stays for more than a minute, this EvolOS cannot save it on its stick."
             }
-            Return::OnActive => {
+            Return::OnActive { can_change: true } => {
                 "See and switch your things there, or open the page of a device here. To change \
                  where it runs, open the unit on the computer that keeps your list."
+            }
+            Return::OnActive { can_change: false } => {
+                "See and switch your things there. To change where it runs, open the unit on the \
+                 computer that keeps your list."
             }
         }
     }
@@ -144,7 +151,7 @@ impl Automation {
                 let way = match back {
                     Return::Now => Some((Action::RunHere, "Run it here")),
                     Return::NotYet => None,
-                    Return::OnActive => Some((Action::ShowDevices, "Show devices")),
+                    Return::OnActive { .. } => Some((Action::ShowDevices, "Show devices")),
                 };
                 (("Runs on", on.as_str()), way)
             }

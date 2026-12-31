@@ -80,6 +80,7 @@ impl App {
 
     pub fn automation(&mut self, event: AutomationEvent) {
         self.automation.event(event);
+        self.end_plan_hint();
         self.follow_groups();
     }
 

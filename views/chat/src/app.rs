@@ -996,6 +996,7 @@ impl App {
     /// Does what the user chose in the list of things.
     pub fn change_thing(&mut self, change: ThingChange) {
         self.automation.act(change);
+        self.end_plan_hint();
         match change {
             ThingChange::Close => self.lead_back(self.before_automation),
             ThingChange::ShowDevices => self.show_devices(""),

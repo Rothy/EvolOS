@@ -171,6 +171,15 @@ impl App {
         self.automation.propose(wish, about)
     }
 
+    /// Once it is saved or gone, nobody has to look at a proposal any more.
+    pub(crate) fn end_plan_hint(&mut self) {
+        let is_about = |text: &String| [HERE, AGAIN, GOES].contains(&text.as_str());
+        let is_shown = self.hint.as_ref().is_some_and(|(text, _)| is_about(text));
+        if is_shown && !self.automation.asks_in_net() {
+            self.hint = None;
+        }
+    }
+
     fn show_plan(&mut self) {
         if self.view != View::Automation {
             self.show(View::Automation);

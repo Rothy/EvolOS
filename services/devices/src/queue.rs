@@ -3,11 +3,13 @@
 //! event replaces goes.
 
 use alloc::{
+    boxed::Box,
     collections::{BTreeSet, VecDeque},
+    string::String,
     vec::Vec,
 };
 use evolos_device::MAX_FUNCTIONS;
-use evolos_protocol::{DevicesEvent, MAX_DEVICES, Probed};
+use evolos_protocol::{DevicesEvent, Introduction, MAX_DEVICES, Probed};
 
 /// More would wait for a chat that does not listen.
 const LONG: usize = 64;
@@ -52,11 +54,6 @@ impl Queue {
         self.events.is_empty()
     }
 
-    /// Whoever can wait should not add more now.
-    pub fn is_long(&self) -> bool {
-        self.events.len() >= LONG
-    }
-
     /// Nobody may add more.
     pub fn is_full(&self) -> bool {
         self.events.len() >= FULL
@@ -86,7 +83,7 @@ impl Extend<DevicesEvent> for Queue {
 type Key = [u8; 32];
 
 /// What an event is about, if only the newest one of these counts.
-#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(PartialEq, Eq, PartialOrd, Ord)]
 enum Subject {
     Folders,
     Unit,
@@ -117,9 +114,15 @@ enum Subject {
     Voltage(u32),
     /// How far a board is that gets EvolOS Embedded. The last one says how it ended.
     Board(u32),
+    Desk,
+    /// Something about this device was not done, or about the folders, the unit or a move.
+    NotTaken(Option<Key>),
+    /// Which device asks which other one, for what, and under which name.
+    Introduction(Box<(Key, String, Key, String)>),
 }
 
 fn subject(event: &DevicesEvent) -> Option<Subject> {
+    // Without `_`: a new event that comes again and again must not pile up here for hours.
     Some(match *event {
         DevicesEvent::Folders(_) => Subject::Folders,
         DevicesEvent::Unit(_) => Subject::Unit,
@@ -151,9 +154,41 @@ fn subject(event: &DevicesEvent) -> Option<Subject> {
             probed: Probed::Voltage(_),
         } => Subject::Voltage(id),
         DevicesEvent::Installing { id, .. } => Subject::Board(id),
+        DevicesEvent::Desk(_) => Subject::Desk,
+        DevicesEvent::NotTaken { device, .. } => Subject::NotTaken(device.map(|key| key.0)),
+        DevicesEvent::Introduced(ref info) => between(&info.introduction),
+        DevicesEvent::IntroductionEnded(ref introduction) => between(introduction),
         // Somebody waits for each of the others, or it says what happened.
-        _ => return None,
+        DevicesEvent::KeepsWifi(_)
+        | DevicesEvent::Unplugged(_)
+        | DevicesEvent::State { .. }
+        | DevicesEvent::Described { .. }
+        | DevicesEvent::Failed { .. }
+        | DevicesEvent::Done { .. }
+        | DevicesEvent::Pairing { .. }
+        | DevicesEvent::Paired { .. }
+        | DevicesEvent::NotPaired { .. }
+        | DevicesEvent::UnitFound { .. }
+        | DevicesEvent::UnitsSearched
+        | DevicesEvent::Joining(_)
+        | DevicesEvent::Changing(_)
+        | DevicesEvent::Overruled { .. }
+        | DevicesEvent::NotIntroduced { .. }
+        | DevicesEvent::Probed { .. }
+        | DevicesEvent::Ordered { .. }
+        | DevicesEvent::Visits { .. } => return None,
     })
+}
+
+/// It exists with some state, or it is over.
+fn between(what: &Introduction) -> Subject {
+    let Introduction {
+        asks,
+        name,
+        acts,
+        function,
+    } = what.clone();
+    Subject::Introduction(Box::new((asks.0, name, acts.0, function)))
 }
 
 /// What does not count any more if it came before this one.
@@ -163,8 +198,8 @@ fn replaced(event: &DevicesEvent) -> [Option<Subject>; 5] {
         DevicesEvent::Function { .. }
         | DevicesEvent::Changed { .. }
         | DevicesEvent::Part { .. }
-        | DevicesEvent::WifiRules { first: false, .. } => [None; 5],
-        DevicesEvent::Picture { start, .. } if start != 0 => [None; 5],
+        | DevicesEvent::WifiRules { first: false, .. } => [const { None }; 5],
+        DevicesEvent::Picture { start, .. } if start != 0 => [const { None }; 5],
         DevicesEvent::Removed(device) => [
             Subject::Removed(device.0),
             Subject::Device(device.0),
@@ -191,9 +226,9 @@ mod tests {
     use alloc::vec;
     use evolos_device::{PublicKey, Voltage};
     use evolos_protocol::{
-        BoardStep, DeviceWifi, FunctionInfo, MoveState, MoveStep, Moving, PcOrder, ProbeProblem,
-        RemoteAway, RemoteEnd, RemoteQuestion, RemoteSession, RemoteWish, Said, Tag, What,
-        WifiName, WifiRule,
+        BoardStep, DeskState, DeviceProblem, DeviceWifi, FunctionInfo, IntroductionInfo,
+        IntroductionState, MoveState, MoveStep, Moving, PcOrder, ProbeProblem, RemoteAway,
+        RemoteEnd, RemoteQuestion, RemoteSession, RemoteWish, Said, Tag, What, WifiName, WifiRule,
     };
 
     /// What the chat gets for one device.
@@ -237,7 +272,7 @@ mod tests {
             expected.extend(block(device(at), "Lamp", MAX_FUNCTIONS as u8));
         }
         queue.extend(expected.clone());
-        assert!(queue.is_long() && !queue.is_full());
+        assert!(queue.events.len() >= LONG && !queue.is_full());
         assert_eq!(all(queue), expected);
     }
 
@@ -361,6 +396,54 @@ mod tests {
         assert_eq!(all(queue), expected);
     }
 
+    /// Somebody can switch between two pages for hours, and whoever changes the devices from
+    /// another computer can fail with each of them.
+    #[test]
+    fn what_comes_again_and_again_does_not_pile_up() {
+        let what = |name: &str, function: &str| Introduction {
+            asks: device(1),
+            name: name.into(),
+            acts: device(2),
+            function: function.into(),
+        };
+        let known = |what| {
+            DevicesEvent::Introduced(IntroductionInfo {
+                introduction: what,
+                state: IntroductionState::Known,
+            })
+        };
+        let not_taken = |at: Option<usize>, problem| DevicesEvent::NotTaken {
+            device: at.map(device),
+            problem,
+        };
+        let mut queue = Queue::default();
+        for _ in 0..1000 {
+            queue.push(DevicesEvent::Desk(DeskState::Asking));
+            queue.push(known(what("lamp", "light")));
+            queue.push(DevicesEvent::IntroductionEnded(what("lamp", "light")));
+            queue.push(DevicesEvent::IntroductionEnded(what("pump", "light")));
+            queue.push(known(what("pump", "light")));
+            queue.push(known(what("lamp", "pump")));
+            queue.push(not_taken(None, DeviceProblem::Busy));
+            queue.push(not_taken(Some(1), DeviceProblem::Busy));
+            queue.push(not_taken(Some(1), DeviceProblem::LineEnded));
+            queue.push(not_taken(Some(2), DeviceProblem::Busy));
+            queue.push(DevicesEvent::Desk(DeskState::Open));
+            assert!(queue.events.len() <= 2 * LONG, "{}", queue.events.len());
+        }
+        queue.shorten();
+        let expected = [
+            DevicesEvent::IntroductionEnded(what("lamp", "light")),
+            known(what("pump", "light")),
+            known(what("lamp", "pump")),
+            not_taken(None, DeviceProblem::Busy),
+            not_taken(Some(1), DeviceProblem::LineEnded),
+            not_taken(Some(2), DeviceProblem::Busy),
+            DevicesEvent::Desk(DeskState::Open),
+        ];
+        assert_eq!(all(queue), expected);
+    }
+
     #[test]
     fn every_answer_stays() {
         let mut queue = Queue::default();
@@ -420,7 +503,7 @@ mod tests {
         }
         assert_eq!(count, FULL);
         queue.clear();
-        assert!(queue.is_empty() && !queue.is_long());
+        assert!(queue.is_empty() && !queue.is_full());
         assert_eq!(queue.limit, LONG);
     }
 }

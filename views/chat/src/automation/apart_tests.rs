@@ -5,7 +5,9 @@ use super::*;
 use crate::app::{View, tests::*};
 use evolos_automation_view::Action as ThingChange;
 use evolos_devices_view::Action as DeviceChange;
-use evolos_protocol::{AutomationRequest, Contact, DevicesState, ManagerInfo, UnitInfo, keys};
+use evolos_protocol::{
+    AutomationRequest, Contact, DeskState, DevicesState, ManagerInfo, UnitInfo, keys,
+};
 use std::time::Duration;
 
 const CELLAR: PublicKey = PublicKey([1; 32]);
@@ -94,6 +96,42 @@ fn a_passive_manager_cannot_take_automation() {
     assert_eq!(app.take_effects(), []);
 }
 
+/// The kitchen sees the devices of the cellar, but none of its automations.
+#[test]
+fn the_other_computer_of_a_unit_says_where_automation_runs() {
+    let mut app = at_home();
+    app.device(unit(KITCHEN, CELLAR, CELLAR));
+    app.automation(AutomationEvent::Devices(DevicesState::Passive));
+    let all = all_texts(&mut app);
+    assert!(all.contains(APART), "{all}");
+    assert!(all.contains("The EvolOS that started the unit"), "{all}");
+    assert!(!all.contains("Run it here"), "{all}");
+    app.change_thing(ThingChange::RunHere);
+    assert_eq!(app.take_effects(), []);
+}
+
+/// The page of a device can do nothing while the computer with the list is away.
+#[test]
+fn nobody_is_sent_to_a_page_that_can_do_nothing_now() {
+    let mut app = at_home();
+    app.device(unit(KITCHEN, CELLAR, CELLAR));
+    app.automation(AutomationEvent::Devices(DevicesState::Passive));
+    for (desk, can_change) in [
+        (DeskState::Open, true),
+        (DeskState::Away, false),
+        (DeskState::Asking, true),
+        (DeskState::Older, false),
+        (DeskState::Newer, false),
+    ] {
+        app.device(DevicesEvent::Desk(desk));
+        let all = all_texts(&mut app);
+        assert!(all.contains(APART), "{all}");
+        let all = all.split_whitespace().collect::<Vec<_>>().join(" ");
+        let is_sent = all.contains("open the page of a device here");
+        assert_eq!(is_sent, can_change, "{desk:?}: {all}");
+    }
+}
+
 #[test]
 fn whoever_runs_it_names_the_evolos_with_the_devices() {
     let mut app = at_home();
@@ -144,9 +182,9 @@ fn a_connected_manager_that_does_not_help_is_no_question_of_its_power() {
     assert!(all.contains("switched on"), "{all}");
 }
 
-/// The page of the device here is only a copy, which shows no rights.
+/// This computer shows the page as the one with the list does, also with the rights.
 #[test]
-fn why_something_cannot_be_switched_is_on_the_other_evolos() {
+fn why_something_cannot_be_switched_is_on_the_page_of_the_device() {
     let mut app = at_home();
     app.device(unit(KITCHEN, CELLAR, KITCHEN));
     app.change_thing(ThingChange::Switch(1, true));
@@ -160,7 +198,7 @@ fn why_something_cannot_be_switched_is_on_the_other_evolos() {
     let thing = thing.clone();
     app.automation(AutomationEvent::Failed { id, problem });
     let all = all_texts(&mut app);
-    let text = "The page of the device on the active manager says why.";
+    let text = "The page of the device says why.";
     assert!(all.contains(text), "{all}");
 
     app.automation(AutomationEvent::Gone(thing.clone()));
@@ -179,7 +217,7 @@ fn why_something_cannot_be_switched_is_on_the_other_evolos() {
         may_switch: false,
     }));
     let all = all_texts(&mut app);
-    let text = "Only to look at. The active manager says why";
+    let text = "Only to look at. The page of the device says why";
     assert!(all.contains(text), "{all}");
 }
 

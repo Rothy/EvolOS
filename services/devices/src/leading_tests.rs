@@ -173,7 +173,12 @@ fn devices_learn_the_new_manager_and_follow_it_without_the_cable() {
     assert!(home.is_on(0), "a change of the manager changes no output");
     assert_eq!(home.switch(1, 0, false), None);
     assert!(!home.is_on(0));
-    assert_eq!(home.switch(0, 0, true), Some(DeviceProblem::Passive));
+    // The devices do not obey the first one any more, but it asks the kitchen for this.
+    assert_eq!(home.switch(0, 0, true), None);
+    assert!(home.is_on(0));
+    home.split();
+    assert_eq!(home.switch(0, 0, false), Some(DeviceProblem::NotReached));
+    assert!(home.is_on(0));
 }
 
 /// Both reach the devices, but not each other.
@@ -319,6 +324,37 @@ fn the_cable_does_not_take_a_device_out_of_another_unit() {
         unit.first_list(&old)
     };
     assert_eq!(other, None);
+}
+
+/// It was off while the third manager came, took over and removed the first one.
+#[test]
+fn a_device_learns_at_the_cable_who_leads_after_everything_changed() {
+    let mut home = Home::with_pcs_and_things(3, 1, true);
+    home.join(1, "Kitchen");
+    home.pass(30);
+    let keys: Vec<PublicKey> = (0..3).map(|at| home.own_key(at)).collect();
+    home.move_thing(0, None);
+    home.pass(30);
+    home.join(2, "Cellar");
+    home.pass(5);
+    home.ask(0, DevicesRequest::ChangeActive(keys[2]));
+    home.pass(30);
+    home.ask(2, DevicesRequest::RemoveManager(keys[0]));
+    home.pass(30);
+    assert_eq!(home.list(0).leader, Some(keys[0]), "it heard of nothing");
+
+    let (mut thing, place) = home.things.remove(0);
+    home.pair(2, &mut thing, true);
+    home.things.push((thing, place));
+    let list = home.list(0);
+    let mut all: Vec<PublicKey> = list.all.iter().map(|owner| owner.key).collect();
+    all.sort_unstable_by_key(|key| key.0);
+    let mut unit = vec![keys[1], keys[2]];
+    unit.sort_unstable_by_key(|key| key.0);
+    assert_eq!((all, list.leader), (unit, Some(keys[2])));
+    let role = home.pcs[2].center.devices.unit().unwrap().role;
+    assert_eq!(list.number, role.version.number);
+    assert_eq!(home.things[0].0.node.rights(&keys[0]), None);
 }
 
 #[test]

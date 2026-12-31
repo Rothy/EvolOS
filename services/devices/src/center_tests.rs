@@ -4,7 +4,7 @@
 use std::{collections::BTreeMap, net::SocketAddr, time::Duration};
 
 use evolos_device::{
-    Access, Function, Functions, Kind, Owner, Password, PublicKey, Refusal, Request, Right, Rights,
+    Access, Function, Functions, Kind, Owner, Password, PublicKey, Request, Right, Rights,
 };
 use evolos_fake_device::{FakeDevice, LIGHT_SENSOR, Place, SCREEN, random};
 use evolos_protocol::{
@@ -676,26 +676,41 @@ fn an_open_page_keeps_its_line() {
 #[test]
 fn the_setup_changes_only_with_the_right_for_it() {
     let (mut home, device) = with_open_page();
+    let in_list = |name: &str| DevicesRequest::Rename {
+        device,
+        name: name.into(),
+    };
     let rename = |name: &str| DevicesRequest::Setup {
         id: 7,
         device,
         setup: DeviceSetup::Rename(name.into()),
     };
+    home.chat(in_list("Balcony"));
     home.chat(rename("Balcony"));
     home.seconds(3);
     assert!(home.done());
     assert_eq!(home.details().last().unwrap().own_name, "Balcony");
 
+    // The list and the device never differ.
     home.events.clear();
-    home.chat(rename("a\nb"));
-    let wrong = DeviceProblem::Refused(Refusal::Name);
-    assert_eq!(home.problem(), Some(wrong));
+    home.chat(in_list("a\nb"));
+    let not_taken = DevicesEvent::NotTaken {
+        device: Some(device),
+        problem: DeviceProblem::Name,
+    };
+    assert!(home.events.contains(&not_taken));
+    for name in ["a\nb", "Other"] {
+        home.events.clear();
+        home.chat(rename(name));
+        assert_eq!(home.problem(), Some(DeviceProblem::ChangedMeanwhile));
+    }
 
     let rights = Rights {
         develop: false,
         ..Rights::ALL
     };
     home.chat(DevicesRequest::Allow { device, rights });
+    home.chat(in_list("Other"));
     home.events.clear();
     home.chat(rename("Other"));
     home.seconds(3);

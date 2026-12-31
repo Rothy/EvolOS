@@ -20,8 +20,10 @@ use evolos_setup::{clock::Clock, keyboard};
 
 use crate::{
     access::Access,
+    asked::Asked,
     board::{Shown, part_names},
     computer::Computer,
+    desk::Desk,
     explain, firmware,
     folders::{Label, Word, Words},
     setup::{Choose, Draft},
@@ -136,13 +138,13 @@ pub enum Action {
     AskAccess,
     /// Selects an answer to it. Nothing counts before it is saved.
     Allowed(What, Choice),
-    /// Asks whether this EvolOS should become the active manager.
+    /// Asks whether this EvolOS should keep the list.
     AskTakeOver,
-    /// The manager in the open dialog becomes the active one.
+    /// The computer in the open dialog keeps the list from then on, or this one does.
     ChangeActive,
     /// Asks whether Automation should run on this EvolOS of the unit.
     AskRunThere(PublicKey),
-    /// Automation runs on the active manager again.
+    /// Automation runs on the computer with the list again.
     RunHere,
     AskName,
     AskNetwork,
@@ -218,7 +220,7 @@ pub(crate) enum Question {
     Manager(PublicKey),
     /// What the others may do here.
     Access,
-    /// Whether this passive manager becomes the active one.
+    /// Whether this computer should keep the list.
     TakeOver,
     /// How far that is.
     Changing,
@@ -272,10 +274,13 @@ pub struct Devices {
     pub(crate) introductions: BTreeMap<u32, IntroductionInfo>,
     pub(crate) next_introduction: u32,
     pub(crate) unit: Option<UnitInfo>,
+    pub(crate) desk: Desk,
     /// Units in the network, with their numbers.
     pub(crate) units: Vec<([u8; 16], String)>,
     pub(crate) finds_units: bool,
     pub(crate) joining: Option<Joining>,
+    /// The last one began because this person let another computer join.
+    pub(crate) has_allowed: bool,
     pub(crate) access: Access,
     pub(crate) visits: Visits,
     /// Somebody wanted to answer the open question from another computer, but only a
@@ -304,6 +309,8 @@ pub struct Devices {
     pub(crate) path: Vec<Word>,
     pub(crate) tags: Editor,
     pub(crate) edits_tags: bool,
+    /// Those that the device had when a person began to write.
+    pub(crate) old_tags: String,
     /// What is wrong with the written tags.
     pub(crate) tags_problem: String,
     pub(crate) draft: Draft,
@@ -317,6 +324,8 @@ pub struct Devices {
     /// The same for another computer.
     watched_computer: Option<PublicKey>,
     pub(crate) question: Option<Question>,
+    /// The function that the open question is about.
+    pub(crate) asked: Option<Asked>,
     pub(crate) now: Duration,
     /// Wishes of this view that have no answer yet.
     waiting: Vec<(u32, PublicKey)>,
@@ -345,9 +354,11 @@ impl Default for Devices {
             introductions: BTreeMap::new(),
             next_introduction: 0,
             unit: None,
+            desk: Desk::default(),
             units: Vec::new(),
             finds_units: false,
             joining: None,
+            has_allowed: false,
             access: Access::default(),
             visits: Visits::default(),
             needs_a_hand: false,
@@ -367,6 +378,7 @@ impl Default for Devices {
             path: Vec::new(),
             tags: Editor::new(MAX_TAGS_TEXT),
             edits_tags: false,
+            old_tags: String::new(),
             tags_problem: String::new(),
             draft: Draft::default(),
             hides_wifi: false,
@@ -375,6 +387,7 @@ impl Default for Devices {
             watched: None,
             watched_computer: None,
             question: None,
+            asked: None,
             now: Duration::ZERO,
             waiting: Vec::new(),
             next: Self::FIRST,
@@ -415,6 +428,7 @@ impl Devices {
         self.all.clear();
         self.introductions.clear();
         self.unit = None;
+        self.forget_desk();
         self.units.clear();
         self.finds_units = false;
         self.plugged.clear();
@@ -490,16 +504,22 @@ impl Devices {
             DevicesEvent::Joining(joining) => self.show_joining(joining),
             DevicesEvent::Changing(changing) => self.show_changing(changing),
             DevicesEvent::Overruled { lost, more } => self.show_overruled(&lost, more),
-            DevicesEvent::Device(info) => self.show(info),
+            DevicesEvent::Device(info) => {
+                let key = info.key;
+                self.note_tags(key, &info.tags);
+                self.show(info);
+                self.check_asked(key);
+            }
             DevicesEvent::Function {
-                device,
+                device: key,
                 index,
                 function,
             } => {
-                if let Some(device) = self.find(device)
+                if let Some(device) = self.find(key)
                     && device.functions.len() == usize::from(index)
                 {
                     device.functions.push(function);
+                    self.check_asked(key);
                 }
             }
             DevicesEvent::Changed { device, functions } => {
@@ -595,6 +615,8 @@ impl Devices {
             DevicesEvent::Met(_) => {}
             // The chat shows a hint.
             DevicesEvent::KeepsWifi(_) => {}
+            DevicesEvent::Desk(state) => self.show_desk(state),
+            DevicesEvent::NotTaken { device, problem } => self.show_not_taken(device, &problem),
             event @ (DevicesEvent::WifiRules { .. }
             | DevicesEvent::DeviceWifi(_)
             | DevicesEvent::Moving(_)) => self.wifi_event(event),
@@ -696,8 +718,9 @@ impl Devices {
     /// The devices that fit the search and the filters. What needs a person
     /// comes first, then the names in order.
     pub(crate) fn found(&self) -> Vec<&Device> {
+        let shown = self.shown();
         let mut found: Vec<&Device> = self.searched().collect();
-        found.retain(|device| device.fits(self.shows));
+        found.retain(|device| device.fits(shown));
         found.sort_by_cached_key(|device| {
             (!device.fits(Show::NeedsYou), in_order(&device.info.name))
         });
@@ -798,6 +821,18 @@ impl Devices {
 
     /// What `Close` means is up to the program around it.
     pub fn act(&mut self, action: Action) {
+        if !self.may(action) {
+            // The button was there a moment ago.
+            return;
+        }
+        let (is_change, before) = (self.is_change(action), self.effects.len());
+        self.carry_out(action);
+        if is_change && self.effects.len() > before {
+            self.forget_not_taken();
+        }
+    }
+
+    fn carry_out(&mut self, action: Action) {
         if self.question.is_none() {
             self.opener = Some(action);
         }
@@ -981,8 +1016,8 @@ impl Devices {
             | Action::Wifi(_)
             | Action::Cancel => {}
             Action::EditTags => {
-                let text = tags_text(&device.info.tags);
-                self.write_tags(&text);
+                self.old_tags = tags_text(&device.info.tags);
+                self.write_tags(&self.old_tags.clone());
                 self.edits_tags = true;
                 self.focus = Some(Action::Write(Field::Tags));
             }
@@ -1001,7 +1036,10 @@ impl Devices {
             Action::Switch(place, on) => {
                 let harm = device.functions.get(place).map(|one| one.said.harm);
                 match harm {
-                    Some(Harm::Possible) => self.ask(Question::Switch(place, on)),
+                    Some(Harm::Possible) => {
+                        self.ask(Question::Switch(place, on));
+                        self.note_asked(key, place);
+                    }
                     Some(_) => self.switch(place, on),
                     None => {}
                 }
@@ -1076,11 +1114,13 @@ impl Devices {
         let wishes = wishes.map(|(device, tags)| DevicesRequest::Tag { device, tags });
         self.effects.extend(wishes);
         self.close_dialog();
+        self.wait_for_tags(tagged.clone());
         self.ask_after_tags(tagged);
     }
 
     pub(crate) fn ask(&mut self, question: Question) {
         self.question = Some(question);
+        self.asked = None;
         self.dialog = Scroll::default();
         self.focus = Some(Action::Cancel);
         self.needs_a_hand = false;

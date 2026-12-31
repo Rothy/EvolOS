@@ -4,9 +4,9 @@ use evolos_actions::Layout;
 use evolos_device::{NetworkProblem, PublicKey, Rights};
 use evolos_elements::font::{Face, Fonts, Style};
 use evolos_protocol::{
-    DeviceInfo, DeviceKind, DeviceProblem, DeviceWifi, DevicesEvent, DevicesRequest, KeysState,
-    MAX_DEVICES, MAX_WIFI_RULES, MoveEnd, MoveState, MoveStep, Moving, Offers, Standing, Tag,
-    Update, Updates, WifiName, WifiRule,
+    DeskState, DeviceInfo, DeviceKind, DeviceProblem, DeviceWifi, DevicesEvent, DevicesRequest,
+    KeysState, MAX_DEVICES, MAX_WIFI_RULES, MoveEnd, MoveState, MoveStep, Moving, Offers, Standing,
+    Tag, Update, Updates, WifiName, WifiRule,
 };
 use std::time::Duration;
 
@@ -406,7 +406,7 @@ fn a_move_shows_how_far_it_is_and_can_be_stopped() {
     moving(&mut view, "Home", 39, 40, MoveStep::Over(MoveEnd::Stopped));
     is_in(&mut view, 3, "Old", MoveState::Still);
     let shown = texts(&mut view);
-    has(&shown, &["You stopped the move.", "Move the other one"]);
+    has(&shown, &["The move was stopped.", "Move the other one"]);
     has_not(&shown, &["Moving to", "Leave the old"]);
 }
 
@@ -438,9 +438,9 @@ fn after_a_stop_the_page_says_who_can_still_go() {
     view.act(Action::Wifi(Act::Open));
     is_in(&mut view, 3, "Old", MoveState::Tries);
     moving(&mut view, "Home", 0, 1, MoveStep::Over(MoveEnd::Stopped));
-    let still = "Porch was told before you stopped, so it can still change its Wi-Fi.";
+    let still = "Porch was told before the move was stopped, so it can still change its Wi-Fi.";
     let shown = texts(&mut view);
-    has(&shown, &["You stopped the move.", still]);
+    has(&shown, &["The move was stopped.", still]);
     has_not(&shown, &["The others"]);
     is_in(&mut view, 3, "Old", MoveState::Still);
     has_not(&texts(&mut view), &[still]);
@@ -451,8 +451,8 @@ fn after_a_stop_the_page_says_who_can_still_go() {
     is_in(&mut view, 4, "Old", MoveState::Waits);
     moving(&mut view, "Home", 0, 2, MoveStep::Before(key(3)));
     let shown = texts(&mut view);
-    let waits = "First, EvolOS waits for Porch, which it told before you stopped. This can take \
-                 up to 8 minutes.";
+    let waits = "First, EvolOS waits for Porch, which it told before the last move was stopped. \
+                 This can take up to 8 minutes.";
     has(&shown, &[waits]);
     has_not(&shown, &["once EvolOS reaches it", still]);
 }
@@ -475,7 +475,7 @@ fn nobody_reads_that_a_device_is_missing_which_is_there() {
 #[test]
 fn each_end_has_a_sentence_only_while_somebody_is_missing() {
     let ends = [
-        (MoveEnd::Stopped, "You stopped the move."),
+        (MoveEnd::Stopped, "The move was stopped."),
         (
             MoveEnd::NoPassword,
             "EvolOS had no password for \"Home\" any more",
@@ -499,7 +499,7 @@ fn each_end_has_a_sentence_only_while_somebody_is_missing() {
         ),
         (
             MoveEnd::Replaced,
-            "The move ended when another computer was chosen",
+            "The move ended when the list of your devices went to another computer",
         ),
     ];
     for (end, text) in ends {
@@ -633,34 +633,109 @@ fn a_filter_shows_devices_and_no_folders() {
     assert_eq!((folders.len(), devices.len()), (0, 1));
 }
 
-#[test]
-fn a_passive_manager_only_shows_the_rules() {
+/// The house of another computer, and what this one can do with it.
+pub(super) fn house_at(keeper: &str, desk: DeskState) -> Devices {
     let mut view = house();
-    let mut managers = [manager(1, "Kitchen"), manager(2, "Study")];
+    let mut managers = [manager(1, keeper), manager(2, "Study")];
     (managers[0].is_me, managers[1].is_me) = (false, true);
     view.event(with_managers("Home", managers.into()));
+    view.event(DevicesEvent::Desk(desk));
+    for (number, network) in [(1, "Home"), (2, "Home"), (3, "Old")] {
+        is_in(&mut view, number, network, MoveState::Still);
+    }
+    view
+}
+
+#[test]
+fn while_nothing_can_be_changed_the_page_only_shows_the_rules() {
+    let mut view = house_at("Kitchen", DeskState::Away);
     let shown = page(&mut view);
     has(
         &shown,
         &[
-            "The computer Kitchen manages your devices. Change their Wi-Fi there.",
+            "Kitchen does not answer, so you cannot change your devices here now.",
             "All devices: Home",
             "3 devices use it.",
             "1 device uses it.",
         ],
     );
-    let only = [Action::Back, Action::Close];
-    let shown = actions(&mut view, SIZE);
-    assert!(shown.iter().all(|one| only.contains(one)), "{shown:?}");
+    let only = [Action::Back, Action::AskUnit, Action::Close];
+    assert_eq!(actions(&mut view, SIZE), only);
     let garage = label(&mut view, "Room: Garage");
     for act in [
         Act::Change(None),
         Act::Move(None),
+        Act::Retype(None),
         Act::AskGroup,
         Act::Remove(Some(garage)),
+        Act::Stop,
     ] {
         view.act(Action::Wifi(act));
         assert_eq!((view.question, view.take_effects()), (None, vec![]));
+    }
+}
+
+/// The devices move only where the lines to them and the password are.
+#[test]
+fn another_computer_changes_the_rules_and_says_who_moves_the_devices() {
+    for (keeper, sentence, open) in [
+        (
+            "Kitchen",
+            "To move the other one, open this page on Kitchen.",
+            "Open Kitchen",
+        ),
+        (
+            "",
+            "To move the other one, open this page on the computer that keeps your list.",
+            "Open its page",
+        ),
+    ] {
+        let mut view = house_at(keeper, DeskState::Open);
+        is_in(
+            &mut view,
+            3,
+            "Old",
+            MoveState::Failed(NetworkProblem::Password),
+        );
+        let shown = page(&mut view);
+        has(&shown, &["2 of 3 are in it", sentence, open]);
+        has_not(&shown, &["Move the other one", "Type the password again"]);
+        let stops = actions(&mut view, SIZE);
+        let garage = label(&mut view, "Room: Garage");
+        for action in [
+            Action::Wifi(Act::Change(None)),
+            Action::Wifi(Act::Remove(None)),
+            Action::Wifi(Act::Change(Some(garage))),
+            Action::Wifi(Act::AskGroup),
+            Action::AskManager(manager(1, "").key),
+        ] {
+            assert!(stops.contains(&action), "{action:?}");
+        }
+        for act in [Act::Move(None), Act::Retype(None)] {
+            assert!(!stops.contains(&Action::Wifi(act)), "{act:?}");
+            view.act(Action::Wifi(act));
+            assert_eq!(view.question, None, "{act:?}");
+        }
+        moving(&mut view, "Home", 0, 3, MoveStep::At(key(3)));
+        view.act(Action::Wifi(Act::Stop));
+        assert_eq!(view.take_effects(), [DevicesRequest::StopMoving]);
+    }
+}
+
+/// `Moving` has no "nothing", so it would run on the screen for ever.
+#[test]
+fn a_move_is_forgotten_once_nobody_says_how_far_it_is() {
+    for desk in [DeskState::Away, DeskState::Older, DeskState::Newer] {
+        let mut view = house_at("Kitchen", DeskState::Open);
+        moving(&mut view, "Home", 0, 3, MoveStep::At(key(3)));
+        has(&page(&mut view), &["Moving to \"Home\"", "Porch"]);
+        view.event(DevicesEvent::Desk(DeskState::Asking));
+        has(&texts(&mut view), &["Moving to \"Home\""]);
+        view.event(DevicesEvent::Desk(desk));
+        has_not(&texts(&mut view), &["Moving to"]);
+        view.event(DevicesEvent::Desk(DeskState::Open));
+        has_not(&texts(&mut view), &["Moving to", "Not there yet"]);
+        assert!(view.all.iter().all(|device| device.wifi.is_none()));
     }
 }
 

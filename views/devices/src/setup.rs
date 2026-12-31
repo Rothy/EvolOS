@@ -20,12 +20,13 @@ use evolos_elements::{
     select::Choice,
 };
 use evolos_protocol::{
-    DeviceKind, DeviceSetup, DevicesRequest, Harm, MAX_SAID, MAX_UNIT_NAME, Said, can_change_wifi,
+    DeviceKind, DeviceProblem, DeviceSetup, DevicesRequest, FunctionInfo, Harm, MAX_SAID,
+    MAX_UNIT_NAME, Said, can_change_wifi,
 };
 use evolos_setup::LONGEST_PASSPHRASE;
 
 use crate::{
-    Action, Devices, Field,
+    Action, Devices, Field, explain,
     plugged::draw_pair,
     state::{Device, Question, is_output},
     together::Choice as Uses,
@@ -67,6 +68,9 @@ pub(crate) struct Draft {
     pub clock: Editor,
     pub unit: Editor,
     pub passphrase: Editor,
+    /// The device could take another connection when the dialog opened. What a person wrote
+    /// about it stays also if the device goes away.
+    wires: bool,
     sort: Sort,
     active_low: bool,
     safe: bool,
@@ -91,6 +95,7 @@ impl Default for Draft {
             clock: Editor::line(3),
             unit: Editor::line(MAX_UNIT_NAME),
             passphrase: Editor::secret(LONGEST_PASSPHRASE),
+            wires: false,
             sort: Sort::Output,
             active_low: false,
             safe: false,
@@ -233,7 +238,10 @@ impl Devices {
         let Some(device) = self.current() else {
             return;
         };
-        let mut draft = Draft::default();
+        let mut draft = Draft {
+            wires: device.may_setup(),
+            ..Draft::default()
+        };
         let field = match place {
             Some(place) => {
                 let Some(one) = device.functions.get(place) else {
@@ -245,8 +253,12 @@ impl Devices {
             None if device.may_setup() => Field::Name,
             None => return,
         };
+        let key = device.info.key;
         self.draft = draft;
         self.ask(Question::Function(place));
+        if let Some(place) = place {
+            self.note_asked(key, place);
+        }
         self.focus = Some(Action::Write(field));
     }
 
@@ -282,6 +294,7 @@ impl Devices {
             self.wifi.still_known.clear();
         }
         self.joining = None;
+        self.asked = None;
         self.leave_wifi_dialog();
         self.draft = Draft::default();
         let is_open = self.question.take().is_some();
@@ -339,6 +352,13 @@ impl Devices {
         let old = place.and_then(|place| device.functions.get(place));
         let said = self.draft.said();
         if !device.may_setup() {
+            let is_same = |old: &FunctionInfo| {
+                let typed = self.draft.function();
+                typed.is_ok_and(|typed| typed == old.function)
+            };
+            if self.draft.wires && !old.is_some_and(is_same) {
+                return Err(explain(&DeviceProblem::Unreachable));
+            }
             // Only what a person said, which the device does not know.
             if let Some(old) = old {
                 let function = old.function.name.as_str().into();
@@ -443,6 +463,7 @@ impl Devices {
         let mut draft = take(&mut self.draft);
         scene.dialog(&title, &mut scroll, |scene, at| {
             let mut flow = Flow::new(at);
+            flow.add(|at| self.draw_why_not(scene, at));
             if !draft.problem.is_empty() {
                 flow.add(|at| scene.alert(at, Tone::Warning, "", &draft.problem));
             }
@@ -450,8 +471,8 @@ impl Devices {
                 Question::Name => draw_name(scene, at, &mut draft, may_setup),
                 Question::Network if is_too_old => scene.body(at, TOO_OLD),
                 Question::Network => draw_network(scene, at, &mut draft),
-                Question::Pair(_) => draw_pair(scene, at, &mut draft),
-                _ => draw_function(scene, at, &mut draft, chip.as_ref(), may_setup),
+                Question::Pair(_) => draw_pair(scene, at, &mut draft, self.unit.is_some()),
+                _ => draw_function(scene, at, &mut draft, chip.as_ref()),
             });
             flow.add(|at| {
                 if is_too_old {
@@ -459,7 +480,7 @@ impl Devices {
                     return scene.buttons(at, &[close]);
                 }
                 let is_saving = draft.saving.is_some();
-                let save = (!is_saving).then_some(Action::Save);
+                let save = self.if_may(Action::Save).filter(|_| !is_saving);
                 let is_pair = matches!(question, Question::Pair(_));
                 let label = match (is_pair, is_saving) {
                     (true, true) => "Pairing",
@@ -472,7 +493,7 @@ impl Devices {
                     Button::new(save, label, Look::Strong),
                 ]);
                 if may_setup && !is_saving && matches!(question, Question::Function(Some(_))) {
-                    let remove = Some(Action::RemoveFunction);
+                    let remove = self.if_may(Action::RemoveFunction);
                     let remove = Button::new(remove, "Remove", Look::Danger);
                     buttons.push(remove.icon(Icon::Trash));
                 }
@@ -506,7 +527,7 @@ fn draw_name(scene: &mut Scene, at: At, draft: &mut Draft, may_setup: bool) -> i
     let text = if may_setup {
         "The device itself gets this name, too."
     } else {
-        "Only this EvolOS uses this name. To change it on the device itself, turn on \"Change the \
+        "Only EvolOS uses this name. To change it on the device itself, turn on \"Change the \
          setup\" while the device is connected."
     };
     flow.near(|at| scene.note(at, text));
@@ -531,13 +552,8 @@ fn draw_network(scene: &mut Scene, at: At, draft: &mut Draft) -> i32 {
     flow.height()
 }
 
-fn draw_function(
-    scene: &mut Scene,
-    at: At,
-    draft: &mut Draft,
-    old: Option<&Function>,
-    may_setup: bool,
-) -> i32 {
+fn draw_function(scene: &mut Scene, at: At, draft: &mut Draft, old: Option<&Function>) -> i32 {
+    let may_setup = draft.wires;
     let mut flow = Flow::new(at);
     if may_setup {
         let label = ("Name", "For example: garden light");

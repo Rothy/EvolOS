@@ -74,7 +74,9 @@ impl Devices {
 
     fn draw_rules(&self, scene: &mut Scene, at: At) -> i32 {
         let mut flow = Flow::new(at);
-        flow.add(|at| scene.heading(at, 1, words::TITLE));
+        flow.add(|at| self.draw_title(scene, at, words::TITLE));
+        flow.add(|at| self.draw_desk(scene, at));
+        flow.add(|at| self.draw_not_taken(scene, at));
         if self.hides_wifi {
             flow.add(|at| scene.body(at, words::HIDDEN));
             return flow.height();
@@ -84,8 +86,7 @@ impl Devices {
             return flow.height();
         }
         let rows = self.rows();
-        if self.is_passive() {
-            flow.add(|at| scene.alert(at, Tone::Info, "", &self.who_manages()));
+        if !self.can_change() {
             for row in &rows {
                 let title = self.title_of(row);
                 let text = words::is_for(row.devices.len());
@@ -131,11 +132,6 @@ impl Devices {
     fn title_of(&self, row: &Row) -> String {
         let place = row.label.map(|label| self.words.text(label));
         words::title(place.as_deref(), &row.rule.network.0)
-    }
-
-    pub(super) fn who_manages(&self) -> String {
-        let active = self.manager(|one| one.is_active);
-        words::who_manages(active.map_or("", |one| &one.name))
     }
 
     fn draw_no_rule(&self, scene: &mut Scene, at: At, is_first: bool) -> i32 {
@@ -307,6 +303,24 @@ impl Devices {
     fn draw_rule_buttons(&self, scene: &mut Scene, at: At, row: &Row, is_next: bool) -> i32 {
         let missing = row.missing();
         let there = row.devices.len() - missing.len();
+        let change = Button::new(does(Act::Change(row.label)), "Change", Look::Outlined);
+        let remove = Button::new(does(Act::Remove(row.label)), "Remove", Look::Outlined);
+        if !self.keeps_list() {
+            // Only the other computer has the lines to the devices, and the password.
+            let there = words::move_there(missing.len(), there, self.keeper().as_deref());
+            let open = self.keeper_button().filter(|_| !missing.is_empty());
+            let mut buttons = Vec::new();
+            if let Some((action, label)) = &open {
+                buttons.push(Button::new(Some(*action), label, Look::Outlined));
+            }
+            buttons.extend([change, remove]);
+            let mut flow = Flow::new(at);
+            if !missing.is_empty() {
+                flow.add(|at| scene.body(at, &there));
+            }
+            flow.add(|at| scene.buttons(at, &buttons));
+            return flow.height();
+        }
         let label = words::move_others(missing.len(), there);
         let is_wrong = missing.iter().any(|device| {
             let wrong = MoveState::Failed(NetworkProblem::Password);
@@ -330,10 +344,7 @@ impl Devices {
             let others = does(Act::Move(row.label));
             buttons.push(Button::new(others, &label, look(!is_wrong)));
         }
-        let change = does(Act::Change(row.label));
-        buttons.push(Button::new(change, "Change", Look::Outlined));
-        let remove = does(Act::Remove(row.label));
-        buttons.push(Button::new(remove, "Remove", Look::Outlined));
+        buttons.extend([change, remove]);
         scene.buttons(at, &buttons)
     }
 }

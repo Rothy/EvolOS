@@ -111,8 +111,8 @@ impl Devices {
     fn draw_networks(&self, scene: &mut Scene, scroll: &mut Scroll, wanted: &Wanted) {
         let networks = &self.wifi.networks;
         let place = self.place_of(wanted);
-        let names: Vec<String> = networks
-            .usable
+        let choices = self.choices();
+        let names: Vec<String> = choices
             .iter()
             .map(|name| crate::words::plain(name))
             .collect();
@@ -122,7 +122,7 @@ impl Devices {
         };
         let entries: Vec<Entry<Action>> = names
             .iter()
-            .zip(&networks.usable)
+            .zip(&choices)
             .enumerate()
             .map(|(place, (title, name))| {
                 let is_present = is_present(name);
@@ -139,6 +139,12 @@ impl Devices {
             let mut flow = Flow::new(at);
             flow.add(|at| scene.note(at, words::CHOOSE));
             flow.add(|at| scene.list(at, &entries));
+            if !self.keeps_list() {
+                let text = words::type_there(self.keeper().as_deref());
+                flow.add(|at| scene.note(at, &text));
+                flow.add(|at| scene.buttons(at, &[CANCEL]));
+                return flow.height();
+            }
             if networks.keys == KeysState::Unknown {
                 flow.add(|at| scene.note(at, words::KEYS_ARE_COMING));
             }
@@ -247,6 +253,7 @@ impl Devices {
         if moved.is_empty() {
             let stays = [&plan.old, &plan.stranded, &plan.blind];
             let text = match stays.iter().all(|all| all.is_empty()) {
+                _ if !plan.waiting.is_empty() => words::NOBODY_MOVES_YET,
                 true => words::NOBODY_MOVES,
                 false => words::NOBODY_CAN_MOVE,
             };
@@ -274,6 +281,11 @@ impl Devices {
         let mine = self.wifi.networks.mine.as_deref();
         if let Some(mine) = mine.filter(|mine| *mine != network && !moved.is_empty()) {
             notes.push(words::is_elsewhere(mine, network));
+        }
+        if !plan.waiting.is_empty() {
+            let (count, names) = (plan.waiting.len(), names(&plan.waiting));
+            let keeper = self.keeper();
+            notes.push(words::wait_there(count, &names, keeper.as_deref()));
         }
         if plan.there > 0 {
             notes.push(words::are_there_already(plan.there));

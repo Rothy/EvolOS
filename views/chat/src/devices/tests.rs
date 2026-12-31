@@ -2,8 +2,8 @@ use super::*;
 use crate::app::{Action, Question, tests::*};
 use evolos_device::{Function, Kind, PublicKey, Right};
 use evolos_protocol::{
-    DeviceInfo, DeviceKind, End, FIRST_RIGHTS, FunctionInfo, ModelEvent, ModelRequest, Offers,
-    RemoteModel, Said, Server, keys,
+    DeskState, DeviceInfo, DeviceKind, End, FIRST_RIGHTS, FunctionInfo, ModelEvent, ModelRequest,
+    Offers, RemoteModel, Said, Server, keys,
 };
 use std::vec;
 
@@ -256,6 +256,76 @@ fn nobody_claims_to_know_what_became_of_a_lost_order() {
     app.act(Action::ForgetChat);
     app.device(DevicesEvent::State { id, on: true });
     assert_eq!(app.status().0, "\"garden light\" is on.");
+}
+
+/// Another computer keeps the list, and the order went there or not.
+#[test]
+fn an_order_without_an_answer_is_never_called_done() {
+    let ended = "The connection to the computer that keeps your list ended before the answer, so \
+                 nobody knows whether this was done. You see it here once it answers.";
+    let silent = "The computer that keeps your list does not answer at the moment, so this was \
+                  not changed. Try again.";
+    let done = "\"garden light\" is on";
+    for (problem, text) in [
+        (DeviceProblem::LineEnded, Some(ended)),
+        (DeviceProblem::NotReached, Some(silent)),
+        (DeviceProblem::ChangedMeanwhile, None),
+        (DeviceProblem::Busy, None),
+        (DeviceProblem::Passive, None),
+    ] {
+        let expected = text.map_or_else(|| explain(&problem), String::from);
+        // With a model, and without one.
+        let mut app = at_home();
+        let wish = "I want the garden light on";
+        exchange(&mut app, wish, LIGHT_ON, End::Finished);
+        let id = switched(&mut app)[0].0;
+        let problem = || problem.clone();
+        app.device(DevicesEvent::Failed {
+            id,
+            problem: problem(),
+        });
+        assert_eq!(answer(&app), expected);
+        assert!(!app.did.as_ref().unwrap().contains(done));
+
+        enter(&mut app, "turn on the garden light");
+        let id = switched(&mut app)[0].0;
+        app.device(DevicesEvent::Failed {
+            id,
+            problem: problem(),
+        });
+        assert_eq!(app.status(), (expected, true));
+        // What comes later belongs to nothing any more.
+        app.device(DevicesEvent::State { id, on: true });
+        assert!(!app.status().0.contains(done));
+    }
+}
+
+/// It answers, and only an update helps. The reason stands on no page that is open now.
+#[test]
+fn an_order_says_what_helps_if_the_computers_do_not_fit() {
+    let older = "The computer that keeps your list has an older version. Update it to change \
+                 devices here.";
+    let newer = "This computer has an older version. Update it to change devices here.";
+    let not_read = "The computer that keeps your list does not answer at the moment. Try again.";
+    let away = explain(&DeviceProblem::NotReached);
+    for (desk, on, text) in [
+        (DeskState::Older, Some(true), older),
+        (DeskState::Newer, Some(true), newer),
+        (DeskState::Older, None, older),
+        (DeskState::Newer, None, newer),
+        (DeskState::Away, Some(true), away.as_str()),
+        (DeskState::Away, None, not_read),
+    ] {
+        let mut app = at_home();
+        app.device(DevicesEvent::Desk(desk));
+        let name = FunctionName::new("garden light").unwrap();
+        let device = Some(BALCONY);
+        app.order(DeviceFunction { device, name }, on, true);
+        let id = app.ordered[0].id;
+        let problem = DeviceProblem::NotReached;
+        app.device(DevicesEvent::Failed { id, problem });
+        assert_eq!(app.status(), (text.into(), true), "{desk:?}, {on:?}");
+    }
 }
 
 /// What the model reads before the question.

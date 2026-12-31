@@ -63,9 +63,8 @@ impl App {
             }
             Question::Call(Call::SwitchDevice(function, _)) => {
                 let mut facts = vec![("Name", function.name.as_str().to_string())];
-                if let Some(known) = self.known(&function) {
-                    facts.push(("Device", known.device_name.into()));
-                    let about = known.said.about.as_str();
+                if let Some((device, about)) = self.facts_of_order(&function) {
+                    facts.push(("Device", device.into()));
                     facts.extend((!about.is_empty()).then(|| ("Connected", about.into())));
                 }
                 facts

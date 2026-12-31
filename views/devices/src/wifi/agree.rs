@@ -22,6 +22,8 @@ const MOST: usize = 6;
 pub(crate) struct Plan {
     /// These move, with the names that the dialog shows.
     pub moves: Vec<(PublicKey, String)>,
+    /// These would have to move, but only the computer that keeps the list can do it.
+    pub waiting: Vec<String>,
     /// They are in it already.
     pub there: usize,
     /// The move that goes on has them already.
@@ -139,6 +141,10 @@ impl Devices {
                 Stand::Stranded => plan.stranded.push(name),
                 Stand::Blind => plan.blind.push(name),
                 _ if joins && device.is_moving() => plan.moving += 1,
+                // The password of another computer stays there.
+                Stand::Elsewhere | Stand::Unheard if !self.keeps_list() => {
+                    plan.waiting.push(name);
+                }
                 Stand::Elsewhere | Stand::Unheard => plan.moves.push((key, name)),
             }
         }

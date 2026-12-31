@@ -79,6 +79,8 @@ pub struct Pc {
     /// What the chat wants from the model, a view or the manager of the cells.
     pub wanted: Vec<String>,
     pub devices: Link<DevicesRequest, DevicesEvent>,
+    /// The chat reads nothing and says nothing any more.
+    pub hangs: bool,
     parts: Parts,
     began: Duration,
     has_news: bool,
@@ -168,6 +170,7 @@ impl Pc {
             told: Vec::new(),
             heard: Vec::new(),
             wanted: Vec::new(),
+            hangs: false,
             parts: Parts::default(),
             began: now(),
             has_news: true,
@@ -461,6 +464,9 @@ impl Pc {
 
     /// In the order of `src/main.rs` of the chat.
     fn serve_chat(&mut self) -> bool {
+        if self.hangs {
+            return false;
+        }
         let time = now() - self.began;
         let told = self.told.len();
         self.app.tick(time);

@@ -283,10 +283,11 @@ impl Devices {
     }
 
     fn joined_text(&self, unit: &str) -> String {
-        if self.is_passive() {
-            format!("This computer belongs to {unit} now.")
-        } else {
+        // Who keeps the list says nothing about who has just joined.
+        if self.has_allowed {
             format!("The other computer belongs to {unit} now.")
+        } else {
+            format!("This computer belongs to {unit} now.")
         }
     }
 

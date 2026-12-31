@@ -469,9 +469,14 @@ impl Devices {
         self.moves.coming = None;
         let devices = self.all.iter_mut().map(Device::show_wifi);
         let mut events: Vec<DevicesEvent> = devices.map(DevicesEvent::DeviceWifi).collect();
-        self.moves.shown = self.moves.report(&self.all);
+        self.moves.shown = self.moving_now();
         events.extend(self.moves.shown.clone().map(DevicesEvent::Moving));
         events
+    }
+
+    /// How far the move is, or how the last one ended. It stays news for the chat.
+    pub fn moving_now(&self) -> Option<Moving> {
+        self.moves.report(&self.all)
     }
 
     /// Whether a device can be told as soon as nothing else goes on.

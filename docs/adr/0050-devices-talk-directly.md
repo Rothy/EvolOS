@@ -37,7 +37,7 @@ Built on 2026-12-28, in [`services/devices`](../../services/devices/src/introduc
 3. EvolOS looks at what the first device uses already. Then the other device gets the permit, and after that the first one gets the target. If the target fails, EvolOS takes the permit back.
 4. If the other device moves to a new address at home, EvolOS tells the first one. An address in the internet is never handed on. If a device says again and again that it has moved, the pause grows from a minute to an hour, because each new address wears out the memory of the first one.
 
-- **What it needs on both devices:** the right "develop", a connection, and firmware 0.6.4. A person must have accepted the functions of both. Only the active manager of a [unit](0051-units.md) does it, and one introduction after the other.
+- **What it needs on both devices:** the right "develop", a connection, and firmware 0.6.4. A person must have accepted the functions of both. Only the active manager of a [unit](0051-units.md) does it, also if a person asks for it at another one, and one introduction after the other.
 - **An introduction alone switches nothing.** The first device needs a rule that uses the name. EvolOS cannot write rules yet, so the [tool on a PC](../../embedded/README.md#devices-that-use-each-other) does it. The page says so.
 - **The devices are the truth.** EvolOS compares each time it connects to a device, and after its functions changed. If one of the two does not have its part any more, the page says so and offers **Set up again**.
 - **At the end,** the first device forgets the target and its rule for it, and the other one forgets the permit. The output keeps its state: what is on stays on. The page says so before.

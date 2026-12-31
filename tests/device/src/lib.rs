@@ -382,6 +382,8 @@ pub struct FakeDevice {
     pub claims: fn(&Request) -> Option<Reply>,
     /// Every new firmware crashes on this device.
     pub is_broken: bool,
+    /// Every switch and every new name from the network that it did not refuse.
+    pub did: Vec<Request>,
 }
 
 impl FakeDevice {
@@ -397,6 +399,7 @@ impl FakeDevice {
             is_silent: |_| false,
             claims: |_| None,
             is_broken: false,
+            did: Vec::new(),
         };
         let functions = Functions::from_slice(functions).expect("few functions");
         device.over_cable(Request::Describe(functions));
@@ -487,6 +490,11 @@ impl FakeDevice {
             // Somebody can be removed while still connected.
             self.node.knows(key).then_some(())?;
             let reply = self.node.answer(Asker::Owner(*key), &request);
+            if let Some(order @ (Request::Switch { .. } | Request::Rename(_))) = &request.content
+                && !matches!(reply, Reply::Refused(_))
+            {
+                self.did.push(order.clone());
+            }
             let claimed = request.content.as_ref().and_then(self.claims);
             let reply = claimed.unwrap_or(reply);
             if request.content.as_ref().is_some_and(self.is_silent) {

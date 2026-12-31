@@ -680,10 +680,14 @@ fn all_managers_know_the_choice_and_only_the_active_one_sends() {
         assert_eq!(home.info(1, thing).update, Update::Nothing);
     }
     let device = home.things[0].0.key();
+    home.split();
     home.ask(1, DevicesRequest::Update { id: 3, device });
-    let problem = DeviceProblem::Passive;
+    let problem = DeviceProblem::NotReached;
     let refused = DevicesEvent::Failed { id: 3, problem };
     assert!(home.pcs[1].events.contains(&refused));
+    home.is_split = false;
+    home.pass(60);
+    assert_eq!(home.firmware(0), "0.7.0", "nothing waited for the line");
 
     // The other one takes over with the same choices.
     let kitchen = home.own_key(1);
@@ -693,6 +697,18 @@ fn all_managers_know_the_choice_and_only_the_active_one_sends() {
     assert_eq!(home.firmware(0), "0.7.0");
     assert_eq!(home.firmware(1), "0.8.0");
     assert_eq!(home.info(1, 0).updates, Updates::Never);
+
+    // A person at the first one can still ask for it, and the choice counts for them too.
+    home.ask(0, DevicesRequest::Update { id: 4, device });
+    home.pass(1);
+    let problem = DeviceProblem::NeverUpdates;
+    let refused = DevicesEvent::Failed { id: 4, problem };
+    assert!(home.pcs[0].events.contains(&refused));
+    home.choose(0, Updates::Manual);
+    home.ask(0, DevicesRequest::Update { id: 5, device });
+    home.pass(60);
+    assert!(home.pcs[0].events.contains(&DevicesEvent::Done { id: 5 }));
+    assert_eq!(home.firmware(0), "0.8.0");
 }
 
 #[test]

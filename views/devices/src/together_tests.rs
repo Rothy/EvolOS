@@ -4,9 +4,9 @@ use evolos_actions::Layout;
 use evolos_device::{Function, Kind, PublicKey, Refusal, Right, Rights};
 use evolos_elements::{font::Fonts, paint::Shape};
 use evolos_protocol::{
-    Contact, DeviceInfo, DeviceKind, DeviceProblem, DevicesEvent, DevicesRequest, FunctionInfo,
-    Harm, Introduction, IntroductionInfo, IntroductionState, Key, ManagerInfo, Offers, Said,
-    Standing, UnitInfo, Update, Updates, keys,
+    Contact, DeskState, DeviceInfo, DeviceKind, DeviceProblem, DevicesEvent, DevicesRequest,
+    FunctionInfo, Harm, Introduction, IntroductionInfo, IntroductionState, Key, ManagerInfo,
+    Offers, Said, Standing, UnitInfo, Update, Updates, keys,
 };
 
 use crate::{
@@ -188,6 +188,24 @@ fn a_person_introduces_two_devices() {
     assert!(shown.contains("Hall can use light of Kitchen."), "{shown}");
 }
 
+/// Another computer can say in the meantime that it does harm.
+#[test]
+fn nobody_agrees_to_an_output_that_is_another_one_now() {
+    let mut view = two();
+    choose(&mut view, 1);
+    assert!(actions(&mut view, SIZE).contains(&Action::Agree));
+    let mut outputs = OUTPUTS;
+    outputs[1].2 = Harm::Possible;
+    add(&mut view, info(LAMP, "Kitchen"), &outputs);
+    assert_eq!(view.question, Some(Question::Use), "the rest stays");
+    assert!(!actions(&mut view, SIZE).contains(&Action::Agree));
+    let reason = "Somebody changed this on another computer in the meantime.";
+    assert!(text(&mut view, SIZE).contains(reason));
+    view.act(Action::UseOutput(1));
+    assert!(text(&mut view, SIZE).contains("You said that this can do harm"));
+    introduce(&mut view);
+}
+
 #[test]
 fn the_keyboard_is_enough() {
     let mut view = two();
@@ -310,7 +328,7 @@ fn the_page_says_why_it_is_not_possible() {
             one.rights = develop
         }),
         ("is not connected", &|one| one.is_connected = false),
-        ("does not accept this EvolOS", &|one| {
+        ("does not accept EvolOS any more", &|one| {
             (one.is_connected, one.is_refused) = (false, true);
         }),
         ("needs firmware 0.6.4 or newer", &|one| {
@@ -607,7 +625,7 @@ fn the_dialog_notices_that_a_device_was_removed() {
 }
 
 #[test]
-fn a_passive_manager_only_shows_it() {
+fn while_nothing_can_be_changed_it_is_only_shown() {
     let mut view = two();
     let wanted = introduction("light", "lamp");
     told(&mut view, &wanted, IntroductionState::Lost);
@@ -627,11 +645,26 @@ fn a_passive_manager_only_shows_it() {
         name: "Home".into(),
         managers: [manager(8), manager(9)].into(),
     })));
-    assert!(text(&mut view, PAGE).contains("Hall calls it lamp."));
-    assert_eq!(actions(&mut view, PAGE), [Action::Back, Action::Close]);
-    for action in [Action::AskUse, Action::RepairUse(0), Action::EndUse(0)] {
+    let all = [Action::AskUse, Action::RepairUse(0), Action::EndUse(0)];
+    let unit = Action::AskUnit;
+    for (desk, buttons) in [
+        (DeskState::Here, &[Action::Back, Action::Close][..]),
+        (DeskState::Away, &[Action::Back, unit, Action::Close]),
+    ] {
+        view.event(DevicesEvent::Desk(desk));
+        assert!(text(&mut view, PAGE).contains("Hall calls it lamp."));
+        assert_eq!(actions(&mut view, PAGE), buttons);
+        for action in all {
+            view.act(action);
+            assert_eq!(view.question, None, "{action:?}");
+        }
+    }
+    view.event(DevicesEvent::Desk(DeskState::Open));
+    for action in all {
+        assert!(actions(&mut view, PAGE).contains(&action), "{action:?}");
         view.act(action);
-        assert_eq!(view.question, None, "{action:?}");
+        assert!(view.question.is_some(), "{action:?}");
+        view.act(Action::Cancel);
     }
 }
 

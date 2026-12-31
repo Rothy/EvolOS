@@ -85,13 +85,13 @@ pub use control::{
 };
 pub use device_wifi::{DeviceWifiEvent, DeviceWifiRequest, KnownWifi, PairWifi};
 pub use devices::{
-    Board, BoardProblem, BoardStep, ChangeProblem, Changing, Contact, DeviceDetails, DeviceInfo,
-    DeviceKind, DeviceListEvent, DeviceListRequest, DeviceProblem, DeviceSetup, DevicesEvent,
-    DevicesRequest, FIRST_RIGHTS, FunctionInfo, Harm, Introduction, IntroductionInfo,
-    IntroductionState, JoinProblem, Joining, MAX_DEVICES, MAX_FOLDERS, MAX_LOST, MAX_MANAGERS,
-    MAX_SAID, MAX_UNIT_NAME, ManagerInfo, Offers, PairingProblem, PairingStep, PartInfo, Plugged,
-    PluggedState, Probe, ProbeProblem, Probed, Question, Said, Standing, UnitInfo, Update,
-    UpdateWait, Updates, can_change_wifi, firmware_number, unit_name,
+    Board, BoardProblem, BoardStep, ChangeProblem, Changing, Contact, DeskState, DeviceDetails,
+    DeviceInfo, DeviceKind, DeviceListEvent, DeviceListRequest, DeviceProblem, DeviceSetup,
+    DevicesEvent, DevicesRequest, FIRST_RIGHTS, FROM_ANOTHER_PC, FunctionInfo, Harm, Introduction,
+    IntroductionInfo, IntroductionState, JoinProblem, Joining, MAX_DEVICES, MAX_FOLDERS, MAX_LOST,
+    MAX_MANAGERS, MAX_SAID, MAX_UNIT_NAME, ManagerInfo, Offers, PairingProblem, PairingStep,
+    PartInfo, Plugged, PluggedState, Probe, ProbeProblem, Probed, Question, Said, Standing,
+    UnitInfo, Update, UpdateWait, Updates, can_change_wifi, firmware_number, unit_name,
 };
 pub use disks::{DiskContent, DiskInfo};
 pub use driver::{Broken, CardLink, Ethernet, InputDriver, NetworkDriver, Started};

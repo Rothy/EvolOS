@@ -1098,7 +1098,8 @@ fn another_manager_goes_on() {
     home.join(1, "Kitchen");
     home.pass(30);
     assert_eq!(home.all_states(1), home.all_states(0));
-    // A passive one changes nothing.
+    // Without a line to the first one, it changes nothing.
+    home.split();
     for (request, answer) in [
         (
             DevicesRequest::Introduce {
@@ -1108,7 +1109,7 @@ fn another_manager_goes_on() {
             DevicesEvent::NotIntroduced {
                 id: 3,
                 device: None,
-                problem: DeviceProblem::Passive,
+                problem: DeviceProblem::NotReached,
             },
         ),
         (
@@ -1118,17 +1119,30 @@ fn another_manager_goes_on() {
             },
             DevicesEvent::Failed {
                 id: 4,
-                problem: DeviceProblem::Passive,
+                problem: DeviceProblem::NotReached,
             },
         ),
     ] {
         home.ask(1, request);
+        home.pass(1);
         assert!(home.pcs[1].events.contains(&answer));
     }
+    home.is_split = false;
+    home.pass(60);
+    assert_eq!(home.all_states(0), [(what.clone(), KNOWN)]);
     // A device that is away does not hold up the change.
     home.move_thing(ACTS, None);
-    assert!(home.end(&what));
+    home.pcs[1].events.clear();
+    home.ask(
+        1,
+        DevicesRequest::EndIntroduction {
+            id: 5,
+            introduction: what.clone(),
+        },
+    );
     home.pass(10);
+    let done = DevicesEvent::Done { id: 5 };
+    assert!(home.pcs[1].events.contains(&done), "with it, it does");
     assert_eq!(home.states(1), [ending(false, true)]);
     let kitchen = home.own_key(1);
     home.ask(0, DevicesRequest::ChangeActive(kitchen));
@@ -1200,8 +1214,12 @@ fn whoever_leaves_the_unit_shows_nothing_any_more() {
     home.pass(30);
     home.pcs[1].events.clear();
     home.ask(1, DevicesRequest::LeaveUnit);
+    home.pass(1);
     let ended = DevicesEvent::IntroductionEnded(what);
     assert!(home.pcs[1].events.contains(&ended));
+    let is_removed = |event: &&DevicesEvent| matches!(event, DevicesEvent::Removed(_));
+    let removed = home.pcs[1].events.iter().filter(is_removed);
+    assert_eq!(removed.count(), 2);
     home.pass(30);
     assert_eq!(home.states(0), [KNOWN]);
     assert_eq!(home.there(), (1, 1));

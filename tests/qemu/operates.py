@@ -6,6 +6,7 @@ no QEMU."""
 
 from __future__ import annotations
 
+import time
 from functools import partial
 from operator import ne
 from typing import TYPE_CHECKING
@@ -51,6 +52,8 @@ VIEW = (1920, 1080 - 2 * HEADER)
 # may be a pointer.
 STEP = 30
 POINTERS = 4
+# More than the second of `READ` in views/afar/src/operating.rs.
+READ = 1.5
 # In elements/src/style.rs.
 AMBER = b"\xf2\xc1\x4e"
 PINK = b"\xf2\x87\x9b"
@@ -132,8 +135,19 @@ def close_the_unit(person: Person, kitchen: Person) -> None:
 def see_the_same(person: Person, kitchen: Person) -> None:
     """A click or a key counts only for what the person saw. On a busy PC, the picture needs
     seconds, and until then the screen of the person rests too. So before the next one, wait
-    until it is there."""
-    there = kitchen.look()
+    until it is there. The kitchen can rest as well before it draws the next thing, so this
+    looks there again at the end."""
+    deadline = time.monotonic() + PICTURE_TIMEOUT
+    while time.monotonic() < deadline:
+        there = kitchen.look()
+        person.wait("what the other computer shows", partial(shows_the_same, there))
+        person.look()
+        if kitchen.glance() == there:
+            return
+    raise AssertionError("The other computer never rests")
+
+
+def shows_the_same(there: Picture, now: Picture) -> bool:
     places = [
         (x, y)
         for x in range(STEP, SCREEN[0] - STEP, STEP)
@@ -141,13 +155,23 @@ def see_the_same(person: Person, kitchen: Person) -> None:
         if is_plain(there, x, y)
     ]
     assert len(places) > POINTERS
+    different = (now.color(*in_view(place)) != there.color(*place) for place in places)
+    return sum(different) <= POINTERS
 
-    def is_same(now: Picture) -> bool:
-        different = (now.color(*in_view(place)) != there.color(*place) for place in places)
-        return sum(different) <= POINTERS
 
-    person.wait("what the other computer shows", is_same)
-    person.look()
+def read_the_header(person: Person) -> None:
+    """After something that did not count, a key counts only if the person can have read
+    that. So the last sentence has to stand there for a while."""
+    before, since = person.glance().header(), time.monotonic()
+    deadline = since + REPLY_TIMEOUT
+    while time.monotonic() < deadline:
+        now = person.glance().header()
+        if now != before:
+            before, since = now, time.monotonic()
+        elif time.monotonic() - since >= READ:
+            assert AMBER in now, "it says what did not count"
+            return
+    raise AssertionError("The header never rests")
 
 
 def is_plain(picture: Picture, x: int, y: int) -> bool:
@@ -212,9 +236,12 @@ def meet_a_card(person: Person, kitchen: Person, network: FakeNetwork) -> None:
     person.guest.hold(False)
     person.wait("why the click did nothing", lambda now: AMBER in now.header())
     network.be_fast()
-    # By now the click is there, and the person has seen the card.
+    # The answer to the click can be here before the card is drawn there. A key for a card
+    # that the person has not seen would not count either.
+    kitchen.wait("the card is still there", lambda now: pink_button(now) == shut_down)
     see_the_same(person, kitchen)
     assert pink_button(kitchen.look()) == shut_down, "the card is still there"
+    read_the_header(person)
     assert kitchen.guest.is_running()
     person.press("esc")
     kitchen.wait("no card there", lambda now: pink_button(now) is None)

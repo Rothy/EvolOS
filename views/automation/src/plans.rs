@@ -27,6 +27,10 @@ pub enum NoPlan {
     Several(String),
     /// It is there, but cannot start or do that.
     Unfit(String),
+    /// The single time was today, and it is over.
+    Over,
+    /// Nobody knows which time it is now.
+    NoTime,
     /// The one that is open has unsaved work of the person, which would be lost.
     Unsaved,
     /// The one before is still being saved.

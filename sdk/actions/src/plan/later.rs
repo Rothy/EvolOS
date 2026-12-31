@@ -18,7 +18,7 @@ const GERMAN: &str = "später bald gleich nachher danach dann vorher nach bis we
     vormittag vormittags mittag mittags nachmittag nachmittags abend abends nacht nachts \
     mitternacht dunkel dunkelheit tag tage tagen woche wochen wochenende wochenenden werktag \
     werktags werktagen monat monate monaten jahr jahre jahren moment halb halbe halben viertel \
-    dreiviertel uhr minute minuten stunde stunden sekunde sekunden schlafengehen feierabend \
+    dreiviertel uhr minute minuten stunde stunden viertelstunde dreiviertelstunde sekunde sekunden schlafengehen feierabend \
     automatisch januar februar märz mai juni juli oktober dezember";
 
 /// After one of these, a number is a time.
@@ -41,7 +41,8 @@ const ONE_DAY: &str = "today tomorrow tommorow tomorow tonight heute morgen übe
 const AGAIN: &str = "every each always daily weekly days weekdays workdays weekends whenever \
     jeden jede jedes jeder immer täglich wöchentlich werktags sobald morgens abends";
 const SPANS: &str = "second seconds minute minutes min mins hour hours day days week weeks \
-    sekunde sekunden minute minuten stunde stunden tag tagen woche wochen";
+    sekunde sekunden minute minuten stunde stunden viertelstunde \
+    dreiviertelstunde tag tagen woche wochen";
 /// Between "in" and one of these, at most so many words stand, as in "in half an hour".
 const IN_BETWEEN: usize = 3;
 

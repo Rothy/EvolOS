@@ -73,7 +73,7 @@ impl<'a> Names<'a> {
 /// Which device is not in the net, if any.
 fn owner_of_start(start: &PlanStart) -> Option<&[u8; 16]> {
     match start {
-        PlanStart::At { .. } => None,
+        PlanStart::At { .. } | PlanStart::Once { .. } => None,
         PlanStart::Contact { thing: id, .. } | PlanStart::Value { sensor: id, .. } => {
             Some(&id.owner)
         }
@@ -167,6 +167,7 @@ impl Automation {
         match start {
             None => Begins::Nothing,
             Some(PlanStart::At { .. }) => Begins::Time,
+            Some(PlanStart::Once { .. }) => Begins::Once,
             Some(PlanStart::Contact { thing, on }) => match self.open_while(thing) {
                 Some(open) if open == *on => Begins::Opens,
                 Some(_) => Begins::Closes,
@@ -211,6 +212,15 @@ impl Automation {
             Some(PlanStart::At { minute, days }) => {
                 let key = Key::Time(*minute, *days);
                 let about = words::days(*days);
+                let end = End {
+                    about: about.clone(),
+                    ..End::new(key, Kind::Times, words::time(*minute))
+                };
+                (end, about, Vec::new())
+            }
+            Some(PlanStart::Once { day, minute }) => {
+                let about = words::day(*day, self.today());
+                let key = Key::Once(*day, *minute);
                 let end = End {
                     about: about.clone(),
                     ..End::new(key, Kind::Times, words::time(*minute))
@@ -292,12 +302,18 @@ impl Automation {
     ) -> Said {
         let (minute, days) = match start {
             Some(PlanStart::At { minute, days }) => (*minute, *days),
+            Some(PlanStart::Once { minute, .. }) => (*minute, 0),
             _ => (0, 0),
         };
+        let day = match start {
+            Some(PlanStart::Once { day, .. }) => words::day_in_sentence(*day, self.today()),
+            _ => String::new(),
+        };
         let (name, value) = match start {
-            None | Some(PlanStart::At { .. }) => (None, String::new()),
+            None | Some(PlanStart::At { .. } | PlanStart::Once { .. }) => (None, String::new()),
             Some(PlanStart::Contact { thing, .. }) => {
-                (Some(self.name_of(names, thing)), String::new())
+                let name = words::capital(&self.name_of(names, thing));
+                (Some(name), String::new())
             }
             Some(PlanStart::Value { sensor, at, .. }) => {
                 let name = match self.sensors.find(sensor) {
@@ -307,13 +323,16 @@ impl Automation {
                 (Some(name), self.limit_of(sensor, *at))
             }
         };
+        // "EvolOS turns Garden light on": it is written as a name, as it stands in the net.
+        let target = target.map(|target| self.effect(names, Some(target)).0.name);
         Said {
             begins: self.begins(start),
             start: name,
             minute,
             days,
+            day,
             value,
-            target: target.map(|target| self.effect(names, Some(target)).0.name),
+            target: target.map(|name| words::capital(&name)),
             does,
             between,
         }

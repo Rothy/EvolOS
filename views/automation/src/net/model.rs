@@ -15,6 +15,8 @@ use super::{kind::Kind, sentence::Said};
 pub(crate) enum Key {
     /// In minutes since midnight, and the days as in [`evolos_protocol::PlanStart::At`].
     Time(u16, u8),
+    /// A single time: the day and the minute, as in [`evolos_protocol::PlanStart::Once`].
+    Once(u32, u16),
     Contact(ThingId),
     Value(ThingId, Side, i32),
     /// The same without any limit.
@@ -213,13 +215,17 @@ impl End {
         }
     }
 
-    /// Clock times first, by the time of day. The most days come first.
+    /// Clock times first. What comes only once stands above the others, which follow by the
+    /// time of day. The most days come first.
     pub fn compare(&self, other: &End) -> Ordering {
         let kinds = self.kind.cmp(&other.kind);
         let times = match (&self.key, &other.key) {
             (Key::Time(one, days), Key::Time(two, others)) => {
                 one.cmp(two).then_with(|| others.cmp(days))
             }
+            (Key::Once(..), Key::Once(..)) => self.key.cmp(&other.key),
+            (Key::Once(..), Key::Time(..)) => Ordering::Less,
+            (Key::Time(..), Key::Once(..)) => Ordering::Greater,
             _ => Ordering::Equal,
         };
         let names = || in_order(&self.name, &other.name);

@@ -333,6 +333,9 @@ impl Automation {
             PlanStart::At { minute, days } if why_not.is_none() => {
                 words::next(minute, days, &clock)
             }
+            PlanStart::Once { .. } if why_not.is_none() && last.is_none() => {
+                Some(words::ONCE_ON.into())
+            }
             _ => None,
         };
         let texts = [why_not.map(String::from), last, next];

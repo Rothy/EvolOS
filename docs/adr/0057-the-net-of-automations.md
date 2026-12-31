@@ -112,6 +112,7 @@ Since 2026-12-31, [`net`](../../views/automation/src/net.rs) is what `show autom
 - **It has all automations that exist:** those that a person makes in it, those of [sensors](0052-automation.md#plug-it-in-it-works), and the [groups](0056-automation-beside-devices.md#groups) that EvolOS watches.
 - **What is on the right gets its kind from its name,** by a short list of words such as "lamp" or "heating". Everything else is under "Other".
 - **The model gets the open net in words:** what is selected, the things with their room and state, and each automation with its last run. It writes a proposal with three [actions](../../sdk/actions/src/plan.rs). The plainest sentences in English and German work without a model.
+- **A single time is an automation too,** such as "in 10 minutes", "tomorrow at 7:00" or "on Monday at 22:00". It stands above the other times, and its sentence begins with "Only". Once it has worked, Automation removes it. What did not work stays and can be tried again. If EvolOS was off at that time, it is red and starts nothing later, because nobody expects it then. This is our choice, not a decision of the maintainer.
 - **At most 16 nets and 200 automations.**
 - **Below about 760 pixels,** the net is a list.
 - **Not built:** starts at sunrise and sunset, "tell me" as something that a person can choose in an automation, floors as a filter, rules of other systems, and nets for other places. If the devices are at an older EvolOS, only the room of a device can bring it into a net by itself.

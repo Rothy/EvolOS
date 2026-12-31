@@ -201,8 +201,24 @@ impl Automation {
     /// What a clock on the wall shows at the moment of the last tick, in
     /// milliseconds since 1970. Without it, the net says how long ago something was.
     pub fn set_clock(&mut self, on_the_wall: Option<u64>) {
+        let before = self.today();
         let wall = on_the_wall.map(Duration::from_millis);
         self.net.wall = wall.map(|wall| (wall, self.now));
+        if self.today() != before {
+            // What was tomorrow is today.
+            self.net.changed();
+        }
+    }
+
+    /// The day since 1970 and its minute, as a clock on the wall shows them.
+    pub(super) fn day_and_minute(&self) -> Option<(u32, u16)> {
+        let wall = self.net.clock(self.now).wall?.as_secs();
+        let day = u32::try_from(wall / 86_400).ok()?;
+        Some((day, (wall % 86_400 / 60) as u16))
+    }
+
+    pub(super) fn today(&self) -> Option<u32> {
+        self.day_and_minute().map(|(day, _)| day)
     }
 
     /// The net or the devices in it, and not the list of things.

@@ -1,7 +1,7 @@
 //! The choices of a part that is a time, a day or a length: large numbers to turn and to
 //! write, and buttons for what people choose most.
 
-use alloc::format;
+use alloc::{format, vec::Vec};
 use evolos_elements::{
     field::{Field, NumberActions},
     flow::{At, Flow},
@@ -81,9 +81,12 @@ fn draw_clock(scene: &mut Scene, (x, y): (i32, i32), minute: u16, dials: [Dial; 
 /// The width of a clock.
 const CLOCK: i32 = 2 * (2 * BUTTON + DIAL.0 + 4) + 14;
 
-pub(super) fn draw_time(scene: &mut Scene, at: At, draft: &Draft) -> i32 {
-    let Some(PlanStart::At { minute, days }) = draft.start else {
-        return 0;
+/// Without a clock, nobody knows which day the next one is, so there is no single time.
+pub(super) fn draw_time(scene: &mut Scene, at: At, draft: &Draft, has_clock: bool) -> i32 {
+    let (minute, days, is_once) = match draft.start {
+        Some(PlanStart::At { minute, days }) => (minute, days, false),
+        Some(PlanStart::Once { day, minute }) => (minute, 1 << words::weekday(day.into()), true),
+        _ => return 0,
     };
     let mut flow = Flow::new(at);
     flow.add(|at| {
@@ -91,12 +94,12 @@ pub(super) fn draw_time(scene: &mut Scene, at: At, draft: &Draft) -> i32 {
         draw_clock(scene, (x, at.y), minute, [Dial::Hour, Dial::Minute]);
         DIAL.1
     });
-    flow.add(|at| draw_days(scene, at, days));
+    flow.add(|at| draw_days(scene, at, days, is_once, has_clock));
     flow.add(|at| draw_other_start(scene, at));
     flow.height()
 }
 
-fn draw_days(scene: &mut Scene, at: At, days: u8) -> i32 {
+fn draw_days(scene: &mut Scene, at: At, days: u8, is_once: bool, has_clock: bool) -> i32 {
     const DAY: i32 = 56;
     const SPACE: i32 = 4;
     let day = DAY.min((at.width - 6 * SPACE) / 7);
@@ -108,14 +111,17 @@ fn draw_days(scene: &mut Scene, at: At, days: u8) -> i32 {
         toggle(scene, area, name, is_on, act(DraftStep::Day(index)));
     }
     let look = |is_it| if is_it { Look::Filled } else { Look::Quiet };
-    let buttons = [
+    let again = [
         (EVERY_DAY, words::ALL_DAYS),
         (WORKDAYS, words::WORKING_DAYS),
     ]
     .map(|(set, label)| {
         let step = Some(act(DraftStep::Days(set)));
-        Button::new(step, label, look(set == days))
+        Button::new(step, label, look(set == days && !is_once))
     });
+    let once = Button::new(Some(act(DraftStep::Once)), words::ONLY_ONCE, look(is_once));
+    let once = (has_clock || is_once).then_some(once);
+    let buttons: Vec<Button<Action>> = again.into_iter().chain(once).collect();
     let place = At::new(at.x, at.y + BUTTON + NEAR, at.width);
     BUTTON + NEAR + centered_buttons(scene, place, &buttons)
 }

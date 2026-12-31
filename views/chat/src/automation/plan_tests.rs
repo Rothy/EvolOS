@@ -714,12 +714,36 @@ fn select(app: &mut App) {
     assert_eq!(app.automation.meant(), Some(Meant::Plan(LAMP)));
 }
 
-/// EvolOS has nothing for a single time yet, and a daily one must not look like it.
+/// No model has to be there, and nobody has opened the view before.
+#[test]
+fn a_single_time_is_read_without_a_model() {
+    let mut app = at_net();
+    app.show(View::Chat);
+    enter(&mut app, "Turn the lamp off in 10 minutes");
+    let hint = |app: &App| app.hint.clone().unwrap().0;
+    assert!(hint(&app).contains("what time it is"), "{}", hint(&app));
+    app.editor.clear();
+    let started = 1_800_000_000_000;
+    let source = evolos_protocol::TimeSource::Network;
+    let time = evolos_protocol::TimeEvent::Time { started, source };
+    app.setup.clock.event(time);
+    enter(&mut app, "Turn the lamp off in 10 minutes");
+    assert_eq!(app.view, View::Automation);
+    assert_eq!(hint(&app), "Here it is. Look at it and select Save.");
+    app.view();
+    assert!(
+        texts(&mut app).join(" ").contains("Only today at"),
+        "{:?}",
+        texts(&mut app)
+    );
+}
+
+/// A model can make a daily one out of it, and that must not look like what was wished.
 #[test]
 fn a_wish_for_one_time_does_not_get_a_daily_one_without_a_word() {
     let mut app = at_net();
     far(&mut app);
-    learns(&mut app, "Turn the lamp off tomorrow at 10 pm");
+    learns(&mut app, "Could you turn the lamp off tomorrow at 10 pm");
     answers(&mut app, MAKE);
     assert!(last(&app).contains("not only once"), "{}", last(&app));
     assert_eq!(app.take_effects(), []);
@@ -794,7 +818,7 @@ fn nothing_for_later_is_switched_at_once() {
         "Turn the lamp off at 7",
         "Turn the lamp on at sunset",
         "Schalte die lamp um halb acht aus",
-        "Turn the lamp off in 10 minutes",
+        "lamp off in 10 minutes",
         "lamp off at 10 pm",
         "Schalte die lamp morgen aus",
         "Turn the lamp on tomorrow morning",

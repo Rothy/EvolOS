@@ -5,6 +5,7 @@
 mod later;
 mod parts;
 mod plain;
+mod single;
 mod when;
 
 use alloc::{
@@ -26,6 +27,15 @@ pub(crate) const REMOVE_AUTOMATION: &str = "remove_automation";
 /// Bytes in the name of a thing, also with the device that it belongs to.
 const LONGEST_NAME: usize = 100;
 
+/// The day of a single time, as people say it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum OneDay {
+    /// So many days after today.
+    Ahead(u8),
+    /// The next one with this name. Monday is 0.
+    Next(u8),
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum StartWish {
     /// As in [`evolos_protocol::PlanStart::At`].
@@ -33,6 +43,13 @@ pub enum StartWish {
         minute: u16,
         days: u8,
     },
+    /// A single time.
+    Once {
+        minute: u16,
+        day: OneDay,
+    },
+    /// Minutes from now, also a single time.
+    Soon(u32),
     Contact {
         name: String,
         on: bool,
@@ -112,7 +129,7 @@ const DOES: &[Choice] = &[
 const PLAN: &[Parameter] = &[
     Parameter {
         name: "when",
-        description: "What starts it: a time such as 22:00, or the name of a contact or value",
+        description: "What starts it: a time such as 22:00, in 10 minutes, or the name of a contact or value",
         kind: Kind::Text,
         required: true,
     },
@@ -124,7 +141,7 @@ const PLAN: &[Parameter] = &[
     },
     Parameter {
         name: "days",
-        description: "Only with a time: every day, workdays, weekends, or such as Mon, Wed",
+        description: "Only with a time: every day, workdays, weekends, or such as Mon, Wed. For a single time today or tomorrow",
         kind: Kind::Loose,
         required: false,
     },
@@ -208,11 +225,18 @@ fn read(all: &Arguments) -> Result<PlanWish, NoWish> {
     let from = text(all, "only_from", NoWish::Between)?;
     let to = text(all, "only_to", NoWish::Between)?;
 
+    let soon = when.strip_prefix("in ").and_then(single::from_now);
     let time = minute(&when);
-    let start = if let Some(minute) = time {
-        if is.is_some() || from.is_some() || to.is_some() {
-            return Err(NoWish::OnlyWithoutTime);
-        }
+    let is_time = soon.is_some() || time.is_some();
+    if is_time && (is.is_some() || from.is_some() || to.is_some()) {
+        return Err(NoWish::OnlyWithoutTime);
+    }
+    let one_day = on_days.as_deref().and_then(single::day_of_model);
+    let start = if let Some(minutes) = soon {
+        StartWish::Soon(minutes)
+    } else if let Some((minute, day)) = time.zip(one_day) {
+        StartWish::Once { minute, day }
+    } else if let Some(minute) = time {
         let days = on_days.map_or(Some(EVERY_DAY), |text| days(&text));
         StartWish::At {
             minute,
@@ -265,7 +289,7 @@ fn read(all: &Arguments) -> Result<PlanWish, NoWish> {
         ("on" | "on_for", Some(long)) => PlanDoes::OnFor(seconds(&long).ok_or(NoWish::Long)?),
         ("on_for", None) => return Err(NoWish::Long),
         (_, Some(_)) => return Err(NoWish::OnlyOnForAWhile),
-        ("while", None) if time.is_some() => return Err(NoWish::WhileATime),
+        ("while", None) if is_time => return Err(NoWish::WhileATime),
         ("on", None) => PlanDoes::TurnsOn,
         ("off", None) => PlanDoes::TurnsOff,
         ("change", None) => PlanDoes::Turns,

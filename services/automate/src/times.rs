@@ -6,8 +6,6 @@ use evolos_protocol::{EVERY_DAY, MINUTES_OF_DAY};
 use evolos_zones::Zone;
 
 const DAY: i64 = MINUTES_OF_DAY as i64;
-/// Longer than any clock is set back or forward at once.
-const AROUND: i64 = 3 * 60;
 
 /// Where a person is, and when the steady clock began there. Every minute here is counted
 /// from 1970: a real one in UTC, a local one on the clock of the place.
@@ -57,18 +55,25 @@ impl Place {
         days: u8,
         is_done: impl Fn(i64) -> bool,
     ) -> Option<i64> {
-        let offset = self.offset(after);
-        let today = day(after + offset);
+        let today = day(self.local(after));
         // When the clock is set back, the local minute can be an earlier one.
         let days = (today - 1..=today + 8).filter(|day| is_on(*day, days) && !is_done(*day));
-        let mut minutes = days.flat_map(|day| {
-            let local = day * DAY + i64::from(time);
-            let near = local - offset;
-            let (one, other) = (self.offset(near - AROUND), self.offset(near + AROUND));
-            let around = local - one.max(other)..=local - one.min(other);
-            around.filter(move |minute| *minute > after && self.reached(*minute).contains(&local))
-        });
-        minutes.next()
+        let mut minutes = days.flat_map(|day| self.minutes_of(day, time));
+        minutes.find(|minute| *minute > after)
+    }
+
+    /// The real minute with this local time on this day. If it comes twice, the first one.
+    pub fn once(&self, day: u32, time: u16) -> Option<i64> {
+        self.minutes_of(day.into(), time).next()
+    }
+
+    /// Each real minute with this local time on this day. In autumn, that can be two.
+    fn minutes_of(&self, day: i64, time: u16) -> impl Iterator<Item = i64> + use<'_> {
+        let local = day * DAY + i64::from(time);
+        // No place is a whole day away from UTC, so the clock is set between these at most.
+        let (one, other) = (self.offset(local - DAY), self.offset(local + DAY));
+        let around = local - one.max(other)..=local - one.min(other);
+        around.filter(move |minute| self.reached(*minute).contains(&local))
     }
 
     /// Whether it is between the two times of a day now. The first can be the later one.

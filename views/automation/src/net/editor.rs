@@ -220,14 +220,14 @@ impl Automation {
         match part {
             Part::Start => self.draw_starts(scene, at, draft, max),
             Part::Target => self.draw_list_of(scene, at, draft, max),
-            Part::Time | Part::Days => draw_time(scene, narrow, draft),
+            Part::Time | Part::Days => draw_time(scene, narrow, draft, self.today().is_some()),
             Part::On => {
                 let on = matches!(draft.start, Some(PlanStart::Contact { on: true, .. }));
                 self.draw_on(scene, narrow, draft, on)
             }
             Part::Limit => self.draw_limit(scene, narrow, draft),
             Part::Does => {
-                let is_time = matches!(draft.start, Some(PlanStart::At { .. }));
+                let is_time = draft.start.as_ref().is_some_and(PlanStart::is_time);
                 let all = [
                     PlanDoes::TurnsOn,
                     PlanDoes::TurnsOff,
@@ -572,12 +572,12 @@ impl Automation {
             ),
         ];
         flow.add(|at| centered_buttons(scene, at, &buttons));
-        let is_time = matches!(draft.start, Some(PlanStart::At { .. }));
-        let note = match why_not {
+        let note = match (why_not, &draft.start) {
             _ if is_saving => words::SAVING,
-            Some(why) => why,
-            None if is_time => words::WHILE_ON,
-            None => words::WHILE_ON_SLOW,
+            (Some(why), _) => why,
+            (None, Some(PlanStart::Once { .. })) => words::ONCE_ON,
+            (None, Some(PlanStart::At { .. })) => words::WHILE_ON,
+            (None, _) => words::WHILE_ON_SLOW,
         };
         flow.near(|at| centered(scene, at, SMALL, Face::Regular, MUTED, note));
         flow.height()

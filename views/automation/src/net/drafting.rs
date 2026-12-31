@@ -8,7 +8,7 @@ use evolos_protocol::{
 };
 
 use super::{
-    draft::{Dial, Draft, DraftStep, step},
+    draft::{Dial, Draft, DraftStep, next_day, step},
     kind::Kind,
     model::{Key, Source},
     sentence::Part,
@@ -52,6 +52,7 @@ impl Automation {
         }
         let start = match key.clone() {
             Key::Time(minute, days) => Some(PlanStart::At { minute, days }),
+            Key::Once(day, minute) => Some(PlanStart::Once { day, minute }),
             Key::Contact(id) => Some(self.start_with(id)),
             Key::Value(sensor, side, at) => Some(PlanStart::Value { sensor, side, at }),
             Key::Measured(id) => self.limit_near(&id),
@@ -170,6 +171,7 @@ impl Automation {
         let key = self.selected_end().map(|end| end.key.clone());
         match key {
             Some(Key::Time(minute, days)) => draft.start = Some(PlanStart::At { minute, days }),
+            Some(Key::Once(day, minute)) => draft.start = Some(PlanStart::Once { day, minute }),
             Some(Key::Contact(id)) => draft.start = Some(self.start_with(id)),
             Some(Key::Value(sensor, side, at)) => {
                 draft.start = Some(PlanStart::Value { sensor, side, at });
@@ -255,6 +257,7 @@ impl Automation {
             _ => None,
         };
         let has_focus = self.focus.is_some();
+        let now = self.day_and_minute();
         let Some(draft) = &mut self.net.draft else {
             return;
         };
@@ -267,7 +270,7 @@ impl Automation {
             }
             DraftStep::Begins(Kind::Times) => {
                 // Whoever has chosen one already keeps it.
-                let is_time = matches!(draft.start, Some(PlanStart::At { .. }));
+                let is_time = draft.start.as_ref().is_some_and(PlanStart::is_time);
                 let morning = (!is_time).then_some(PlanStart::At {
                     minute: MORNING,
                     days: EVERY_DAY,
@@ -313,7 +316,8 @@ impl Automation {
                 }
             }
             DraftStep::Does(does) => {
-                if does == PlanDoes::While && matches!(draft.start, Some(PlanStart::At { .. })) {
+                let is_time = draft.start.as_ref().is_some_and(PlanStart::is_time);
+                if does == PlanDoes::While && is_time {
                     return;
                 }
                 draft.does = match does {
@@ -327,14 +331,24 @@ impl Automation {
                 }
             }
             DraftStep::Turn(dial, up) => draft.turn(dial, up),
-            DraftStep::Day(day) => {
-                if let Some(PlanStart::At { days, .. }) = &mut draft.start {
-                    *days ^= 1 << day.min(6);
+            DraftStep::Day(chosen) => match (&mut draft.start, now) {
+                (Some(PlanStart::At { days, .. }), _) => *days ^= 1 << chosen.min(6),
+                (Some(PlanStart::Once { day, minute }), Some(now)) => {
+                    *day = next_day(now, *minute, Some(chosen.min(6)));
+                }
+                _ => {}
+            },
+            DraftStep::Days(days) => {
+                if let Some(PlanStart::At { minute, .. } | PlanStart::Once { minute, .. }) =
+                    draft.start
+                {
+                    draft.start = Some(PlanStart::At { minute, days });
                 }
             }
-            DraftStep::Days(new) => {
-                if let Some(PlanStart::At { days, .. }) = &mut draft.start {
-                    *days = new;
+            DraftStep::Once => {
+                if let (Some(PlanStart::At { minute, .. }), Some(now)) = (&draft.start, now) {
+                    let (day, minute) = (next_day(now, *minute, None), *minute);
+                    draft.start = Some(PlanStart::Once { day, minute });
                 }
             }
             DraftStep::Long(seconds) => {
@@ -397,7 +411,12 @@ impl Automation {
         let Some(plan) = draft.plan() else {
             return Some(words::NOT_WHOLE);
         };
+        let is_over = |now| match plan.start {
+            PlanStart::Once { day, minute } => (day, minute) <= now,
+            _ => false,
+        };
         match plan.check() {
+            Ok(()) if self.day_and_minute().is_some_and(is_over) => Some(words::IS_OVER),
             Ok(()) => None,
             Err(Senseless::NoDay) => Some(words::NO_DAY),
             Err(Senseless::Between) => Some(words::SAME_TIME),

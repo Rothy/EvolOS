@@ -103,6 +103,8 @@ mod tests {
     use evolos_unit::{Follower, MOST_MESSAGE, PART, WINDOW};
     use std::fmt::Debug;
 
+    use crate::desk;
+
     fn lamp() -> ThingId {
         ThingId {
             owner: [7; 16],
@@ -450,6 +452,13 @@ mod tests {
         let state = Follower::MOST_STATE.div_ceil(PART) * sent(709);
         let others = (usize::from(ON_WAY) + 2 * MAX_WISHES) * sent(53);
         assert!(state + others < MOST_WAITING / 2);
+        // The same line carries what people at other managers see and want, see `desk`.
+        let shown = usize::from(desk::ON_WAY) * sent(MOST_MESSAGE);
+        let taken = desk::MOST_ASKED * sent(32);
+        assert!(list_and_copy + events + shown + taken < MOST_WAITING);
+        let asked = desk::MOST_ASKED * sent(MOST_MESSAGE);
+        let heard = usize::from(desk::ON_WAY) * sent(8);
+        assert!(state + others + asked + heard < MOST_WAITING / 2);
     }
 
     #[test]

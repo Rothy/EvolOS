@@ -430,6 +430,7 @@ fn only_a_known_device_can_join_again() {
         key: Some(key),
         functions: vec![],
         name: None,
+        is_typed: false,
     };
     assert_eq!(desk.rejoin(met.number), Ok(agreed));
 }

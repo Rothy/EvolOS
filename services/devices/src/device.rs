@@ -128,7 +128,7 @@ struct Watch {
 }
 
 /// Bytes of a picture at most, enough for 256 times 128 dots.
-const MAX_DOTS: usize = 4096;
+pub(crate) const MAX_DOTS: usize = 4096;
 
 #[derive(Clone, PartialEq, Eq)]
 struct Shown {
@@ -425,7 +425,7 @@ impl Device {
 
     /// Takes all of these tags or none.
     pub fn tag(&mut self, tags: Vec<Tag>) -> Outcome {
-        let is_fine = tags.len() <= MAX_TAGS && tags.iter().all(Tag::is_valid);
+        let is_fine = are_tags(&tags);
         if is_fine {
             self.tags.clear();
             for tag in tags {
@@ -731,11 +731,16 @@ impl Device {
     }
 
     fn tell_details(&self, outcome: &mut Outcome) {
+        outcome.events.extend(self.page());
+    }
+
+    /// What its open page shows, without the screen. It stays news for the chat.
+    pub fn page(&self) -> Vec<DevicesEvent> {
         let Some(about) = &self.about else {
-            return;
+            return Vec::new();
         };
         let device = self.key;
-        outcome.events.push(DevicesEvent::Details {
+        let mut events = Vec::from([DevicesEvent::Details {
             device,
             details: Box::new(DeviceDetails {
                 own_name: printable(&about.name),
@@ -746,14 +751,15 @@ impl Device {
                 network: self.network.clone(),
                 parts: self.parts.len() as u8,
             }),
-        });
+        }]);
         for (index, part) in self.parts.iter().enumerate() {
-            outcome.events.push(DevicesEvent::Part {
+            events.push(DevicesEvent::Part {
                 device,
                 index: index as u8,
                 part: part.clone(),
             });
         }
+        events
     }
 
     /// The fixed rules. They count when the wish arrives and once more right
@@ -1162,27 +1168,30 @@ impl Device {
     }
 
     fn tell_picture(&self, outcome: &mut Outcome) {
+        outcome.events.extend(self.picture());
+    }
+
+    /// All of its screen. It stays news for the chat.
+    pub fn picture(&self) -> Vec<DevicesEvent> {
         let device = self.key;
         let Some(picture) = &self.picture else {
-            outcome.events.push(DevicesEvent::Picture {
+            return Vec::from([DevicesEvent::Picture {
                 device,
                 width: 0,
                 height: 0,
                 start: 0,
                 dots: Vec::new(),
-            });
-            return;
+            }]);
         };
         let parts = picture.dots.chunks(PICTURE_PART).enumerate();
-        outcome
-            .events
-            .extend(parts.map(|(index, dots)| DevicesEvent::Picture {
-                device,
-                width: picture.width,
-                height: picture.height,
-                start: (index * PICTURE_PART) as u16,
-                dots: dots.to_vec(),
-            }));
+        let parts = parts.map(|(index, dots)| DevicesEvent::Picture {
+            device,
+            width: picture.width,
+            height: picture.height,
+            start: (index * PICTURE_PART) as u16,
+            dots: dots.to_vec(),
+        });
+        parts.collect()
     }
 
     fn set_state(&mut self, name: &str, measured: Option<(bool, Duration)>, outcome: &mut Outcome) {
@@ -1243,6 +1252,14 @@ impl Device {
                 true
             }
             _ => false,
+        }
+    }
+
+    /// Whether a yes to these functions still fits, or was said already.
+    pub fn can_accept(&self, seen: &[Function]) -> bool {
+        match &self.changed {
+            Some(changed) => changed == seen,
+            None => self.known.iter().map(|known| &known.function).eq(seen),
         }
     }
 
@@ -1387,8 +1404,13 @@ pub fn is_name(name: &str) -> bool {
             .all(|char| char.is_alphanumeric() || matches!(char, ' ' | '-' | '_'))
 }
 
+/// Whether a device can have all of these tags.
+pub fn are_tags(tags: &[Tag]) -> bool {
+    tags.len() <= MAX_TAGS && tags.iter().all(Tag::is_valid)
+}
+
 /// A device that was taken over can claim anything.
-fn are_possible(functions: &[Function]) -> bool {
+pub(crate) fn are_possible(functions: &[Function]) -> bool {
     functions.iter().enumerate().all(|(index, function)| {
         let mut earlier = functions[..index].iter();
         is_name(&function.name) && !earlier.any(|other| is_same(&other.name, &function.name))

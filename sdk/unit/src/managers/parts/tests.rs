@@ -104,8 +104,8 @@ impl Home {
 
     /// Both PCs have a way to each other, over the same line.
     fn has_way(&self, one: usize, other: usize) -> bool {
-        let [there, back] = [(one, other), (other, one)]
-            .map(|(from, to)| self.pcs[from].managers.way(self.key(to)));
+        let [there, back] =
+            [(one, other), (other, one)].map(|(from, to)| self.pcs[from].way(self.key(to)));
         assert_eq!(there.is_some(), back.is_some());
         there.is_some()
     }
@@ -150,7 +150,7 @@ fn a_copy_reaches_all_and_is_there_again_after_a_restart() {
     home.keep(0, b"off");
     for pc in [0, 1, 2] {
         home.restart(pc);
-        assert_eq!(home.pcs[pc].managers.way(home.key(0)), None);
+        assert_eq!(home.pcs[pc].way(home.key(0)), None);
         home.pass(40);
         assert_eq!(home.states(), [b"off"; 3]);
         assert!(home.has_way(0, 1) && home.has_way(0, 2));
@@ -407,11 +407,11 @@ fn an_unreadable_copy_is_dropped_and_there_is_no_way() {
     home.send_bytes(0, 1, &bytes(&Talk::Part(Vec::from([2, 0]))));
     assert!(home.are_connected(0, 1));
     assert_eq!(home.states(), [b"on", b"on"]);
-    assert_eq!(home.pcs[1].managers.way(key), None);
+    assert_eq!(home.pcs[1].way(key), None);
     home.keep(0, b"off");
     home.pass(4);
     assert_eq!(home.states(), [b"off", b"off"]);
-    assert!(home.pcs[1].managers.way(key).is_some());
+    assert!(home.pcs[1].way(key).is_some());
 }
 
 const AUTOMATION: PartName = PartName::Automation;
@@ -419,9 +419,9 @@ const AUTOMATION: PartName = PartName::Automation;
 impl Home {
     fn message(&mut self, from: usize, to: usize, data: &[u8]) {
         let key = self.key(to);
-        let managers = &mut self.pcs[from].managers;
-        let acts = managers.send_message(AUTOMATION, key, data);
-        assert_eq!(acts.is_empty(), managers.way(key).is_none());
+        let pc = &mut self.pcs[from];
+        let acts = pc.managers.send_message(AUTOMATION, key, data, &pc.note);
+        assert_eq!(acts.is_empty(), pc.way(key).is_none());
         self.carry(from, acts);
         self.deliver();
     }
@@ -466,8 +466,9 @@ fn what_is_too_long_or_has_no_way_is_not_sent() {
     let mut home = Home::ready(3);
     let key = home.key(1);
     let too_long = [0; crate::MOST_MESSAGE + 1];
-    let managers = &mut home.pcs[0].managers;
-    assert!(managers.send_message(AUTOMATION, key, &too_long).is_empty());
+    let Pc { managers, note, .. } = &mut home.pcs[0];
+    let acts = managers.send_message(AUTOMATION, key, &too_long, note);
+    assert!(acts.is_empty());
     home.message(1, 2, b"passive");
     home.turn_off(1);
     home.message(0, 1, b"gone");
@@ -479,7 +480,7 @@ fn what_is_too_long_or_has_no_way_is_not_sent() {
 fn each_line_has_its_own_way() {
     let mut home = Home::ready(2);
     let key = home.key(1);
-    let way = |home: &Home| home.pcs[0].managers.way(key);
+    let way = |home: &Home| home.pcs[0].way(key);
     let before = way(&home);
     assert!(before.is_some());
     home.pass(60);
@@ -514,11 +515,11 @@ fn after_a_change_the_old_lines_have_no_way() {
         home.go_on(0);
         home.deliver_next();
         if home.active().contains(&(1, 2)) {
-            assert_eq!(home.pcs[1].managers.way(home.key(0)), None);
+            assert_eq!(home.pcs[1].way(home.key(0)), None);
         }
     }
     let key = home.key(2);
-    assert_eq!(home.pcs[0].managers.way(key), None);
+    assert_eq!(home.pcs[0].way(key), None);
     assert!(home.are_connected(0, 2), "until it goes on");
     home.send_bytes(2, 0, &message);
     assert!(home.messages(0).is_empty());
@@ -574,6 +575,125 @@ fn a_message_right_after_the_change_does_not_count() {
     home.deliver_last();
     assert_eq!(home.active(), []);
     assert!(home.messages(0).is_empty());
+}
+
+impl Home {
+    /// The line on which this one can say something to the desk of the other one.
+    pub(crate) fn desk_way(&self, from: usize, to: usize) -> Option<u32> {
+        let Pc { managers, note, .. } = &self.pcs[from];
+        managers.way(PartName::Desk, self.key(to), note)
+    }
+
+    fn at_desk(&mut self, from: usize, to: usize, data: &[u8]) {
+        let key = self.key(to);
+        let Pc { managers, note, .. } = &mut self.pcs[from];
+        let acts = managers.send_message(PartName::Desk, key, data, note);
+        self.carry(from, acts);
+        self.deliver();
+    }
+
+    /// What the desk of this one heard, and whether it was the active one then.
+    fn heard_at_desk(&mut self, pc: usize) -> Vec<(PublicKey, bool, Vec<u8>)> {
+        let heard = core::mem::take(&mut self.pcs[pc].at_desk).into_iter();
+        let heard = heard.map(|(from, line, data)| (from, line >= FIRST_ACCEPTED, data));
+        heard.collect()
+    }
+}
+
+/// Nobody has read a stick here, so there is no copy of Automation.
+#[test]
+fn the_desk_needs_no_copy_of_automation() {
+    let mut home = Home::together(3);
+    let keys = [0, 1, 2].map(|pc| home.key(pc));
+    for pc in [1, 2] {
+        assert!(home.pcs[0].way(keys[pc]).is_none() && home.pcs[pc].way(keys[0]).is_none());
+        assert!(home.desk_way(0, pc).is_some() && home.desk_way(pc, 0).is_some());
+        home.at_desk(0, pc, b"here");
+        home.at_desk(pc, 0, b"open");
+        assert_eq!(home.heard_at_desk(pc), [(keys[0], false, b"here".into())]);
+        assert_eq!(home.heard_at_desk(0), [(keys[pc], true, b"open".into())]);
+    }
+    // Neither of these two has the devices.
+    assert_eq!([home.desk_way(1, 2), home.desk_way(2, 1)], [None; 2]);
+    home.at_desk(1, 2, b"open");
+    assert_eq!(home.heard_at_desk(2), []);
+    assert!((0..3).all(|pc| home.messages(pc).is_empty()));
+    // It runs nowhere, so nobody moves it.
+    home.order(0, Order::Run(PartName::Desk, keys[1]));
+    assert!(home.are_connected(0, 1) && home.are_connected(0, 2));
+}
+
+#[test]
+fn who_joins_or_was_removed_has_no_desk() {
+    let mut home = Home::founded(2);
+    home.compare(1);
+    let have_way = |home: &Home| [home.desk_way(0, 1), home.desk_way(1, 0)].map(|it| it.is_some());
+    assert_eq!(have_way(&home), [false; 2]);
+    home.order(0, Order::SameDigits);
+    home.decide(1, Order::SameDigits);
+    while home.pcs[1].note.seat.unit().is_none() {
+        assert_eq!(have_way(&home), [false; 2]);
+        home.go_on(0);
+        home.deliver_next();
+    }
+    // It has the list, and the other one does not know that yet.
+    assert_eq!(have_way(&home), [false, true]);
+    home.pass(4);
+    assert_eq!(have_way(&home), [true; 2]);
+    home.order(0, Order::Remove(home.key(1)));
+    assert_eq!(have_way(&home), [false; 2]);
+    home.pass(60);
+    assert_eq!(have_way(&home), [false; 2]);
+}
+
+/// Before that, its own list can name another one, and it would drop the first word.
+#[test]
+fn the_desk_waits_until_the_other_one_has_the_newest_list() {
+    let mut home = Home::together(3);
+    let stick = home.stick(2);
+    home.write(0, &"x".repeat(PART * WINDOW * 2));
+    home.order(0, Order::ChangeActive(home.key(1)));
+    home.pass(40);
+    home.restart_with(2, stick);
+    let mut has_waited = false;
+    for _ in 0..400 {
+        if home.desk_way(1, 2).is_some() {
+            break;
+        }
+        home.now += Duration::from_millis(250);
+        for pc in 0..3 {
+            home.go_on(pc);
+        }
+        while home.desk_way(1, 2).is_none() && home.deliver_next().is_some() {
+            let is_there = home.pcs[1].has_line(home.key(2));
+            has_waited |= is_there && home.texts()[2] == "milk";
+        }
+    }
+    assert!(has_waited);
+    home.at_desk(1, 2, b"here");
+    assert_eq!(home.heard_at_desk(2).len(), 1);
+    assert_eq!(home.texts()[2], home.texts()[1]);
+    // From then on, it stays, also while a newer list is on its way.
+    let way = home.desk_way(1, 2);
+    home.write(1, "bread");
+    home.go_on(1);
+    assert!(way.is_some() && home.desk_way(1, 2) == way);
+}
+
+/// The line says who was the active one when the message was read.
+#[test]
+fn the_last_words_of_a_desk_say_who_was_active() {
+    let mut home = Home::together(2);
+    let key = home.key(1);
+    home.order(0, Order::ChangeActive(key));
+    home.go_on(0);
+    let word = bytes(&Talk::Message(PartName::Desk, b"ask".into()));
+    let leads = bytes(&Talk::Leads(2));
+    home.put_on_way(1, 0, &[&word, &leads, &word]);
+    home.deliver_last();
+    assert_eq!(home.active(), []);
+    assert_eq!(home.heard_at_desk(0), [(key, true, b"ask".into())]);
+    assert_eq!(home.desk_way(0, 1), None);
 }
 
 #[test]

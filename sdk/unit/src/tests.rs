@@ -12,7 +12,9 @@ use evolos_secure::Identity;
 
 mod old;
 
-use crate::{Act, Answer, Call, Follower, Managers, News, Order, Part, Seat, Unit, Unreadable};
+use crate::{
+    Act, Answer, Call, Follower, Managers, News, Order, Part, PartName, Seat, Unit, Unreadable,
+};
 
 const STEP: Duration = Duration::from_millis(250);
 
@@ -101,8 +103,10 @@ pub(crate) struct Pc {
     pub listens: bool,
     is_on: bool,
     pub news: Vec<News>,
-    /// From the part on another EvolOS.
+    /// From Automation on another EvolOS.
     pub messages: Vec<(PublicKey, Vec<u8>)>,
+    /// For the desk, with the line on which it came.
+    pub at_desk: Vec<(PublicKey, u32, Vec<u8>)>,
     /// Direct calls: who asked it what, which of them went away, and what others
     /// answered.
     pub asked: Vec<(u32, PublicKey, Call)>,
@@ -172,6 +176,7 @@ impl Pc {
             is_on: true,
             news: Vec::new(),
             messages: Vec::new(),
+            at_desk: Vec::new(),
             asked: Vec::new(),
             gone: Vec::new(),
             answered: Vec::new(),
@@ -184,6 +189,11 @@ impl Pc {
 
     fn is_reachable(&self) -> bool {
         self.listens || self.announced.is_some()
+    }
+
+    /// For Automation.
+    pub fn way(&self, to: PublicKey) -> Option<u32> {
+        self.managers.way(PartName::Automation, to, &self.note)
     }
 }
 
@@ -435,6 +445,12 @@ impl Home {
                 Act::Network(request) => self.network(pc, request),
                 Act::News(news) => self.pcs[pc].news.push(news),
                 Act::Changed(text) => assert_eq!(text, self.pcs[pc].note.text),
+                Act::Message {
+                    part: PartName::Desk,
+                    from,
+                    line,
+                    data,
+                } => self.pcs[pc].at_desk.push((from, line, data)),
                 Act::Message { from, data, .. } => self.pcs[pc].messages.push((from, data)),
                 act => {
                     assert!(self.has_calls, "nobody calls another one directly");

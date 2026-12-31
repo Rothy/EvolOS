@@ -102,6 +102,10 @@ pub enum Act<T> {
     Message {
         part: PartName,
         from: PublicKey,
+        /// The number of the line. From [`FIRST_ACCEPTED`] on, this EvolOS was the active
+        /// manager when it read the message, below that, the other one was. Both can be
+        /// different by now.
+        line: u32,
         data: Vec<u8>,
     },
     /// A manager of the unit calls this EvolOS and has proved who it is. It waits for
@@ -357,8 +361,8 @@ impl<P: Part> Managers<P> {
                     part.seat_mut().run_on(key);
                 }
             }
-            // It runs nowhere.
-            Order::Run(PartName::Computers, _) => {}
+            // They run nowhere.
+            Order::Run(PartName::Computers | PartName::Desk, _) => {}
             // The active one cannot leave.
             Order::Leave => {}
         }

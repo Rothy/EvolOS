@@ -12,9 +12,10 @@ const FIRST: (u32, u32) = (0, 7);
 /// What a device has to know about the unit of this EvolOS.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Lead {
-    pub me: PublicKey,
+    /// Whom the devices obey. At the cable of another manager, this is not this EvolOS.
+    pub leader: PublicKey,
     pub number: u32,
-    /// Also this EvolOS.
+    /// Also the leader.
     pub managers: Vec<(PublicKey, Name)>,
 }
 
@@ -23,7 +24,7 @@ impl Lead {
     /// the cable when a unit starts later.
     pub fn alone(me: PublicKey) -> Lead {
         Lead {
-            me,
+            leader: me,
             number: 1,
             managers: Vec::from([(me, short_name(""))]),
         }
@@ -34,13 +35,13 @@ impl Lead {
     }
 
     /// The list for a device that has this one. `None` if it is right already.
-    /// New managers get the rights of this EvolOS there.
+    /// New managers get the rights of the leader there.
     fn list_after(&self, old: &Managers) -> Option<Managers> {
         let rights = |key| {
             let owner = old.all.iter().find(|owner| owner.key == key);
             owner.map(|owner| owner.rights)
         };
-        let own = rights(self.me).unwrap_or(Rights::ALL);
+        let own = rights(self.leader).unwrap_or(Rights::ALL);
         let all = self.managers.iter().map(|(key, name)| Owner {
             key: *key,
             name: name.clone(),
@@ -52,7 +53,7 @@ impl Lead {
             number: old.number,
             counter: old.counter.saturating_add(1),
             all,
-            leader: Some(self.me),
+            leader: Some(self.leader),
         })
     }
 
@@ -60,8 +61,8 @@ impl Lead {
     /// somebody else, which stays as it is.
     pub fn first_list(&self, old: &Managers) -> Option<Managers> {
         let is_foreign = old.all.iter().any(|owner| !self.is_in(owner.key));
-        let is_right = old.leader == Some(self.me) && self.list_after(old).is_none();
-        if is_foreign && !old.all.iter().any(|owner| owner.key == self.me) || is_right {
+        let is_right = old.leader == Some(self.leader) && self.list_after(old).is_none();
+        if is_foreign && !old.all.iter().any(|owner| owner.key == self.leader) || is_right {
             return None;
         }
         let number = old.number.max(self.number);
@@ -70,7 +71,7 @@ impl Lead {
             number,
             counter: old.counter.saturating_add(1),
             all: list.map_or(old.all.clone(), |list| list.all),
-            leader: Some(self.me),
+            leader: Some(self.leader),
         })
     }
 }
@@ -156,7 +157,7 @@ impl Device {
         };
         let keys = managers.all.iter().map(|owner| owner.key);
         self.owners = Some(keys.collect());
-        if !managers.all.iter().any(|owner| owner.key == lead.me) {
+        if !managers.all.iter().any(|owner| owner.key == lead.leader) {
             // Only the cable can make it a manager. As an owner, it can still
             // use the device.
             let is_free = managers.all.is_empty();
@@ -170,14 +171,14 @@ impl Device {
             );
             return self.add_first(Wish::Owners, now);
         }
-        let leads = managers.leader == Some(lead.me);
+        let leads = managers.leader == Some(lead.leader);
         if leads && managers.number > lead.number {
             // This EvolOS lost its number, or ended a unit before.
             outcome.number = Some(managers.number);
         }
         if !leads || managers.number < lead.number {
             let there = (managers.number, managers.leader.map(|key| key.0));
-            if there > (lead.number, Some(lead.me.0)) || matches!(asked, Wish::Lead(_)) {
+            if there > (lead.number, Some(lead.leader.0)) || matches!(asked, Wish::Lead(_)) {
                 return self.obeys_other(outcome);
             }
             return self.add_first(Wish::Lead(lead.number), now);

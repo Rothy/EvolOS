@@ -11,7 +11,7 @@ use core::time::Duration;
 use evolos_cell::{Handle, api::Error, log, now, wait};
 use evolos_device::{PublicKey, package::file_name};
 use evolos_devices::{
-    Arrivals, Center, Done, Effect, ForRemote, Found, Installing, Pairing, Ports, Probing,
+    Added, Arrivals, Center, Done, Effect, ForRemote, Found, Installing, Pairing, Ports, Probing,
     Progress, Queue, Told, Wanted, retry_after,
 };
 use evolos_protocol::{
@@ -505,12 +505,16 @@ impl Cell {
         if let Some(result) = progress.result {
             let agreed = pairing.agreed.clone();
             self.pairing = None;
-            match result.and_then(|paired| self.center.agreed(&agreed, &paired)) {
-                Ok((effects, device)) => {
+            match result.and_then(|paired| self.center.agreed(id, &agreed, &paired, now())) {
+                Ok(Added::Here(effects, device)) => {
                     log!("paired a device");
                     self.arrivals.forget(port);
                     self.follow(effects);
                     self.events.push(DevicesEvent::Paired { id, device });
+                }
+                Ok(Added::Later) => {
+                    log!("paired a device for another computer");
+                    self.arrivals.forget(port);
                 }
                 Err(problem) => {
                     log!("not paired: {problem:?}");
@@ -913,7 +917,7 @@ impl Cell {
         let mut result = chat.flush();
         while result.is_ok()
             && !chat.is_behind()
-            && let Some(event) = self.events.pop()
+            && let Some(event) = self.events.pop().or_else(|| self.center.next_shown())
         {
             result = chat.send(&event);
         }

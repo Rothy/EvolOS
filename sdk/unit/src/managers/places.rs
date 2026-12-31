@@ -270,7 +270,7 @@ mod tests {
     fn it_is_told_once_and_without_automation() {
         let mut home = Home::together(3);
         assert_eq!(home.places(1, 2), [address(2)]);
-        assert_eq!(home.pcs[1].managers.way(home.key(0)), None);
+        assert_eq!(home.pcs[1].way(home.key(0)), None);
         let sent = |home: &Home| {
             home.pcs[0]
                 .sent

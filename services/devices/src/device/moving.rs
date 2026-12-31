@@ -95,12 +95,17 @@ pub struct Wifi {
 
 impl Device {
     pub fn show_wifi(&mut self) -> DeviceWifi {
-        let wifi = &mut self.wifi;
-        wifi.shown = (wifi.has.clone(), wifi.state.clone());
+        let now = self.wifi_now();
+        self.wifi.shown = (now.has.clone(), now.state.clone());
+        now
+    }
+
+    /// The same, but it stays news for the chat.
+    pub fn wifi_now(&self) -> DeviceWifi {
         DeviceWifi {
             device: self.key,
-            has: wifi.has.clone(),
-            state: wifi.state.clone(),
+            has: self.wifi.has.clone(),
+            state: self.wifi.state.clone(),
         }
     }
 

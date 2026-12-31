@@ -397,7 +397,7 @@ impl Pairing {
             Stage::Look | Stage::Network => Request::Network,
             Stage::Meet | Stage::Key => Request::Owners,
             Stage::Own => Request::AddOwner(Owner {
-                key: self.lead.me,
+                key: self.lead.leader,
                 name: OWNER.try_into().ok()?,
                 rights: Rights::ALL,
             }),
@@ -460,7 +460,7 @@ impl Pairing {
             // It makes its key only once it has secure random numbers.
             (Stage::Meet | Stage::Key, Reply::Owners { key: None, .. }) => self.wait(now),
             (Stage::Own, Reply::Owners { owners, .. }) => {
-                if owners.iter().any(|owner| owner.key == self.lead.me) {
+                if owners.iter().any(|owner| owner.key == self.lead.leader) {
                     self.begin(Stage::Trust, now);
                 } else {
                     self.fail(PairingProblem::Nonsense, progress);

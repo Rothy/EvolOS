@@ -213,6 +213,11 @@ pub fn not_paired(problem: &PairingProblem) -> String {
             "The device is in another Wi-Fi. It needs newer firmware before it can change that."
                 .into()
         }
+        PairingProblem::Away => {
+            "The device is ready, but the computer that keeps your list does not answer. Plug it in \
+             again later. It keeps its Wi-Fi."
+                .into()
+        }
     }
 }
 

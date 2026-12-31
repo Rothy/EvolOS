@@ -9,7 +9,9 @@ use alloc::{
 };
 use evolos_actions::{Call, DeviceFunction, FunctionName, about_devices, is_written_in};
 use evolos_devices_view::{Action as Change, Known, explain, keeps_wifi};
-use evolos_protocol::{DeviceProblem, DevicesEvent, DevicesRequest, Harm, PluggedState};
+use evolos_protocol::{
+    DeviceProblem, DevicesEvent, DevicesRequest, FROM_ANOTHER_PC, Harm, PluggedState,
+};
 
 use crate::{
     app::{App, Effect, View},
@@ -287,9 +289,9 @@ impl App {
         known.is_some_and(|one| one.said.harm == Harm::Harmless)
     }
 
-    /// The view has the upper half of the numbers.
+    /// The view has the upper half of the numbers, and the service the upper half of the rest.
     pub(crate) fn next_order(&mut self) -> u32 {
-        self.orders = (self.orders + 1) & (u32::MAX >> 1);
+        self.orders = (self.orders + 1) & (FROM_ANOTHER_PC - 1);
         self.orders
     }
 

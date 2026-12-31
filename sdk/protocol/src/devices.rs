@@ -23,6 +23,9 @@ use crate::{
 pub const MAX_DEVICES: usize = 500;
 /// Folders inside of each other.
 pub const MAX_FOLDERS: usize = 3;
+/// The numbers of requests from another computer have this bit and not the highest one.
+/// The service gives them, so the chat may use neither. See `services/devices/src/desk.rs`.
+pub const FROM_ANOTHER_PC: u32 = 1 << 30;
 
 /// The storage keeps the list for the cell `devices` and does not read it. A
 /// list comes in parts of at most [`crate::MAX_TEXT`] bytes.
@@ -637,6 +640,9 @@ pub enum PairingProblem {
     /// The device is in another Wi-Fi, and its firmware is older than 0.9.1. It could
     /// keep a new one that does not work, so it gets none.
     OldFirmware,
+    /// The computer that keeps the list is not reached. If the device has its new list
+    /// already, it belongs to the unit, but it is in no list yet.
+    Away,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -857,6 +863,37 @@ pub enum DevicesEvent {
     /// How far a [`DevicesRequest::Move`] is, or how the last one ended. A new cell knows
     /// nothing of the one before, so none comes.
     Moving(Moving),
+    /// Whether devices can be changed at this computer now. A state: comes with every
+    /// change, and to a new chat right after the first [`DevicesEvent::Unit`]. Without a
+    /// word, it is [`DeskState::Here`].
+    Desk(DeskState),
+    /// Something without a number was not done, or nobody knows whether it was. For one
+    /// with a number, its own answer says so.
+    NotTaken {
+        /// `None`: it was about the folders, the unit or a move.
+        device: Option<PublicKey>,
+        problem: DeviceProblem,
+    },
+}
+
+/// Which computer changes the devices for a person here.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum DeskState {
+    /// This one. Also without a unit.
+    #[default]
+    Here,
+    /// Another one, which has not said everything yet or was lost less than ten seconds
+    /// ago. The page stays as it is, but what a person wants now is not done.
+    Asking,
+    /// Another one, and everything here is as it is there.
+    Open,
+    /// Another one, and it is not reached. The own copy is shown, and nothing can be
+    /// changed.
+    Away,
+    /// It has an older version, which does not do this or does it in another form.
+    Older,
+    /// This computer has the older version.
+    Newer,
 }
 
 /// Names in one [`DevicesEvent::Overruled`].
@@ -1160,6 +1197,17 @@ pub enum DeviceProblem {
     NothingToMove,
     /// Devices move to another Wi-Fi right now.
     OtherMove,
+    /// The computer that has the devices is not reached at the moment, so nothing happened.
+    /// Asking again can help.
+    NotReached,
+    /// The connection to that computer ended before the answer. Nobody knows whether it
+    /// was done.
+    LineEnded,
+    /// Somebody changed the same thing in the meantime, and the person here had not seen
+    /// that. Nothing was changed.
+    ChangedMeanwhile,
+    /// It cannot be a name, or another device has it.
+    Name,
 }
 
 /// The first firmware that says that it joined another Wi-Fi only if it did.

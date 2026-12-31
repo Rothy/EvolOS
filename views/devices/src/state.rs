@@ -595,6 +595,8 @@ impl Devices {
             DevicesEvent::Met(_) => {}
             // The chat shows a hint.
             DevicesEvent::KeepsWifi(_) => {}
+            // Not sent yet: each computer still changes only its own list.
+            DevicesEvent::Desk(_) | DevicesEvent::NotTaken { .. } => {}
             event @ (DevicesEvent::WifiRules { .. }
             | DevicesEvent::DeviceWifi(_)
             | DevicesEvent::Moving(_)) => self.wifi_event(event),

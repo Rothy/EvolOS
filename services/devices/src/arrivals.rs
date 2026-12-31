@@ -54,6 +54,8 @@ pub struct Agreed {
     pub functions: Vec<Function>,
     /// `None` if it is in the list already, and only gets its Wi-Fi.
     pub name: Option<String>,
+    /// A person typed the name. Otherwise, EvolOS made it.
+    pub is_typed: bool,
 }
 
 /// Why nothing happens, and what the chat has to hear first.
@@ -227,6 +229,7 @@ impl Arrivals {
         if !wanted.is_rejoin {
             let is_harmless = said.filter(|said| !said.steers());
             agreed.functions = is_harmless.map_or(Vec::new(), |said| said.functions.clone());
+            agreed.is_typed = wanted.name.is_some();
             agreed.name = Some(wanted.name.clone().unwrap_or_else(|| {
                 let own = said.and_then(|said| devices.name(said.key));
                 own.map_or_else(

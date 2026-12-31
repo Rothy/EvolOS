@@ -508,11 +508,11 @@ fn an_old_member_works_as_before() {
     }
     assert_eq!(home.calls, calls, "all lines are still the first ones");
     let [old, new] = [1, 2].map(|pc| home.key(pc));
-    assert_eq!(home.pcs[0].managers.way(old), None);
-    assert!(home.pcs[0].managers.way(new).is_some());
+    assert_eq!(home.pcs[0].way(old), None);
+    assert!(home.pcs[0].way(new).is_some());
     // A message for it has no way, and it cannot get the role.
-    let managers = &mut home.pcs[0].managers;
-    let acts = managers.send_message(PartName::Automation, old, b"1");
+    let Pc { managers, note, .. } = &mut home.pcs[0];
+    let acts = managers.send_message(PartName::Automation, old, b"1", note);
     assert_eq!(acts, []);
     home.order(0, Order::Run(PartName::Automation, old));
     assert_eq!(home.pcs[0].note.seat.runs_on(), Some(home.key(0)));
@@ -534,7 +534,7 @@ fn an_old_active_manager_works_as_before() {
     assert_eq!(home.calls, calls, "all lines are still the first ones");
     let old = home.key(0);
     for pc in [1, 2] {
-        assert_eq!(home.pcs[pc].managers.way(old), None);
+        assert_eq!(home.pcs[pc].way(old), None);
         assert!(!home.pcs[pc].note.seat.runs_here());
     }
 }
@@ -555,6 +555,26 @@ fn an_old_active_manager_takes_the_sign_for_another_list() {
     }
     home.assert_same(0, "milk");
     assert_eq!(home.calls, calls + 1);
+}
+
+/// It would end the line at a word that it does not know. Whoever only waits for its first
+/// word does no harm.
+#[test]
+fn an_old_one_never_gets_a_word_of_the_desk() {
+    for old in [0, 1] {
+        let mut home = Home::with_old(3, old);
+        let calls = home.calls;
+        for text in ["bread", "eggs"] {
+            home.write(0, text);
+            home.pass(100);
+            home.assert_same(0, text);
+        }
+        assert_eq!(home.calls, calls, "all lines are still the first ones");
+        // Only two new ones talk, as soon as one of them is the active one.
+        assert_eq!(home.desk_way(0, 1), None);
+        assert_eq!(home.desk_way(0, 2).is_some(), old == 1);
+        assert_eq!(home.desk_way(1, 0).is_some(), old == 0, "it waits");
+    }
 }
 
 /// From a new one to the old one and back, on either side.
@@ -587,11 +607,11 @@ fn a_part_that_runs_elsewhere_survives_an_old_active_manager() {
     home.pass(4);
     assert!(home.pcs[2].note.seat.runs_here());
     home.change(0, 1);
-    assert_eq!(home.pcs[2].managers.way(home.key(1)), None);
+    assert_eq!(home.pcs[2].way(home.key(1)), None);
     home.change(1, 0);
     home.assert_same(0, "milk");
     for pc in [0, 2] {
         assert_eq!(home.pcs[pc].note.seat.runs_on(), Some(third));
     }
-    assert!(home.pcs[0].managers.way(third).is_some());
+    assert!(home.pcs[0].way(third).is_some());
 }

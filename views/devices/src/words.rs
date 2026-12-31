@@ -93,6 +93,22 @@ pub fn explain(problem: &DeviceProblem) -> String {
         DeviceProblem::OtherMove => {
             "Other devices are moving to another Wi-Fi. Wait for them, or stop it first.".into()
         }
+        DeviceProblem::NotReached => {
+            "The computer that keeps your list does not answer at the moment, so this was not \
+             changed. Try again."
+                .into()
+        }
+        DeviceProblem::LineEnded => {
+            "The connection to the computer that keeps your list ended before the answer, so \
+             nobody knows whether this was done. You see it here once it answers."
+                .into()
+        }
+        DeviceProblem::ChangedMeanwhile => {
+            "Somebody changed this on another computer in the meantime. Look at it again, and then \
+             save."
+                .into()
+        }
+        DeviceProblem::Name => "Another device has this name.".into(),
         DeviceProblem::UnknownIntroduction => {
             "The devices do not know each other any more.".into()
         }

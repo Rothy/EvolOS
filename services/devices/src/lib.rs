@@ -24,8 +24,14 @@ mod changing_tests;
 mod control;
 #[cfg(test)]
 mod control_tests;
+mod desk;
+#[cfg(test)]
+mod desk_tests;
 mod device;
 mod devices;
+mod front;
+#[cfg(test)]
+mod front_tests;
 #[cfg(test)]
 mod goodbye_tests;
 mod guest;
@@ -84,9 +90,9 @@ mod wire;
 pub use evolos_unit::Unreadable;
 
 pub use arrivals::{Agreed, Arrivals};
-pub use center::{Center, Effect};
+pub use center::{Added, Center, Effect};
 pub use control::retry_after;
-pub use devices::{Devices, Input, NotAdded, Output};
+pub use devices::{Devices, Input, NotAdded, Output, Watcher};
 pub use installing::{Done, FirmwareFile, Installing, Place};
 pub use list_file::{Change, ListFile};
 pub use pairing::{Paired, Pairing, Progress, Wanted};

@@ -1098,6 +1098,30 @@ fn both_people_have_to_agree() {
     assert_eq!(home.joining(0), [Joining::Failed(JoinProblem::Stopped)]);
 }
 
+/// The new chat shows no digits. So the other side should not go on waiting for them.
+#[test]
+fn a_chat_that_starts_again_ends_the_joining_on_both_sides() {
+    for at in [0, 1] {
+        let mut home = Home::with_unit(2, 1);
+        home.meet(1, "Kitchen");
+        let now = home.now_of(at);
+        home.pcs[at].center.chat_lost(now);
+        let effects = home.pcs[at].center.chat_connected(now);
+        home.follow(at, effects);
+        let other = 1 - at;
+        assert!(
+            matches!(home.joining(other)[..], [Joining::Failed(_)]),
+            "the chat of {at} started again"
+        );
+        home.ask(other, DevicesRequest::SameDigits);
+        home.pass(5);
+        assert_eq!(home.unit(1), None);
+        home.joining(0);
+        home.joining(1);
+        home.join(1, "Kitchen");
+    }
+}
+
 #[test]
 fn a_permission_ends_by_itself_and_can_be_taken_back() {
     let mut home = Home::with_unit(2, 0);

@@ -628,11 +628,12 @@ impl Center {
 
     pub fn chat_connected(&mut self, now: Duration) -> Vec<Effect> {
         let acts = self.managers.chat_connected();
-        self.act(acts, now);
+        let mut effects = self.act(acts, now);
         self.lose_views(now);
         self.here.chat_connected(now);
         self.front.chat_connected();
-        self.show_all(now)
+        effects.extend(self.show_all(now));
+        effects
     }
 
     /// The rest follows with the next [`Center::go_on`].

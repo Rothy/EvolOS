@@ -136,7 +136,7 @@ The pages do not say "active" and "passive" any more. They say which computer "k
 - If a manager is removed, a switch that it wanted before and that waits for its device is still done, for at most eight seconds.
 - Tags that somebody typed replace what somebody else saved in the meantime, if the new ones had already reached that screen. The page shows them beside the field.
 
-**Tested with unit tests on a PC:** both sides alone, both together, and [two whole computers with a cable](../../tests/arriving/src/tests/together.rs), with the code of a real device. They cut the connection at every step while a device is paired, let two people add devices at the same time, and play many random orders of messages. Written, but not run yet, is a [scene in QEMU](../../tests/qemu/units.py): `tests/qemu/boot_test.py "changes a device from another computer"`. Two real PCs have not been tested.
+**Tested with unit tests on a PC:** both sides alone, both together, and [two whole computers with a cable](../../tests/arriving/src/tests/together.rs), with the code of a real device. They cut the connection at every step while a device is paired, let two people add devices at the same time, and play many random orders of messages. In QEMU, `tests/qemu/boot_test.py "changes a device from another computer"` does it with two virtual PCs and one made-up device: both change it, the first PC goes off, and the second one says why nothing can be changed until it is back. It passed on 2026-12-31. Two real PCs have not been tested, and neither has a real device.
 
 ### Two ways to change
 

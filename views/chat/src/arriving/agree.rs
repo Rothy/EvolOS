@@ -67,9 +67,11 @@ impl App {
                     let way = if is_open { Way::Open } else { Way::Known };
                     card.way = Some(way(name));
                     card.is_chosen = true;
+                    card.tag = None;
                     self.go(Stage::Offer, String::new());
                 }
             }
+            Act::Group(place) => self.choose_group(place),
             Act::Type => {
                 self.arriving.network.clear();
                 self.go(Stage::Type, String::new());
@@ -122,6 +124,9 @@ impl App {
             return;
         };
         card.is_chosen = true;
+        // The tag belongs to the Wi-Fi that was chosen with it.
+        let is_same = card.way.as_ref().is_some_and(|way| way.name() == name);
+        card.tag = card.tag.take().filter(|_| is_same);
         let Access {
             password: typed, ..
         } = &access;

@@ -18,8 +18,8 @@ use alloc::{string::String, vec::Vec};
 use core::{mem::take, time::Duration};
 use evolos_device::{PublicKey, Right};
 use evolos_protocol::{
-    DeviceKind, DevicesEvent, DevicesRequest, MAX_WIFI_RULES, MoveState, MoveStep, Moving, Tag,
-    WifiName, WifiRule, can_change_wifi, wifi_for,
+    DeviceKind, DevicesEvent, DevicesRequest, MAX_TAGS, MAX_WIFI_RULES, MoveState, MoveStep,
+    Moving, Tag, WifiName, WifiRule, add_tag, can_change_wifi, wifi_for,
 };
 use evolos_setup::key_of;
 
@@ -304,6 +304,16 @@ impl Devices {
         rules.filter_map(|rule| Some((rule.place.as_ref()?, rule.network.0.as_str())))
     }
 
+    /// Gives a device of the list one more tag.
+    pub fn give_tag(&mut self, device: PublicKey, tag: Tag) {
+        let known = self.device(device);
+        let mut tags = known.map_or_else(Vec::new, |known| known.info.tags.clone());
+        add_tag(&mut tags, tag);
+        if tags.len() <= MAX_TAGS && known.is_none_or(|known| known.info.tags != tags) {
+            self.effects.push(DevicesRequest::Tag { device, tags });
+        }
+    }
+
     /// All rules, first the one for all devices, then the groups by their names.
     pub(crate) fn rows(&self) -> Vec<Row<'_>> {
         let rules = self.wifi.rules();
@@ -361,7 +371,7 @@ impl Devices {
 /// What a person does.
 impl Devices {
     /// Whether the names of networks are on the page or in a dialog.
-    pub(crate) fn shows_networks(&self) -> bool {
+    pub fn shows_networks(&self) -> bool {
         let is_open = self.wifi.is_open && self.selected.is_none();
         is_open || matches!(self.question, Some(Question::Wifi(_)))
     }

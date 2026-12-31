@@ -7,7 +7,7 @@ use alloc::{
 };
 use evolos_device::{Link, PublicKey};
 use evolos_devices_view::manager_name;
-use evolos_protocol::{KeysState, Met};
+use evolos_protocol::{KeysState, Met, Tag};
 
 use super::{Act, Card, Stage, Way, guess::Doubt};
 use crate::app::{Action, App};
@@ -98,6 +98,10 @@ pub(super) fn not_found(name: &str) -> String {
 pub(super) fn only_wpa3(name: &str) -> String {
     let name = plain(name);
     format!("\"{name}\" allows only WPA3, which this device cannot do yet. Choose another Wi-Fi.")
+}
+
+fn gets_tag(tag: &Tag) -> String {
+    format!("It gets the tag \"{tag}\".")
 }
 
 fn unheard(name: &str) -> String {
@@ -209,7 +213,11 @@ impl App {
                 let body = known.clone().unwrap_or_else(about);
                 let had = met.and_then(|met| met.network.kept.as_ref());
                 let had_it = had.is_some_and(|kept| Some(kept.as_str()) == card.way_name());
-                words.body = Vec::from([body, self.wifi_sentence(card, known.is_some(), had_it)]);
+                words.body = Vec::from([
+                    body,
+                    self.wifi_sentence(card, known.is_some(), had_it),
+                    card.tag.as_ref().map(gets_tag).unwrap_or_default(),
+                ]);
                 if let (Some(Doubt::Unheard(mine)), Some(Way::Known(wanted) | Way::Open(wanted))) =
                     (self.around().doubt(), &card.way)
                     && mine == *wanted

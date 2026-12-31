@@ -80,19 +80,25 @@ impl App {
         if let Seen::Drawn = self.card_seen {
             self.card_seen = Seen::Since(self.now);
         }
+        self.wifi_dialog_is_shown();
     }
 
     /// The screen is new, so nothing is on it.
     pub(crate) fn card_is_hidden(&mut self) {
         self.card_seen = Seen::No;
+        self.wifi_dialog_is_hidden();
+    }
+
+    pub(crate) fn was_read(&self, seen: Seen) -> bool {
+        match seen {
+            Seen::Since(since) => self.now.saturating_sub(since) >= TOO_EARLY + self.late,
+            Seen::No | Seen::Drawn => false,
+        }
     }
 
     /// Whether what a person does now cannot have been meant for the card.
     pub(crate) fn is_card_new(&self) -> bool {
-        let is_known = match self.card_seen {
-            Seen::Since(since) => self.now.saturating_sub(since) >= TOO_EARLY + self.late,
-            Seen::No | Seen::Drawn => false,
-        };
+        let is_known = self.was_read(self.card_seen);
         // The one for a group opens after a click, and a second click can be too fast.
         let has_to_be_read = matches!(
             self.question,

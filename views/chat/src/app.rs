@@ -38,6 +38,7 @@ use crate::{
     automation::Asked,
     card::Seen,
     devices::Ordered,
+    devices::wifi::WifiOfDevices,
     drivers::Drivers,
     hands::{Deed, Hands},
     hosted::{Order, Places},
@@ -308,6 +309,7 @@ pub struct App {
     pub(crate) asked_by_automation: Asked,
     /// What was plugged in and waits for a person.
     pub(crate) arriving: Arriving,
+    pub(crate) wifi_of_devices: WifiOfDevices,
     /// What other managers of the unit want here.
     pub(crate) remote: Remote,
     /// Who sees this screen from another computer.
@@ -454,6 +456,7 @@ impl App {
             automation: Automation::default(),
             asked_by_automation: Asked::default(),
             arriving: Arriving::default(),
+            wifi_of_devices: WifiOfDevices::default(),
             remote: Remote::default(),
             shown_to: Shown::default(),
             hands: Hands::default(),
@@ -589,6 +592,7 @@ impl App {
             || self.is_sending()
             || self.is_restarting()
             || self.arriving.is_busy()
+            || self.devices.wifi_question().is_some()
             || self.is_afar()
             || self.is_shown_to_others();
         // A new chat would not ask for the passphrase again.
@@ -963,6 +967,10 @@ impl App {
 
     /// Does what the user chose in the view of the devices.
     pub fn change_device(&mut self, change: DeviceChange) {
+        if self.is_too_early_for(change) {
+            return;
+        }
+        self.tell_page_of_networks();
         match change {
             DeviceChange::Close => self.lead_back(self.before_devices),
             DeviceChange::SeeScreen => self.see_screen(),
@@ -972,6 +980,7 @@ impl App {
             DeviceChange::AskPair(port) if self.asks_about_port(port) => {}
             _ => self.devices.act(change),
         }
+        self.ask_keys_for_page();
     }
 
     /// Does what the user chose in the list of things.

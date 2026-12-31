@@ -174,6 +174,7 @@ impl App {
             self.began_on = self.question;
             // The person still saw another picture.
             self.is_spent = self.drawn_question != self.question && !self.is_from_afar();
+            self.is_spent |= self.question.is_none() && self.is_wifi_dialog_new();
             if self.is_in_view && self.view != View::Chat {
                 self.focus = None;
                 self.hint = None;
@@ -290,6 +291,9 @@ impl App {
         }
         if self.is_around_view() {
             return self.key_around(key);
+        }
+        if self.is_at_devices() && self.moves_too_early(key) {
+            return;
         }
         if key.usage == keys::TAB && self.is_in_system_view() {
             return self.move_focus_around(!key.shift);

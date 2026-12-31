@@ -76,7 +76,7 @@ impl App {
         writes
     }
 
-    fn notice_later(&mut self) {
+    pub(crate) fn notice_later(&mut self) {
         self.arriving.writes_on = Some(self.now + PAUSE + self.late);
     }
 

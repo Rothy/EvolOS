@@ -8,6 +8,9 @@ mod agree;
 mod card_tests;
 #[cfg(test)]
 mod change_tests;
+mod groups;
+#[cfg(test)]
+mod groups_tests;
 mod guess;
 mod input;
 mod place;
@@ -21,11 +24,11 @@ mod words;
 use alloc::{string::String, vec::Vec};
 use core::time::Duration;
 use evolos_device::{Link, NetworkProblem, PublicKey};
-use evolos_devices_view::not_paired;
+use evolos_devices_view::{Networks, not_paired};
 use evolos_elements::editor::Editor;
 use evolos_protocol::{
     DevicesEvent, ForDevices, KeysEvent, KeysState, KnownWifi, MAX_NETWORKS, Met, PairWifi,
-    PairingProblem, UnitInfo, WifiState,
+    PairingProblem, Tag, UnitInfo, WifiState,
 };
 use evolos_setup::{LONGEST_PASSPHRASE, key_of};
 
@@ -42,6 +45,8 @@ pub enum Act {
     OtherWifi,
     /// One of the networks that EvolOS knows.
     Choose(usize),
+    /// One of the groups with a Wi-Fi of its own. The device gets the tag, too.
+    Group(usize),
     /// A network that EvolOS does not know.
     Type,
     /// Opens the file of keys.
@@ -132,6 +137,8 @@ struct Card {
     is_hidden: bool,
     /// The person chose this Wi-Fi. Otherwise EvolOS can still find a better one.
     is_chosen: bool,
+    /// The group that the person chose together with it.
+    tag: Option<Tag>,
 }
 
 /// The newest talk with the device at one port.
@@ -230,7 +237,7 @@ impl Arriving {
         };
         let met = self.met(card.port).map(shown);
         let way = card.way.as_ref().map(Way::name);
-        key_of(&(card.port, stage, way, &card.problem, met))
+        key_of(&(card.port, stage, way, &card.problem, met, &card.tag))
     }
 }
 
@@ -348,11 +355,16 @@ impl App {
                 let networks = networks.iter().take(room).cloned();
                 self.arriving.networks.extend(networks);
             }
+            KeysEvent::Let { id, is_let } if self.is_let_for_page(*id, *is_let) => {}
             KeysEvent::Let { id, is_let } => self.is_let(*id, *is_let),
             _ => {}
         }
         let is_state = matches!(event, KeysEvent::State(_));
+        let has_all = is_state || matches!(event, KeysEvent::Networks { last: true, .. });
         self.setup.keys(event);
+        if has_all {
+            self.tell_page_of_networks();
+        }
         if is_state {
             self.keys_may_be_open();
         }
@@ -361,6 +373,7 @@ impl App {
     pub fn keys_lost(&mut self) {
         self.setup.keys_lost();
         self.arriving.networks.clear();
+        self.page_lost_keys();
         let card = self.arriving.card.as_ref();
         if card.is_some_and(|card| matches!(card.stage, Stage::Letting { .. })) {
             // Nothing was let, so the person agrees once more.
@@ -430,6 +443,21 @@ impl App {
         }
     }
 
+    pub(crate) fn networks_for_devices(&self) -> Networks {
+        let keys = &self.setup.keys;
+        Networks {
+            is_opening: keys.is_opening,
+            is_wrong: keys.is_wrong,
+            ..self.around().for_page()
+        }
+    }
+
+    /// What EvolOS proposes for the device of this talk.
+    fn guess(&self, met: &Met) -> Guess {
+        let rule = self.devices.wanted_wifi(met.known);
+        self.around().guess(&met.network, met.known.is_some(), rule)
+    }
+
     /// The Wi-Fi of this PC is another one, or it says more about it.
     pub(crate) fn note_wifi(&mut self) {
         if let WifiState::Joined {
@@ -444,6 +472,10 @@ impl App {
                 all.insert(0, name);
             }
         }
+        self.propose_again();
+    }
+
+    pub(crate) fn propose_again(&mut self) {
         // Nobody chose what the card says, so it can say something better now.
         let Some(card) = self.arriving.card.as_ref().filter(|card| !card.is_chosen) else {
             return;
@@ -560,7 +592,7 @@ impl App {
         }
         let met = self.arriving.met(port);
         met.is_some_and(|met| {
-            let guess = self.around().guess(&met.network, met.known.is_some());
+            let guess = self.guess(met);
             let waits = guess == Guess::Wait;
             !waits || met.beside_input || self.is_passive()
         })
@@ -594,7 +626,7 @@ impl App {
     /// What the card says first about a device, and the name of the Wi-Fi for its field.
     fn propose(&self, port: u32) -> Option<(Stage, Option<Way>, String)> {
         let met = self.arriving.met(port)?;
-        let guess = self.around().guess(&met.network, met.known.is_some());
+        let guess = self.guess(met);
         // What the person chose stays chosen, for example while they open their keys.
         let card = self.arriving.card.as_ref();
         let chosen = card.filter(|card| card.port == port && card.is_chosen);
@@ -650,6 +682,7 @@ impl App {
         };
         let old = self.arriving.card.as_ref().filter(|_| is_open);
         let is_chosen = old.is_some_and(|old| old.is_chosen && old.way == way);
+        let tag = old.filter(|_| is_chosen).and_then(|old| old.tag.clone());
         self.arriving.forget_secrets();
         self.arriving.card = Some(Card {
             port,
@@ -658,6 +691,7 @@ impl App {
             problem,
             is_hidden: false,
             is_chosen,
+            tag,
         });
         self.card_says_something_else(self.focus_of_arrival());
     }

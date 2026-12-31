@@ -2,10 +2,12 @@
 
 use evolos_chat::app::{Action, App, Effect};
 use evolos_device::{Change, Link, NetworkProblem, NetworkStatus, PublicKey, Rights};
+use evolos_devices_view::{Action as Page, WifiAct};
 use evolos_protocol::{
-    AutomationEvent, DeviceInfo, DeviceKind, DevicesEvent, DevicesRequest, DevicesState, KeysEvent,
-    KeysRequest, KeysState, KnownWifi, Measured, Met, Offers, PairingProblem, Sensor, Standing,
-    ThingId, Update, Updates, Watched, WindowEvent,
+    AutomationEvent, DeviceInfo, DeviceKind, DeviceWifi, DevicesEvent, DevicesRequest,
+    DevicesState, Key, KeysEvent, KeysRequest, KeysState, KnownWifi, Measured, Met, MoveState,
+    Offers, PairingProblem, Sensor, Standing, Tag, ThingId, Update, Updates, Watched, WifiName,
+    WifiRule, WindowEvent,
 };
 use evolos_setup::Effect as Request;
 use std::{path::Path, time::Duration};
@@ -63,6 +65,14 @@ pub fn show(folder: &Path) {
     keys(all, &["Garage", "Home", "Home office"], KeysState::Open);
     plug(all, 3, false);
     save(all, "choose");
+    all.pictures.app.device(rule_of_garage());
+    save(all, "choose-group");
+    // Behind "Not now" and the three names.
+    for _ in 0..4 {
+        press(all, evolos_protocol::keys::TAB);
+    }
+    press(all, evolos_protocol::keys::ENTER);
+    save(all, "offer-group");
     unplug(all, 3);
 
     keys(all, &[], KeysState::Locked);
@@ -89,6 +99,66 @@ pub fn show(folder: &Path) {
     wait(all, 0);
     wait(all, 4000);
     save(all, "works");
+    page(all);
+}
+
+/// The page "Wi-Fi" with the line and the bar of the chat around it.
+fn page(all: &mut Arriving) {
+    all.pictures.app.act(Action::Cancel);
+    keys(all, &["Garage", "Home"], KeysState::Open);
+    for (number, name, room) in [(1, "Gate", "Garage"), (2, "Freezer", "Garage")] {
+        let device = PublicKey([number; 32]);
+        all.pictures.app.device(DevicesEvent::Device(DeviceInfo {
+            key: device,
+            name: name.into(),
+            tags: vec![tag(room)],
+            ..light_sensor()
+        }));
+        all.pictures
+            .app
+            .device(DevicesEvent::DeviceWifi(DeviceWifi {
+                device,
+                has: Some(WifiName("Home".into())),
+                state: MoveState::Still,
+            }));
+    }
+    all.pictures.app.act(Action::OpenDevices);
+    all.pictures.app.change_device(Page::Wifi(WifiAct::Open));
+    save(all, "wifi-page");
+    all.pictures
+        .app
+        .change_device(Page::Wifi(WifiAct::Change(None)));
+    save(all, "wifi-networks");
+    all.pictures
+        .app
+        .change_device(Page::Wifi(WifiAct::Choose(0)));
+    save(all, "wifi-agree");
+}
+
+fn tag(room: &str) -> Tag {
+    Tag {
+        group: Some("Room".into()),
+        value: room.into(),
+    }
+}
+
+fn rule_of_garage() -> DevicesEvent {
+    DevicesEvent::WifiRules {
+        first: true,
+        rules: vec![WifiRule {
+            place: Some(tag("Garage")),
+            network: WifiName("Garage".into()),
+        }],
+        last: true,
+    }
+}
+
+fn press(all: &mut Arriving, usage: u8) {
+    all.pictures.app.window(WindowEvent::Key(Key {
+        usage,
+        ..Key::default()
+    }));
+    all.pictures.app.view();
 }
 
 fn save(all: &mut Arriving, name: &str) {

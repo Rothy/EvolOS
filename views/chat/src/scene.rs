@@ -163,7 +163,7 @@ impl App {
             Question::Sites => key_of(&self.web.asked.as_ref().map(|asked| asked.words())),
             Question::Share | Question::SignIn => self.sharing.question_key(),
             Question::Stopped => key_of(&self.shown_to.stopped()),
-            Question::Device => self.arriving.key(),
+            Question::Device => key_of(&(self.arriving.key(), self.groups_on_card())),
         }
     }
 

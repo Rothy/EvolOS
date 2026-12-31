@@ -24,7 +24,7 @@ The same answer covers these points:
 - One device goes first. The others follow only when EvolOS reaches it in the new Wi-Fi.
 - A move that a person confirmed may change the Wi-Fi also of devices where "Change the setup" is off. It may change only the Wi-Fi.
 
-Also on 2026-12-30, with "ja" ("yes"): the cell `devices` may see the password for a moment, and later firmware is to remember two Wi-Fi networks and go back by itself. The first is in [ADR 0076](0076-wi-fi-for-devices.md#the-cell-devices-sees-the-password-for-a-moment), the second in [ADR 0078](0078-two-networks-on-a-device.md).
+Also on 2026-12-30, with "ja" ("yes"): the cell `devices` may see the password for a moment, and later firmware is to remember two Wi-Fi networks and go back by itself. The first is in [ADR 0076](0076-wi-fi-for-devices.md#the-cell-devices-sees-the-password-for-a-moment), the second in [ADR 0081](0081-two-networks-on-a-device.md).
 
 ## Decision
 
@@ -140,7 +140,7 @@ Not tested: a real device, a real Wi-Fi and a real PC. The [scenes in QEMU](../.
 
 ## Not built
 
-- Using [firmware 0.10.0](0078-two-networks-on-a-device.md), which remembers two networks and stays in a new one only once EvolOS confirmed it. The place that tells a device to change and the one that judges the result are small and [apart from the rest](../../services/devices/src/device/moving.rs), so that they can be exchanged.
+- Using [firmware 0.10.0](0081-two-networks-on-a-device.md), which remembers two networks and stays in a new one only once EvolOS confirmed it. The place that tells a device to change and the one that judges the result are small and [apart from the rest](../../services/devices/src/device/moving.rs), so that they can be exchanged.
 - A new password for a Wi-Fi that keeps its name.
 - Handing passwords from one manager to another.
 

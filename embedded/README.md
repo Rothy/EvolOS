@@ -211,7 +211,7 @@ The network belongs to the device and never to the firmware, so it can be change
 
 ### A new password, or another network from far away
 
-From firmware 0.10.0 on, a device keeps two networks. Why: [ADR 0078](../docs/adr/0078-two-networks-on-a-device.md).
+From firmware 0.10.0 on, a device keeps two networks. Why: [ADR 0081](../docs/adr/0081-two-networks-on-a-device.md).
 
 **Before you change the password in the router,** tell each device the new one. It stays in the network and goes on with the new password as soon as the old one fails:
 

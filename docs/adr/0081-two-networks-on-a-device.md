@@ -1,4 +1,4 @@
-# ADR 0078: A device keeps two Wi-Fi networks and goes back by itself
+# ADR 0081: A device keeps two Wi-Fi networks and goes back by itself
 
 - **Status:** Proposed. What the maintainer decided on 2026-12-30 and 2026-12-31 is marked, everything else is a proposal
 - **Date:** 2026-12-31

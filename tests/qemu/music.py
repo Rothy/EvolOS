@@ -102,10 +102,8 @@ def play_music(guest: Guest, person, card: MusicStick) -> None:
 
     guest.expect("[hda] sound 8086:293e: codec", BOOT_TIMEOUT)
     person.finish_setup()
-    chat = person.look()
-    person.ask("show my music")
-    person.wait("the music", lambda now: now != chat)
     person.look()
+    install_player(guest, person)
     person.press("down")
     for _ in range(TRIES):
         log = len(guest.output)
@@ -141,4 +139,51 @@ def play_music(guest: Guest, person, card: MusicStick) -> None:
     guest.expect("Failed(Unreadable)", REPLY_TIMEOUT, log)
     was_busy(guest.output)
     person.look()
+    remove_player(guest, person)
     person.shut_down()
+
+
+def install_player(guest: Guest, person) -> None:
+    """A new EvolOS has no player, and offers it to whoever wants music."""
+    from boot_test import REPLY_TIMEOUT
+
+    chat = person.look()
+    assert "start player" not in guest.output, "nobody installed it"
+    person.ask("show my music")
+    person.wait("the question whether to install the player", lambda now: now != chat)
+    question = person.look()
+    assert "player is installed" not in guest.output, "nobody agreed"
+    log = len(guest.output)
+    person.press("shift-tab")
+    guest.key("ret")
+    guest.expect("player is installed", REPLY_TIMEOUT, log)
+    guest.expect("start player", REPLY_TIMEOUT, log)
+    guest.expect("[storage] saved ", REPLY_TIMEOUT, log)
+    person.wait("the music", lambda now: now not in (chat, question))
+    person.look()
+
+
+def remove_player(guest: Guest, person) -> None:
+    from boot_test import REPLY_TIMEOUT, Picture
+
+    log = len(guest.output)
+    person.ask("show parts")
+    person.wait("EvolOS Setup", Picture.shows_setup)
+    person.look()
+    person.press("ret")  # Into the section
+    person.press("ret")  # Remove
+    person.look()
+    assert "player is removed" not in guest.output, "nobody agreed"
+    person.press("shift-tab")
+    guest.key("ret")
+    guest.expect("player is removed", REPLY_TIMEOUT, log)
+    guest.expect("end player", REPLY_TIMEOUT, log)
+    person.look()
+    person.close_setup()
+    chat = person.look()
+    person.ask("show my music")
+    person.wait("the question whether to install the player", lambda now: now != chat)
+    person.look()
+    assert "start player" not in guest.output[log:], "it came back by itself"
+    guest.key("esc")
+    person.wait("the chat", lambda now: now == chat)

@@ -7,6 +7,7 @@ publish = false
 description = "Shows what remains until it is done"
 
 [dependencies]
+evolos-actions = { path = "../../sdk/actions" }
 evolos-elements = { path = "../../elements" }
 evolos-protocol = { path = "../../sdk/protocol" }
 evolos-setup = { path = "../setup" }

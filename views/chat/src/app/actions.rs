@@ -190,7 +190,7 @@ impl App {
     }
 
     /// Asks the user first where the action needs it.
-    pub(super) fn request(&mut self, call: Call, by_user: bool) {
+    pub(crate) fn request(&mut self, call: Call, by_user: bool) {
         self.model_wants = false;
         let asks = match call.consent() {
             Consent::Never => false,
@@ -211,9 +211,17 @@ impl App {
         if self.question.take().is_some() {
             self.focus = None;
         }
+        if let Call::Do(id) = call {
+            self.begin_job(id);
+        }
         self.setup.run(call);
         match call {
-            Call::SetKeyboard(_) | Call::SetTimeZone(Some(_)) => {}
+            Call::SetKeyboard(_)
+            | Call::SetTimeZone(Some(_))
+            | Call::Set(..)
+            | Call::Undo
+            | Call::Do(_) => {}
+            Call::OpenPage(page) => self.lead_to(page),
             Call::SetTimeZone(None) => self.open_zones(""),
             Call::SetAddress(_) | Call::CheckNetwork => self.open(Section::Network),
             Call::FindModels(_) => {
@@ -322,6 +330,7 @@ impl App {
         } else if let Some(wish) = self.music_wish(&text) {
             self.editor.clear();
             self.follow_music(&wish);
+        } else if self.follow_order(&text) {
         } else if let Some(is_on) = wanted_camera(&text) {
             self.order_camera(is_on);
         } else if let Some(address) = web::typed(&text) {
@@ -447,11 +456,9 @@ fn command(text: &str) -> Option<Action> {
         "network" | "show network" | "wifi" | "wi fi" | "wlan" | "show wifi" | "show networks"
         | "connect to wifi" | "join wifi" => Some(Action::Open(Section::Network)),
         "models" | "show models" => Some(Action::Open(Section::Model)),
-        "sound" | "show sound" | "volume" | "test sound" | "test the sound" => {
-            Some(Action::Open(Section::Sound))
-        }
+        "sound" | "show sound" | "volume" => Some(Action::Open(Section::Sound)),
         "sharing" | "show sharing" => Some(Action::Open(Section::Sharing)),
-        "updates" | "show updates" | "check for updates" => Some(Action::Open(Section::Updates)),
+        "updates" | "show updates" => Some(Action::Open(Section::Updates)),
         "install evolos" | "disks" | "show disks" => Some(Action::Open(Section::Place)),
         "check network" | "check internet" => Some(Action::CheckNetwork),
         other => wanted_layout(other).map(|layout| Action::Run(Call::SetKeyboard(layout))),

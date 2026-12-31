@@ -32,9 +32,9 @@ pub fn session() -> Session<LanguageModel<'static>> {
         thread::yield_now();
     }
     POOL.activate(helpers);
-    let memory = memory(LanguageModel::memory_needed(model, TOKENS));
+    let memory = memory(LanguageModel::memory_needed(model, TOKENS, true));
     let engine =
-        LanguageModel::new(model, TOKENS, memory, 1, |_| {}).expect("the model does not fit");
+        LanguageModel::new(model, TOKENS, true, memory, 1, |_| {}).expect("the model does not fit");
     Session::new(engine, || {
         static BEGAN: OnceLock<Instant> = OnceLock::new();
         BEGAN.get_or_init(Instant::now).elapsed()

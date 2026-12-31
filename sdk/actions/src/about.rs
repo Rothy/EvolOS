@@ -2,7 +2,16 @@
 
 use alloc::{format, string::String, vec::Vec};
 
-use crate::{ACTIONS, Action, OPEN_VIEW};
+use crate::{
+    ACTIONS, Action, OPEN_VIEW,
+    job::DO,
+    page::OPEN_PAGE,
+    setting::{CHANGE_SETTING, UNDO},
+};
+
+/// The small model takes other orders for one to open a view, so it learns how to do that only
+/// together with the names of the views. For the others, its place for orders has no room.
+const NOT_AMONG_ORDERS: [&str; 5] = [OPEN_VIEW, OPEN_PAGE, DO, CHANGE_SETTING, UNDO];
 
 const WHO: &str = "You are the friendly assistant built into EvolOS, a free, open source \
     operating system with its own kernel, made by a community.";
@@ -16,10 +25,10 @@ const ACTING: &str = "You control this computer with your functions. If the user
     Answer those without mentioning EvolOS.";
 
 const SCREEN: &str = "The screen shows this chat. The gear at the top right opens EvolOS Setup \
-    with all settings. EvolOS has no other programs and no files yet.";
+    with all settings.";
 
-const VIEWS: &str = "EvolOS at the top left opens the views, which are the small tools of the \
-    user.";
+const VIEWS: &str = "EvolOS at the top left opens the menu with the views of EvolOS, such as \
+    Automation, Devices, Tasks and Music, and with those that the user built.";
 
 const TALKING: &str = "You answer questions about anything, explain things and write texts of \
     every kind. Answer in plain language and keep it short. If you do not know something, say so. \
@@ -52,20 +61,28 @@ fn tools(actions: impl Iterator<Item = &'static Action>) -> String {
     tools.join("\n")
 }
 
-/// What a model reads before a conversation: where it is, and what it can do
-/// here.
+/// What a strong model reads before a conversation: where it is, and what it can do here.
 pub fn about() -> String {
-    let tools = tools(ACTIONS.iter());
+    with_tools(tools(ACTIONS.iter()))
+}
+
+/// For a model on this computer that reads slowly and never learned to make calls. It knows
+/// what the small model knows, and the views.
+pub fn about_briefly() -> String {
+    let is_known =
+        |action: &&Action| action.name == OPEN_VIEW || !NOT_AMONG_ORDERS.contains(&action.name);
+    with_tools(tools(ACTIONS.iter().filter(is_known)))
+}
+
+fn with_tools(tools: String) -> String {
     format!("{WHO} {TALKING}\n\n{SCREEN} {VIEWS} {HANDBOOK}\n\n{SOMETIMES}\n{tools}\n\n{ONLY_THEN}")
 }
 
 /// Only for the decision whether a message is an order. As the start of a
 /// conversation, it leads many models to a call for every question.
-///
-/// A small model takes other orders for one to open a view, so it learns how to
-/// do that only together with the names of the views.
 pub fn about_orders() -> String {
-    let tools = tools(ACTIONS.iter().filter(|action| action.name != OPEN_VIEW));
+    let is_known = |action: &&Action| !NOT_AMONG_ORDERS.contains(&action.name);
+    let tools = tools(ACTIONS.iter().filter(is_known));
     format!("{WHO} {ACTING}\n\n{SCREEN} {HANDBOOK}\n\n{BEFORE_TOOLS}{tools}{AFTER_TOOLS}")
 }
 
@@ -81,16 +98,27 @@ mod tests {
 
     #[test]
     fn a_model_knows_every_action() {
-        for text in [about(), about_orders()] {
+        let missing = |text: String| -> Vec<&str> {
             let knows = |action: &&Action| text.contains(&format!("\n{}\n", action.describe()));
-            let missing: Vec<&str> = ACTIONS
-                .iter()
-                .filter(|one| !knows(one))
-                .map(|one| one.name)
-                .collect();
-            assert!(missing.is_empty() || missing == [OPEN_VIEW]);
+            let all = ACTIONS.iter().filter(|one| !knows(one));
+            all.map(|one| one.name).collect()
+        };
+        assert!(missing(about()).is_empty());
+        assert_eq!(missing(about_orders()), NOT_AMONG_ORDERS);
+        assert_eq!(missing(about_briefly()), NOT_AMONG_ORDERS[1..]);
+        for text in [about_briefly(), about_orders()] {
             assert!(text.len() < 5000, "reading {} bytes takes time", text.len());
         }
-        assert!(about().contains(OPEN_VIEW));
+        // Every question to a strong model brings this.
+        let length = about().len();
+        assert!(length < 9000, "{length} bytes cost money and time");
+    }
+
+    /// With more, a small model does not act at all, because its place for orders is full. The
+    /// test of the real model counts the tokens: 1024 are possible, and one is about 4 bytes.
+    #[test]
+    fn the_orders_fit_into_their_place() {
+        let length = about_orders().len();
+        assert!(length < 4090, "{length} bytes are too many");
     }
 }

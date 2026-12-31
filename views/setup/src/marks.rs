@@ -4,10 +4,11 @@
 
 use alloc::vec::Vec;
 use core::fmt::Debug;
+use evolos_actions::{Call, Change};
 use evolos_elements::paint::Rect;
 use evolos_protocol::{ModelOffer, ModelState, UpdateState};
 
-use crate::{Action, Field, Setup, key_of};
+use crate::{Action, Field, Setup, key_of, shown};
 
 /// What an element does. Two are the same only if both numbers are.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -100,7 +101,7 @@ impl Marked for Setup {
                 Some(UpdateState::Available { version, .. }) => version.as_str(),
                 _ => "",
             }),
-            Action::Mute => key_of(&self.loudness().map(|(.., is_muted)| is_muted)),
+            Action::Run(Call::Set(id, Change::Flip)) => key_of(&self.now(id).ok().map(shown)),
             Action::ChooseWifi(place) => key_of(&self.wifi.name_at(place)),
             Action::JoinWifi | Action::LeaveWifi | Action::MakeKeys => key_of(&self.wifi.names()),
             Action::Write(Field::WifiPassword | Field::NewPassphrase) => key_of(&self.wifi.names()),
@@ -123,7 +124,6 @@ impl Marked for Setup {
             | Action::Update(_)
             | Action::FindUpdate
             | Action::StopUpdate
-            | Action::Volume(_)
             | Action::TrySound
             | Action::ShareDriver(_)
             | Action::RemoveDriver(_)

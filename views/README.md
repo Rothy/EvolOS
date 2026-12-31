@@ -12,6 +12,10 @@ A view is what you see for a task. It arranges [elements](../elements/README.md)
 | What the chat knows, and what other cells tell it | [`chat/src/app.rs`](chat/src/app.rs) |
 | How user and model talk | [`chat/src/app/conversation.rs`](chat/src/app/conversation.rs) |
 | What buttons and orders do | [`chat/src/app/actions.rs`](chat/src/app/actions.rs), for Setup [`setup/src/state/actions.rs`](setup/src/state/actions.rs) |
+| What the AI can do of what a button does | `reach.rs` in each view, and what is missing in all of them [`chat/src/reach.rs`](chat/src/reach.rs) |
+| A page, or something that happens once, for a button, a sentence and the AI | [`sdk/actions/src/page.rs`](../sdk/actions/src/page.rs) and [`job.rs`](../sdk/actions/src/job.rs), with the texts in [`chat/src/orders.rs`](chat/src/orders.rs) |
+| How the small model finds an order with short questions | [`sdk/actions/src/tree.rs`](../sdk/actions/src/tree.rs) |
+| A setting that a button, a sentence and the AI change in the same way | [`sdk/actions/src/setting.rs`](../sdk/actions/src/setting.rs), and where Setup keeps it [`setup/src/values.rs`](setup/src/values.rs) |
 | What mouse and keyboard do | [`chat/src/app/input.rs`](chat/src/app/input.rs), for Setup [`setup/src/state/input.rs`](setup/src/state/input.rs) |
 | How the chat builds, opens and changes views | [`chat/src/made.rs`](chat/src/made.rs) |
 | How the chat opens web pages | [`chat/src/web.rs`](chat/src/web.rs) |
@@ -41,6 +45,7 @@ You can look at the result [without starting EvolOS](../docs/testing.md#use-it-b
 
 - A view uses the colors and font sizes of the style and never its own.
 - If another view could use a part too, make it an element.
+- The AI can do what a person can. A new kind of button says in `reach.rs` how the AI gets there, or EvolOS does not build: [ADR 0079](../docs/adr/0079-the-ai-can-do-what-a-person-can.md).
 - A view never asks for rights and never imitates a message of the system.
 
 The views here are programs. A language model can also describe a view in data, which everybody can share safely. The format is in [`sdk/views`](../sdk/views). A strong model on another computer writes it [in parts](../sdk/parts/README.md), with processes that EvolOS runs in its own [interpreter](../sdk/script/README.md). [`made`](made) shows both kinds and does what they say. Each runs in a cell of its own. The chat opens it below the header of EvolOS and keeps the last four running. An older one starts from the beginning.

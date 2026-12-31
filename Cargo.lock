@@ -1566,6 +1566,7 @@ dependencies = [
 name = "evolos-analysis-view"
 version = "0.1.0"
 dependencies = [
+ "evolos-actions",
  "evolos-device",
  "evolos-elements",
  "evolos-protocol",
@@ -1840,7 +1841,7 @@ dependencies = [
 
 [[package]]
 name = "evolos-espressif"
-version = "0.9.1"
+version = "0.10.0"
 dependencies = [
  "embassy-executor",
  "embassy-futures",
@@ -2335,6 +2336,7 @@ dependencies = [
 name = "evolos-tasks-view"
 version = "0.1.0"
 dependencies = [
+ "evolos-actions",
  "evolos-elements",
  "evolos-protocol",
  "evolos-setup",

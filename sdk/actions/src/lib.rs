@@ -12,19 +12,30 @@ mod about;
 mod camera;
 mod computer;
 mod devices;
+mod job;
+mod page;
 mod plan;
+mod reach;
+mod setting;
+pub mod tree;
 mod view;
 mod wish;
 
-pub use about::{about, about_orders, about_talking};
+pub use about::{about, about_briefly, about_orders, about_talking};
 pub use camera::{CAMERA_ACTIONS, about_camera, names_camera, wanted_camera};
 pub use computer::RemoteComputer;
 pub use devices::{
     DEVICE_ACTIONS, DeviceFunction, FunctionName, about_devices, is_written_in, wanted_state,
 };
+pub use job::{JOBS, Job, JobId, job_wish};
+pub use page::{PAGES, Page, PageId, page_wish};
 pub use plan::{
     AUTOMATION_ACTIONS, NoWish, OneDay, PlanWish, StartWish, about_automation, asks_for_answer,
     is_about_plans, is_only_once, may_be_later, may_be_plan, names_state, plan_wish, wanted_plan,
+};
+pub use reach::{Buttons, Reach};
+pub use setting::{
+    Change, Range, SETTINGS, Setting, SettingId, SettingWish, Value as SettingValue, setting_wish,
 };
 pub use view::{Step, VIEW_ACTIONS, about_view, view_change, view_steps};
 pub use wish::{is_wish_for_change, is_wish_for_view};
@@ -34,9 +45,12 @@ use camera::SHOW_CAMERA;
 use core::net::Ipv4Addr;
 use evolos_protocol::{Address, Addressing};
 use evolos_zones::{Zone, named};
+use job::DO;
+use page::OPEN_PAGE;
 use plan::{CHANGE_AUTOMATION, MAKE_AUTOMATION, REMOVE_AUTOMATION};
 use serde::{Deserialize, Deserializer, de::Error};
 use serde_json::Value;
+use setting::{CHANGE_SETTING, UNDO};
 use view::{CHANGE_VIEW, STEPS, USE_VIEW};
 
 /// What nearly every home network uses.
@@ -70,6 +84,12 @@ pub enum Kind {
     Loose,
     /// What to do in a view, see [`Step`].
     Steps,
+    /// The name of one of the [`SETTINGS`].
+    Setting,
+    /// The name of one of the [`PAGES`].
+    Page,
+    /// The name of one of the [`JOBS`].
+    Job,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -94,7 +114,7 @@ const LAYOUTS: &[Choice] = &[
 
 const OPEN_VIEW: &str = "open_view";
 
-pub static ACTIONS: [Action; 12] = [
+pub static ACTIONS: [Action; 16] = [
     Action {
         name: "set_keyboard",
         description: "Switches the keyboard layout of this computer, also if letters are mixed up \
@@ -194,6 +214,49 @@ pub static ACTIONS: [Action; 12] = [
         }],
     },
     Action {
+        name: OPEN_PAGE,
+        description: "Shows a page of EvolOS",
+        parameters: &[Parameter {
+            name: "page",
+            description: "",
+            kind: Kind::Page,
+            required: true,
+        }],
+    },
+    Action {
+        name: DO,
+        description: "Does one of these things on this computer",
+        parameters: &[Parameter {
+            name: "what",
+            description: "",
+            kind: Kind::Job,
+            required: true,
+        }],
+    },
+    Action {
+        name: CHANGE_SETTING,
+        description: "Changes a setting of this computer",
+        parameters: &[
+            Parameter {
+                name: "setting",
+                description: "",
+                kind: Kind::Setting,
+                required: true,
+            },
+            Parameter {
+                name: "value",
+                description: "The new value",
+                kind: Kind::Loose,
+                required: true,
+            },
+        ],
+    },
+    Action {
+        name: UNDO,
+        description: "Takes the last change of a setting back",
+        parameters: &[],
+    },
+    Action {
         name: "restart",
         description: "Restarts this computer",
         parameters: &[],
@@ -230,11 +293,20 @@ impl Parameter {
                 ("string", format!(", \"enum\": [{values}]"))
             }
             Kind::Steps => ("array", format!(", {STEPS}")),
+            Kind::Setting => ("string", format!(", \"enum\": [{}]", setting::names())),
+            Kind::Page => ("string", format!(", \"enum\": [{}]", page::names())),
+            Kind::Job => ("string", format!(", \"enum\": [{}]", job::names())),
             _ => ("string", String::new()),
         };
+        let description = match self.kind {
+            Kind::Setting => setting::descriptions(),
+            Kind::Page => page::descriptions(),
+            Kind::Job => job::descriptions(),
+            _ => self.description.into(),
+        };
         format!(
-            r#""{}": {{"type": "{kind}", "description": "{}"{more}}}"#,
-            self.name, self.description
+            r#""{}": {{"type": "{kind}", "description": "{description}"{more}}}"#,
+            self.name
         )
     }
 }
@@ -302,14 +374,39 @@ fn words(text: &str) -> Vec<String> {
         .collect()
 }
 
+/// What somebody wants in few words: without those that every order can have, such as in "Open
+/// the tasks, please".
+fn ordered(text: &str) -> Vec<String> {
+    const SMALL: [&str; 43] = [
+        "please", "ok", "okay", "now", "hey", "open", "show", "go", "to", "the", "this", "my",
+        "me", "all", "a", "page", "section", "settings", "bitte", "jetzt", "mal", "öffne",
+        "öffnen", "zeig", "zeige", "zeigen", "geh", "zu", "zur", "zum", "mir", "mein", "meine",
+        "meinen", "meinem", "der", "die", "das", "den", "dem", "alle", "ein", "eine",
+    ];
+    let mut words = words(&text.replace('-', " "));
+    // "Settings" alone means something.
+    if words.len() > 1 {
+        words.retain(|word| !SMALL.contains(&word.as_str()));
+    }
+    words
+}
+
+fn says(words: &[String], phrases: &[&str]) -> bool {
+    let is_said = |phrase: &&str| phrase.split(' ').eq(words.iter().map(String::as_str));
+    !words.is_empty() && phrases.iter().any(is_said)
+}
+
+/// A longer word may have an ending, such as "deutsches".
+fn has_one_of(words: &[String], names: &[&str]) -> bool {
+    let is_one =
+        |word: &String, one: &str| word == one || one.chars().count() > 4 && word.starts_with(one);
+    let mut all = names.iter();
+    all.any(|one| words.iter().any(|word| is_one(word, one)))
+}
+
 impl Choice {
-    /// A longer word may have an ending, such as "deutsches".
     fn is_in(&self, words: &[String]) -> bool {
-        let is_one = |word: &String, one: &str| {
-            word == one || one.chars().count() > 4 && word.starts_with(one)
-        };
-        let mut all = self.words.iter();
-        all.any(|one| words.iter().any(|word| is_one(word, one)))
+        has_one_of(words, self.words)
     }
 }
 
@@ -378,6 +475,11 @@ pub enum Call {
     ReadDevice(DeviceFunction),
     SwitchDevice(DeviceFunction, bool),
     ShowCamera,
+    OpenPage(PageId),
+    Do(JobId),
+    Set(SettingId, Change),
+    /// Takes the last change of a setting back.
+    Undo,
     Restart,
     ShutDown,
 }
@@ -414,6 +516,10 @@ impl Call {
             Call::ReadDevice(_) => "read_device",
             Call::SwitchDevice(..) => "switch_device",
             Call::ShowCamera => SHOW_CAMERA,
+            Call::OpenPage(_) => OPEN_PAGE,
+            Call::Do(_) => DO,
+            Call::Set(..) => CHANGE_SETTING,
+            Call::Undo => UNDO,
             Call::Restart => "restart",
             Call::ShutDown => "shut_down",
         }
@@ -427,6 +533,7 @@ impl Call {
             | Call::ShowHardware
             | Call::MakeTool
             | Call::OpenView
+            | Call::OpenPage(_)
             // What happens in a view stays in it.
             | Call::UseView
             | Call::ChangeView
@@ -441,7 +548,10 @@ impl Call {
             | Call::SetAddress(Addressing::Automatic)
             | Call::FindModels(_)
             | Call::SwitchDevice(..)
-            | Call::ShowCamera => Consent::ForOthers,
+            | Call::ShowCamera
+            | Call::Set(..)
+            | Call::Undo => Consent::ForOthers,
+            Call::Do(id) => id.job().consent,
             Call::SetAddress(_) | Call::Restart | Call::ShutDown => Consent::Always,
         }
     }
@@ -494,6 +604,11 @@ fn written(answer: &str) -> Option<Option<Written>> {
         },
         None => names_action(text).then(|| Written::read(text)),
     }
+}
+
+/// Whether an action has this name.
+pub fn is_action(name: &str) -> bool {
+    all().any(|action| action.name == name)
 }
 
 /// Also the ones that a model learns only with a device, a camera, an open view or
@@ -611,6 +726,14 @@ impl Written {
                 _ => None,
             },
             SHOW_CAMERA => Some(Call::ShowCamera),
+            OPEN_PAGE => page::called(self.argument("page")?).map(Call::OpenPage),
+            DO => job::called(self.argument("what")?).map(Call::Do),
+            CHANGE_SETTING => {
+                let (id, change) =
+                    setting::called(self.argument("setting")?, self.arguments.get("value"))?;
+                Some(Call::Set(id, change))
+            }
+            UNDO => Some(Call::Undo),
             "restart" => Some(Call::Restart),
             "shut_down" => Some(Call::ShutDown),
             _ => None,
@@ -695,6 +818,19 @@ mod tests {
             ("{}", Answer::Call(Call::ShowHardware)),
             (r#"{"what": "Pizza"}"#, Answer::Call(Call::MakeTool)),
             (r#"{"name": "Amazon"}"#, Answer::Call(Call::OpenView)),
+            (
+                r#"{"page": "tasks"}"#,
+                Answer::Call(Call::OpenPage(PageId::Tasks)),
+            ),
+            (
+                r#"{"what": "next_song"}"#,
+                Answer::Call(Call::Do(JobId::NextSong)),
+            ),
+            (
+                r#"{"setting": "volume", "value": "louder"}"#,
+                Answer::Call(Call::Set(SettingId::Volume, Change::More)),
+            ),
+            ("{}", Answer::Call(Call::Undo)),
             ("{}", Answer::Call(Call::Restart)),
             ("{}", Answer::Call(Call::ShutDown)),
         ];
@@ -740,13 +876,22 @@ mod tests {
             for parameter in action.parameters {
                 let property = &properties[parameter.name];
                 assert_eq!(property["type"], "string");
-                assert_eq!(property["description"], parameter.description);
+                if !matches!(parameter.kind, Kind::Setting | Kind::Page | Kind::Job) {
+                    assert_eq!(property["description"], parameter.description);
+                }
                 let is_required = required.contains(&parameter.name.into());
                 assert_eq!(is_required, parameter.required);
             }
         }
         let layout = &read(&ACTIONS[0])["parameters"]["properties"]["layout"];
         assert_eq!(layout["enum"], serde_json::json!(["us", "german"]));
+        let change = ACTIONS.iter().find(|one| one.name == CHANGE_SETTING);
+        let setting = &read(change.unwrap())["parameters"]["properties"]["setting"];
+        for (place, one) in SETTINGS.iter().enumerate() {
+            assert_eq!(setting["enum"][place], one.name);
+            let description = setting["description"].as_str().unwrap();
+            assert!(description.contains(one.description));
+        }
     }
 
     #[test]

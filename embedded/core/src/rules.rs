@@ -171,6 +171,7 @@ impl<B: Board> Node<B> {
     /// decides how exact all times are.
     pub fn run(&mut self) {
         let now = self.board.milliseconds();
+        self.network.step(now);
         for index in 0..self.functions.len() {
             let function = &self.functions[index];
             let Kind::Output { active_low, .. } = function.kind else {

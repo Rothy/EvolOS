@@ -1,12 +1,16 @@
 //! What the model learns with a question, and what its answer may cause.
 
 use alloc::{format, string::String, vec::Vec};
-use evolos_actions::{self as actions, Answer, Call, Layout};
+use evolos_actions::{self as actions, Answer, Call, Consent, Layout};
 use evolos_handbook as handbook;
 use evolos_protocol::{Addressing, NetworkState};
 use evolos_setup::{Setup, layout_name, models, network};
 
-use crate::devices::{quoted, state};
+use crate::{
+    devices::{quoted, state},
+    orders::texts_of,
+    settings,
+};
 
 /// What the chat shows if the answer was a call that cannot be used.
 pub const UNUSABLE: &str = "That did not work. Please say it in other words.";
@@ -45,6 +49,7 @@ pub fn context(question: &str, setup: &Setup, did: Option<&str>, in_words: bool)
     if network::is_meant(question) {
         text += &network::facts(&setup.network);
     }
+    text += &setup.facts(question);
     if in_words {
         text += "Answer in words. I do not want a tool.\n";
     }
@@ -125,6 +130,9 @@ pub fn is_named(call: Call, question: &str) -> bool {
     match call {
         Call::SetKeyboard(_) => is_about(&KEYBOARD),
         Call::SetTimeZone(Some(zone)) => is_about(&CLOCK) && zone.is_in(question),
+        Call::Set(id, change) => change.is_written_in(id, question),
+        Call::Do(id) => id.is_meant_in(question),
+        Call::Undo => is_about(&["undo", "take", "back", "rückgängig", "zurück"]),
         _ => false,
     }
 }
@@ -162,6 +170,12 @@ pub fn sentence(call: Call, is_named: bool) -> String {
         }
         Call::SwitchDevice(function, on) => format!("Switch {} {}?", quoted(&function), state(on)),
         Call::ShowCamera => "Open the camera?".into(),
+        Call::OpenPage(page) => format!("Opened: {}.", page.page().title),
+        Call::Do(id) if is_named || id.job().consent == Consent::Never => texts_of(id).done.into(),
+        Call::Do(id) => texts_of(id).question.into(),
+        Call::Set(id, change) => settings::told(id, change, is_named),
+        Call::Undo if is_named => "The last change is taken back.".into(),
+        Call::Undo => "Take the last change back?".into(),
         Call::Restart => "Restart this PC?".into(),
         Call::ShutDown => "Shut down this PC?".into(),
     }
@@ -171,7 +185,9 @@ pub fn sentence(call: Call, is_named: bool) -> String {
 pub(crate) mod tests {
     use super::*;
     use crate::app::tests::{enter, started};
-    use crate::{app::Effect, drivers::tests::plug, music::tests::play_music};
+    use crate::{
+        app::Effect, drivers::tests::plug, music::tests::play_music, settings::tests::plug_speakers,
+    };
     use evolos_protocol::{Address, NetworkStage, TimeEvent, TimeSource};
     use evolos_setup::Section;
     use evolos_zones::named;
@@ -303,6 +319,11 @@ pub(crate) mod tests {
                 if topic.name == "music" {
                     play_music(&mut app);
                 }
+                if topic.name == "sound" {
+                    plug_speakers(&mut app);
+                    enter(&mut app, "quieter");
+                }
+                let loudness = app.setup.loudness();
                 enter(&mut app, text);
                 let is_about_music = app
                     .take_effects()
@@ -316,7 +337,8 @@ pub(crate) mod tests {
                     true
                 } else {
                     let after = (app.view, app.setup.layout, app.setup.clock.zone.name);
-                    app.question.is_some() || app.shown.is_some() || before != after
+                    let has_changed = before != after || loudness != app.setup.loudness();
+                    app.question.is_some() || app.shown.is_some() || has_changed
                 };
                 assert!(is_understood, "{} says {text:?}", topic.name);
             }

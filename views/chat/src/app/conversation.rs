@@ -14,7 +14,7 @@ use alloc::{
     format,
     string::{String, ToString},
 };
-use evolos_actions::{Answer, Call, may_be_call, view_name};
+use evolos_actions::{Answer, Call, Consent, may_be_call, view_name};
 use evolos_protocol::{End, ModelEvent, ModelRequest, Speed, parts};
 
 impl App {
@@ -216,9 +216,17 @@ impl App {
                     && self.is_harmless(function)
                     && !self.asked_for_later()
             }
+            // What it chose can be taken back.
+            Ok(call @ (Call::Set(..) | Call::Undo | Call::Do(_))) => {
+                let is_strong = self.setup.models.writer.is_some();
+                (is_strong || wish::is_named(*call, &self.asked))
+                    && call.consent() != Consent::Always
+                    && !self.asked_for_later()
+            }
             Ok(call) => wish::is_named(*call, &self.asked),
             Err(_) => false,
         };
+        let call = call.and_then(|call| self.with_value(call));
         let text = match &call {
             Ok(call) => sentence(*call, is_named),
             Err(problem) => problem.clone(),

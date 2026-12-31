@@ -76,3 +76,42 @@ pub enum NetworkProblem {
     /// From 200 on, the maker of the chip counts.
     Reason(u8),
 }
+
+/// Which of the networks that a device knows. The names are not enough, because
+/// after a new password both can be the same.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Used {
+    /// The device begins with it after every start.
+    First,
+    /// The one it tries if the first does not work.
+    Second,
+    /// Not saved. The device leaves it again unless somebody confirms it.
+    Trial,
+}
+
+/// What the device knows about networks, never with a password.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Networks {
+    pub first: Option<NetworkName>,
+    pub second: Option<NetworkName>,
+    /// The one it is in, or tries now.
+    pub used: Option<Used>,
+    /// In how many seconds the device goes back if nobody confirms the trial.
+    pub back_in: Option<u32>,
+    /// Gone as soon as this network works or somebody changes something.
+    pub last: Option<Failed>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Failed {
+    pub which: Used,
+    pub name: NetworkName,
+    pub trouble: Trouble,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Trouble {
+    Problem(NetworkProblem),
+    /// It worked, but nobody confirmed it in time.
+    NotConfirmed,
+}

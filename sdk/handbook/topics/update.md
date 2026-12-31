@@ -4,4 +4,4 @@
 >
 > Covers: Updates
 
-Open EvolOS Setup, or write `updates`. Under **Updates**, choose **Off**, **Manual** or **Automatic**. With Manual, press **Look for a new version**. EvolOS loads only what changed from GitHub and checks its signature. It never restarts by itself. If the new version does not work, the one before comes back. If the screen stays dark after the update, switch the PC off within half a minute and on again. Settings, keys and models stay. If this build gets no updates, copy EFI and EVOLOS from github.com/Rothy/EvolOS.
+Under **Updates** in Setup, choose **Off**, **Manual** or **Automatic**. With Manual, write `check for updates`, then `install the update`. EvolOS loads what changed from GitHub and checks its signature. It never restarts by itself. If the new version does not work, the one before comes back. If the screen stays dark, switch the PC off within half a minute and on again. Settings, keys and models stay. If this build gets no updates, copy EFI and EVOLOS from github.com/Rothy/EvolOS.

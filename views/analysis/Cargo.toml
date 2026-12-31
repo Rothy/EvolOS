@@ -7,6 +7,7 @@ publish = false
 description = "Leads a person from an old device to its second life"
 
 [dependencies]
+evolos-actions = { path = "../../sdk/actions" }
 evolos-device = { path = "../../sdk/device" }
 evolos-elements = { path = "../../elements" }
 evolos-protocol = { path = "../../sdk/protocol" }

@@ -5,6 +5,7 @@ extern crate alloc;
 
 #[cfg(test)]
 mod changes;
+mod sun;
 mod table;
 
 use alloc::{format, string::String, vec::Vec};
@@ -45,6 +46,8 @@ pub struct Zone {
     pub name: &'static str,
     /// Countries and other places with this time, separated by commas.
     pub places: &'static str,
+    /// Where its city is, in minutes of arc to the north and to the east. UTC has none.
+    city_at: Option<(i16, i16)>,
     /// Minutes ahead of UTC outside of summer time.
     pub standard: i16,
     summer: Option<&'static Summer>,
@@ -167,6 +170,11 @@ impl Zone {
     pub fn city(&self) -> String {
         let (_, city) = self.name.rsplit_once('/').unwrap_or(("", self.name));
         city.replace('_', " ")
+    }
+
+    /// Whether anybody knows when the sun rises and sets there.
+    pub fn has_sun(&self) -> bool {
+        self.city_at.is_some()
     }
 
     /// Whether a text contains the city or one of the places.

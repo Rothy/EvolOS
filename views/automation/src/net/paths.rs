@@ -73,7 +73,7 @@ impl<'a> Names<'a> {
 /// Which device is not in the net, if any.
 fn owner_of_start(start: &PlanStart) -> Option<&[u8; 16]> {
     match start {
-        PlanStart::At { .. } | PlanStart::Once { .. } => None,
+        PlanStart::At { .. } | PlanStart::Once { .. } | PlanStart::Sun { .. } => None,
         PlanStart::Contact { thing: id, .. } | PlanStart::Value { sensor: id, .. } => {
             Some(&id.owner)
         }
@@ -168,6 +168,7 @@ impl Automation {
             None => Begins::Nothing,
             Some(PlanStart::At { .. }) => Begins::Time,
             Some(PlanStart::Once { .. }) => Begins::Once,
+            Some(PlanStart::Sun { .. }) => Begins::Sun,
             Some(PlanStart::Contact { thing, on }) => match self.open_while(thing) {
                 Some(open) if open == *on => Begins::Opens,
                 Some(_) => Begins::Closes,
@@ -224,6 +225,18 @@ impl Automation {
                 let end = End {
                     about: about.clone(),
                     ..End::new(key, Kind::Times, words::time(*minute))
+                };
+                (end, about, Vec::new())
+            }
+            Some(&PlanStart::Sun { sets, after, days }) => {
+                let about = words::days(days);
+                let today = self.today().and_then(|day| self.by_sun(day, sets, after));
+                let by_sun = today.map(|(_, minute)| minute);
+                let name = words::sun_today(sets, after, by_sun);
+                let end = End {
+                    about: about.clone(),
+                    by_sun,
+                    ..End::new(Key::Sun(sets, after, days), Kind::Times, name)
                 };
                 (end, about, Vec::new())
             }
@@ -303,14 +316,21 @@ impl Automation {
         let (minute, days) = match start {
             Some(PlanStart::At { minute, days }) => (*minute, *days),
             Some(PlanStart::Once { minute, .. }) => (*minute, 0),
+            Some(PlanStart::Sun { days, .. }) => (0, *days),
             _ => (0, 0),
+        };
+        let sun = match start {
+            Some(&PlanStart::Sun { sets, after, .. }) => words::by_sun(sets, after),
+            _ => String::new(),
         };
         let day = match start {
             Some(PlanStart::Once { day, .. }) => words::day_in_sentence(*day, self.today()),
             _ => String::new(),
         };
         let (name, value) = match start {
-            None | Some(PlanStart::At { .. } | PlanStart::Once { .. }) => (None, String::new()),
+            None | Some(PlanStart::At { .. } | PlanStart::Once { .. } | PlanStart::Sun { .. }) => {
+                (None, String::new())
+            }
             Some(PlanStart::Contact { thing, .. }) => {
                 let name = words::capital(&self.name_of(names, thing));
                 (Some(name), String::new())
@@ -331,6 +351,7 @@ impl Automation {
             minute,
             days,
             day,
+            sun,
             value,
             target: target.map(|name| words::capital(&name)),
             does,

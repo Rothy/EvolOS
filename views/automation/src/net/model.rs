@@ -17,6 +17,9 @@ pub(crate) enum Key {
     Time(u16, u8),
     /// A single time: the day and the minute, as in [`evolos_protocol::PlanStart::Once`].
     Once(u32, u16),
+    /// Whether the sun sets, the minutes after that, and the days, as in
+    /// [`evolos_protocol::PlanStart::Sun`].
+    Sun(bool, i16, u8),
     Contact(ThingId),
     Value(ThingId, Side, i32),
     /// The same without any limit.
@@ -109,6 +112,8 @@ pub(crate) struct End {
     /// The worst one of its paths.
     pub state: State,
     pub paths: usize,
+    /// When the sun does it today, in minutes since midnight.
+    pub by_sun: Option<u16>,
 }
 
 #[derive(Clone, Debug)]
@@ -212,6 +217,16 @@ impl End {
             place: 0,
             state: State::Works,
             paths: 0,
+            by_sun: None,
+        }
+    }
+
+    /// The minute of the day and the days, if it comes again and again.
+    fn time(&self) -> Option<(u16, u8)> {
+        match self.key {
+            Key::Time(minute, days) => Some((minute, days)),
+            Key::Sun(_, _, days) => Some((self.by_sun.unwrap_or(u16::MAX), days)),
+            _ => None,
         }
     }
 
@@ -219,13 +234,14 @@ impl End {
     /// time of day. The most days come first.
     pub fn compare(&self, other: &End) -> Ordering {
         let kinds = self.kind.cmp(&other.kind);
-        let times = match (&self.key, &other.key) {
-            (Key::Time(one, days), Key::Time(two, others)) => {
-                one.cmp(two).then_with(|| others.cmp(days))
+        let is_once = |end: &End| matches!(end.key, Key::Once(..));
+        let times = match (self.time(), other.time()) {
+            (Some((one, days)), Some((two, others))) => {
+                one.cmp(&two).then_with(|| others.cmp(&days))
             }
-            (Key::Once(..), Key::Once(..)) => self.key.cmp(&other.key),
-            (Key::Once(..), Key::Time(..)) => Ordering::Less,
-            (Key::Time(..), Key::Once(..)) => Ordering::Greater,
+            (None, Some(_)) if is_once(self) => Ordering::Less,
+            (Some(_), None) if is_once(other) => Ordering::Greater,
+            _ if is_once(self) && is_once(other) => self.key.cmp(&other.key),
             _ => Ordering::Equal,
         };
         let names = || in_order(&self.name, &other.name);

@@ -10,6 +10,7 @@ use evolos_elements::{
     layout::Size,
     paint::Rect,
     scene::{Button, Look},
+    select::Choice,
     style::{
         BESIDE, BODY, BUTTON, EDGE, GAP, MUTED, NEAR, PINK, RADIUS, RAISED, RAISED_MORE, SMALL,
         STROKE, TEXT,
@@ -19,7 +20,7 @@ use evolos_protocol::{EVERY_DAY, PlanDoes, PlanStart, WORKDAYS};
 
 use super::{
     draft::{Dial, Draft, DraftStep},
-    editor::{act, centered_buttons},
+    editor::{act, centered, centered_buttons},
     sentence::Part,
     words,
 };
@@ -28,6 +29,8 @@ use crate::{state::Action, view::Scene};
 /// Large enough for a finger, and to be read from far away.
 const NUMBER: Size = Size(34, 44);
 const DIAL: (i32, i32) = (64, 52);
+/// The width of "90 minutes before sunset".
+const SUN: i32 = 260;
 
 /// The way from a time to a contact, and back.
 pub(super) fn draw_other_start(scene: &mut Scene, at: At) -> i32 {
@@ -81,22 +84,91 @@ fn draw_clock(scene: &mut Scene, (x, y): (i32, i32), minute: u16, dials: [Dial; 
 /// The width of a clock.
 const CLOCK: i32 = 2 * (2 * BUTTON + DIAL.0 + 4) + 14;
 
-/// Without a clock, nobody knows which day the next one is, so there is no single time.
-pub(super) fn draw_time(scene: &mut Scene, at: At, draft: &Draft, has_clock: bool) -> i32 {
-    let (minute, days, is_once) = match draft.start {
-        Some(PlanStart::At { minute, days }) => (minute, days, false),
-        Some(PlanStart::Once { day, minute }) => (minute, 1 << words::weekday(day.into()), true),
+/// What the view knows about the place of the person.
+pub(super) struct Known {
+    /// Without a clock, nobody knows which day the next one is, so there is no single time.
+    pub has_clock: bool,
+    pub has_sun: bool,
+    /// When the sun does today what the draft wants.
+    pub today: Option<u16>,
+}
+
+pub(super) fn draw_time(scene: &mut Scene, at: At, draft: &Draft, known: &Known) -> i32 {
+    let (days, is_once) = match draft.start {
+        Some(PlanStart::At { days, .. } | PlanStart::Sun { days, .. }) => (days, false),
+        Some(PlanStart::Once { day, .. }) => (1 << words::weekday(day.into()), true),
         _ => return 0,
     };
     let mut flow = Flow::new(at);
-    flow.add(|at| {
-        let x = at.x + ((at.width - CLOCK) / 2).max(0);
-        draw_clock(scene, (x, at.y), minute, [Dial::Hour, Dial::Minute]);
-        DIAL.1
-    });
-    flow.add(|at| draw_days(scene, at, days, is_once, has_clock));
+    if known.has_sun {
+        flow.add(|at| draw_sun_or_clock(scene, at, draft));
+    }
+    match draft.start {
+        Some(PlanStart::At { minute, .. } | PlanStart::Once { minute, .. }) => {
+            flow.add(|at| {
+                let x = at.x + ((at.width - CLOCK) / 2).max(0);
+                draw_clock(scene, (x, at.y), minute, [Dial::Hour, Dial::Minute]);
+                DIAL.1
+            });
+        }
+        Some(PlanStart::Sun { sets, after, .. }) => {
+            flow.add(|at| draw_sun(scene, at, &words::by_sun(sets, after)));
+            if let Some(minute) = known.today {
+                let text = words::today_at(minute);
+                flow.near(|at| centered(scene, at, SMALL, Face::Regular, MUTED, &text));
+            }
+        }
+        _ => {}
+    }
+    flow.add(|at| draw_days(scene, at, days, is_once, known.has_clock));
     flow.add(|at| draw_other_start(scene, at));
     flow.height()
+}
+
+fn draw_sun_or_clock(scene: &mut Scene, at: At, draft: &Draft) -> i32 {
+    let choices = [
+        (DraftStep::Clock, words::TIME_OF_DAY),
+        (DraftStep::Sun(false), words::SUNRISE),
+        (DraftStep::Sun(true), words::SUNSET),
+    ];
+    let selected = match draft.start {
+        Some(PlanStart::Sun { sets, .. }) => 1 + usize::from(sets),
+        _ => 0,
+    };
+    let mut own = 0;
+    for (_, label) in choices {
+        own = scene.button_width(label).max(own);
+    }
+    let own = (own * choices.len() as i32).min(at.width);
+    let place = At::new(at.x + (at.width - own) / 2, at.y, own);
+    let choices = choices.map(|(did, label)| Choice::new(label, Some(act(did))));
+    scene.segments(place, "", &choices, Some(selected))
+}
+
+/// Earlier, how it is now, and later.
+fn draw_sun(scene: &mut Scene, at: At, text: &str) -> i32 {
+    let own = SUN.min(at.width - 2 * (BUTTON + NEAR));
+    let x = at.x + (at.width - own) / 2;
+    let area = Rect::new(x, at.y, own, DIAL.1);
+    for (up, icon, x) in [
+        (false, Icon::Minus, x - NEAR - BUTTON),
+        (true, Icon::Plus, x + own + NEAR),
+    ] {
+        let step = Some(act(DraftStep::Turn(Dial::Sun, up)));
+        let rect = Rect::new(x, at.y + (DIAL.1 - BUTTON) / 2, BUTTON, BUTTON);
+        scene.shortened_button(rect, &Button::new(step, "", Look::Quiet).icon(icon));
+    }
+    let turn = act(DraftStep::Dial(Dial::Sun));
+    let is_hovered = scene.active(area, RADIUS, turn);
+    scene.fill(area, RADIUS, if is_hovered { RAISED_MORE } else { RAISED });
+    let has_focus = scene.focus == Some(turn);
+    let (edge, width) = if has_focus { (PINK, STROKE) } else { (EDGE, 1) };
+    scene.outline(area, RADIUS, edge, width);
+    let text = scene.shortened(BODY, Face::Bold, text, own - 2 * NEAR);
+    let width = scene.fonts.width(BODY.style(Face::Bold), &text) as i32;
+    let place = (x + (own - width) / 2, at.y + (DIAL.1 - BODY.1) / 2);
+    scene.text(place, BODY, Face::Bold, TEXT, &text);
+    DIAL.1
 }
 
 fn draw_days(scene: &mut Scene, at: At, days: u8, is_once: bool, has_clock: bool) -> i32 {

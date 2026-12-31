@@ -8,7 +8,9 @@ use evolos_elements::{
     flow::Scroll,
     font::Fonts,
 };
-use evolos_protocol::{KnownPlan, LONGEST, MINUTES_OF_DAY, Plan, PlanDoes, PlanStart, Target};
+use evolos_protocol::{
+    KnownPlan, LONGEST, MINUTES_OF_DAY, MOST_FROM_SUN, Plan, PlanDoes, PlanStart, Target,
+};
 
 use super::{choices::Row, kind::Kind, sentence::Part, state::Step, words};
 use crate::state::Action;
@@ -18,6 +20,8 @@ const MOST_LETTERS: usize = 40;
 const MOST_DIGITS: usize = 10;
 /// Minutes for one click.
 const MINUTES: u16 = 5;
+/// The same before and after sunset.
+const BY_SUN: i16 = 15;
 
 /// A number that a person can turn and write.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -28,6 +32,8 @@ pub enum Dial {
     FromMinute,
     ToHour,
     ToMinute,
+    /// How long before or after sunrise or sunset.
+    Sun,
     /// How long something stays on, in minutes.
     Long,
     Limit,
@@ -56,6 +62,10 @@ pub enum DraftStep {
     Days(u8),
     /// Only one time, on the next day that fits.
     Once,
+    /// At sunset, or at sunrise.
+    Sun(bool),
+    /// At a time of day, and not by the sun.
+    Clock,
     Long(u32),
     AnyTime,
     Done,
@@ -220,9 +230,10 @@ impl Draft {
         self.search.clear();
         self.scroll = Scroll::default();
         self.begins = match (&self.start, part) {
-            (Some(PlanStart::At { .. } | PlanStart::Once { .. }), Some(Part::Start)) => {
-                Some(Kind::Times)
-            }
+            (
+                Some(PlanStart::At { .. } | PlanStart::Once { .. } | PlanStart::Sun { .. }),
+                Some(Part::Start),
+            ) => Some(Kind::Times),
             (Some(PlanStart::Contact { .. }), Some(Part::Start)) => Some(Kind::Contacts),
             (Some(PlanStart::Value { .. }), Some(Part::Start)) => Some(Kind::Values),
             _ => None,
@@ -276,6 +287,16 @@ impl Draft {
             return self.read_number();
         }
         self.agree();
+        if let (Dial::Sun, Some(PlanStart::Sun { after, .. })) = (dial, &mut self.start) {
+            let next = if up {
+                (after.div_euclid(BY_SUN) + 1) * BY_SUN
+            } else {
+                (*after - 1).div_euclid(BY_SUN) * BY_SUN
+            };
+            let most = MOST_FROM_SUN as i16;
+            *after = next.clamp(-most, most);
+            return;
+        }
         let is_hour = dial.is_hour();
         let Some(minute) = self.minute(dial) else {
             return;

@@ -53,6 +53,7 @@ impl Automation {
         let start = match key.clone() {
             Key::Time(minute, days) => Some(PlanStart::At { minute, days }),
             Key::Once(day, minute) => Some(PlanStart::Once { day, minute }),
+            Key::Sun(sets, after, days) => Some(PlanStart::Sun { sets, after, days }),
             Key::Contact(id) => Some(self.start_with(id)),
             Key::Value(sensor, side, at) => Some(PlanStart::Value { sensor, side, at }),
             Key::Measured(id) => self.limit_near(&id),
@@ -172,6 +173,9 @@ impl Automation {
         match key {
             Some(Key::Time(minute, days)) => draft.start = Some(PlanStart::At { minute, days }),
             Some(Key::Once(day, minute)) => draft.start = Some(PlanStart::Once { day, minute }),
+            Some(Key::Sun(sets, after, days)) => {
+                draft.start = Some(PlanStart::Sun { sets, after, days });
+            }
             Some(Key::Contact(id)) => draft.start = Some(self.start_with(id)),
             Some(Key::Value(sensor, side, at)) => {
                 draft.start = Some(PlanStart::Value { sensor, side, at });
@@ -258,6 +262,20 @@ impl Automation {
         };
         let has_focus = self.focus.is_some();
         let now = self.day_and_minute();
+        let has_sun = self.has_sun();
+        // Whoever wants a time in place of the sun begins with the one that they see.
+        let start = self
+            .net
+            .draft
+            .as_ref()
+            .and_then(|draft| draft.start.as_ref());
+        let by_sun = match (start, now) {
+            (Some(start @ &PlanStart::Sun { sets, after, .. }), Some(now)) => {
+                let today = self.by_sun(now.0, sets, after);
+                today.map(|(_, minute)| (minute, self.next_time(start)))
+            }
+            _ => None,
+        };
         let Some(draft) = &mut self.net.draft else {
             return;
         };
@@ -279,7 +297,11 @@ impl Automation {
                     draft.begin_with(morning);
                 }
                 draft.show(Some(Part::Time));
-                next = Some(step(DraftStep::Dial(Dial::Hour)));
+                let dial = match draft.start {
+                    Some(PlanStart::Sun { .. }) => Dial::Sun,
+                    _ => Dial::Hour,
+                };
+                next = Some(step(DraftStep::Dial(dial)));
             }
             DraftStep::Begins(kind) => {
                 (draft.begins, draft.rows) = (Some(kind), None);
@@ -332,23 +354,47 @@ impl Automation {
             }
             DraftStep::Turn(dial, up) => draft.turn(dial, up),
             DraftStep::Day(chosen) => match (&mut draft.start, now) {
-                (Some(PlanStart::At { days, .. }), _) => *days ^= 1 << chosen.min(6),
+                (Some(PlanStart::At { days, .. } | PlanStart::Sun { days, .. }), _) => {
+                    *days ^= 1 << chosen.min(6);
+                }
                 (Some(PlanStart::Once { day, minute }), Some(now)) => {
                     *day = next_day(now, *minute, Some(chosen.min(6)));
                 }
                 _ => {}
             },
-            DraftStep::Days(days) => {
-                if let Some(PlanStart::At { minute, .. } | PlanStart::Once { minute, .. }) =
-                    draft.start
-                {
+            DraftStep::Days(new) => match &mut draft.start {
+                Some(PlanStart::Sun { days, .. }) => *days = new,
+                Some(PlanStart::At { minute, .. } | PlanStart::Once { minute, .. }) => {
+                    let (minute, days) = (*minute, new);
                     draft.start = Some(PlanStart::At { minute, days });
                 }
-            }
+                _ => {}
+            },
             DraftStep::Once => {
-                if let (Some(PlanStart::At { minute, .. }), Some(now)) = (&draft.start, now) {
-                    let (day, minute) = (next_day(now, *minute, None), *minute);
+                let once = match (&draft.start, now) {
+                    (Some(PlanStart::At { minute, .. }), Some(now)) => {
+                        Some((next_day(now, *minute, None), *minute))
+                    }
+                    _ => by_sun.and_then(|(_, next)| next),
+                };
+                if let Some((day, minute)) = once {
                     draft.start = Some(PlanStart::Once { day, minute });
+                }
+            }
+            DraftStep::Sun(sets) => {
+                let (days, after) = match draft.start {
+                    Some(PlanStart::At { days, .. }) => (days, 0),
+                    Some(PlanStart::Sun { days, after, .. }) => (days, after),
+                    _ => (EVERY_DAY, 0),
+                };
+                if has_sun {
+                    draft.start = Some(PlanStart::Sun { sets, after, days });
+                }
+            }
+            DraftStep::Clock => {
+                if let Some(PlanStart::Sun { days, .. }) = draft.start {
+                    let minute = by_sun.map_or(MORNING, |(minute, _)| minute);
+                    draft.start = Some(PlanStart::At { minute, days });
                 }
             }
             DraftStep::Long(seconds) => {
@@ -415,6 +461,9 @@ impl Automation {
             PlanStart::Once { day, minute } => (day, minute) <= now,
             _ => false,
         };
+        if matches!(plan.start, PlanStart::Sun { .. }) && !self.has_sun() {
+            return Some(words::NO_PLACE);
+        }
         match plan.check() {
             Ok(()) if self.day_and_minute().is_some_and(is_over) => Some(words::IS_OVER),
             Ok(()) => None,

@@ -101,7 +101,7 @@ const WEEK: [&str; 7] = [
     "sun sunday sundays su so sonntag sonntags",
 ];
 
-fn has(all: &str, word: &str) -> bool {
+pub(super) fn has(all: &str, word: &str) -> bool {
     all.split(' ').any(|one| one == word)
 }
 

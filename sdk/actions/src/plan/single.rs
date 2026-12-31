@@ -34,11 +34,17 @@ const MORE_NUMBERS: [(&str, &str); 4] = [
 /// Parts of an hour, in minutes.
 const PARTS: [(&str, u32); 4] = [
     (
-        "half an hour|half a hour|a half hour|einer halben stunde",
+        "half an hour|half a hour|a half hour|einer halben stunde|eine halbe stunde",
         30,
     ),
-    ("a quarter of an hour|einer viertelstunde", 15),
-    ("three quarters of an hour|einer dreiviertelstunde", 45),
+    (
+        "a quarter of an hour|einer viertelstunde|eine viertelstunde",
+        15,
+    ),
+    (
+        "three quarters of an hour|einer dreiviertelstunde|eine dreiviertelstunde",
+        45,
+    ),
     (
         "an hour and a half|one and a half hours|anderthalb stunden",
         90,

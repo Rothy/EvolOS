@@ -3,15 +3,16 @@
 use alloc::vec::Vec;
 use core::{mem::take, time::Duration};
 use evolos_elements::flow::{Scroll, Stop};
-use evolos_protocol::AutomationRequest;
+use evolos_protocol::{AutomationRequest, PlanStart};
 use evolos_setup::key_of;
+use evolos_zones::Zone;
 
 use super::{
     devices::{EditStep, NetEdit},
     draft::{Draft, DraftStep},
     kind::Kind,
     model::{End, Key, Model, Source},
-    words::Clock,
+    words::{self, Clock},
 };
 use crate::{
     nets::About,
@@ -219,6 +220,42 @@ impl Automation {
 
     pub(super) fn today(&self) -> Option<u32> {
         self.day_and_minute().map(|(day, _)| day)
+    }
+
+    fn place(&self) -> Option<&'static Zone> {
+        evolos_zones::find(self.nets.zone()?)
+    }
+
+    /// Whether anybody knows when the sun rises and sets here.
+    pub(super) fn has_sun(&self) -> bool {
+        self.place().is_some_and(Zone::has_sun)
+    }
+
+    /// The day and the minute on the wall that are so many minutes after the sun sets on
+    /// this day, or rises. In the far north, it can be the day after.
+    pub(super) fn by_sun(&self, day: u32, sets: bool, after: i16) -> Option<(u32, u16)> {
+        let place = self.place()?;
+        let at = place.sun(day.into(), sets)? + i64::from(after);
+        let offset = place.local(u64::try_from(at).ok()? * 60_000).offset_minutes;
+        let local = u64::try_from(at + i64::from(offset)).ok()?;
+        Some((u32::try_from(local / 1440).ok()?, (local % 1440) as u16))
+    }
+
+    /// When a time or the sun starts something next. Days are as in [`PlanStart::At`].
+    pub(super) fn next_time(&self, start: &PlanStart) -> Option<(u32, u16)> {
+        let now = self.day_and_minute()?;
+        let days = match *start {
+            PlanStart::At { days, .. } | PlanStart::Sun { days, .. } => days,
+            _ => return None,
+        };
+        let is_on = |day: &u32| days >> words::weekday(u64::from(*day)) & 1 == 1;
+        let some = (now.0.saturating_sub(1)..=now.0 + 7).filter(is_on);
+        let mut times = some.filter_map(|day| match *start {
+            PlanStart::Sun { sets, after, .. } => self.by_sun(day, sets, after),
+            PlanStart::At { minute, .. } => Some((day, minute)),
+            _ => None,
+        });
+        times.find(|time| *time > now)
     }
 
     /// The net or the devices in it, and not the list of things.

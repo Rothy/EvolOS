@@ -327,6 +327,36 @@ fn a_time_of_day_switches_and_the_zone_is_saved() {
 }
 
 #[test]
+fn a_plan_with_the_sun_needs_a_place_and_comes_back_after_a_restart() {
+    quiet_and_busy(|| {
+        let mut home = Home::with_door(None);
+        let start = PlanStart::Sun {
+            sets: false,
+            after: 0,
+            days: EVERY_DAY,
+        };
+        home.make_plan(&Plan {
+            start,
+            ..at(0, PlanDoes::TurnsOn)
+        });
+        home.set_clock(MONDAY);
+        assert_eq!(home.state_of(1), PlanState::Ready);
+        // UTC is a time, but no place.
+        home.ask(AutomationRequest::Zone("UTC".into()));
+        assert_eq!(home.state_of(1), PlanState::NoTime);
+        home.ask(AutomationRequest::Zone("Europe/Berlin".into()));
+        let state = home.kept.pop().unwrap();
+
+        let mut home = Home::with_door(Some(&state));
+        home.set_clock(MONDAY);
+        assert_eq!(home.state_of(1), PlanState::Ready);
+        // The sun rises at 08:12 there.
+        assert_eq!(home.pass(2 * 3600), []);
+        assert_eq!(home.pass(1800), lamp(true));
+    });
+}
+
+#[test]
 fn the_zone_is_saved_with_the_first_plan_and_not_before() {
     quiet_and_busy(|| {
         let zone = "Europe/Berlin";

@@ -277,8 +277,8 @@ fn what_is_missing_is_asked_once() {
             "When should it happen?",
         ),
         (
-            r#"{"when": "sunset", "what": "lamp", "does": "on"}"#,
-            "Sunrise and sunset",
+            r#"{"when": "dusk", "what": "lamp", "does": "on"}"#,
+            "Should it happen at sunrise or at sunset?",
         ),
         (r#"{"when": "7:00", "what": "lamp"}"#, "Should it turn on"),
         (
@@ -333,6 +333,7 @@ fn every_sentence_asks_at_most_one_thing() {
         (NoPlan::Unknown(nasty()), 1),
         (NoPlan::Several(nasty()), 1),
         (NoPlan::Unfit(nasty()), 0),
+        (NoPlan::NoPlace, 0),
         (NoPlan::Unsaved, 0),
         (NoPlan::Saving, 0),
         (NoPlan::Gone, 0),
@@ -738,6 +739,37 @@ fn a_single_time_is_read_without_a_model() {
     );
 }
 
+#[test]
+fn sunset_is_read_without_a_model_once_the_place_is_known() {
+    let mut app = at_net();
+    app.settings(evolos_protocol::SettingsEvent::AllSent);
+    app.show(View::Chat);
+    let sentence = "Turn the lamp on 30 minutes before sunset";
+    enter(&mut app, sentence);
+    let hint = |app: &App| app.hint.clone().unwrap().0;
+    assert!(hint(&app).contains("where you are"), "{}", hint(&app));
+    app.editor.clear();
+    let berlin = evolos_zones::named("Berlin");
+    app.act(Action::Run(evolos_actions::Call::SetTimeZone(berlin)));
+    enter(&mut app, sentence);
+    assert_eq!(app.view, View::Automation);
+    assert_eq!(hint(&app), "Here it is. Look at it and select Save.");
+    app.view();
+    app.take_effects();
+    app.change_thing(ThingChange::Net(Step::Draft(DraftStep::Save)));
+    let effects = app.take_effects();
+    let start = effects.iter().find_map(|effect| match effect {
+        Effect::Automation(AutomationRequest::SavePlan { plan, .. }) => Some(&plan.start),
+        _ => None,
+    });
+    let expected = PlanStart::Sun {
+        sets: true,
+        after: -30,
+        days: evolos_protocol::EVERY_DAY,
+    };
+    assert_eq!(start, Some(&expected));
+}
+
 /// A model can make a daily one out of it, and that must not look like what was wished.
 #[test]
 fn a_wish_for_one_time_does_not_get_a_daily_one_without_a_word() {
@@ -816,7 +848,7 @@ fn nothing_for_later_is_switched_at_once() {
     for text in [
         "Turn the lamp off at half past seven",
         "Turn the lamp off at 7",
-        "Turn the lamp on at sunset",
+        "Turn the lamp on at dusk",
         "Schalte die lamp um halb acht aus",
         "lamp off in 10 minutes",
         "lamp off at 10 pm",

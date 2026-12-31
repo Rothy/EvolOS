@@ -153,7 +153,7 @@ impl Running {
             return Known::Never;
         };
         match &one.plan.start {
-            PlanStart::At { .. } | PlanStart::Once { .. } => Known::Never,
+            PlanStart::At { .. } | PlanStart::Once { .. } | PlanStart::Sun { .. } => Known::Never,
             PlanStart::Contact { thing, on } => match self.contacts.get(thing) {
                 Some(Contact { lost: Some(at), .. }) => Known::NotSince(*at),
                 Some(contact) => Known::Is(contact.on == *on),

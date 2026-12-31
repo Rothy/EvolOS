@@ -445,6 +445,57 @@ fn a_single_time_is_the_next_one_that_fits() {
     assert_eq!(view.propose(&over, Meant::New), Err(NoPlan::Over));
 }
 
+#[test]
+fn sunset_needs_a_place_and_a_single_one_becomes_its_time() {
+    // Friday, 1 January 2027, 12:30 on the wall.
+    const FRIDAY: u32 = 20_819;
+    let sunset = StartWish::Sun {
+        sets: true,
+        after: -30,
+        days: EVERY_DAY,
+    };
+    let mut view = home();
+    view.set_clock(Some((u64::from(FRIDAY) * 1440 + 750) * 60_000));
+    let propose = |view: &mut Automation, start: &StartWish| {
+        view.propose(&wish(start.clone(), "lamp"), Meant::New)
+            .map(|()| view.net.draft.as_ref().unwrap().start.clone().unwrap())
+    };
+    let once = |sets, day| StartWish::SunOnce {
+        sets,
+        after: 0,
+        day,
+    };
+    let today = once(true, OneDay::Ahead(0));
+    // UTC is a time, but no place.
+    for zone in [None, Some("UTC")] {
+        if let Some(zone) = zone {
+            view.set_zone(zone);
+        }
+        for start in [&sunset, &today] {
+            assert_eq!(propose(&mut view, start), Err(NoPlan::NoPlace));
+        }
+    }
+    view.set_zone("Europe/Berlin");
+    let expected = PlanStart::Sun {
+        sets: true,
+        after: -30,
+        days: EVERY_DAY,
+    };
+    assert_eq!(propose(&mut view, &sunset), Ok(expected));
+    assert!(says(&mut view, "30 minutes before sunset"));
+    let at = |day, minute| Ok(PlanStart::Once { day, minute });
+    assert_eq!(propose(&mut view, &today), at(FRIDAY, 963));
+    let sunrise = once(false, OneDay::Ahead(0));
+    assert_eq!(propose(&mut view, &sunrise), Err(NoPlan::Over));
+    for (day, ahead) in [(OneDay::Next(4), 0), (OneDay::Next(0), 3)] {
+        let found = propose(&mut view, &once(true, day));
+        assert!(
+            matches!(found, Ok(PlanStart::Once { day, .. }) if day == FRIDAY + ahead),
+            "{found:?}"
+        );
+    }
+}
+
 /// "Ten minutes later" is about what the person sees.
 #[test]
 fn a_sentence_changes_the_proposal_that_is_open() {

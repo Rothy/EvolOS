@@ -24,6 +24,8 @@ const AGAIN: &str =
 const OVER: &str = "This time is over today. Which time do you mean?";
 const NO_TIME: &str = "EvolOS does not know what time it is. Connect it to the internet, and \
     choose your time zone in Setup. Then say it again.";
+const NO_PLACE: &str = "EvolOS does not know where you are, so it cannot tell when the sun rises and \
+    sets. Choose your time zone in Setup, then say it again.";
 const GOES: &str = "Should this automation go? Answer in the view.";
 const IS_GONE: &str = "This automation does not exist any more.";
 const NOT_SAVED: &str = "What is open here is not saved yet, so Cancel is enough to leave it.";
@@ -37,7 +39,7 @@ pub(crate) const SAY_MORE: &str = "Say what should happen by itself, such as \"T
 /// What to do with a proposal. A model can make something that comes again out of a wish for
 /// a single time.
 fn here(asked: &str, wish: &PlanWish) -> &'static str {
-    let comes_again = matches!(wish.start, StartWish::At { .. });
+    let comes_again = matches!(wish.start, StartWish::At { .. } | StartWish::Sun { .. });
     if comes_again && is_only_once(asked) {
         AGAIN
     } else {
@@ -56,7 +58,7 @@ pub(super) fn missing(what: NoWish) -> &'static str {
             "When should it happen? Say a time such as 22:00 or 7 pm, or name a contact or a value."
         }
         NoWish::Sun => {
-            "Sunrise and sunset cannot start anything yet. Which time should it be instead?"
+            "Should it happen at sunrise or at sunset? You can also say 30 minutes before sunset."
         }
         NoWish::State => {
             "How should the contact or the value be? Say on or off, or a limit such as above 25."
@@ -102,6 +104,7 @@ pub(super) fn why_not(problem: &NoPlan) -> (String, bool) {
         }
         NoPlan::Over => (OVER.into(), true),
         NoPlan::NoTime => (NO_TIME.into(), false),
+        NoPlan::NoPlace => (NO_PLACE.into(), false),
         NoPlan::Unsaved => (
             "The automation that is open is not saved yet. Save or cancel it first, then say it \
              again."
@@ -179,6 +182,7 @@ impl App {
         if self.view != View::Automation {
             self.automation.look_away();
         }
+        self.tell_zone();
         // It hears of the time only while it is open.
         self.automation.set_clock(self.setup.clock.on_the_wall());
         self.automation.propose(wish, about)

@@ -6,6 +6,7 @@ mod later;
 mod parts;
 mod plain;
 mod single;
+mod sun;
 mod when;
 
 use alloc::{
@@ -19,6 +20,7 @@ use crate::{Action, Arguments, Choice, Kind, Parameter, written};
 pub use later::{is_only_once, may_be_later};
 use parts::{days, is_about_the_sun, limit, minute, minute_of_end, opening, seconds, state};
 pub use plain::{asks_for_answer, is_about_plans, may_be_plan, names_state, wanted_plan};
+use sun::{by_sun, sun_does};
 
 pub(crate) const MAKE_AUTOMATION: &str = "make_automation";
 pub(crate) const CHANGE_AUTOMATION: &str = "change_automation";
@@ -50,6 +52,18 @@ pub enum StartWish {
     },
     /// Minutes from now, also a single time.
     Soon(u32),
+    /// As in [`evolos_protocol::PlanStart::Sun`].
+    Sun {
+        sets: bool,
+        after: i16,
+        days: u8,
+    },
+    /// The same a single time.
+    SunOnce {
+        sets: bool,
+        after: i16,
+        day: OneDay,
+    },
     Contact {
         name: String,
         on: bool,
@@ -82,7 +96,7 @@ pub struct PlanWish {
 pub enum NoWish {
     /// What starts it.
     Start,
-    /// Sunrise and sunset, which are no start yet.
+    /// Something about the sun, but not when it rises or sets.
     Sun,
     /// How the contact or the value has to be.
     State,
@@ -129,7 +143,7 @@ const DOES: &[Choice] = &[
 const PLAN: &[Parameter] = &[
     Parameter {
         name: "when",
-        description: "What starts it: a time such as 22:00, in 10 minutes, or the name of a contact or value",
+        description: "What starts it: a time such as 22:00, in 10 minutes, sunset, 30 minutes before sunrise, or the name of a contact or value",
         kind: Kind::Text,
         required: true,
     },
@@ -220,14 +234,22 @@ pub fn plan_wish(answer: &str) -> Option<Result<PlanWish, NoWish>> {
 
 fn read(all: &Arguments) -> Result<PlanWish, NoWish> {
     let when = text(all, "when", NoWish::Start)?.ok_or(NoWish::Start)?;
-    let is = text(all, "is", NoWish::State)?;
+    let mut is = text(all, "is", NoWish::State)?;
     let on_days = text(all, "days", NoWish::Days)?;
     let from = text(all, "only_from", NoWish::Between)?;
     let to = text(all, "only_to", NoWish::Between)?;
 
     let soon = when.strip_prefix("in ").and_then(single::from_now);
     let time = minute(&when);
-    let is_time = soon.is_some() || time.is_some();
+    let does = |is: &String| sun_does(&format!("{when} {is}").to_lowercase());
+    let sun = match is.as_ref().and_then(does) {
+        Some(sun) => {
+            is = None;
+            Some(sun)
+        }
+        None => by_sun(&when).or_else(|| sun_does(&when.to_lowercase())),
+    };
+    let is_time = soon.is_some() || time.is_some() || sun.is_some();
     if is_time && (is.is_some() || from.is_some() || to.is_some()) {
         return Err(NoWish::OnlyWithoutTime);
     }
@@ -236,6 +258,16 @@ fn read(all: &Arguments) -> Result<PlanWish, NoWish> {
         StartWish::Soon(minutes)
     } else if let Some((minute, day)) = time.zip(one_day) {
         StartWish::Once { minute, day }
+    } else if let Some((sun, day)) = sun.zip(one_day) {
+        let (sets, after) = (sun.sets, sun.after);
+        StartWish::SunOnce { sets, after, day }
+    } else if let Some(sun) = sun {
+        let days = on_days.map_or(Some(EVERY_DAY), |text| days(&text));
+        StartWish::Sun {
+            sets: sun.sets,
+            after: sun.after,
+            days: days.ok_or(NoWish::Days)?,
+        }
     } else if let Some(minute) = time {
         let days = on_days.map_or(Some(EVERY_DAY), |text| days(&text));
         StartWish::At {

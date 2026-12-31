@@ -177,6 +177,30 @@ impl Automation {
                 let minute = (at % 1440) as u16;
                 Ok(PlanStart::Once { day, minute })
             }
+            &StartWish::Sun { sets, after, days } => {
+                let start = PlanStart::Sun { sets, after, days };
+                self.has_sun().then_some(start).ok_or(NoPlan::NoPlace)
+            }
+            // The person sees which time that is.
+            &StartWish::SunOnce { sets, after, day } => {
+                let now = self.day_and_minute().ok_or(NoPlan::NoTime)?;
+                if !self.has_sun() {
+                    return Err(NoPlan::NoPlace);
+                }
+                let at = |day| self.by_sun(day, sets, after);
+                let is_ahead = |at: &(u32, u16)| *at > now;
+                let found = match day {
+                    OneDay::Ahead(ahead) => at(now.0 + u32::from(ahead)).filter(is_ahead),
+                    OneDay::Next(weekday) => {
+                        let is_it =
+                            |day: &u32| words::weekday(u64::from(*day)) == usize::from(weekday);
+                        let days = (now.0..=now.0 + 7).filter(is_it);
+                        days.filter_map(at).find(is_ahead)
+                    }
+                };
+                let (day, minute) = found.ok_or(NoPlan::Over)?;
+                Ok(PlanStart::Once { day, minute })
+            }
             StartWish::Contact { name, .. } | StartWish::Opening { name, .. } => {
                 let found = find(&self.things_named(ThingKind::Contact), name, room);
                 let thing = found.unwrap_or_else(|| {
@@ -372,7 +396,7 @@ fn names_of(names: &Names, one: &Kept) -> Vec<String> {
 pub(super) fn name_of_end(end: &End) -> String {
     use super::model::Key;
     match end.key {
-        Key::Value(..) | Key::Measured(_) | Key::Time(..) | Key::Once(..)
+        Key::Value(..) | Key::Measured(_) | Key::Time(..) | Key::Once(..) | Key::Sun(..)
             if !end.about.is_empty() =>
         {
             format!("{}, {}", end.name, end.about)

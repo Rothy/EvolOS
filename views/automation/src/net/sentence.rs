@@ -42,6 +42,8 @@ pub(super) struct Said {
     pub days: u8,
     /// Of a single time, in words.
     pub day: String,
+    /// The same for sunrise and sunset.
+    pub sun: String,
     pub value: String,
     pub target: Option<String>,
     pub does: PlanDoes,
@@ -68,6 +70,7 @@ impl Said {
             "time" => (Part::Time, words::time(self.minute)),
             "days" => (Part::Days, words::days_in_sentence(self.days)),
             "day" => (Part::Days, self.day.clone()),
+            "sun" => (Part::Time, self.sun.clone()),
             "value" => (Part::Limit, self.value.clone()),
             "for" => {
                 let PlanDoes::OnFor(seconds) = self.does else {
@@ -113,7 +116,10 @@ impl Said {
     pub fn pieces(&self, asks: bool) -> Vec<Piece> {
         let mut pieces = Vec::new();
         self.fill(words::sentence(self.begins, self.does), &mut pieces);
-        let can_be_limited = !matches!(self.begins, Begins::Time | Begins::Once | Begins::Nothing);
+        let can_be_limited = !matches!(
+            self.begins,
+            Begins::Time | Begins::Once | Begins::Sun | Begins::Nothing
+        );
         if self.between.is_some() {
             push(&mut pieces, " ");
             self.fill(words::ONLY_FROM, &mut pieces);
@@ -149,10 +155,11 @@ mod tests {
     use super::*;
     use std::collections::BTreeSet;
 
-    const ALL: [Begins; 9] = [
+    const ALL: [Begins; 10] = [
         Begins::Nothing,
         Begins::Time,
         Begins::Once,
+        Begins::Sun,
         Begins::GoesOn,
         Begins::GoesOff,
         Begins::Opens,
@@ -175,6 +182,7 @@ mod tests {
             minute: 22 * 60,
             days: evolos_protocol::EVERY_DAY,
             day: "Only today".into(),
+            sun: words::by_sun(true, 0),
             value: "25 °C".into(),
             target: Some("Garden lights".into()),
             does,
@@ -220,6 +228,42 @@ mod tests {
             text(Begins::Above, PlanDoes::While),
             "While the door is above 25 °C, EvolOS keeps Garden lights on."
         );
+    }
+
+    #[test]
+    fn the_sun_is_said_like_a_time() {
+        for (sets, after, sun, today) in [
+            (true, 0, "at sunset", "Sunset, 16:02"),
+            (false, 0, "at sunrise", "Sunrise, 16:02"),
+            (
+                true,
+                -30,
+                "30 minutes before sunset",
+                "Before sunset, 16:02",
+            ),
+            (
+                false,
+                -1,
+                "1 minute before sunrise",
+                "Before sunrise, 16:02",
+            ),
+            (true, 60, "1 hour after sunset", "After sunset, 16:02"),
+            (
+                false,
+                90,
+                "90 minutes after sunrise",
+                "After sunrise, 16:02",
+            ),
+        ] {
+            let said = Said {
+                sun: words::by_sun(sets, after),
+                ..said(Begins::Sun, PlanDoes::TurnsOn)
+            };
+            let expected = format!("Every day {sun}, EvolOS turns Garden lights on.");
+            assert_eq!(said.text(), expected);
+            assert_eq!(words::sun_today(sets, after, Some(962)), today);
+        }
+        assert_eq!(words::sun_today(true, 0, None), "Sunset");
     }
 
     #[test]

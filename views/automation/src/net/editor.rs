@@ -20,7 +20,7 @@ use evolos_protocol::{PlanDoes, PlanStart, Side};
 
 use super::{
     choices::{Row, why_not},
-    dials::{draw_between, draw_long, draw_other_start, draw_time},
+    dials::{Known, draw_between, draw_long, draw_other_start, draw_time},
     draft::{Dial, Draft, DraftStep},
     kind::Kind,
     paths::Names,
@@ -220,7 +220,21 @@ impl Automation {
         match part {
             Part::Start => self.draw_starts(scene, at, draft, max),
             Part::Target => self.draw_list_of(scene, at, draft, max),
-            Part::Time | Part::Days => draw_time(scene, narrow, draft, self.today().is_some()),
+            Part::Time | Part::Days => {
+                let today = match draft.start {
+                    Some(PlanStart::Sun { sets, after, .. }) => {
+                        let day = self.today();
+                        day.and_then(|day| self.by_sun(day, sets, after))
+                    }
+                    _ => None,
+                };
+                let known = Known {
+                    has_clock: self.today().is_some(),
+                    has_sun: self.has_sun(),
+                    today: today.map(|(_, minute)| minute),
+                };
+                draw_time(scene, narrow, draft, &known)
+            }
             Part::On => {
                 let on = matches!(draft.start, Some(PlanStart::Contact { on: true, .. }));
                 self.draw_on(scene, narrow, draft, on)
@@ -576,7 +590,7 @@ impl Automation {
             _ if is_saving => words::SAVING,
             (Some(why), _) => why,
             (None, Some(PlanStart::Once { .. })) => words::ONCE_ON,
-            (None, Some(PlanStart::At { .. })) => words::WHILE_ON,
+            (None, Some(PlanStart::At { .. } | PlanStart::Sun { .. })) => words::WHILE_ON,
             (None, _) => words::WHILE_ON_SLOW,
         };
         flow.near(|at| centered(scene, at, SMALL, Face::Regular, MUTED, note));

@@ -330,8 +330,9 @@ impl Automation {
             .filter(|last| why_not.is_none() || last.result.is_none_or(|result| result.is_ok()));
         let last = last.map(|last| words::last(last.at, last.result, &clock));
         let next = match known.plan.start {
-            PlanStart::At { minute, days } if why_not.is_none() => {
-                words::next(minute, days, &clock)
+            PlanStart::At { .. } | PlanStart::Sun { .. } if why_not.is_none() => {
+                let next = self.next_time(&known.plan.start).zip(self.today());
+                next.map(|(next, today)| words::next(next, today))
             }
             PlanStart::Once { .. } if why_not.is_none() && last.is_none() => {
                 Some(words::ONCE_ON.into())

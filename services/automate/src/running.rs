@@ -382,6 +382,11 @@ impl Running {
         self.place().is_some()
     }
 
+    /// Whether anybody knows when the sun rises and sets. UTC is no place on earth.
+    pub fn has_sun(&self) -> bool {
+        self.place().is_some_and(|place| place.zone.has_sun())
+    }
+
     /// Whether a plan may start now. `None` if nobody knows how late it is.
     fn is_its_time(&self, number: u32, now: Duration) -> Option<bool> {
         match self.plans.get(&number)?.plan.between {
@@ -402,24 +407,47 @@ impl Running {
             return;
         };
         for minute in (last + 1).max(minute - MOST_MINUTES + 1)..=minute {
+            let begins = place.begins(minute);
             for local in place.reached(minute) {
-                self.look_at_minute(local, place.begins(minute), now, world);
+                let (day, time) = (times::day(local), times::time(local));
+                let is_due = |start: &PlanStart| match *start {
+                    PlanStart::At { minute, days } => minute == time && times::is_on(day, days),
+                    PlanStart::Once { day: only, minute } => {
+                        minute == time && i64::from(only) == day
+                    }
+                    _ => false,
+                };
+                let due = |start: &PlanStart| is_due(start).then_some(day);
+                self.start_due(due, begins, now, world);
             }
+            // The sun does not care for the clock.
+            let due = |start: &PlanStart| match *start {
+                PlanStart::Sun { sets, after, days } => {
+                    let day = place.day_by_sun(minute, sets, after);
+                    day.filter(|day| times::is_on(*day, days))
+                }
+                _ => None,
+            };
+            self.start_due(due, begins, now, world);
         }
     }
 
-    fn look_at_minute(&mut self, local: i64, begins: Duration, now: Duration, world: &impl World) {
-        let (day, time) = (times::day(local), times::time(local));
+    /// `day_of` says for which day a start comes in the minute that begins then.
+    fn start_due(
+        &mut self,
+        day_of: impl Fn(&PlanStart) -> Option<i64>,
+        begins: Duration,
+        now: Duration,
+        world: &impl World,
+    ) {
         let mut due = Vec::new();
         for (number, one) in &mut self.plans {
-            let is_due = match one.plan.start {
-                PlanStart::At { minute, days } => minute == time && times::is_on(day, days),
-                PlanStart::Once { day: only, minute } => minute == time && i64::from(only) == day,
-                _ => false,
+            let Some(day) = day_of(&one.plan.start) else {
+                continue;
             };
             // Nobody wants what was over when they said it.
             let counts = one.plan.runs && begins > one.since;
-            if counts && is_due && !one.days.contains(&day) {
+            if counts && !one.days.contains(&day) {
                 one.days.push_back(day);
                 if one.days.len() > MOST_DAYS {
                     one.days.pop_front();
@@ -445,6 +473,10 @@ impl Running {
                     (PlanStart::At { minute, days }, _) => {
                         let is_done = |day| one.days.contains(&day);
                         place.next(looked_at, *minute, *days, is_done)
+                    }
+                    (&PlanStart::Sun { sets, after, days }, _) => {
+                        let is_done = |day| one.days.contains(&day);
+                        place.next_by_sun(looked_at, (sets, after, days), is_done)
                     }
                     (PlanStart::Once { day, minute }, _) => {
                         let next = place.once(*day, *minute);

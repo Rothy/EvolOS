@@ -129,17 +129,25 @@ pub enum PlanStart {
     /// A single time, on this day of the place, counted from 1970. Once it has worked,
     /// Automation removes the plan.
     Once { day: u32, minute: u16 },
+    /// When the sun sets at the place, or rises, on these days as in [`PlanStart::At`].
+    /// `after` is how many minutes later, or earlier if it is negative.
+    Sun { sets: bool, after: i16, days: u8 },
 }
 
 impl PlanStart {
     /// Whether it is a time, and not something that happens.
     pub fn is_time(&self) -> bool {
-        matches!(self, PlanStart::At { .. } | PlanStart::Once { .. })
+        matches!(
+            self,
+            PlanStart::At { .. } | PlanStart::Once { .. } | PlanStart::Sun { .. }
+        )
     }
 }
 
 /// Days since 1970 that anybody could mean. This is in the year 2243.
 pub const LAST_DAY: u32 = 100_000;
+/// Minutes. Anything further away from sunrise or sunset has nothing to do with it.
+pub const MOST_FROM_SUN: u16 = 3 * 60;
 
 pub const EVERY_DAY: u8 = 0b111_1111;
 pub const WORKDAYS: u8 = 0b001_1111;
@@ -206,7 +214,12 @@ impl Plan {
                 return Err(Senseless::Time);
             }
             PlanStart::Once { day, .. } if *day > LAST_DAY => return Err(Senseless::Time),
-            PlanStart::At { days, .. } if *days == 0 || *days > EVERY_DAY => {
+            PlanStart::Sun { after, .. } if after.unsigned_abs() > MOST_FROM_SUN => {
+                return Err(Senseless::Time);
+            }
+            PlanStart::At { days, .. } | PlanStart::Sun { days, .. }
+                if *days == 0 || *days > EVERY_DAY =>
+            {
                 return Err(Senseless::NoDay);
             }
             PlanStart::Contact { thing: id, .. } | PlanStart::Value { sensor: id, .. }
@@ -425,6 +438,25 @@ mod tests {
         assert_eq!(once(LAST_DAY + 1, 0, turns).check(), Err(Senseless::Time));
         assert_eq!(once(0, 1440, turns).check(), Err(Senseless::Time));
         let lasts = once(0, 0, PlanDoes::While);
+        assert_eq!(lasts.check(), Err(Senseless::WhileAMoment));
+        let sun = |after, days, does| Plan {
+            start: PlanStart::Sun {
+                sets: true,
+                after,
+                days,
+            },
+            does,
+            ..at(0, WORKDAYS)
+        };
+        let most = MOST_FROM_SUN as i16;
+        assert_eq!(sun(-most, EVERY_DAY, turns).check(), Ok(()));
+        assert_eq!(sun(most, WEEKEND, turns).check(), Ok(()));
+        for after in [most + 1, -most - 1, i16::MIN] {
+            assert_eq!(sun(after, 1, turns).check(), Err(Senseless::Time));
+        }
+        assert_eq!(sun(0, 0, turns).check(), Err(Senseless::NoDay));
+        assert_eq!(sun(0, 0x80, turns).check(), Err(Senseless::NoDay));
+        let lasts = sun(0, 1, PlanDoes::While);
         assert_eq!(lasts.check(), Err(Senseless::WhileAMoment));
         let with = |does| Plan {
             does,

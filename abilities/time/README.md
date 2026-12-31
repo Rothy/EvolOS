@@ -5,13 +5,13 @@ Knows what time it is, everywhere in the world. [ADR 0018](../../docs/adr/0018-t
 | Folder | Content |
 |---|---|
 | [`clock/`](clock) | The cell `clock`. It finds out the time and tells it to connected programs |
-| [`zones/`](zones) | A library: local time in 191 time zones, and dates in English words |
+| [`zones/`](zones) | A library: local time in 191 time zones, dates in English words, and when the sun rises and sets |
 
 ## Contract
 
 The messages are in [`time.rs`](../../sdk/protocol/src/time.rs). A program that is connected to `Service::Time` gets `TimeEvent::Time` at once, if the time is known, and again whenever the clock learns something better. It says when the steady clock of all cells began, so nobody has to ask again for every second. With `TimeRequest::Check`, a program asks for a new look at the network. The chat and the fetcher are connected. The fetcher uses the time only if the clock of the PC cannot be right.
 
-A program that shows the time passes it to `Zone::local` of `evolos-zones`. The user chooses a zone with `search`, and its IANA name such as `Europe/Berlin` is what to save. `find` reads it again.
+A program that shows the time passes it to `Zone::local` of `evolos-zones`. The user chooses a zone with `search`, and its IANA name such as `Europe/Berlin` is what to save. `find` reads it again. `Zone::sun` tells when the sun rises or sets in the city of the zone, on a day of its calendar. UTC has no city.
 
 ## Rights
 
@@ -54,6 +54,7 @@ Not used, for these reasons:
 - RFC 4330 recommends a random pause before the first question. The clock asks at once, because somebody is waiting for the time.
 - During a leap second, the time can be off by one second.
 - The zones are right from November 2026 to the end of 2037, as far as the rules are known today. They are not made for the past.
+- Sunrise and sunset are those of one city for the whole zone, at sea level and without mountains. They are the minute that the US Naval Observatory says, for ten days in six cities between 2026 and 2037.
 - Some small places with a time of their own have no zone in the list, for example Cambridge Bay in Canada or most stations in Antarctica.
 
 ## Tests
@@ -63,6 +64,7 @@ Not used, for these reasons:
 - **Packets:** a real answer, answers to other questions, refusals, impossible times, the new count of seconds in 2036 and 200,000 damaged packets.
 - **Clock:** servers that lie, disagree, repeat themselves, answer late or for another one, and the pauses between questions.
 - **Zones:** the local time of all 191 zones for every hour from November 2026 to the end of 2037, compared with what Python calculates from the IANA database.
+- **Sun:** 20 times from the US Naval Observatory, among them a sunset after midnight and one beyond the date line, and a sunrise and a sunset on each day of two years in every zone.
 - **Whole system:** in QEMU, two of four [pretended servers](../../tests/qemu/fake_time.py) agree, one is an hour ahead and one is silent.
 
 ## Renew the zones

@@ -108,6 +108,11 @@ const LONG_DAYS: [&str; 7] = [
 pub(super) const ALL_DAYS: &str = "Every day";
 pub(super) const WORKING_DAYS: &str = "Monday to Friday";
 pub(super) const ONLY_ONCE: &str = "Only once";
+pub(super) const TIME_OF_DAY: &str = "Time of day";
+pub(super) const SUNRISE: &str = "Sunrise";
+pub(super) const SUNSET: &str = "Sunset";
+pub(super) const NO_PLACE: &str =
+    "EvolOS does not know where you are. Choose your time zone in Setup.";
 const MONTHS: [&str; 12] = [
     "January",
     "February",
@@ -145,6 +150,8 @@ pub(super) enum Begins {
     Time,
     /// A single time.
     Once,
+    /// Sunrise or sunset, or some time before or after it.
+    Sun,
     GoesOn,
     GoesOff,
     /// A contact at a window or a door.
@@ -179,6 +186,13 @@ pub(super) const fn sentence(begins: Begins, does: PlanDoes) -> &'static str {
         (Begins::Once, OnFor(_)) => "{day} at {time}, EvolOS turns {target} {does|on} for {for}.",
         (Begins::Once, While) => {
             "{day} at {time}, EvolOS keeps {target} {does|on as long as it lasts}."
+        }
+        (Begins::Sun, TurnsOn) => "{days} {sun}, EvolOS turns {target} {does|on}.",
+        (Begins::Sun, TurnsOff) => "{days} {sun}, EvolOS turns {target} {does|off}.",
+        (Begins::Sun, Turns) => "{days} {sun}, EvolOS turns {target} {does|on or off}.",
+        (Begins::Sun, OnFor(_)) => "{days} {sun}, EvolOS turns {target} {does|on} for {for}.",
+        (Begins::Sun, While) => {
+            "{days} {sun}, EvolOS keeps {target} {does|on as long as it lasts}."
         }
         (Begins::GoesOn, TurnsOn) => "When {start} {on|goes on}, EvolOS turns {target} {does|on}.",
         (Begins::GoesOn, TurnsOff) => {
@@ -396,6 +410,40 @@ pub(super) fn day_in_sentence(day: u32, today: Option<u32>) -> String {
         Some(-1) => "Only yesterday".into(),
         _ => format!("Only on {}", date(day)),
     }
+}
+
+/// In a sentence, `after` is in minutes and can be negative.
+pub(super) fn by_sun(sets: bool, after: i16) -> String {
+    let long = span(u32::from(after.unsigned_abs()) * 60);
+    match (sets, after) {
+        (true, 0) => "at sunset".into(),
+        (false, 0) => "at sunrise".into(),
+        (true, ..0) => format!("{long} before sunset"),
+        (false, ..0) => format!("{long} before sunrise"),
+        (true, _) => format!("{long} after sunset"),
+        (false, _) => format!("{long} after sunrise"),
+    }
+}
+
+/// In the net, with the time of today if somebody knows it.
+pub(super) fn sun_today(sets: bool, after: i16, minute: Option<u16>) -> String {
+    let what = match (sets, after) {
+        (true, 0) => SUNSET,
+        (false, 0) => SUNRISE,
+        (true, ..0) => "Before sunset",
+        (false, ..0) => "Before sunrise",
+        (true, _) => "After sunset",
+        (false, _) => "After sunrise",
+    };
+    match minute {
+        Some(minute) => format!("{what}, {}", time(minute)),
+        None => what.into(),
+    }
+}
+
+/// Below the choice of it.
+pub(super) fn today_at(minute: u16) -> String {
+    format!("Today, that is at {}.", time(minute))
 }
 
 pub(super) fn span(seconds: u32) -> String {
@@ -646,21 +694,17 @@ pub(super) fn why_not(state: PlanState) -> Option<&'static str> {
     })
 }
 
-/// When it starts next.
-pub(super) fn next(minute: u16, days: u8, clock: &Clock) -> Option<String> {
-    let wall = clock.wall?.as_secs();
-    let (today, now) = (wall / DAY.as_secs(), wall % DAY.as_secs() / 60);
-    let is_on = |day: u64| days >> weekday(day) & 1 == 1;
-    let is_next = |ahead: &u64| is_on(today + ahead) && (*ahead > 0 || u64::from(minute) > now);
+/// When it starts next, within a week from today on.
+pub(super) fn next((day, minute): (u32, u16), today: u32) -> String {
     let time = time(minute);
-    Some(match (0..=7).find(is_next)? {
+    match day.saturating_sub(today) {
         0 => format!("It starts next today at {time}."),
         1 => format!("It starts next tomorrow at {time}."),
-        ahead => {
-            let day = LONG_DAYS[weekday(today + ahead)];
+        _ => {
+            let day = LONG_DAYS[weekday(day.into())];
             format!("It starts next on {day} at {time}.")
         }
-    })
+    }
 }
 
 /// Monday is 0. The first day of 1970 was a Thursday.

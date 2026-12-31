@@ -95,6 +95,16 @@ def make_automations(guest: Guest, person: Person, device: FakeDevice, own: str)
     person.look()
     person.guest.screenshot(ROOT / "target" / "plans-once-done.png")
     person.press("esc")
+
+    # The sun sets where the clock is. Nobody waits for it here.
+    chat = person.look()
+    person.ask("set time zone to berlin")
+    person.wait("the new time zone", lambda now: now != chat)
+    propose(person, f"Turn the {LIGHT} on 30 minutes before sunset")
+    person.guest.screenshot(ROOT / "target" / "plans-sunset.png")
+    save(guest, person, 4)
+    person.guest.screenshot(ROOT / "target" / "plans-sunset-saved.png")
+    person.press("esc")
     person.shut_down()
 
 

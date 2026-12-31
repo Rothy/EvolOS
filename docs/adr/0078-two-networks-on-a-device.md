@@ -53,7 +53,24 @@ They are in [`network.rs`](../../sdk/device/src/network.rs) and at the end of [`
 
 ## Tested
 
-TESTED
+On a PC, with a board in memory: each row of the rules above, a power cut at each byte while saving, and that older firmware still finds the first network.
+
+On a real ESP32-C3 on 2026-12-31. The other network was played by a second board. The tool on the PC did what EvolOS will do:
+
+| What | Result |
+|---|---|
+| The router gets the password that the device was prepared for | In it again after 34 to 42 seconds, 3 of 3 |
+| The router gets the old password again, before anybody confirmed | In it again after 34 and 35 seconds, 2 of 2 |
+| A move that nobody confirms | It leaves after 120 seconds |
+| A move with a wrong password | It gives up after about 15 seconds |
+| The new network goes away during the trial | It gives up after a few seconds |
+| Confirming the second network, and a trial, over the network | The device stays connected |
+| The first network is there again | It is heard and used after 32 seconds, with a look every 40 seconds instead of each hour |
+| Listening for the first network while it is away | 126 questions over the network, all answered, the slowest after 2.2 seconds |
+
+On an ESP32 board: preparing a network and taking it back, and a move to a network that does not exist. It was back after 16 seconds.
+
+Not tested: a real router that changes its password, an access point that stays silent, and a look after a whole hour.
 
 ## Alternatives
 

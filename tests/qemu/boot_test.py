@@ -2257,14 +2257,14 @@ def play(name: str, scene: Callable, guest: Guest, folder: Path, *more: object) 
         guest.stop()
 
 
-# Every other scene, because those that take long are next to each other.
-HALVES = ("1/2", "2/2")
+# Every third scene, because those that take long are next to each other.
+THIRDS = ("1/3", "2/3", "3/3")
 
 
 def run(*parts: str) -> None:
-    """Plays all scenes, or those with one of these parts in their name. `1/2` and `2/2` play one half of all."""
-    if len(parts) == 1 and parts[0] in HALVES:
-        scenes = SCENES[HALVES.index(parts[0]) :: len(HALVES)]
+    """Plays all scenes, or those with one of these parts in their name. `1/3` to `3/3` play one third of all."""
+    if len(parts) == 1 and parts[0] in THIRDS:
+        scenes = SCENES[THIRDS.index(parts[0]) :: len(THIRDS)]
     else:
         scenes = [scene for scene in SCENES if not parts or any(part in scene[0] for part in parts)]
     if not scenes:

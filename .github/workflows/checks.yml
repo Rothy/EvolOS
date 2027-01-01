@@ -74,7 +74,7 @@ jobs:
             target/page/page.elf
             target/page/page.json
 
-  # Two parts at the same time, because together they take more than an hour.
+  # Parts at the same time, because one alone would take hours. Each has to stay well below its limit.
   check:
     needs: page
     runs-on: ubuntu-26.04
@@ -82,7 +82,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        part: [boot-1, boot-2, rest]
+        part: [boot-1, boot-2, boot-3, code, scripts]
     steps:
       - uses: actions/checkout@v7
         with:
@@ -104,11 +104,11 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y qemu-system-x86 qemu-system-arm ovmf
       - name: Set up the Markdown reader for the website
-        if: matrix.part == 'rest'
+        if: ${{ !startsWith(matrix.part, 'boot-') }}
         # Ubuntu protects its own Python packages, but this computer is thrown away.
         run: python3 -m pip install --break-system-packages --requirement website/requirements.txt
       - name: Set up the Rust compiler for the ESP32
-        if: matrix.part == 'rest'
+        if: ${{ !startsWith(matrix.part, 'boot-') }}
         run: |
           curl -sSfLo "$RUNNER_TEMP/espup" https://github.com/esp-rs/espup/releases/download/v0.19.0/espup-x86_64-unknown-linux-gnu
           echo "f31411c64dffff4da0f0e23c432b9a5fda48942ff8695b8b21009ceb7007bcc0  $RUNNER_TEMP/espup" | sha256sum --check

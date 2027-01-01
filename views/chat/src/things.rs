@@ -1,7 +1,7 @@
 //! Songs and models that the AI names: finds the one it means, shows its full name on the card
 //! and does the same as the buttons of the views.
 
-use alloc::{format, string::String};
+use alloc::{format, string::String, vec::Vec};
 use evolos_actions::{Call, PickId, may_be_later};
 use evolos_setup::{ModelAt, ModelWish, Section};
 
@@ -48,13 +48,29 @@ pub(crate) const fn card_of(id: PickId) -> (&'static str, &'static str) {
     }
 }
 
-/// Whether the text may be about later. A song with the name "Morning" is not.
+/// Whether the text may be about later. A song with the name "Morning" is not. Only whole
+/// words count as the name: "M" is no part of "tomorrow".
 pub(crate) fn is_later_without(name: &str, text: &str) -> bool {
-    let (name, text) = (name.to_lowercase(), text.to_lowercase());
-    match name.trim() {
-        "" => may_be_later(&text),
-        name => may_be_later(&text.replace(name, " ")),
+    fn plain(word: &str) -> String {
+        let word = word.trim_matches(|letter: char| !letter.is_alphanumeric());
+        word.to_lowercase()
     }
+    let name: Vec<String> = name.split_whitespace().map(plain).collect();
+    let text: Vec<&str> = text.split_whitespace().collect();
+    let mut rest = Vec::new();
+    let mut at = 0;
+    while at < text.len() {
+        let next = text[at..].iter().take(name.len());
+        if !name.is_empty() && next.map(|word| plain(word)).eq(name.iter().cloned()) {
+            // What was before it and what comes after it stay apart.
+            rest.push(",");
+            at += name.len();
+        } else {
+            rest.push(text[at]);
+            at += 1;
+        }
+    }
+    may_be_later(&rest.join(" "))
 }
 
 impl App {

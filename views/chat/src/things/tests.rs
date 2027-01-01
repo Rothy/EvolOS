@@ -38,11 +38,18 @@ fn a_song_plays_if_the_person_wrote_its_name() {
 
 #[test]
 fn a_song_for_later_does_not_play_now() {
-    for (text, is_later) in [
-        ("I would love to hear morning", false),
-        ("Tomorrow at 7 I want to hear Morning", true),
+    for (name, text, is_later) in [
+        ("Morning", "I would love to hear morning", false),
+        ("Morning", "Play \"Morning\", please", false),
+        ("Evening rain", "I want to hear Evening Rain!", false),
+        ("Morning", "Tomorrow at 7 I want to hear Morning", true),
+        // The name is no piece of another word, and half of it is not the name.
+        ("M", "play M tomorrow", true),
+        ("Evening rain", "play some rain tomorrow evening", true),
+        ("", "play it tomorrow", true),
+        ("?", "play it tomorrow", true),
     ] {
-        assert_eq!(is_later_without("Morning", text), is_later, "{text}");
+        assert_eq!(is_later_without(name, text), is_later, "{name}: {text}");
     }
     let mut app = started();
     play_music(&mut app);

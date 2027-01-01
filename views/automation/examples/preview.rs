@@ -1,6 +1,6 @@
 //! Writes pictures of the view, to check its look without starting EvolOS:
 //! `cargo run -p evolos-automation-view --example preview --target <your PC> -- <folder>`.
-//! With `net` behind it, only those of the net.
+//! With `net` or `now` behind it, only those of that page.
 
 use std::{
     path::{Path, PathBuf},
@@ -22,6 +22,8 @@ use evolos_protocol::{
 mod groups;
 #[path = "preview/net.rs"]
 mod net;
+#[path = "preview/now.rs"]
+mod now;
 
 const NOW: Duration = Duration::from_secs(4000);
 const USUAL: (i32, i32) = (1366, 768);
@@ -422,8 +424,15 @@ fn press(view: &mut Automation, usage: u8) {
 fn main() {
     let folder = PathBuf::from(std::env::args().nth(1).expect("a folder"));
     std::fs::create_dir_all(&folder).expect("the folder");
+    let only = std::env::args().nth(2);
+    if only.as_deref() != Some("net") {
+        now::save_now(&folder);
+    }
+    if only.as_deref() == Some("now") {
+        return;
+    }
     net::save_net(&folder);
-    if std::env::args().nth(2).as_deref() == Some("net") {
+    if only.is_some() {
         return;
     }
     save_empty(&folder);

@@ -13,6 +13,7 @@ use evolos_setup::key_of;
 
 use super::{
     editor::{centered_buttons, color_of},
+    now::NOW,
     state::Step,
     view::{EDGES, draw_pills},
     words,
@@ -47,6 +48,7 @@ impl Automation {
             let mut flow = Flow::new(at);
             flow.add(|at| {
                 let ways = [
+                    (Step::Now, NOW),
                     (Step::Things, words::THINGS),
                     (Step::Devices, words::DEVICES),
                 ];

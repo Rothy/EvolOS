@@ -8,7 +8,7 @@ use evolos_elements::names::{in_order, small};
 use evolos_protocol::{ControlProblem, PlanState, Side, ThingId};
 use evolos_setup::key_of;
 
-use super::{kind::Kind, sentence::Said};
+use super::{kind::Kind, now::Fixed, sentence::Said};
 
 /// What stands in a column. It means the same after every change of the net.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -201,6 +201,10 @@ pub(crate) struct Model {
     pub away: Option<Duration>,
     /// How it is in the room that a person has chosen, and whether that is all well.
     pub room: Vec<(String, bool)>,
+    /// The things of the open net, for the page that says how it is now.
+    pub now: Vec<Fixed>,
+    /// What is measured in each room, and whether that is well, for the same page.
+    pub values: BTreeMap<usize, Vec<(String, bool)>>,
     known: [BTreeMap<Key, usize>; 2],
     rooms: BTreeMap<Key, usize>,
 }

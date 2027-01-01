@@ -197,6 +197,7 @@ impl App {
             | Action::OpenChat
             | Action::OpenDevices
             | Action::OpenAutomation
+            | Action::OpenNow
             | Action::OpenThings
             | Action::OpenTasks
             | Action::OpenMusic

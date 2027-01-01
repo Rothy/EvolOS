@@ -13,6 +13,7 @@ pub enum PageId {
     Cells,
     Devices,
     Automation,
+    Now,
     Things,
     Tasks,
     Music,
@@ -44,7 +45,7 @@ pub struct Page {
     phrases: &'static [&'static str],
 }
 
-pub static PAGES: [Page; 20] = [
+pub static PAGES: [Page; 21] = [
     Page {
         id: PageId::Views,
         name: "views",
@@ -70,7 +71,7 @@ pub static PAGES: [Page; 20] = [
         id: PageId::Automation,
         name: "automation",
         title: "Automation",
-        description: "what happens by itself in the house, as a net",
+        description: "what happens by itself in the house",
         phrases: &[
             "automation",
             "automations",
@@ -80,10 +81,32 @@ pub static PAGES: [Page; 20] = [
         ],
     },
     Page {
+        id: PageId::Now,
+        name: "rooms",
+        title: "Now",
+        description: "what is on or open now",
+        phrases: &[
+            "now",
+            "rooms",
+            "what is on",
+            "which lamps are on",
+            "is everything off",
+            "is everything closed",
+            "jetzt",
+            "räume",
+            "zimmer",
+            "was ist an",
+            "was ist offen",
+            "welche lampen sind an",
+            "ist alles aus",
+            "ist alles geschlossen",
+        ],
+    },
+    Page {
         id: PageId::Things,
         name: "things",
         title: "Things",
-        description: "all outputs, sensors and groups with their switches",
+        description: "all outputs, sensors and groups",
         phrases: &["things", "dinge"],
     },
     Page {
@@ -294,6 +317,9 @@ mod tests {
             ("Zeig mir meine Geräte", PageId::Devices),
             ("Öffne bitte die Einstellungen", PageId::Keyboard),
             ("Show me all my automations", PageId::Automation),
+            ("What is on now?", PageId::Now),
+            ("Zeig mir alle Räume", PageId::Now),
+            ("Ist alles aus?", PageId::Now),
             ("Go to the network settings", PageId::Network),
             ("Connect to my Wi-Fi", PageId::Network),
         ] {

@@ -221,6 +221,7 @@ const fn button(page: PageId) -> Option<Action> {
     Some(match page {
         PageId::Views => Action::ShowViews,
         PageId::Automation => Action::OpenAutomation,
+        PageId::Now => Action::OpenNow,
         PageId::Things => Action::OpenThings,
         PageId::Tasks => Action::OpenTasks,
         PageId::Music => Action::OpenMusic,
@@ -267,6 +268,7 @@ impl App {
             PageId::Power => Section::Power,
             PageId::Views
             | PageId::Automation
+            | PageId::Now
             | PageId::Things
             | PageId::Tasks
             | PageId::Music

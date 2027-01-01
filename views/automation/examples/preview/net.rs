@@ -38,7 +38,7 @@ const ROOMS: [&str; 8] = [
     "Cellar",
 ];
 
-fn board(room: &str) -> String {
+pub fn board(room: &str) -> String {
     format!("{room} board")
 }
 
@@ -50,13 +50,13 @@ fn output(id: ThingId) -> Target {
     Target::Output(id)
 }
 
-struct Home {
-    view: Automation,
+pub struct Home {
+    pub view: Automation,
     plans: u32,
 }
 
 impl Home {
-    fn new() -> Home {
+    pub fn new() -> Home {
         let mut view = Automation::default();
         view.tick(NOW);
         view.set_clock(Some(WALL));
@@ -73,7 +73,7 @@ impl Home {
         }
     }
 
-    fn thing(&mut self, thing: Thing) {
+    pub fn thing(&mut self, thing: Thing) {
         self.view.event(AutomationEvent::Thing(thing));
     }
 
@@ -111,12 +111,12 @@ impl Home {
         self.plans
     }
 
-    fn act(&mut self, step: Step) {
+    pub fn act(&mut self, step: Step) {
         self.view.act(Action::Net(step));
     }
 
     /// Whatever stands there with this name, as a person finds it with the pointer.
-    fn click(&mut self, place: (i32, i32), size: (i32, i32)) {
+    pub fn click(&mut self, place: (i32, i32), size: (i32, i32)) {
         let mut fonts = Fonts::new();
         self.view.view(&mut fonts, size);
         self.view.point(&mut fonts, place, false);
@@ -156,7 +156,7 @@ fn device(room: &str) -> NetDevice {
     }
 }
 
-fn furnished() -> Home {
+pub fn furnished() -> Home {
     let mut home = Home::new();
     for room in ROOMS {
         home.view.event(AutomationEvent::NetDevice(device(room)));
@@ -368,7 +368,7 @@ impl Home {
     }
 }
 
-fn save_all(home: &mut Home, folder: &Path, name: &str) {
+pub fn save_all(home: &mut Home, folder: &Path, name: &str) {
     save(&mut home.view, folder, name, USUAL);
     save(&mut home.view, folder, &format!("{name}-wide"), WIDE);
     save(&mut home.view, folder, &format!("{name}-small"), SMALL);
@@ -498,6 +498,10 @@ fn save_many(folder: &Path) {
     };
     time(&mut home, "all");
     save_all(&mut home, folder, "net-40-500");
+    home.act(Step::Now);
+    time(&mut home, "now");
+    save_all(&mut home, folder, "net-44-500-now");
+    home.act(Step::ToNet);
     home.act(Step::Starts(Some(Kind::Contacts)));
     time(&mut home, "contacts");
     save(&mut home.view, folder, "net-41-500-contacts", USUAL);

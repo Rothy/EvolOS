@@ -13,6 +13,7 @@ use super::{
     model::{At, End, Key, Model, NewPath, Source, State, Text},
     sensors,
     sentence::Said,
+    state::Page,
     words::{self, Begins},
 };
 use crate::{
@@ -100,6 +101,10 @@ impl Automation {
         if let Some(place) = self.net.place.as_ref().and_then(|key| model.place(key)) {
             self.add_unused(&mut model, &names, place);
             model.room = self.state_of_room(&names, &model, place);
+        }
+        if self.net.page == Page::Now {
+            model.now = self.things_now(&model);
+            model.values = self.values_now(&model);
         }
         model
     }

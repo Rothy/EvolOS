@@ -108,6 +108,11 @@ impl App {
                     self.change_thing(ThingChange::Net(Step::ToNet));
                 }
             }
+            Action::OpenNow => {
+                self.show(View::Automation);
+                self.automation.leave_focus();
+                self.change_thing(ThingChange::Net(Step::Now));
+            }
             Action::OpenThings => {
                 self.show(View::Automation);
                 self.automation.leave_focus();

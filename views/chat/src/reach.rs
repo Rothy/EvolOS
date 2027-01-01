@@ -20,7 +20,7 @@ buttons!(Action {
     // decide what a page or another computer may do.
     Reach::Person => ForgetChat, Agree, ShareView(_), ChooseOffer(_), ChoosePart(..), Share,
         AskForFiles, ToggleScripts, ToggleCookies, FollowMove, SeeAlert, AskHere, AllowNothing;
-    Reach::Action("open_page") => Open(_), OpenModels, OpenKeys, OpenAutomation, OpenThings,
+    Reach::Action("open_page") => Open(_), OpenModels, OpenKeys, OpenAutomation, OpenNow, OpenThings,
         OpenTasks, OpenMusic, OpenUpcycling, ShowViews, ToggleCells;
     Reach::Job(JobId::NewChat) => NewChat;
     Reach::Job(JobId::CrashChat) => Crash;

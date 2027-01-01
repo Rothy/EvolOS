@@ -107,7 +107,7 @@ In the net, in one of two ways that lead to the same place:
 
 ## What is built
 
-Since 2026-12-31, [`net`](../../views/automation/src/net.rs) is what `show automation` opens. The first version of 2026-12-29, a picture to zoom and to move, is replaced by it. The list of all outputs, contacts, sensors and groups is a page beside it, "Things".
+Since 2026-12-31, [`net`](../../views/automation/src/net.rs) is what `show automation` opens. The first version of 2026-12-29, a picture to zoom and to move, is replaced by it. Beside it are two pages: ["Now"](0052-automation.md#the-view-builds-itself) shows how it is in the rooms, and "Things" is the list of all outputs, contacts, sensors and groups.
 
 - **It has all automations that exist:** those that a person makes in it, those of [sensors](0052-automation.md#plug-it-in-it-works), and the [groups](0056-automation-beside-devices.md#groups) that EvolOS watches.
 - **What is on the right gets its kind from its name,** by a short list of words such as "lamp" or "heating". Everything else is under "Other".

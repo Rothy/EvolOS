@@ -99,6 +99,8 @@ fn questions_about_this_computer_find_their_topic() {
         ("How do I make a second net?", "nets"),
         ("Wie kommt ein Gerät ins Netz?", "nets"),
         ("What switches my light?", "net"),
+        ("Which lamps are still on?", "now"),
+        ("Ist noch ein Fenster offen?", "now"),
         ("Can I run automation on another EvolOS?", "run-automation"),
         ("The PC with automation is broken", "run-automation"),
         ("Auf welchem PC läuft Automation?", "run-automation"),

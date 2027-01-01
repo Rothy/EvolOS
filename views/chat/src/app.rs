@@ -133,6 +133,8 @@ pub enum Action {
     OpenChat,
     OpenDevices,
     OpenAutomation,
+    /// Opens the page of Automation that says how it is now, room by room.
+    OpenNow,
     /// Opens the page of Automation with all things, which is behind the net.
     OpenThings,
     /// Leads from an alert to its card.

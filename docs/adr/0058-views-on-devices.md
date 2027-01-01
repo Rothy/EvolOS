@@ -24,7 +24,7 @@ The maintainer decided on 2026-12-28:
 | **Automatic** | It is in the menu |
 | **Forced** | The device starts into it. No chat, no menu, no bar, no Escape |
 
-A view can also be assigned to a group of devices. What [ADR 0052](0052-automation.md#the-view-builds-itself) says about the view that builds itself holds for the first view of Automation.
+A view can also be assigned to a group of devices. What [ADR 0052](0052-automation.md#the-view-builds-itself) says about the view that builds itself holds for the first view of Automation, which is there as the page "Now".
 
 ### A forced view
 

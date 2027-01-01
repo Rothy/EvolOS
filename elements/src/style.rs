@@ -19,6 +19,9 @@ pub const LIVING: u32 = 0x6F_D3B5;
 pub const AMBER: u32 = 0xF2_C14E;
 pub const RED: u32 = 0xFF_8A70;
 pub const BLUE: u32 = 0x9C_C2F5;
+/// A lamp that is on, and the room that it lights up.
+pub const WARM: u32 = 0xFF_D27A;
+pub const WARM_GROUND: u32 = 0x3A_3423;
 pub const VEIL: u32 = 0x60_0A1514;
 /// Lifts large text off the background.
 pub const SHADE: u32 = 0xC8_0A1514;
@@ -113,6 +116,14 @@ mod tests {
         for ground in [PINK, RED, TEXT] {
             assert!(contrast(ON_PINK, ground) >= 4.5, "{ground:06X}");
         }
+    }
+
+    #[test]
+    fn a_lit_room_can_be_read() {
+        for color in [TEXT, MUTED, RED] {
+            assert!(contrast(color, WARM_GROUND) >= 4.5, "{color:06X}");
+        }
+        assert!(contrast(WARM, GROUND) >= 3.0);
     }
 
     #[test]

@@ -12,7 +12,9 @@ const fn part_of(action: Action) -> Option<SystemPart> {
         Action::OpenMusic => SystemPart::Music,
         Action::OpenTasks => SystemPart::Tasks,
         Action::OpenDevices => SystemPart::Devices,
-        Action::OpenAutomation | Action::OpenThings | Action::ShowAlert => SystemPart::Automation,
+        Action::OpenAutomation | Action::OpenNow | Action::OpenThings | Action::ShowAlert => {
+            SystemPart::Automation
+        }
         Action::OpenUpcycling => SystemPart::Upcycling,
         _ => return None,
     })

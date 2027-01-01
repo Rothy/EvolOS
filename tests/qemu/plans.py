@@ -98,6 +98,8 @@ def make_automations(guest: Guest, person: Person, device: FakeDevice, own: str)
     person.look()
     person.guest.screenshot(ROOT / "target" / "plans-once-done.png")
     person.press("esc")
+    switch_off_what_is_on(guest, person)
+    assert not device.light_is_on()
 
     # The sun sets where the clock is. Nobody waits for it here.
     chat = person.look()
@@ -109,6 +111,23 @@ def make_automations(guest: Guest, person: Person, device: FakeDevice, own: str)
     person.guest.screenshot(ROOT / "target" / "plans-sunset-saved.png")
     be_reminded(guest, person)
     person.shut_down()
+
+
+def switch_off_what_is_on(guest: Guest, person: Person) -> None:
+    """A sentence says how it is now, and the lamp is beside its room."""
+    chat = person.look()
+    person.ask("what is on")
+    person.wait("how it is now", lambda now: now != chat)
+    person.look()
+    guest.screenshot(ROOT / "target" / "now-on.png")
+    for _ in ["Close", "Things", "Back to the net", LIGHT]:
+        person.press("shift-tab")
+    log = len(guest.output)
+    person.press("ret")
+    guest.expect("[automate] measured off", REPLY_TIMEOUT, log)
+    person.look()
+    guest.screenshot(ROOT / "target" / "now-off.png")
+    leave(person)
 
 
 def be_reminded(guest: Guest, person: Person) -> None:
@@ -150,7 +169,7 @@ def follow_window(guest: Guest, person: Person) -> None:
     person.ask("show automation")
     person.wait("the net", lambda now: now != chat)
     person.look()
-    for _ in ["Close", "Devices in this net", "Things", "New automation"]:
+    for _ in ["Close", "Devices in this net", "Things", "Now", "New automation"]:
         person.press("shift-tab")
     person.press("ret")
     for _ in ["What it switches", "What it does", "A time", "A contact"]:

@@ -27,6 +27,8 @@ pub enum Step {
     /// The same page, for whoever has read that something there needs them.
     Notice,
     ToNet,
+    /// The rooms, and how it is there now.
+    Now,
     /// Shows the net with this number.
     Net(u32),
     NewNet,
@@ -59,6 +61,8 @@ pub(crate) enum Page {
     Things,
     /// A net that a person makes or changes.
     Devices,
+    /// How it is now, room by room.
+    Now,
 }
 
 /// The columns of the net.
@@ -87,6 +91,7 @@ pub(crate) struct NetView {
     pub(super) columns: [Scroll; COLUMNS],
     pub(super) foot: Scroll,
     pub(super) list: Scroll,
+    pub(super) now: Scroll,
     /// The height of the bar with the sentence in the last picture.
     pub(super) foot_height: i32,
     pub(super) is_small: bool,
@@ -134,6 +139,9 @@ impl NetView {
     fn scrolls(&mut self) -> Vec<&mut Scroll> {
         if self.page == Page::Devices {
             return self.edit.iter_mut().map(|edit| &mut edit.scroll).collect();
+        }
+        if self.page == Page::Now {
+            return Vec::from([&mut self.now]);
         }
         let choices = self.draft.iter_mut().map(|draft| &mut draft.scroll);
         let mut all: Vec<&mut Scroll> = choices.collect();
@@ -209,7 +217,7 @@ impl NetView {
 
     fn begin_columns(&mut self) {
         self.columns = Default::default();
-        self.list = Scroll::default();
+        (self.list, self.now) = (Scroll::default(), Scroll::default());
     }
 }
 
@@ -353,12 +361,21 @@ impl Automation {
                 self.hover = None;
                 Step::ToNet
             }
+            Step::Now => {
+                self.net.page = Page::Now;
+                (self.net.starts, self.net.place, self.net.effects) = (None, None, None);
+                self.filtered();
+                self.put_choice_aside();
+                self.hover = None;
+                Step::ToNet
+            }
             Step::ToNet => {
+                let was_now = self.net.page == Page::Now;
                 self.net.page = Page::Net;
                 self.net.changed();
                 self.put_choice_aside();
                 self.hover = None;
-                Step::Things
+                if was_now { Step::Now } else { Step::Things }
             }
             Step::Net(number) => {
                 if self.nets.get(number).is_none() {
@@ -543,7 +560,11 @@ impl Automation {
         if self.net.page == Page::Devices {
             return self.edit_step(EditStep::Cancel);
         }
-        let open = self.draft().map(|draft| draft.open);
+        if self.net.page == Page::Now && !self.net.shows_place() {
+            return self.step(Step::ToNet);
+        }
+        let draft = self.draft().filter(|_| self.net.page == Page::Net);
+        let open = draft.map(|draft| draft.open);
         let next = match open {
             Some(Some(part)) => return self.draft_step(DraftStep::Open(part)),
             // Only "Cancel" gives up what the person has made.
@@ -596,7 +617,7 @@ impl Automation {
             // It is still there when the person comes back.
             return draft.open.is_some() || !self.has_unsaved();
         }
-        net.page == Page::Devices
+        matches!(net.page, Page::Devices | Page::Now)
             || net.asked.is_some()
             || net.shows_source()
             || net.shows_selected()
@@ -638,6 +659,7 @@ impl Automation {
             Step::Things
             | Step::Notice
             | Step::ToNet
+            | Step::Now
             | Step::NewNet
             | Step::Starts(_)
             | Step::Everywhere
@@ -677,6 +699,9 @@ impl Automation {
         if self.net.page == Page::Devices {
             let edit = self.net.edit.as_ref()?;
             return Some(key_of(&("net", edit.number(), edit.is_asked)));
+        }
+        if self.net.page == Page::Now {
+            return None;
         }
         if let Some(draft) = self.draft() {
             return Some(key_of(&("plan", draft.net, draft.number())));

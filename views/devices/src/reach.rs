@@ -10,7 +10,7 @@ buttons!(Action {
         AskTags, Tag(_), Details(_), StepBack, Write(_), Cancel, AllVisits;
     Reach::Action("switch_device") => Switch(..);
     Reach::Action("choose") => Open(_), Remove, Install, AskManager(_), AskRemoveManager(_),
-        AskRunThere(_);
+        AskRunThere(_), AskName, EditTags, AddFunction, AskUse, AskNetwork;
     Reach::Job(JobId::ShowUnit) => AskUnit;
     Reach::Job(JobId::FindUnits) => FindUnits;
     Reach::Job(JobId::TakeOver) => AskTakeOver;
@@ -19,10 +19,10 @@ buttons!(Action {
     Reach::Job(JobId::EndUnit) => EndUnit;
     // They compare digits, give somebody rights, or answer an open question.
     Reach::Person => SameDigits, AskAllow, AskAccess, Allowed(..), Allow(..), Agree;
-    Reach::Missing => AskMore, EditTags, SaveTags, AddFunction, AskUse, UseDevice(_),
+    Reach::Missing => AskMore, SaveTags, UseDevice(_),
         UseOutput(_), RepairUse(_), EndUse(_), Join(_),
         Order(_), ChangeActive,
-        AskName, AskNetwork, Look(_), AskPair(_), Choose(_), Save,
+        Look(_), AskPair(_), Choose(_), Save,
         RemoveFunction, Updates(_), Accept, SeeScreen, Operate;
 });
 

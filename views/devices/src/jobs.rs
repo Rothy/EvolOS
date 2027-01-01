@@ -23,7 +23,8 @@ impl Devices {
                     Some(_) => NOT_HERE,
                 }
             }
-            JobId::LeaveUnit | JobId::EndUnit if self.unit().is_none() => NO_UNIT,
+            JobId::TakeOver | JobId::LeaveUnit | JobId::EndUnit if self.unit().is_none() => NO_UNIT,
+            JobId::TakeOver if !self.is_passive() => "This computer keeps the list already.",
             JobId::LeaveUnit if !self.is_passive() => {
                 "This computer keeps the list. It can end the unit, or leave it after another \
                  computer took over."
@@ -95,6 +96,8 @@ mod tests {
             (unit(false), JobId::EndUnit, "can leave it"),
             (Devices::default(), JobId::LeaveUnit, "no unit"),
             (Devices::default(), JobId::EndUnit, "no unit"),
+            (Devices::default(), JobId::TakeOver, "no unit"),
+            (unit(true), JobId::TakeOver, "already"),
         ] {
             let why = does(&mut view, id).unwrap_err();
             assert!(why.contains(part), "{why}");

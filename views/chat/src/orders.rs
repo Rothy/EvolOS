@@ -246,6 +246,9 @@ impl App {
                     && let Some(section) = section_of(id)
                 {
                     self.open(section);
+                } else if call == Call::Do(JobId::TakeOver) {
+                    // The list shows who keeps it.
+                    self.show_devices("");
                 }
                 self.hint = Some((problem, true));
             }

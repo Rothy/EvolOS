@@ -4,8 +4,14 @@
 use alloc::{format, string::String, vec, vec::Vec};
 use evolos_actions::{Missed, Named, the_one};
 use evolos_device::{PublicKey, Right};
+use evolos_protocol::DeviceKind;
 
 use crate::{Action, Devices, apart::NOT_THERE, firmware::offer, unit::manager_name, words::plain};
+
+const GONE: &str = "This device is gone.";
+const NOT_CONNECTED: &str = "This device is not connected.";
+const NO_SETUP: &str =
+    "For this, turn on \u{201c}Change the setup\u{201d} on the page of the device.";
 
 /// What somebody means with a name.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -23,6 +29,13 @@ pub enum DeviceWish {
     Remove,
     /// Automation should run there.
     RunAutomation,
+    Rename,
+    Tags,
+    /// One more sensor or switch at its pins.
+    Connection,
+    /// It should use an output of another device.
+    Output,
+    Wifi,
 }
 
 impl Devices {
@@ -73,6 +86,24 @@ impl Devices {
                 self.can_move_to(key)?;
                 Action::AskRunThere(key)
             }
+            (Called::Computer(_), _) => {
+                return Err("This works only for a device, not for another computer.".into());
+            }
+            (Called::Device(_), DeviceWish::Rename) => Action::AskName,
+            (Called::Device(_), DeviceWish::Tags) => Action::EditTags,
+            (Called::Device(key), DeviceWish::Connection) => {
+                self.can_set_up(key)?;
+                Action::AddFunction
+            }
+            (Called::Device(key), DeviceWish::Output) => {
+                self.can_set_up(key)?;
+                self.can_use_another(key)?;
+                Action::AskUse
+            }
+            (Called::Device(key), DeviceWish::Wifi) => {
+                self.can_set_up(key)?;
+                Action::AskNetwork
+            }
         };
         if !self.may(last) {
             return Err("This computer cannot change your devices right now.".into());
@@ -85,16 +116,34 @@ impl Devices {
 
     fn can_update(&self, key: PublicKey) -> Result<(), String> {
         let device = self.all.iter().find(|device| device.info.key == key);
-        let device = device.ok_or("This device is gone.")?;
+        let device = device.ok_or(GONE)?;
         if offer(device).is_some() {
             return Ok(());
         }
         Err(if !device.info.is_connected {
-            "This device is not connected.".into()
+            NOT_CONNECTED.into()
         } else if !device.info.rights.has(Right::Develop) {
-            "For this, turn on \u{201c}Change the setup\u{201d} on the page of the device.".into()
+            NO_SETUP.into()
         } else {
             "There is no newer firmware for this device.".into()
+        })
+    }
+
+    /// Why the device itself cannot be changed now.
+    fn can_set_up(&self, key: PublicKey) -> Result<(), String> {
+        let device = self.device(key).ok_or(GONE)?;
+        if device.may_setup() {
+            return Ok(());
+        }
+        let info = &device.info;
+        Err(if info.kind != DeviceKind::Embedded {
+            "This works only for a device with EvolOS Embedded.".into()
+        } else if !info.is_connected {
+            NOT_CONNECTED.into()
+        } else if device.changed.is_some() {
+            "Accept what this device can do on its page first.".into()
+        } else {
+            NO_SETUP.into()
         })
     }
 
@@ -226,6 +275,63 @@ mod tests {
         let sent = view.take_effects();
         let is_update = |one: &DevicesRequest| matches!(one, DevicesRequest::Update { device, .. } if *device == OTHER);
         assert!(sent.iter().any(is_update), "{sent:?}");
+    }
+
+    /// A person fills it in, so nothing is sent.
+    #[test]
+    fn a_dialog_opens_for_what_a_person_has_to_say() {
+        let wishes = [
+            (DeviceWish::Rename, Some(Question::Name)),
+            (DeviceWish::Tags, None),
+            (DeviceWish::Connection, Some(Question::Function(None))),
+            (DeviceWish::Output, Some(Question::Use)),
+            (DeviceWish::Wifi, Some(Question::Network)),
+        ];
+        for (wish, question) in wishes {
+            let mut view = with_kitchen();
+            goes(&mut view, "Device 2", wish).unwrap();
+            assert_eq!(view.current().map(|it| it.info.key), Some(OTHER));
+            assert_eq!(view.question, question, "{wish:?}");
+            assert_eq!(view.edits_tags, wish == DeviceWish::Tags);
+            assert_eq!(view.take_effects(), [], "{wish:?}");
+            assert!(goes(&mut view, "Kitchen", wish).is_err(), "{wish:?}");
+        }
+    }
+
+    #[test]
+    fn a_device_says_why_it_cannot_be_set_up() {
+        let other = |change: fn(&mut evolos_protocol::DeviceInfo)| {
+            let mut view = with_kitchen();
+            let mut info = view.all[1].info.clone();
+            change(&mut info);
+            view.event(evolos_protocol::DevicesEvent::Device(info));
+            view.take_effects();
+            view
+        };
+        for wish in [DeviceWish::Connection, DeviceWish::Output, DeviceWish::Wifi] {
+            let mut away = other(|info| info.is_connected = false);
+            let why = goes(&mut away, "Device 2", wish).unwrap_err();
+            assert!(why.to_lowercase().contains("connected"), "{why}");
+            let mut closed = other(|info| info.rights.develop = false);
+            let why = goes(&mut closed, "Device 2", wish).unwrap_err();
+            assert!(why.contains("Change the setup"), "{why}");
+            assert_eq!(goes(&mut closed, "Device 2", DeviceWish::Rename), Ok(()));
+        }
+    }
+
+    #[test]
+    fn a_device_says_what_stops_it_from_using_another() {
+        for (firmware, is_refused, part) in [
+            ("0.6.3", false, "This device needs firmware"),
+            ("0.10.0", true, "This device does not accept"),
+        ] {
+            let mut view = with_kitchen();
+            let mut info = view.all[1].info.clone();
+            (info.firmware, info.is_refused) = (firmware.into(), is_refused);
+            view.event(evolos_protocol::DevicesEvent::Device(info));
+            let why = goes(&mut view, "Device 2", DeviceWish::Output).unwrap_err();
+            assert!(why.starts_with(part), "{why}");
+        }
     }
 
     #[test]

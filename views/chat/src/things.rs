@@ -73,6 +73,11 @@ const fn device_wish(id: PickId) -> Option<DeviceWish> {
         PickId::UpdateDevice => Some(DeviceWish::Update),
         PickId::RemoveDevice => Some(DeviceWish::Remove),
         PickId::MoveAutomation => Some(DeviceWish::RunAutomation),
+        PickId::RenameDevice => Some(DeviceWish::Rename),
+        PickId::TagDevice => Some(DeviceWish::Tags),
+        PickId::AddConnection => Some(DeviceWish::Connection),
+        PickId::UseOutput => Some(DeviceWish::Output),
+        PickId::MoveDevice => Some(DeviceWish::Wifi),
         _ => None,
     }
 }
@@ -92,6 +97,11 @@ pub(crate) const fn card_of(id: PickId) -> (&'static str, &'static str) {
         PickId::UpdateDevice => ("Install the new firmware on this device?", "Install"),
         PickId::RemoveDevice => ("Remove this device?", "Remove"),
         PickId::MoveAutomation => ("Run Automation on this computer?", "Run it there"),
+        PickId::RenameDevice => ("Change the name of this device?", "Change it"),
+        PickId::TagDevice => ("Change the tags of this device?", "Change them"),
+        PickId::AddConnection => ("Add a connection to this device?", "Add it"),
+        PickId::UseOutput => ("Let this device use another one?", "Choose"),
+        PickId::MoveDevice => ("Change the Wi-Fi of this device?", "Change it"),
     }
 }
 
@@ -209,6 +219,11 @@ impl App {
             (PickId::MoveAutomation, _) => {
                 format!("EvolOS asks you before Automation moves to {name}.")
             }
+            (PickId::RenameDevice, _) => format!("Here you change the name of {name}."),
+            (PickId::TagDevice, _) => format!("Here you change the tags of {name}."),
+            (PickId::AddConnection, _) => format!("Here you add a connection to {name}."),
+            (PickId::UseOutput, _) => format!("Here you choose what {name} uses."),
+            (PickId::MoveDevice, _) => format!("Here you change the Wi-Fi of {name}."),
         }
     }
 

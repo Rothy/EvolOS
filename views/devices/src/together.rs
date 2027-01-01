@@ -299,6 +299,16 @@ impl Devices {
         all.map(|one| &one.introduction)
     }
 
+    /// Why this device can use no output of another one now, although it can be set up. A
+    /// model may hear it, so it has no name.
+    pub(crate) fn can_use_another(&self, key: PublicKey) -> Result<(), String> {
+        let device = self.device(key).ok_or("This device is gone.")?;
+        match self.obstacle(device, Side::Asks, None) {
+            Some(obstacle) => Err(obstacle.advice("This device")),
+            None => Ok(()),
+        }
+    }
+
     fn obstacle(
         &self,
         device: &Device,

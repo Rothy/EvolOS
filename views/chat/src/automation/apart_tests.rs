@@ -100,6 +100,17 @@ fn a_sentence_takes_automation_back_and_ends_the_unit_after_a_yes() {
     }
 }
 
+/// It keeps the list already, so no question comes, and nobody may say that one does.
+#[test]
+fn who_keeps_the_list_cannot_take_it_over() {
+    let mut app = at_home();
+    app.device(unit(CELLAR, CELLAR, CELLAR));
+    app.show(View::Chat);
+    enter(&mut app, "Take over the devices");
+    assert_eq!(app.view, View::Devices);
+    assert!(app.status().0.contains("already"), "{:?}", app.status());
+}
+
 #[test]
 fn nobody_takes_it_back_while_the_stick_would_forget_that() {
     let mut app = at_home();

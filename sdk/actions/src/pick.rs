@@ -21,6 +21,11 @@ pub enum PickId {
     UpdateDevice,
     RemoveDevice,
     MoveAutomation,
+    RenameDevice,
+    TagDevice,
+    AddConnection,
+    UseOutput,
+    MoveDevice,
 }
 
 #[derive(Debug)]
@@ -35,7 +40,7 @@ pub struct Pick {
     pub consent: Consent,
 }
 
-pub static PICKS: [Pick; 12] = [
+pub static PICKS: [Pick; 17] = [
     Pick {
         id: PickId::PlaySong,
         name: "play_song",
@@ -121,6 +126,42 @@ pub static PICKS: [Pick; 12] = [
         name: "run_automation_on",
         subject: Subject::Devices,
         description: "runs Automation on another computer with EvolOS",
+        consent: Consent::Never,
+    },
+    // These open a dialog, and a person fills it in.
+    Pick {
+        id: PickId::RenameDevice,
+        name: "rename_device",
+        subject: Subject::Devices,
+        description: "changes the name of a device",
+        consent: Consent::Never,
+    },
+    Pick {
+        id: PickId::TagDevice,
+        name: "tag_device",
+        subject: Subject::Devices,
+        description: "changes the tags of a device, such as its room",
+        consent: Consent::Never,
+    },
+    Pick {
+        id: PickId::AddConnection,
+        name: "add_connection",
+        subject: Subject::Devices,
+        description: "adds a sensor or a switch to a device",
+        consent: Consent::Never,
+    },
+    Pick {
+        id: PickId::UseOutput,
+        name: "use_output",
+        subject: Subject::Devices,
+        description: "lets a device use an output of another one",
+        consent: Consent::Never,
+    },
+    Pick {
+        id: PickId::MoveDevice,
+        name: "change_device_wifi",
+        subject: Subject::Devices,
+        description: "changes the Wi-Fi of a device",
         consent: Consent::Never,
     },
 ];

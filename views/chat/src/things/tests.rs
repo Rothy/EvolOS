@@ -185,6 +185,26 @@ fn a_device_or_a_computer_is_opened_by_its_name() {
     assert_eq!((app.view, app.question), (View::Chat, None));
 }
 
+/// What a dialog asks for is up to a person, so it only opens. For a computer there is none.
+#[test]
+fn what_belongs_to_a_device_is_not_for_a_computer() {
+    for what in [
+        "rename_device",
+        "tag_device",
+        "add_connection",
+        "use_output",
+        "change_device_wifi",
+    ] {
+        let mut app = started();
+        app.devices_connected();
+        app.device(unit());
+        called(&mut app, "Do it for the kitchen", what, "kitchen");
+        let said = &app.messages.last().unwrap().text;
+        assert!(said.contains("only for a device"), "{what}: {said}");
+        assert_eq!((app.view, app.question), (View::Chat, None));
+    }
+}
+
 /// It can be on another computer.
 #[test]
 fn a_model_hears_no_names_that_it_did_not_say() {

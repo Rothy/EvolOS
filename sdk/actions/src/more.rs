@@ -37,7 +37,7 @@ const SUBJECTS: [(Subject, &str, &str); 6] = [
     (
         Subject::Devices,
         "devices",
-        "open, update or remove a device or another computer, run Automation there",
+        "open, change or remove a device or another computer, run Automation there",
     ),
     (
         Subject::Unit,

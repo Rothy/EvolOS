@@ -142,6 +142,7 @@ def keep_a_view(guest: Guest, person: Person) -> None:
     guest.expect("[automate] views: 1", REPLY_TIMEOUT, log)
     person.look()
     guest.screenshot(ROOT / "target" / "now-kept.png")
+    person.press("esc")  # Back to everything
     leave(person)
 
     log = len(guest.output)
@@ -158,6 +159,7 @@ def keep_a_view(guest: Guest, person: Person) -> None:
     guest.screenshot(ROOT / "target" / "now-hall.png")
     person.ask("remove this view")
     guest.expect("[automate] views: 0", REPLY_TIMEOUT, log)
+    person.press("esc")  # Back to everything
     leave(person)
 
 

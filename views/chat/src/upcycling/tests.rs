@@ -1,6 +1,6 @@
 use super::*;
 use crate::{
-    app::{Action, tests::*},
+    app::{Action, Question, tests::*},
     share::tests::shows,
 };
 use evolos_elements::{paint::Shape, style::BUTTON};
@@ -17,7 +17,7 @@ fn with_eyes() -> RemoteModel {
     }
 }
 
-fn go_to(app: &mut App, step: AnalysisStep) {
+pub(crate) fn go_to(app: &mut App, step: AnalysisStep) {
     app.analysis(AnalysisEvent::State(AnalysisState {
         step,
         name: "Gateway".into(),
@@ -83,6 +83,27 @@ fn a_person_names_a_device_and_comes_back() {
     assert_eq!(caused(&mut app), [begin]);
     press(&mut app, keys::ESCAPE);
     assert_eq!(app.view, View::Chat);
+}
+
+/// The chat knows it too, and nobody has to find the button.
+#[test]
+fn a_sentence_looks_for_new_photos_and_forgets_only_after_a_yes() {
+    let mut app = started();
+    app.setup.models.restore(with_eyes());
+    go_to(&mut app, AnalysisStep::Photo);
+    caused(&mut app);
+    enter(&mut app, "look for new photos");
+    assert_eq!(app.view, View::Analysis);
+    assert!(caused(&mut app).contains(&tell(AnalysisRequest::Look)));
+
+    app.show(View::Chat);
+    enter(&mut app, "forget the old device");
+    let Some(Question::Call(call)) = app.question else {
+        panic!("no card");
+    };
+    assert!(!caused(&mut app).contains(&tell(AnalysisRequest::Clear)));
+    click(&mut app, Action::Run(call));
+    assert!(caused(&mut app).contains(&tell(AnalysisRequest::Clear)));
 }
 
 #[test]

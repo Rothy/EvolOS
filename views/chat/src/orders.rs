@@ -99,6 +99,46 @@ pub(crate) const fn texts_of(id: JobId) -> Texts {
             note: "Your devices stay on this computer.",
             ..texts("Ending the unit.", "End the unit?", "End it")
         },
+        JobId::StopDriver => texts("The workshop stops.", "Stop building this driver?", "Stop"),
+        JobId::GoOnDriver => Texts {
+            note: "The driver starts by itself after its review.",
+            ..texts("The workshop goes on.", "Go on with this driver?", "Go on")
+        },
+        JobId::DriverAgain => Texts {
+            note: "What the AI has built so far is gone.",
+            ..texts(
+                "The workshop begins again.",
+                "Build this driver again from the start?",
+                "Start over",
+            )
+        },
+        JobId::StopAnalysis => texts("The AI stops.", "Stop the AI?", "Stop"),
+        JobId::GoOnAnalysis => texts(
+            "It goes on with your old device.",
+            "Go on with your old device?",
+            "Go on",
+        ),
+        JobId::MakeHelper => Texts {
+            note: "EvolOS Embedded replaces what is on the board, and that cannot be brought back.",
+            ..texts(
+                "The board becomes your helper.",
+                "Make this board your helper?",
+                "Make it my helper",
+            )
+        },
+        JobId::OtherHelper => texts(
+            "The other helper is in use now.",
+            "Use the other helper?",
+            "Use it",
+        ),
+        JobId::ForgetAnalysis => Texts {
+            note: "Everything about the old one is gone.",
+            ..texts(
+                "You can begin with another device.",
+                "Begin with another device?",
+                "Forget it",
+            )
+        },
     }
 }
 
@@ -187,6 +227,11 @@ impl App {
         if music(id).is_some() && !self.player.is_open() {
             return Err("Open some music first.".into());
         }
+        let button = self.workshop.button_for(id).map(|one| one.map(|_| id));
+        let button = button.or_else(|| self.analysis.button_for(id).map(|one| one.map(|_| id)));
+        if let Some(can) = button {
+            return can;
+        }
         self.devices.can_do(id)?;
         self.setup.can_do(id)
     }
@@ -199,6 +244,16 @@ impl App {
             self.follow_music(&wish);
         } else if id == JobId::NewChat {
             self.act(Action::NewChat);
+        } else if let Some(button) = self.workshop.button_for(id) {
+            if let Ok(button) = button {
+                self.show(View::Workshop);
+                self.change_workshop(button);
+            }
+        } else if let Some(button) = self.analysis.button_for(id) {
+            if let Ok(button) = button {
+                self.show(View::Analysis);
+                self.change_analysis(button);
+            }
         } else if let steps = self.devices.steps_for(id)
             && !steps.is_empty()
         {

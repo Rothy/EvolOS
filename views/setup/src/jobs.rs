@@ -23,7 +23,15 @@ pub fn section_of(id: JobId) -> Option<Section> {
         | JobId::TakeOver
         | JobId::AutomationHere
         | JobId::LeaveUnit
-        | JobId::EndUnit => None,
+        | JobId::EndUnit
+        | JobId::StopDriver
+        | JobId::GoOnDriver
+        | JobId::DriverAgain
+        | JobId::StopAnalysis
+        | JobId::GoOnAnalysis
+        | JobId::MakeHelper
+        | JobId::OtherHelper
+        | JobId::ForgetAnalysis => None,
     }
 }
 
@@ -63,7 +71,15 @@ impl Setup {
             | JobId::TakeOver
             | JobId::AutomationHere
             | JobId::LeaveUnit
-            | JobId::EndUnit => Ok(id),
+            | JobId::EndUnit
+            | JobId::StopDriver
+            | JobId::GoOnDriver
+            | JobId::DriverAgain
+            | JobId::StopAnalysis
+            | JobId::GoOnAnalysis
+            | JobId::MakeHelper
+            | JobId::OtherHelper
+            | JobId::ForgetAnalysis => Ok(id),
         }
     }
 
@@ -93,7 +109,15 @@ impl Setup {
             | JobId::TakeOver
             | JobId::AutomationHere
             | JobId::LeaveUnit
-            | JobId::EndUnit => return,
+            | JobId::EndUnit
+            | JobId::StopDriver
+            | JobId::GoOnDriver
+            | JobId::DriverAgain
+            | JobId::StopAnalysis
+            | JobId::GoOnAnalysis
+            | JobId::MakeHelper
+            | JobId::OtherHelper
+            | JobId::ForgetAnalysis => return,
         };
         self.act(action);
     }

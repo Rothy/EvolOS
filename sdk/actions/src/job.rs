@@ -29,6 +29,14 @@ pub enum JobId {
     AutomationHere,
     LeaveUnit,
     EndUnit,
+    StopDriver,
+    GoOnDriver,
+    DriverAgain,
+    StopAnalysis,
+    GoOnAnalysis,
+    MakeHelper,
+    OtherHelper,
+    ForgetAnalysis,
 }
 
 #[derive(Debug)]
@@ -69,7 +77,21 @@ const UNIT: &[&str] = &[
     "automation",
 ];
 
-pub static JOBS: [Job; 20] = [
+const DRIVER: &[&str] = &["driver", "treiber", "workshop", "werkstatt"];
+
+const OLD: &[&str] = &[
+    "upcycling",
+    "device",
+    "gerät",
+    "analysis",
+    "analyse",
+    "photos",
+    "fotos",
+    "helper",
+    "helfer",
+];
+
+pub static JOBS: [Job; 28] = [
     Job {
         id: JobId::PlayMusic,
         name: "play_music",
@@ -256,7 +278,7 @@ pub static JOBS: [Job; 20] = [
     Job {
         id: JobId::GetModel,
         name: "get_model",
-        subject: None,
+        subject: Some(Subject::Models),
         description: "downloads the AI model that fits this computer best, after the user agreed",
         // Its page asks and says how much has to be loaded.
         consent: Consent::Never,
@@ -272,7 +294,7 @@ pub static JOBS: [Job; 20] = [
     Job {
         id: JobId::StopModel,
         name: "stop_model",
-        subject: None,
+        subject: Some(Subject::Models),
         description: "stops the download of an AI model",
         consent: Consent::ForOthers,
         phrases: &[
@@ -380,6 +402,97 @@ pub static JOBS: [Job; 20] = [
         consent: Consent::Always,
         phrases: &["end unit", "beende einheit", "einheit beenden"],
         words: UNIT,
+    },
+    Job {
+        id: JobId::StopDriver,
+        name: "stop_building_driver",
+        subject: Some(Subject::Drivers),
+        description: "stops building the driver that the workshop works on",
+        consent: Consent::ForOthers,
+        phrases: &[
+            "stop building driver",
+            "treiberbau stoppen",
+            "stoppe treiberbau",
+        ],
+        words: DRIVER,
+    },
+    Job {
+        id: JobId::GoOnDriver,
+        name: "continue_driver",
+        subject: Some(Subject::Drivers),
+        description: "goes on with the driver that the workshop works on",
+        consent: Consent::Always,
+        phrases: &[
+            "continue driver",
+            "continue building driver",
+            "treiber weiterbauen",
+        ],
+        words: DRIVER,
+    },
+    Job {
+        id: JobId::DriverAgain,
+        name: "start_driver_over",
+        subject: Some(Subject::Drivers),
+        description: "begins to build the driver in the workshop again from the start",
+        consent: Consent::Always,
+        phrases: &["start driver over", "treiber neu bauen"],
+        words: DRIVER,
+    },
+    Job {
+        id: JobId::StopAnalysis,
+        name: "stop_upcycling",
+        subject: Some(Subject::OldDevice),
+        description: "stops the AI that looks at the old device",
+        consent: Consent::ForOthers,
+        phrases: &[
+            "stop upcycling",
+            "stop analysis",
+            "analyse stoppen",
+            "stoppe analyse",
+        ],
+        words: OLD,
+    },
+    Job {
+        id: JobId::GoOnAnalysis,
+        name: "continue_upcycling",
+        subject: Some(Subject::OldDevice),
+        description: "goes on with the old device: tries again, or looks for new photos",
+        consent: Consent::ForOthers,
+        phrases: &[
+            "continue upcycling",
+            "continue analysis",
+            "look for new photos",
+            "analyse fortsetzen",
+            "suche neue fotos",
+        ],
+        words: OLD,
+    },
+    Job {
+        id: JobId::MakeHelper,
+        name: "make_helper",
+        subject: Some(Subject::OldDevice),
+        description: "makes the board at USB the helper that measures, or updates it",
+        consent: Consent::Always,
+        phrases: &["make helper", "update helper", "helfer einrichten"],
+        words: OLD,
+    },
+    Job {
+        id: JobId::OtherHelper,
+        name: "use_other_helper",
+        subject: Some(Subject::OldDevice),
+        description: "uses the other helper",
+        consent: Consent::ForOthers,
+        phrases: &["use other helper", "anderen helfer nutzen"],
+        words: OLD,
+    },
+    Job {
+        id: JobId::ForgetAnalysis,
+        name: "forget_old_device",
+        subject: Some(Subject::OldDevice),
+        description: "forgets the old device, so that another one can begin",
+        consent: Consent::Always,
+        phrases: &["forget old device", "altes gerät vergessen"],
+        words: OLD,
     },
 ];
 

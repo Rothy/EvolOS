@@ -195,7 +195,9 @@ pub(crate) mod tests {
         settings::tests::plug_speakers,
     };
     use evolos_actions::JobId;
-    use evolos_protocol::{Address, DevicesRequest, NetworkStage, TimeEvent, TimeSource};
+    use evolos_protocol::{
+        Address, AnalysisStep, DevicesRequest, NetworkStage, Step, TimeEvent, TimeSource,
+    };
     use evolos_setup::Section;
     use evolos_zones::named;
     use std::{fs, path::Path};
@@ -328,6 +330,11 @@ pub(crate) mod tests {
                     app.device(apart_tests::unit(CELLAR, CELLAR, KITCHEN));
                 } else if job == Some(JobId::LeaveUnit) {
                     app.device(apart_tests::unit(KITCHEN, CELLAR, CELLAR));
+                }
+                if job == Some(JobId::GoOnDriver) {
+                    crate::workshop::tests::go_to(&mut app, Step::Stuck);
+                } else if job == Some(JobId::GoOnAnalysis) {
+                    crate::upcycling::tests::go_to(&mut app, AnalysisStep::Photo);
                 }
                 if topic.name == "music" {
                     play_music(&mut app);

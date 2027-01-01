@@ -254,4 +254,4 @@ pub(crate) fn wish(text: &str) -> Option<&str> {
 
 pub(crate) mod helper;
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;

@@ -22,17 +22,22 @@ pub enum Subject {
     Drivers,
     Devices,
     Unit,
+    OldDevice,
 }
 
 /// With what somebody can do there, so that a model knows when to look.
-const SUBJECTS: [(Subject, &str, &str); 6] = [
+const SUBJECTS: [(Subject, &str, &str); 7] = [
     (Subject::Music, "music", "play a song"),
-    (Subject::Models, "models", "use or remove an AI model"),
+    (
+        Subject::Models,
+        "models",
+        "load, stop loading, use or remove an AI model",
+    ),
     (Subject::Network, "network", "join a Wi-Fi"),
     (
         Subject::Drivers,
         "drivers",
-        "build, load, start or remove a driver",
+        "build, load, start, stop or remove a driver",
     ),
     (
         Subject::Devices,
@@ -44,6 +49,11 @@ const SUBJECTS: [(Subject, &str, &str); 6] = [
         "unit",
         "start, show, join, leave or end a unit of computers, take over devices, run Automation \
          here",
+    ),
+    (
+        Subject::OldDevice,
+        "old_device",
+        "go on with an old device that gets a second life, stop or forget it",
     ),
 ];
 
@@ -123,6 +133,16 @@ mod tests {
     use super::*;
     use crate::{Answer, Call, JOBS, MARK, PICKS, about, read};
 
+    /// The names of the functions in this text. Each has to be a line of its own.
+    fn tools(functions: &str) -> Vec<String> {
+        let tools = functions.lines().filter(|line| line.starts_with('{'));
+        let name = |tool: &str| {
+            let tool: serde_json::Value = serde_json::from_str(tool).unwrap();
+            tool["function"]["name"].as_str().unwrap().into()
+        };
+        tools.map(name).collect()
+    }
+
     #[test]
     fn a_model_finds_everything_that_has_a_name() {
         let about = about();
@@ -139,17 +159,14 @@ mod tests {
             for other in others {
                 assert!(!functions.contains(other.name), "{}", other.name);
             }
-            let tool = functions.lines().nth(1).unwrap();
-            let tool: serde_json::Value = serde_json::from_str(tool).unwrap();
-            assert_eq!(tool["function"]["name"], "choose");
+            assert!(tools(&functions).iter().any(|name| name == "choose"));
         }
         for job in JOBS.iter().filter(|one| one.subject.is_some()) {
             assert!(!about.contains(job.name), "{}", job.name);
             let functions = job.subject.unwrap().functions();
             assert!(functions.contains(job.description));
-            let tool = functions.lines().nth(1).unwrap();
-            let tool: serde_json::Value = serde_json::from_str(tool).unwrap();
-            assert_eq!(tool["function"]["name"], "do");
+            assert!(functions.len() < 1500, "{} bytes", functions.len());
+            assert!(tools(&functions).iter().any(|name| name == "do"));
             assert!(!functions.contains("play_music"));
         }
         let tool: serde_json::Value = serde_json::from_str(&lookup).unwrap();

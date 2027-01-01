@@ -1,5 +1,5 @@
 use super::*;
-use crate::app::{Action, tests::*};
+use crate::app::{Action, Question, tests::*};
 use evolos_protocol::{
     Cloud, FromManager, ModelEvent, Paper, RemoteModel, Server, WindowEvent, WorkshopState, keys,
 };
@@ -16,7 +16,7 @@ fn device() -> UsbDevice {
     }
 }
 
-fn go_to(app: &mut App, step: Step) {
+pub(crate) fn go_to(app: &mut App, step: Step) {
     app.workshop(WorkshopEvent::State(WorkshopState {
         step,
         device: device(),
@@ -253,6 +253,30 @@ fn the_work_goes_on_when_a_model_is_chosen() {
         server: Server::Cloud(Cloud::Mistral),
         name: "large".into(),
     });
+    assert!(caused(&mut app).contains(&tell(WorkshopRequest::GoOn)));
+}
+
+/// The card asks, and then the same happens as with the button.
+#[test]
+fn a_sentence_goes_on_with_the_driver_after_a_yes() {
+    let mut app = started();
+    app.setup.models.restore(RemoteModel {
+        server: Server::Cloud(Cloud::Mistral),
+        name: "large".into(),
+    });
+    enter(&mut app, "continue driver");
+    assert_eq!((app.view, app.question), (View::Chat, None));
+    assert!(app.status().0.contains("no driver"), "{:?}", app.status());
+
+    go_to(&mut app, Step::Stuck);
+    caused(&mut app);
+    enter(&mut app, "continue driver");
+    let Some(Question::Call(call)) = app.question else {
+        panic!("no card");
+    };
+    assert!(!caused(&mut app).contains(&tell(WorkshopRequest::GoOn)));
+    click(&mut app, Action::Run(call));
+    assert_eq!(app.view, View::Workshop);
     assert!(caused(&mut app).contains(&tell(WorkshopRequest::GoOn)));
 }
 

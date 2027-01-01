@@ -117,9 +117,11 @@ def open_and_remove(guest: Guest, person, server: ModelServer) -> None:
         back_to_chat(2)
 
     # Nobody finds a device with this name, so the chat stays and says it in one line.
-    lines = person.look().answer_lines()
+    # The welcome of the empty chat has lines, too, and goes away with the first question.
+    asked = len(server.conversations)
     asks("Where is the one outside?", "open_device", "terrace")
-    person.wait("that there is none", lambda now: now.answer_lines() == lines + 1)
+    person.wait("both answers", lambda _: len(server.conversations) == asked + 2)
+    person.wait("that there is none", lambda now: now.answer_lines() == 1)
     assert person.look().header() == chat
 
     # The new name stands in the dialog already, so nobody types it.

@@ -18,6 +18,7 @@ use evolos_setup::{key_of, map::draw_line};
 use super::{
     arrange::{Arranged, Spot, TWO_LINES, What, Wire},
     model::{End, Key, Mood, Place, Source},
+    route::{along, routes},
     state::Step,
     words::{self, Clock},
 };
@@ -124,12 +125,13 @@ impl Automation {
         };
         let around = scene.clip;
         scene.clip = area.intersection(around);
+        let routes = routes(&arranged);
         // What is meant lies above everything else.
         for is_above in [false, true] {
-            for wire in &arranged.wires {
+            for (wire, points) in arranged.wires.iter().zip(&routes) {
                 let of = has(&wire.paths);
                 if (of == Meant::Yes) == is_above {
-                    self.draw_wire(scene, &arranged, wire, of, &meant);
+                    self.draw_wire(scene, (wire, points), of, &meant);
                 }
             }
         }
@@ -145,7 +147,7 @@ impl Automation {
             self.draw_spot(scene, spot, of, &clock);
         }
         scene.clip = area.intersection(around);
-        self.draw_words(scene, &arranged, &meant);
+        self.draw_words(scene, &arranged, &routes, &meant);
         scene.clip = around;
         for (scroll, column) in self.net.columns.iter().zip(arranged.columns) {
             draw_more(scene, scroll.top, scroll.limit, column);
@@ -188,12 +190,10 @@ impl Automation {
     fn draw_wire(
         &self,
         scene: &mut Scene,
-        all: &Arranged,
-        wire: &Wire,
+        (wire, points): (&Wire, &[(i32, i32)]),
         of: Meant,
         meant: &[usize],
     ) {
-        let (from, to) = ends(all, wire);
         let paths = wire.paths.iter().map(|&path| &self.net.model.paths[path]);
         let is_draft = of == Meant::Yes
             && meant
@@ -211,7 +211,9 @@ impl Automation {
             (_, Mood::Pale) => (1, EDGE, STOPPED / 2.0),
         };
         weaker(scene, opacity, |scene| {
-            draw_pieces(scene, from, to, (width, color), is_draft);
+            for piece in points.windows(2) {
+                draw_pieces(scene, piece[0], piece[1], (width, color), is_draft);
+            }
         });
     }
 
@@ -427,7 +429,13 @@ impl Automation {
     }
 
     /// The words of what a person means, on its lines.
-    fn draw_words(&self, scene: &mut Scene, all: &Arranged, meant: &[usize]) {
+    fn draw_words(
+        &self,
+        scene: &mut Scene,
+        all: &Arranged,
+        routes: &[Vec<(i32, i32)>],
+        meant: &[usize],
+    ) {
         let model = &self.net.model;
         let spots = all.spots.iter();
         let mut taken: Vec<Rect> = Vec::new();
@@ -442,7 +450,7 @@ impl Automation {
             let below = Rect::new(spot.at.0 - width / 2, area.bottom(), width, BODY.1);
             taken.extend([area, below]);
         }
-        for wire in &all.wires {
+        for (wire, points) in all.wires.iter().zip(routes) {
             let paths: Vec<usize> = wire.paths.to_vec();
             let paths = paths.into_iter().filter(|path| meant.contains(path));
             let is_first = matches!(all.spots[wire.to].what, What::Place(_));
@@ -477,13 +485,12 @@ impl Automation {
             if text.is_empty() {
                 continue;
             }
-            let (from, to) = ends(all, wire);
-            let room = (to.0 - from.0).abs() * 4 / 5;
+            let (start, end) = (along(points, 0), along(points, 100));
+            let room = (end.0 - start.0).abs() * 4 / 5;
             let text = scene.shortened(BODY, Face::Regular, &text, room);
             let width = scene.fonts.width(BODY.style(Face::Regular), &text) as i32 + 1;
             let area = |part: i32| {
-                let x = from.0 + (to.0 - from.0) * part / 100;
-                let y = from.1 + (to.1 - from.1) * part / 100;
+                let (x, y) = along(points, part);
                 Rect::new(
                     x - width / 2 - NEAR,
                     y - BODY.1 / 2,
@@ -506,24 +513,6 @@ impl Automation {
             taken.push(area);
         }
     }
-}
-
-/// From the edge of one circle to that of the other.
-fn ends(all: &Arranged, wire: &Wire) -> ((i32, i32), (i32, i32)) {
-    let (from, to) = (&all.spots[wire.from], &all.spots[wire.to]);
-    let across = (to.at.0 - from.at.0, to.at.1 - from.at.1);
-    let length = (across.0 * across.0 + across.1 * across.1)
-        .unsigned_abs()
-        .isqrt();
-    let length = (length as i32).max(1);
-    let at = |spot: &Spot, side: i32| {
-        let radius = spot.radius + if spot.radius < LARGE { 2 } else { 0 };
-        (
-            spot.at.0 + side * across.0 * radius / length,
-            spot.at.1 + side * across.1 * radius / length,
-        )
-    };
-    (at(from, 1), at(to, -1))
 }
 
 struct Label<'a> {

@@ -18,6 +18,7 @@ mod notice;
 mod paths;
 mod picture;
 mod propose;
+mod route;
 mod sensors;
 mod sentence;
 mod state;

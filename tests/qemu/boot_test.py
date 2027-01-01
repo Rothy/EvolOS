@@ -23,7 +23,7 @@ from automation import replace_automation, use_automation, with_intruder  # noqa
 from build import CELLS as ALL_CELLS  # noqa: E402
 from build import build_system  # noqa: E402
 from chain_model import write_gguf  # noqa: E402
-from choose import MusicNetwork, choose_by_name  # noqa: E402
+from choose import MusicNetwork, choose_by_name, name_a_device  # noqa: E402
 from choose import call as choose_call  # noqa: E402
 from devices import NEW_FIRMWARE, install_firmware, pair_over_usb, start_paired, switch_light, use_device  # noqa: E402
 from failed import FAILED, report  # noqa: E402
@@ -235,7 +235,7 @@ class Picture:
         """The open section is as high as the screen."""
         return self.color(self.width // 2, 3) == RAISED
 
-    def shows_question_of_setup(self) -> bool:
+    def shows_question_above_view(self) -> bool:
         """Its box is bright, and the section behind it is dark."""
         inside = (self.width - QUESTION[0]) // 2 + 10
         return not self.shows_setup() and self.color(inside, (self.height - STRIP) // 2) == RAISED
@@ -680,10 +680,13 @@ def open_ready_made(guest: Guest, person: Person) -> None:
     assert person.look().answer_lines() >= len(TASKS)
 
 
-def choose_strong_model(guest: Guest, person: Person, server: ModelServer) -> None:
+def choose_strong_model(guest: Guest, person: Person, server: ModelServer, is_new: bool = True) -> None:
     guest.expect("model ready", BOOT_TIMEOUT)
     guest.expect("[network] Online", BOOT_TIMEOUT)
-    person.finish_setup()
+    if is_new:
+        person.finish_setup()
+    else:
+        person.wait_for_chat()
     before = person.look()
     log = len(guest.output)
     person.ask("find models")
@@ -1025,7 +1028,7 @@ def use_own_driver(guest: Guest, person: Person, network: FakeNetwork) -> None:
     server = network.server
     server.first = [choose_call("remove_driver", "ccid")]
     person.ask("I do not need the one for the cards any more")
-    person.wait("the question of Setup", Picture.shows_question_of_setup)
+    person.wait("the question of Setup", Picture.shows_question_above_view)
     person.look()
     guest.key("ret")
     person.close_setup()
@@ -1963,6 +1966,12 @@ SCENES = [
         choose_by_name,
         {"answer": LIST},
         lambda: MusicNetwork(REMOTE_LIST),
+    ),
+    (
+        "opens a device whose name a stronger model says, and removes it only after a yes",
+        name_a_device,
+        {"answer": LIST},
+        lambda: FakeNetwork(server=ModelServer(REMOTE_LIST), device=FakeDevice()),
     ),
     (
         "answers a question about the open view, uses it and changes it",

@@ -1,0 +1,163 @@
+//! What a strong model looks up before it uses it. Each question would bring a list of
+//! everything that EvolOS can do, so it only names the subjects. See
+//! docs/adr/0079-the-ai-can-do-what-a-person-can.md
+
+use alloc::{format, string::String, vec::Vec};
+
+use crate::{ACTIONS, Action, Kind, Parameter, may_begin_with, pick::CHOOSE, written};
+
+pub const MORE: &str = "more_functions";
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Subject {
+    Music,
+    Models,
+    Network,
+    Drivers,
+    Devices,
+}
+
+/// With what somebody can do there, so that a model knows when to look.
+const SUBJECTS: [(Subject, &str, &str); 5] = [
+    (Subject::Music, "music", "play a song by its name"),
+    (
+        Subject::Models,
+        "models",
+        "use or remove an AI model by its name",
+    ),
+    (Subject::Network, "network", "join a Wi-Fi"),
+    (
+        Subject::Drivers,
+        "drivers",
+        "build, load, start or remove a driver",
+    ),
+    (
+        Subject::Devices,
+        "devices",
+        "open, update or remove a device in the house or another computer, run Automation there",
+    ),
+];
+
+impl Subject {
+    pub fn name(self) -> &'static str {
+        let mut all = SUBJECTS.iter();
+        all.find(|one| one.0 == self).map_or("", |one| one.1)
+    }
+
+    /// How a model asks for it.
+    pub fn call(self) -> String {
+        let name = self.name();
+        format!(r#"{{"name": "{MORE}", "arguments": {{"about": "{name}"}}}}"#)
+    }
+
+    /// What the model reads then, as a message after its call.
+    pub fn functions(self) -> String {
+        let name = self.name();
+        let choose = ACTIONS.iter().filter(|one| one.name == CHOOSE);
+        let tool: String = choose.map(|one| one.describe_for(Some(self))).collect();
+        format!(
+            "For \"{name}\", you also have this function:\n{tool}\n\nNow answer my last message. \
+             If you need the function for it, answer with nothing but the call."
+        )
+    }
+}
+
+/// The function that leads to all others.
+pub(crate) static MORE_FUNCTIONS: Action = Action {
+    name: MORE,
+    description: "Shows you the functions for one of these. Call it if the user wants something \
+                  of this that no other function does",
+    parameters: &[Parameter {
+        name: "about",
+        description: "",
+        kind: Kind::Subject,
+        required: true,
+    }],
+};
+
+/// For the enumeration of a tool.
+pub(crate) fn names() -> String {
+    let names = SUBJECTS.iter().map(|one| format!("\"{}\"", one.1));
+    names.collect::<Vec<_>>().join(", ")
+}
+
+pub(crate) fn descriptions() -> String {
+    let all = SUBJECTS.iter().map(|one| format!("{}: {}", one.1, one.2));
+    all.collect::<Vec<_>>().join(". ")
+}
+
+/// What a model wants to look up with this answer.
+pub fn looked_up(answer: &str) -> Option<Subject> {
+    let written = written(answer)??;
+    let about = written.argument("about").filter(|_| written.name == MORE)?;
+    let about = about.trim().to_lowercase();
+    let mut all = SUBJECTS.iter();
+    Some(all.find(|one| one.1 == about)?.0)
+}
+
+/// Whether an answer that is still being written can become one of these. The user does not
+/// see it.
+pub fn may_look_up(start: &str) -> bool {
+    may_begin_with(start, MORE)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{Answer, Call, MARK, PICKS, about, read};
+
+    #[test]
+    fn a_model_finds_everything_that_has_a_name() {
+        let about = about();
+        let lookup = MORE_FUNCTIONS.describe();
+        assert!(about.contains(&lookup));
+        for pick in &PICKS {
+            assert!(!about.contains(pick.name), "{}", pick.name);
+            let subject = pick.subject;
+            assert!(lookup.contains(&format!("{}: ", subject.name())));
+            let functions = subject.functions();
+            assert!(functions.contains(pick.description));
+            assert!(functions.len() < 1500, "{} bytes", functions.len());
+            let others = PICKS.iter().filter(|one| one.subject != subject);
+            for other in others {
+                assert!(!functions.contains(other.name), "{}", other.name);
+            }
+            let tool = functions.lines().nth(1).unwrap();
+            let tool: serde_json::Value = serde_json::from_str(tool).unwrap();
+            assert_eq!(tool["function"]["name"], "choose");
+        }
+        let tool: serde_json::Value = serde_json::from_str(&lookup).unwrap();
+        assert_eq!(tool["function"]["name"], MORE);
+    }
+
+    #[test]
+    fn a_call_for_more_is_recognised_while_it_is_written() {
+        for (subject, ..) in SUBJECTS {
+            let call = subject.call();
+            let marked = format!("{MARK}\n{call}\n</tool_call>");
+            for answer in [call, marked] {
+                assert_eq!(looked_up(&answer), Some(subject));
+                for (end, _) in answer.char_indices().skip(1) {
+                    assert!(may_look_up(&answer[..end]), "{}", &answer[..end]);
+                }
+                // The chat has nothing to do with it.
+                assert_eq!(read(&answer), Answer::Unusable);
+            }
+        }
+        let other = r#"{"name": "restart", "arguments": {}}"#;
+        assert_eq!(read(other), Answer::Call(Call::Restart));
+        for answer in [
+            "Hello",
+            "{\"a\": 1}",
+            other,
+            "<b>",
+            "more_functions are fun",
+        ] {
+            assert!(!may_look_up(answer), "{answer}");
+            assert_eq!(looked_up(answer), None);
+        }
+        let unknown = r#"{"name": "more_functions", "arguments": {"about": "love"}}"#;
+        assert_eq!(looked_up(unknown), None);
+        assert_eq!(read(unknown), Answer::Unusable);
+    }
+}

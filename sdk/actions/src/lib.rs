@@ -13,6 +13,7 @@ mod camera;
 mod computer;
 mod devices;
 mod job;
+mod more;
 mod named;
 mod page;
 mod pick;
@@ -30,6 +31,7 @@ pub use devices::{
     DEVICE_ACTIONS, DeviceFunction, FunctionName, about_devices, is_written_in, wanted_state,
 };
 pub use job::{JOBS, Job, JobId, job_wish};
+pub use more::{Subject, looked_up, may_look_up};
 pub use named::{Missed, Named, the_one};
 pub use page::{PAGES, Page, PageId, page_wish};
 pub use pick::{PICKS, Pick, PickId, is_name_in};
@@ -50,6 +52,7 @@ use core::net::Ipv4Addr;
 use evolos_protocol::{Address, Addressing};
 use evolos_zones::{Zone, named};
 use job::DO;
+use more::MORE_FUNCTIONS;
 use page::OPEN_PAGE;
 use pick::CHOOSE;
 use plan::{CHANGE_AUTOMATION, MAKE_AUTOMATION, REMOVE_AUTOMATION};
@@ -97,6 +100,8 @@ pub enum Kind {
     Job,
     /// The name of one of the [`PICKS`].
     Pick,
+    /// A [`Subject`].
+    Subject,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -296,7 +301,13 @@ pub static ACTIONS: [Action; 17] = [
 impl Action {
     /// In JSON, as a model reads it. The keys are in the order it learned.
     fn describe(&self) -> String {
-        let properties: Vec<String> = self.parameters.iter().map(Parameter::describe).collect();
+        self.describe_for(None)
+    }
+
+    /// Only with what belongs to this subject.
+    fn describe_for(&self, subject: Option<Subject>) -> String {
+        let properties = self.parameters.iter().map(|one| one.describe(subject));
+        let properties: Vec<String> = properties.collect();
         let required = self.parameters.iter().filter(|one| one.required);
         let required: Vec<String> = required.map(|one| format!("\"{}\"", one.name)).collect();
         format!(
@@ -310,7 +321,7 @@ impl Action {
 }
 
 impl Parameter {
-    fn describe(&self) -> String {
+    fn describe(&self, subject: Option<Subject>) -> String {
         let (kind, more) = match self.kind {
             Kind::Choice(choices) => {
                 let values = choices.iter().map(|one| format!("\"{}\"", one.value));
@@ -321,14 +332,16 @@ impl Parameter {
             Kind::Setting => ("string", format!(", \"enum\": [{}]", setting::names())),
             Kind::Page => ("string", format!(", \"enum\": [{}]", page::names())),
             Kind::Job => ("string", format!(", \"enum\": [{}]", job::names())),
-            Kind::Pick => ("string", format!(", \"enum\": [{}]", pick::names())),
+            Kind::Pick => ("string", format!(", \"enum\": [{}]", pick::names(subject))),
+            Kind::Subject => ("string", format!(", \"enum\": [{}]", more::names())),
             _ => ("string", String::new()),
         };
         let description = match self.kind {
             Kind::Setting => setting::descriptions(),
             Kind::Page => page::descriptions(),
             Kind::Job => job::descriptions(),
-            Kind::Pick => pick::descriptions(),
+            Kind::Pick => pick::descriptions(subject),
+            Kind::Subject => more::descriptions(),
             _ => self.description.into(),
         };
         format!(
@@ -647,7 +660,7 @@ pub fn is_action(name: &str) -> bool {
 fn all() -> impl Iterator<Item = &'static Action> {
     let more = DEVICE_ACTIONS.iter().chain(&CAMERA_ACTIONS);
     let more = more.chain(&VIEW_ACTIONS).chain(&AUTOMATION_ACTIONS);
-    ACTIONS.iter().chain(more)
+    ACTIONS.iter().chain(more).chain([&MORE_FUNCTIONS])
 }
 
 /// JSON that somebody wanted to read does not name an action.
@@ -661,11 +674,25 @@ fn names_action(text: &str) -> bool {
 
 /// Whether an answer that is still being written looks like a call so far.
 pub fn may_be_call(start: &str) -> bool {
-    let (text, short) = (unwrapped(start), compact(start));
-    let fits = |whole: &str, text: &str| whole.starts_with(text) || text.starts_with(whole);
     let mut names = all().map(|action| action.name);
-    !text.is_empty()
-        && (fits(MARK, text) || names.any(|name| fits(&format!("{START}{name}\""), &short)))
+    !unwrapped(start).is_empty()
+        && (fits(MARK, unwrapped(start)) || names.any(|name| fits_name(start, name)))
+}
+
+/// Whether one of them is the start of the other.
+fn fits(whole: &str, text: &str) -> bool {
+    whole.starts_with(text) || text.starts_with(whole)
+}
+
+fn fits_name(start: &str, name: &str) -> bool {
+    fits(&format!("{START}{name}\""), &compact(start))
+}
+
+/// The same for a call of only this action.
+fn may_begin_with(start: &str, name: &str) -> bool {
+    let text = unwrapped(start);
+    let call = text.strip_prefix(MARK).unwrap_or(text);
+    !text.is_empty() && (MARK.starts_with(text) || fits_name(call, name))
 }
 
 /// The start of a text without spaces, long enough for every name.

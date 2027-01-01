@@ -5,6 +5,7 @@ use super::{LONGEST_PARTS, LONGEST_VIEW, Picker, Remote};
 use crate::{message::is_in_parts, question::Attempt};
 use alloc::string::String;
 use core::mem;
+use evolos_actions::looked_up;
 use evolos_protocol::{End, Format, ModelEvent, RemoteModel, Server, Speed};
 use evolos_view_parts::Parts;
 
@@ -194,6 +195,24 @@ impl Picker {
             self.disconnect(id, model.server);
             self.ask_remote(model, Some(attempt));
         }
+    }
+
+    /// Gives the model what it looks up before it answers, and returns whether it did.
+    pub(super) fn looks_up(&mut self) -> bool {
+        let wish = self.remote().and_then(|remote| looked_up(&remote.held));
+        let (Some(subject), Some(turn)) = (wish, &mut self.turn) else {
+            return false;
+        };
+        if turn.looked_up.contains(&subject) {
+            return false;
+        }
+        turn.looked_up.push(subject);
+        if let Some(Remote { id, model, .. }) = self.remote() {
+            let (id, model) = (*id, model.clone());
+            self.disconnect(id, model.server);
+            self.ask_remote(model, None);
+        }
+        true
     }
 
     /// The next model answers, although nothing is wrong with the connection.

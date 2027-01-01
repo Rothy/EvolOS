@@ -1,5 +1,5 @@
-//! What the AI names, such as a song, a model or a device: finds the one it means, shows its full name on the card
-//! and does the same as the buttons of the views.
+//! What the AI names, such as a song, a model or a device: finds the one it means, shows its
+//! full name on the card and does the same as the buttons of the views.
 
 use alloc::{format, string::String, vec::Vec};
 use evolos_actions::{Call, PickId, may_be_later};

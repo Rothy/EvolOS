@@ -1970,3 +1970,97 @@ fn a_photo_that_is_too_long_is_not_cut() {
     show(&mut world, MAX_PHOTO + 1);
     assert_eq!(ends(&world.chat()), [End::Unable]);
 }
+
+const LOOKS_UP: &str = r#"{"name": "more_functions", "arguments": {"about": "music"}}"#;
+const PLAYS: &str = r#"{"name": "choose", "arguments": {"what": "play_song", "name": "So What"}}"#;
+
+#[test]
+fn a_model_looks_something_up_before_it_answers() {
+    let mut world = World::with(&[big(), small()]);
+    world.say(0, "Play So What");
+    let question = world.answer(HOME, LOOKS_UP);
+    let about = question["messages"][0]["content"].as_str().unwrap();
+    assert!(about.contains("more_functions") && !about.contains("play_song"));
+    assert_eq!(text(&world.chat()), "", "nobody sees this");
+
+    let question = world.answer(HOME, PLAYS);
+    let said = question["messages"].as_array().unwrap();
+    let who: Vec<_> = said
+        .iter()
+        .map(|one| one["role"].as_str().unwrap())
+        .collect();
+    assert_eq!(who, ["system", "user", "assistant", "user"]);
+    assert_eq!(said[1]["content"], "Play So What");
+    assert_eq!(said[2]["content"], LOOKS_UP);
+    let functions = said[3]["content"].as_str().unwrap();
+    assert!(functions.contains("play_song") && !functions.contains("join_wifi"));
+    let events = world.chat();
+    assert_eq!(text(&events), PLAYS);
+    assert_eq!(ends(&events), [End::Finished]);
+
+    // The next question does not know of it.
+    world.say(0, "Thanks");
+    let question = world.answer(HOME, "You are welcome");
+    assert!(
+        !question
+            .to_string()
+            .contains("more_functions\\\", \\\"arguments")
+    );
+    assert!(question.to_string().contains("So What"));
+}
+
+#[test]
+fn only_a_lookup_is_held_back() {
+    let mut world = World::with(&[big()]);
+    for answer in ["Hello", "{\"a\": 1}", "<b>", "", PLAYS] {
+        world.say(0, "Something");
+        world.answer(HOME, answer);
+        let events = world.chat();
+        assert_eq!(text(&events), answer);
+        assert_eq!(ends(&events), [End::Finished]);
+    }
+    // The first letter is there at once.
+    world.say(0, "Something");
+    let (id, _) = world.opened();
+    world.accept(id);
+    world.data(id, HEAD);
+    world.data(id, &word("H"));
+    assert_eq!(text(&world.chat()), "H");
+}
+
+#[test]
+fn nobody_looks_something_up_forever() {
+    let mut world = World::with(&[big()]);
+    world.say(0, "Play So What");
+    world.answer(HOME, LOOKS_UP);
+    world.answer(HOME, LOOKS_UP);
+    let events = world.chat();
+    assert_eq!(text(&events), LOOKS_UP, "the chat says that this is no use");
+    assert_eq!(ends(&events), [End::Finished]);
+    let unknown = LOOKS_UP.replace("music", "love");
+    world.say(0, "And now?");
+    world.answer(HOME, &unknown);
+    assert_eq!(text(&world.chat()), unknown);
+}
+
+#[test]
+fn the_next_model_answers_if_a_lookup_breaks_off() {
+    let mut world = World::with(&[big(), small()]);
+    world.say(0, "Play So What");
+    let (id, _) = world.opened();
+    world.accept(id);
+    world.data(id, HEAD);
+    world.data(id, &word(&LOOKS_UP[..20]));
+    world.network(ConnectionEvent::Closed { id });
+    world.answer(OTHER, "I am here");
+    let events = world.chat();
+    assert_eq!(text(&events), "I am here");
+    assert_eq!(ends(&events), [End::Finished]);
+
+    world.say(0, "Play So What");
+    world.answer(OTHER, LOOKS_UP);
+    let (id, _) = world.opened();
+    world.accept(id);
+    world.give(Input::Chat(ModelRequest::Stop));
+    assert_eq!(ends(&world.chat()), [End::Stopped]);
+}

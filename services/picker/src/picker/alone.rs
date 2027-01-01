@@ -108,6 +108,7 @@ impl Picker {
             is_view: false,
             in_words: false,
             offers: None,
+            looked_up: Vec::new(),
             others,
             remote: None,
             draft: None,

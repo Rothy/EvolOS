@@ -5,6 +5,7 @@ use alloc::{format, string::String, vec::Vec};
 use crate::{
     ACTIONS, Action, OPEN_VIEW,
     job::DO,
+    more::MORE_FUNCTIONS,
     page::OPEN_PAGE,
     pick::CHOOSE,
     setting::{CHANGE_SETTING, UNDO},
@@ -64,7 +65,9 @@ fn tools(actions: impl Iterator<Item = &'static Action>) -> String {
 
 /// What a strong model reads before a conversation: where it is, and what it can do here.
 pub fn about() -> String {
-    with_tools(tools(ACTIONS.iter()))
+    // What has a name is looked up, see `Subject`.
+    let known = ACTIONS.iter().filter(|one| one.name != CHOOSE);
+    with_tools(tools(known.chain([&MORE_FUNCTIONS])))
 }
 
 /// For a model on this computer that reads slowly and never learned to make calls. It knows
@@ -104,7 +107,7 @@ mod tests {
             let all = ACTIONS.iter().filter(|one| !knows(one));
             all.map(|one| one.name).collect()
         };
-        assert!(missing(about()).is_empty());
+        assert_eq!(missing(about()), [CHOOSE]);
         assert_eq!(missing(about_orders()), NOT_AMONG_ORDERS);
         assert_eq!(missing(about_briefly()), NOT_AMONG_ORDERS[1..]);
         for text in [about_briefly(), about_orders()] {
@@ -112,7 +115,7 @@ mod tests {
         }
         // Every question to a strong model brings this.
         let length = about().len();
-        assert!(length < 9000, "{length} bytes cost money and time");
+        assert!(length < 8500, "{length} bytes cost money and time");
     }
 
     /// With more, a small model does not act at all, because its place for orders is full. The

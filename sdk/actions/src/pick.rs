@@ -3,7 +3,7 @@
 
 use alloc::{format, string::String, vec::Vec};
 
-use crate::{Consent, words};
+use crate::{Consent, Subject, words};
 
 pub const CHOOSE: &str = "choose";
 
@@ -28,6 +28,8 @@ pub struct Pick {
     pub id: PickId,
     /// In a call.
     pub name: &'static str,
+    /// Where a model looks it up.
+    pub subject: Subject,
     /// For a model.
     pub description: &'static str,
     pub consent: Consent,
@@ -37,24 +39,28 @@ pub static PICKS: [Pick; 12] = [
     Pick {
         id: PickId::PlaySong,
         name: "play_song",
+        subject: Subject::Music,
         description: "plays music from a stick, by words of its title or folder",
         consent: Consent::ForOthers,
     },
     Pick {
         id: PickId::UseModel,
         name: "use_model",
+        subject: Subject::Models,
         description: "lets this AI model answer, and offers to load it if it is missing",
         consent: Consent::ForOthers,
     },
     Pick {
         id: PickId::RemoveModel,
         name: "remove_model",
+        subject: Subject::Models,
         description: "removes this AI model",
         consent: Consent::Always,
     },
     Pick {
         id: PickId::JoinWifi,
         name: "join_wifi",
+        subject: Subject::Network,
         description: "connects to this Wi-Fi. The user types the password",
         // Without a cable, the PC can be offline afterwards.
         consent: Consent::Always,
@@ -63,36 +69,42 @@ pub static PICKS: [Pick; 12] = [
     Pick {
         id: PickId::BuildDriver,
         name: "build_driver",
+        subject: Subject::Drivers,
         description: "builds a driver for this device",
         consent: Consent::Never,
     },
     Pick {
         id: PickId::LoadDriver,
         name: "load_driver",
+        subject: Subject::Drivers,
         description: "looks for a ready driver for this device",
         consent: Consent::Never,
     },
     Pick {
         id: PickId::StartDriver,
         name: "start_driver",
+        subject: Subject::Drivers,
         description: "starts the driver of this device again",
         consent: Consent::ForOthers,
     },
     Pick {
         id: PickId::RemoveDriver,
         name: "remove_driver",
+        subject: Subject::Drivers,
         description: "removes the driver of this device",
         consent: Consent::Never,
     },
     Pick {
         id: PickId::OpenDevice,
         name: "open_device",
+        subject: Subject::Devices,
         description: "opens the page of a device in the house or another computer with EvolOS",
         consent: Consent::Never,
     },
     Pick {
         id: PickId::UpdateDevice,
         name: "update_device",
+        subject: Subject::Devices,
         description: "installs new firmware on a device in the house",
         consent: Consent::Always,
     },
@@ -100,12 +112,14 @@ pub static PICKS: [Pick; 12] = [
     Pick {
         id: PickId::RemoveDevice,
         name: "remove_device",
+        subject: Subject::Devices,
         description: "removes a device or another computer from the list",
         consent: Consent::Never,
     },
     Pick {
         id: PickId::MoveAutomation,
         name: "run_automation_on",
+        subject: Subject::Devices,
         description: "runs Automation on another computer with EvolOS",
         consent: Consent::Never,
     },
@@ -124,15 +138,19 @@ pub fn is_name_in(name: &str, text: &str) -> bool {
     !name.is_empty() && name.iter().all(|word| text.contains(word))
 }
 
-/// For the enumeration of a tool.
-pub(crate) fn names() -> String {
-    let names = PICKS.iter().map(|one| format!("\"{}\"", one.name));
+fn about(subject: Option<Subject>) -> impl Iterator<Item = &'static Pick> {
+    let is_about = move |one: &&Pick| subject.is_none_or(|subject| one.subject == subject);
+    PICKS.iter().filter(is_about)
+}
+
+/// For the enumeration of a tool, of one subject or of all.
+pub(crate) fn names(subject: Option<Subject>) -> String {
+    let names = about(subject).map(|one| format!("\"{}\"", one.name));
     names.collect::<Vec<_>>().join(", ")
 }
 
-pub(crate) fn descriptions() -> String {
-    let all = PICKS.iter();
-    let all = all.map(|one| format!("{}: {}", one.name, one.description));
+pub(crate) fn descriptions(subject: Option<Subject>) -> String {
+    let all = about(subject).map(|one| format!("{}: {}", one.name, one.description));
     all.collect::<Vec<_>>().join(". ")
 }
 

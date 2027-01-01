@@ -65,8 +65,10 @@ impl Subject {
 /// The function that leads to all others.
 pub(crate) static MORE_FUNCTIONS: Action = Action {
     name: MORE,
-    description: "Shows you the functions for one of these. Call it if the user wants something \
-                  of this that no other function does",
+    // Measured with a real model: "what no other function does" was not clear enough.
+    description: "Call this first whenever the user names a certain song, AI model, Wi-Fi, \
+                  driver, device or computer. It shows you the functions that find it by its \
+                  name, and no other function can do that",
     parameters: &[Parameter {
         name: "about",
         description: "",

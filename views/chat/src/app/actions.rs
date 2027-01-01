@@ -230,6 +230,7 @@ impl App {
             | Call::Undo
             | Call::Do(_) => {}
             Call::OpenPage(page) => self.lead_to(page),
+            Call::Choose(id) => self.choose(id),
             Call::SetTimeZone(None) => self.open_zones(""),
             Call::SetAddress(_) | Call::CheckNetwork => self.open(Section::Network),
             Call::FindModels(_) => {

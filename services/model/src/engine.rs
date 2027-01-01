@@ -884,7 +884,7 @@ mod tests {
     #[test]
     #[ignore = "needs the real model"]
     fn the_real_model_opens_views() {
-        use evolos_actions::view_name;
+        use evolos_actions::argument_name;
         use evolos_chat::wish;
         const VIEWS: [&str; 4] = ["Solitaire", "Amazon prices", "Tea timer", "EvolOS Setup"];
         let mut session = real_session();
@@ -912,7 +912,7 @@ mod tests {
                 Some(&views),
                 false,
             );
-            let is_right = view_name(&answer).as_deref() == view;
+            let is_right = argument_name(&answer).as_deref() == view;
             right += usize::from(is_right);
             println!(
                 "{} {question} => {answer}",

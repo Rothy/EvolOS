@@ -8,6 +8,7 @@ use evolos_elements::{
     field::Limits,
     flow::{Scroll, Stop, is_at_end, next_stop},
     font::Fonts,
+    names::same_letters,
     paint::Rect,
     scene::hit_at,
 };
@@ -427,6 +428,31 @@ impl Player {
             Wish::Skip(by) => self.jump(self.position().saturating_add_signed(by)),
         }
         Ok(())
+    }
+
+    /// Whether the list of the music is here. The first time, it has to be looked for.
+    pub fn knows_files(&self) -> bool {
+        self.is_wanted && !self.is_searching
+    }
+
+    /// The number and the title of the music with this name, or else with these words.
+    pub fn called(&self, name: &str) -> Option<(u32, String)> {
+        if name.trim().is_empty() {
+            return None;
+        }
+        let fits = |file: &&OwnFile| same_letters(title(file), name.trim()).is_eq();
+        let exact = self.files.iter().find(fits);
+        let file = exact.or_else(|| self.files.get(*found(&self.files, name).first()?))?;
+        Some((file.number, title(file).into()))
+    }
+
+    /// Plays the music with this number. False if it is gone.
+    pub fn play(&mut self, number: u32) -> bool {
+        let place = self.files.iter().position(|file| file.number == number);
+        if let Some(place) = place {
+            self.open(place);
+        }
+        place.is_some()
     }
 
     /// Whether some music has all these words in its name.

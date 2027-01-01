@@ -979,6 +979,28 @@ fn chat(all: &mut Pictures) {
     all.answer(r#"{"name": "restart"}"#);
     all.save("actions", USUAL);
     all.app.act(Action::Cancel);
+    for (number, name, what) in [
+        (100, String::from("Rain on the roof"), "usual"),
+        (101, "A very long evening in the garden ".repeat(7), "long"),
+    ] {
+        all.app.own_files(OwnFilesEvent::Begin);
+        all.app.own_files(OwnFilesEvent::File(OwnFile {
+            number,
+            folder: "Evening".into(),
+            name: format!("{name}.mp3"),
+            bytes: 4_000_000,
+        }));
+        all.app.own_files(OwnFilesEvent::End { is_all: true });
+        all.enter("Something calm");
+        let arguments = format!(r#"{{"what": "play_song", "name": "{}"}}"#, name.trim());
+        all.answer(&format!(
+            r#"{{"name": "choose", "arguments": {arguments}}}"#
+        ));
+        for size in [USUAL, SMALL] {
+            all.save(&format!("song-question-{what}-{}", size.0), size);
+        }
+        all.app.act(Action::Cancel);
+    }
     all.enter("what time is it");
     all.save("time", OLD);
     all.app.act(Action::ToggleCells);

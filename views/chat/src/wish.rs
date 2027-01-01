@@ -10,6 +10,7 @@ use crate::{
     devices::{quoted, state},
     orders::texts_of,
     settings,
+    things::card_of,
 };
 
 /// What the chat shows if the answer was a call that cannot be used.
@@ -174,6 +175,7 @@ pub fn sentence(call: Call, is_named: bool) -> String {
         Call::Do(id) if is_named || id.job().consent == Consent::Never => texts_of(id).done.into(),
         Call::Do(id) => texts_of(id).question.into(),
         Call::Set(id, change) => settings::told(id, change, is_named),
+        Call::Choose(id) => card_of(id).0.into(),
         Call::Undo if is_named => "The last change is taken back.".into(),
         Call::Undo => "Take the last change back?".into(),
         Call::Restart => "Restart this PC?".into(),

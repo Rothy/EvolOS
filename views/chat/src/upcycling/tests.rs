@@ -8,7 +8,7 @@ use evolos_protocol::{
     AnalysisState, Cloud, FromManager, ModelEvent, RemoteModel, Server, ViewsEvent, ViewsRequest,
     WorkshopEvent, WorkshopRequest, keys,
 };
-use std::vec;
+use std::{time::Duration, vec};
 
 fn with_eyes() -> RemoteModel {
     RemoteModel {
@@ -168,6 +168,11 @@ fn what_a_person_connects_goes_to_the_analysis() {
     write(&mut app, "upcycle\n");
     go_to(&mut app, AnalysisStep::Usb);
     assert!(app.asks_for_usb());
+    // It is from before the PC started, so the devices of the PC come first.
+    app.tick(Duration::from_secs(10));
+    assert!(shows(&mut app, "One moment"));
+    assert_eq!(app.analysis.rest(app.now), Some(Duration::from_secs(6)));
+    app.tick(Duration::from_secs(16));
     assert!(shows(&mut app, "Nothing new yet"));
     hardware(&mut app, PLAYER);
     assert!(shows(&mut app, "Player") && !shows(&mut app, "Sound"));

@@ -102,8 +102,9 @@ mod tests {
     /// The AI gets what the person saw.
     #[test]
     fn what_goes_to_the_ai_is_what_was_there() {
-        let mut view = at(Step::Usb);
+        let mut view = at(Step::Photo);
         view.set_hardware(&report(&[]));
+        go_to(&mut view, Step::Usb);
         view.set_hardware(&report(&[
             "Other device: Player, 0451:6141, class ff0000, USB 1-2",
         ]));

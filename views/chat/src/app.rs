@@ -637,6 +637,7 @@ impl App {
         self.watch_click();
         self.check_newer();
         self.tick_views();
+        self.analysis.tick(now, self.view == View::Analysis);
         self.watch_screens();
     }
 
@@ -660,6 +661,7 @@ impl App {
             self.rest_of_screens(),
             self.rest_of_arrival(),
             is_list.then(|| self.devices.rest()).flatten(),
+            self.analysis.rest(self.now),
             of_devices,
         ];
         rests.into_iter().flatten().min()

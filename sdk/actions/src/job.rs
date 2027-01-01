@@ -457,6 +457,8 @@ pub static JOBS: [Job; 28] = [
         name: "continue_upcycling",
         subject: Some(Subject::OldDevice),
         description: "goes on with the old device: tries again, or looks for new photos",
+        // No driver starts by this, so what somebody just asked for needs no card. The AI in the
+        // cloud works again, as it does for each question.
         consent: Consent::ForOthers,
         phrases: &[
             "continue upcycling",

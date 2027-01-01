@@ -17,7 +17,13 @@ pub fn section_of(id: JobId) -> Option<Section> {
         | JobId::PauseMusic
         | JobId::NextSong
         | JobId::PreviousSong
-        | JobId::NewChat => None,
+        | JobId::NewChat
+        | JobId::ShowUnit
+        | JobId::FindUnits
+        | JobId::TakeOver
+        | JobId::AutomationHere
+        | JobId::LeaveUnit
+        | JobId::EndUnit => None,
     }
 }
 
@@ -51,7 +57,13 @@ impl Setup {
             | JobId::PauseMusic
             | JobId::NextSong
             | JobId::PreviousSong
-            | JobId::NewChat => Ok(id),
+            | JobId::NewChat
+            | JobId::ShowUnit
+            | JobId::FindUnits
+            | JobId::TakeOver
+            | JobId::AutomationHere
+            | JobId::LeaveUnit
+            | JobId::EndUnit => Ok(id),
         }
     }
 
@@ -70,12 +82,18 @@ impl Setup {
             JobId::OnlyThisPc => Action::UseThisPc,
             // It opens a question in its section, and the program opens that first.
             JobId::GetModel => Action::Recommended,
-            // They belong to the program around Setup.
+            // They belong to the program around Setup, or to other views.
             JobId::PlayMusic
             | JobId::PauseMusic
             | JobId::NextSong
             | JobId::PreviousSong
-            | JobId::NewChat => return,
+            | JobId::NewChat
+            | JobId::ShowUnit
+            | JobId::FindUnits
+            | JobId::TakeOver
+            | JobId::AutomationHere
+            | JobId::LeaveUnit
+            | JobId::EndUnit => return,
         };
         self.act(action);
     }

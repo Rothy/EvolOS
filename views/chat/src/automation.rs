@@ -5,7 +5,7 @@
 #[cfg(test)]
 pub(crate) mod alert_tests;
 #[cfg(test)]
-mod apart_tests;
+pub(crate) mod apart_tests;
 #[cfg(test)]
 mod card_tests;
 mod group;

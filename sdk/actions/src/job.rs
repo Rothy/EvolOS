@@ -3,7 +3,7 @@
 
 use alloc::{format, string::String, vec::Vec};
 
-use crate::{Consent, has_one_of, ordered, says, words};
+use crate::{Consent, Subject, has_one_of, ordered, says, words};
 
 pub const DO: &str = "do";
 
@@ -23,6 +23,12 @@ pub enum JobId {
     StopModel,
     OnlyThisPc,
     NewChat,
+    ShowUnit,
+    FindUnits,
+    TakeOver,
+    AutomationHere,
+    LeaveUnit,
+    EndUnit,
 }
 
 #[derive(Debug)]
@@ -30,6 +36,8 @@ pub struct Job {
     pub id: JobId,
     /// In a call.
     pub name: &'static str,
+    /// Where a model looks it up. Without one, it knows it from the start.
+    pub subject: Option<Subject>,
     /// For a model.
     pub description: &'static str,
     pub consent: Consent,
@@ -51,10 +59,21 @@ const UPDATE: &[&str] = &[
     "neueste",
 ];
 
-pub static JOBS: [Job; 14] = [
+const UNIT: &[&str] = &[
+    "unit",
+    "units",
+    "einheit",
+    "device",
+    "gerät",
+    "geräte",
+    "automation",
+];
+
+pub static JOBS: [Job; 20] = [
     Job {
         id: JobId::PlayMusic,
         name: "play_music",
+        subject: None,
         description: "goes on with the paused song",
         consent: Consent::ForOthers,
         phrases: &[
@@ -68,6 +87,7 @@ pub static JOBS: [Job; 14] = [
     Job {
         id: JobId::PauseMusic,
         name: "pause_music",
+        subject: None,
         description: "stops the song until it goes on",
         consent: Consent::ForOthers,
         phrases: &[
@@ -95,6 +115,7 @@ pub static JOBS: [Job; 14] = [
     Job {
         id: JobId::NextSong,
         name: "next_song",
+        subject: None,
         description: "plays the next song",
         consent: Consent::ForOthers,
         phrases: &[
@@ -109,6 +130,7 @@ pub static JOBS: [Job; 14] = [
     Job {
         id: JobId::PreviousSong,
         name: "previous_song",
+        subject: None,
         description: "plays the song before",
         consent: Consent::ForOthers,
         phrases: &[
@@ -122,6 +144,7 @@ pub static JOBS: [Job; 14] = [
     Job {
         id: JobId::TestSound,
         name: "test_sound",
+        subject: None,
         description: "plays a short melody to test the speakers",
         consent: Consent::ForOthers,
         phrases: &[
@@ -147,6 +170,7 @@ pub static JOBS: [Job; 14] = [
     Job {
         id: JobId::CheckClock,
         name: "check_clock",
+        subject: None,
         description: "gets the right time from the internet",
         consent: Consent::Never,
         phrases: &[
@@ -161,6 +185,7 @@ pub static JOBS: [Job; 14] = [
     Job {
         id: JobId::FindUpdate,
         name: "find_update",
+        subject: None,
         description: "looks for a new version of EvolOS",
         consent: Consent::ForOthers,
         phrases: &[
@@ -178,6 +203,7 @@ pub static JOBS: [Job; 14] = [
     Job {
         id: JobId::InstallUpdate,
         name: "install_update",
+        subject: None,
         description: "installs the new version of EvolOS",
         consent: Consent::Always,
         phrases: &[
@@ -197,6 +223,7 @@ pub static JOBS: [Job; 14] = [
     Job {
         id: JobId::StopUpdate,
         name: "stop_update",
+        subject: None,
         description: "stops loading the new version of EvolOS",
         consent: Consent::ForOthers,
         phrases: &[
@@ -210,6 +237,7 @@ pub static JOBS: [Job; 14] = [
     Job {
         id: JobId::LeaveWifi,
         name: "leave_wifi",
+        subject: None,
         description: "disconnects from the Wi-Fi",
         consent: Consent::Always,
         phrases: &[
@@ -228,6 +256,7 @@ pub static JOBS: [Job; 14] = [
     Job {
         id: JobId::GetModel,
         name: "get_model",
+        subject: None,
         description: "downloads the AI model that fits this computer best, after the user agreed",
         // Its page asks and says how much has to be loaded.
         consent: Consent::Never,
@@ -243,6 +272,7 @@ pub static JOBS: [Job; 14] = [
     Job {
         id: JobId::StopModel,
         name: "stop_model",
+        subject: None,
         description: "stops the download of an AI model",
         consent: Consent::ForOthers,
         phrases: &[
@@ -256,6 +286,7 @@ pub static JOBS: [Job; 14] = [
     Job {
         id: JobId::OnlyThisPc,
         name: "only_this_computer",
+        subject: None,
         description: "lets only the AI model on this computer answer, no other one",
         consent: Consent::ForOthers,
         phrases: &["use only pc", "use only computer", "nur dieser pc"],
@@ -264,6 +295,7 @@ pub static JOBS: [Job; 14] = [
     Job {
         id: JobId::NewChat,
         name: "new_chat",
+        subject: None,
         description: "forgets this conversation and starts a new one, after the user agreed",
         // It asks by itself if there is something to forget.
         consent: Consent::Never,
@@ -275,6 +307,79 @@ pub static JOBS: [Job; 14] = [
             "neues gespräch",
         ],
         words: &["chat", "conversation", "gespräch", "unterhaltung"],
+    },
+    Job {
+        id: JobId::ShowUnit,
+        name: "show_unit",
+        subject: Some(Subject::Unit),
+        description: "shows the unit of this computer, or starts one",
+        // Its page asks.
+        consent: Consent::Never,
+        phrases: &[
+            "unit",
+            "start unit",
+            "start new unit",
+            "einheit",
+            "starte einheit",
+            "gründe einheit",
+            "einheit gründen",
+        ],
+        words: UNIT,
+    },
+    Job {
+        id: JobId::FindUnits,
+        name: "find_units",
+        subject: Some(Subject::Unit),
+        description: "looks for units that this computer can join",
+        consent: Consent::Never,
+        phrases: &[
+            "join unit",
+            "find units",
+            "einheit beitreten",
+            "suche einheiten",
+        ],
+        words: UNIT,
+    },
+    Job {
+        id: JobId::TakeOver,
+        name: "take_over_devices",
+        subject: Some(Subject::Unit),
+        description: "lets this computer keep the list of the devices, after the user agreed",
+        consent: Consent::Never,
+        phrases: &[
+            "take over devices",
+            "take over unit",
+            "übernimm geräte",
+            "geräte übernehmen",
+        ],
+        words: UNIT,
+    },
+    Job {
+        id: JobId::AutomationHere,
+        name: "run_automation_here",
+        subject: Some(Subject::Unit),
+        description: "brings Automation back from another computer to this one",
+        consent: Consent::ForOthers,
+        phrases: &["run automation here", "automation hier"],
+        words: UNIT,
+    },
+    Job {
+        id: JobId::LeaveUnit,
+        name: "leave_unit",
+        subject: Some(Subject::Unit),
+        description: "takes this computer out of the unit",
+        consent: Consent::Always,
+        phrases: &["leave unit", "verlasse einheit", "einheit verlassen"],
+        words: UNIT,
+    },
+    Job {
+        id: JobId::EndUnit,
+        name: "end_unit",
+        subject: Some(Subject::Unit),
+        description: "ends the unit for all its computers",
+        consent: Consent::Always,
+        phrases: &["end unit", "beende einheit", "einheit beenden"],
+        words: UNIT,
     },
 ];
 
@@ -290,15 +395,18 @@ impl JobId {
     }
 }
 
-/// For the enumeration of a tool.
-pub(crate) fn names() -> String {
-    let names = JOBS.iter().map(|one| format!("\"{}\"", one.name));
+pub(crate) fn about(subject: Option<Subject>) -> impl Iterator<Item = &'static Job> {
+    JOBS.iter().filter(move |one| one.subject == subject)
+}
+
+/// For the enumeration of a tool, of one subject or of none.
+pub(crate) fn names(subject: Option<Subject>) -> String {
+    let names = about(subject).map(|one| format!("\"{}\"", one.name));
     names.collect::<Vec<_>>().join(", ")
 }
 
-pub(crate) fn descriptions() -> String {
-    let all = JOBS.iter();
-    let all = all.map(|one| format!("{}: {}", one.name, one.description));
+pub(crate) fn descriptions(subject: Option<Subject>) -> String {
+    let all = about(subject).map(|one| format!("{}: {}", one.name, one.description));
     all.collect::<Vec<_>>().join(". ")
 }
 

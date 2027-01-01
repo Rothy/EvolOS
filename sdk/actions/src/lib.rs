@@ -331,7 +331,7 @@ impl Parameter {
             Kind::Steps => ("array", format!(", {STEPS}")),
             Kind::Setting => ("string", format!(", \"enum\": [{}]", setting::names())),
             Kind::Page => ("string", format!(", \"enum\": [{}]", page::names())),
-            Kind::Job => ("string", format!(", \"enum\": [{}]", job::names())),
+            Kind::Job => ("string", format!(", \"enum\": [{}]", job::names(subject))),
             Kind::Pick => ("string", format!(", \"enum\": [{}]", pick::names(subject))),
             Kind::Subject => ("string", format!(", \"enum\": [{}]", more::names())),
             _ => ("string", String::new()),
@@ -339,7 +339,7 @@ impl Parameter {
         let description = match self.kind {
             Kind::Setting => setting::descriptions(),
             Kind::Page => page::descriptions(),
-            Kind::Job => job::descriptions(),
+            Kind::Job => job::descriptions(subject),
             Kind::Pick => pick::descriptions(subject),
             Kind::Subject => more::descriptions(),
             _ => self.description.into(),

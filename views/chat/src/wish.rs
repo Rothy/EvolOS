@@ -188,9 +188,14 @@ pub(crate) mod tests {
     use super::*;
     use crate::app::tests::{enter, started};
     use crate::{
-        app::Effect, drivers::tests::plug, music::tests::play_music, settings::tests::plug_speakers,
+        app::Effect,
+        automation::apart_tests::{self, CELLAR, KITCHEN},
+        drivers::tests::plug,
+        music::tests::play_music,
+        settings::tests::plug_speakers,
     };
-    use evolos_protocol::{Address, NetworkStage, TimeEvent, TimeSource};
+    use evolos_actions::JobId;
+    use evolos_protocol::{Address, DevicesRequest, NetworkStage, TimeEvent, TimeSource};
     use evolos_setup::Section;
     use evolos_zones::named;
     use std::{fs, path::Path};
@@ -318,6 +323,12 @@ pub(crate) mod tests {
                     // Somebody has to know which computer that is.
                     app.device(crate::afar::tests::unit());
                 }
+                let job = actions::job_wish(text);
+                if let Some(JobId::EndUnit | JobId::AutomationHere) = job {
+                    app.device(apart_tests::unit(CELLAR, CELLAR, KITCHEN));
+                } else if job == Some(JobId::LeaveUnit) {
+                    app.device(apart_tests::unit(KITCHEN, CELLAR, CELLAR));
+                }
                 if topic.name == "music" {
                     play_music(&mut app);
                 }
@@ -327,11 +338,12 @@ pub(crate) mod tests {
                 }
                 let loudness = app.setup.loudness();
                 enter(&mut app, text);
-                let is_about_music = app
-                    .take_effects()
-                    .iter()
-                    .any(|effect| matches!(effect, Effect::OwnFiles(_) | Effect::Player(_)));
-                let is_understood = if is_about_music {
+                let does_it = app.take_effects().iter().any(|effect| {
+                    let runs = DevicesRequest::RunAutomation(CELLAR);
+                    matches!(effect, Effect::OwnFiles(_) | Effect::Player(_))
+                        || *effect == Effect::Devices(runs)
+                });
+                let is_understood = if does_it {
                     true
                 } else if actions::is_wish_for_view(text) {
                     !app.shelf.catalog().find(text).is_empty()

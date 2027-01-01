@@ -75,6 +75,30 @@ pub(crate) const fn texts_of(id: JobId) -> Texts {
             "Use it",
         ),
         JobId::NewChat => texts("A new chat.", "Start a new chat?", "New chat"),
+        JobId::ShowUnit => texts("Here is your unit.", "Open your unit?", "Open"),
+        JobId::FindUnits => texts(
+            "Looking for units in your network.",
+            "Look for units in your network?",
+            "Look",
+        ),
+        JobId::TakeOver => texts(
+            "EvolOS asks you before this computer takes over.",
+            "Let this computer keep the list of your devices?",
+            "Take over",
+        ),
+        JobId::AutomationHere => texts(
+            "Automation comes back to this computer.",
+            "Run Automation on this computer again?",
+            "Run it here",
+        ),
+        JobId::LeaveUnit => Texts {
+            note: "Your devices stay with the other computers.",
+            ..texts("Leaving the unit.", "Leave the unit?", "Leave")
+        },
+        JobId::EndUnit => Texts {
+            note: "Your devices stay on this computer.",
+            ..texts("Ending the unit.", "End the unit?", "End it")
+        },
     }
 }
 
@@ -163,6 +187,7 @@ impl App {
         if music(id).is_some() && !self.player.is_open() {
             return Err("Open some music first.".into());
         }
+        self.devices.can_do(id)?;
         self.setup.can_do(id)
     }
 
@@ -174,6 +199,13 @@ impl App {
             self.follow_music(&wish);
         } else if id == JobId::NewChat {
             self.act(Action::NewChat);
+        } else if let steps = self.devices.steps_for(id)
+            && !steps.is_empty()
+        {
+            if id != JobId::AutomationHere {
+                self.show_devices("");
+            }
+            steps.into_iter().for_each(|step| self.change_device(step));
         }
     }
 
@@ -195,7 +227,15 @@ impl App {
                 self.hint = None;
                 self.request(call, true);
                 // The page or the card says it.
-                let speaks = !matches!(call, Call::OpenPage(_) | Call::Do(JobId::NewChat))
+                let opens = [
+                    JobId::NewChat,
+                    JobId::ShowUnit,
+                    JobId::FindUnits,
+                    JobId::TakeOver,
+                ];
+                let opens = opens.map(Call::Do).contains(&call);
+                let speaks = !matches!(call, Call::OpenPage(_))
+                    && !opens
                     && call.consent() != Consent::Always;
                 if speaks && self.hint.is_none() {
                     self.hint = Some((sentence(call, true), false));

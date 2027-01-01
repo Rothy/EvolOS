@@ -27,6 +27,7 @@ mod firmware;
 #[cfg(test)]
 mod firmware_tests;
 mod folders;
+mod jobs;
 mod joining;
 mod leading;
 mod marks;

@@ -138,7 +138,7 @@ pub fn is_name_in(name: &str, text: &str) -> bool {
     !name.is_empty() && name.iter().all(|word| text.contains(word))
 }
 
-fn about(subject: Option<Subject>) -> impl Iterator<Item = &'static Pick> {
+pub(crate) fn about(subject: Option<Subject>) -> impl Iterator<Item = &'static Pick> {
     let is_about = move |one: &&Pick| subject.is_none_or(|subject| one.subject == subject);
     PICKS.iter().filter(is_about)
 }

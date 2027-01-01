@@ -386,7 +386,7 @@ fn a_sentence_starts_a_unit() {
         enter(&mut app, text);
         assert_eq!(app.view, View::Devices, "{text}");
     }
-    assert!(!started().asks_for_unit("start a unit test"));
+    assert_eq!(evolos_actions::job_wish("start a unit test"), None);
 }
 
 #[test]

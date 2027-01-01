@@ -289,15 +289,6 @@ impl App {
                 self.editor.clear();
                 self.ask_view(text.trim().to_string(), None, false);
             }
-        } else if self.asks_for_unit(&text) {
-            self.editor.clear();
-            self.show_unit();
-        } else if self.asks_to_join(&text) {
-            self.editor.clear();
-            self.join_unit();
-        } else if self.asks_to_lead(&text) {
-            self.editor.clear();
-            self.lead_unit();
         } else if self.asks_to_update(&text) {
             // The page has the button, so nothing is installed by mistake.
             self.editor.clear();

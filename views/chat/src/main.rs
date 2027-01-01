@@ -327,7 +327,8 @@ impl Chat {
                         self.app.views_connected();
                     }
                     Service::Devices => {
-                        self.devices = Some(Link::new(channel));
+                        // One tag for hundreds of devices is as many messages at once.
+                        self.devices = Some(Link::new_long(channel));
                         self.app.devices_lost();
                         self.app.devices_connected();
                     }
@@ -836,6 +837,10 @@ impl Chat {
                 Effect::Setup(Request::Install(disk)) => {
                     let install = ToManager::Install(disk);
                     self.manager.send(&install).expect("the manager is gone");
+                }
+                Effect::Setup(Request::Part(part, is_here)) => {
+                    let part = ToManager::Part { part, is_here };
+                    self.manager.send(&part).expect("the manager is gone");
                 }
                 Effect::Sharing(request) => {
                     let sent = self.sharing.as_mut().map(|sharing| sharing.send(&request));

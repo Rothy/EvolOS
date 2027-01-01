@@ -1,7 +1,7 @@
 //! Pages, jobs and settings: what a sentence of a person and a call of a model want from the
 //! lists in `evolos_actions`. A new entry there needs its texts here.
 
-use alloc::string::String;
+use alloc::{format, string::String};
 use evolos_actions::{Call, Consent, JobId, PageId, job_wish, page_wish};
 use evolos_player_view::Wish;
 use evolos_setup::{Section, section_of};
@@ -88,19 +88,41 @@ fn music(id: JobId) -> Option<Wish> {
     }
 }
 
+/// The button that opens the same page, if one does all of it.
+const fn button(page: PageId) -> Option<Action> {
+    Some(match page {
+        PageId::Views => Action::ShowViews,
+        PageId::Automation => Action::OpenAutomation,
+        PageId::Things => Action::OpenThings,
+        PageId::Tasks => Action::OpenTasks,
+        PageId::Music => Action::OpenMusic,
+        PageId::Upcycling => Action::OpenUpcycling,
+        PageId::Keys => Action::OpenKeys,
+        _ => return None,
+    })
+}
+
 impl App {
+    /// What a model did, for the chat. If a part of EvolOS is missing for it, the card asks
+    /// whether to install it.
+    pub(crate) fn told(&self, call: Call, is_named: bool) -> String {
+        if let Call::OpenPage(page) = call
+            && button(page).is_some_and(|button| !self.has_part_for(button))
+        {
+            let title = page.page().title;
+            return format!("{title} is not on this PC yet. EvolOS can add it.");
+        }
+        sentence(call, is_named)
+    }
+
     pub(crate) fn lead_to(&mut self, page: PageId) {
+        if let Some(button) = button(page) {
+            return self.act(button);
+        }
         let section = match page {
-            PageId::Views => return self.act(Action::ShowViews),
             PageId::Cells if self.shown.is_some() => return,
             PageId::Cells => return self.act(Action::ToggleCells),
             PageId::Devices => return self.show_devices(""),
-            PageId::Automation => return self.act(Action::OpenAutomation),
-            PageId::Things => return self.act(Action::OpenThings),
-            PageId::Tasks => return self.act(Action::OpenTasks),
-            PageId::Music => return self.open_music(),
-            PageId::Upcycling => return self.act(Action::OpenUpcycling),
-            PageId::Keys => return self.act(Action::OpenKeys),
             PageId::Keyboard => Section::Keyboard,
             PageId::Clock => Section::Zone,
             PageId::Models => Section::Model,
@@ -108,9 +130,17 @@ impl App {
             PageId::Hardware => Section::Hardware,
             PageId::Sound => Section::Sound,
             PageId::Sharing => Section::Sharing,
+            PageId::Parts => Section::Parts,
             PageId::Disks => Section::Place,
             PageId::Updates => Section::Updates,
             PageId::Power => Section::Power,
+            PageId::Views
+            | PageId::Automation
+            | PageId::Things
+            | PageId::Tasks
+            | PageId::Music
+            | PageId::Upcycling
+            | PageId::Keys => return,
         };
         let is_open = self.view == View::Setup && self.setup.section() == section;
         self.open(section);
@@ -122,6 +152,11 @@ impl App {
 
     /// What will be done for this, or why nothing can be.
     pub(crate) fn can_do(&self, id: JobId) -> Result<JobId, String> {
+        if music(id).is_some() && !self.has_part_for(Action::OpenMusic) {
+            return Err(
+                "Music is not on this PC yet. Write \u{201c}play music\u{201d} to add it.".into(),
+            );
+        }
         if music(id).is_some() && !self.player.is_open() {
             return Err("Open some music first.".into());
         }

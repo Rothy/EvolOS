@@ -13,8 +13,9 @@ use crate::{MAX_NETWORK_NAME, Tag};
 
 /// The one for all devices is among them.
 pub const MAX_WIFI_RULES: usize = 16;
-/// Most rules in one [`crate::DevicesEvent::WifiRules`].
-pub const WIFI_RULES_PER_MESSAGE: usize = 8;
+/// Most rules in one [`crate::DevicesEvent::WifiRules`]. It also has to fit into a message
+/// between two computers, which has less room.
+pub const WIFI_RULES_PER_MESSAGE: usize = 7;
 
 /// The name of a network, letter for letter as its access point says it.
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]

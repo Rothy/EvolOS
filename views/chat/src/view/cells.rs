@@ -85,6 +85,7 @@ impl App {
         let is_running = cell.state == CellState::Running;
         let is_empty = (is_for_driver(cell) || is_camera(cell) || is_for_others(cell))
             && cell.state == CellState::NotNeeded;
+        let is_empty = is_empty || cell.state == CellState::NotInstalled;
         if is_empty || is_for_view(cell) && !is_running {
             return flow.height();
         }
@@ -133,6 +134,7 @@ fn state_text(cell: &CellInfo) -> String {
         CellState::Restarting => "Starting again",
         CellState::Failed => "Failed",
         CellState::NotNeeded => "Not needed on this PC",
+        CellState::NotInstalled => "Not installed",
     };
     match cell.restarts {
         0 => state.into(),

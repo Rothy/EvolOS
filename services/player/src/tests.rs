@@ -3,7 +3,7 @@
 use crate::{Deck, File, Gone, Parts};
 use evolos_cell::{Memory, fake::Ram};
 use evolos_protocol::{
-    BLOCK, PIECE, PlayerProblem, PlayerRequest, PlayerState, Playing, SOUND_FRAMES, SOUND_RATE,
+    BLOCK, PIECE, PROGRAM_FRAMES, PlayerProblem, PlayerRequest, PlayerState, Playing, SOUND_RATE,
     SoundEvent, SoundRequest,
 };
 use std::{
@@ -78,7 +78,7 @@ struct Listener {
 
 impl Listener {
     fn new() -> Self {
-        let memory = Ram::new(SOUND_FRAMES * 4, 0);
+        let memory = Ram::new(PROGRAM_FRAMES * 4, 0);
         let mut deck = Deck::default();
         deck.connect(memory.clone());
         Listener {
@@ -136,7 +136,7 @@ impl Listener {
                     self.right.clear();
                 }
                 SoundRequest::Filled { frames, goes_on } => {
-                    assert!(frames <= self.heard + SOUND_FRAMES as u64);
+                    assert!(frames <= self.heard + PROGRAM_FRAMES as u64);
                     self.filled = frames;
                     self.goes_on = goes_on;
                 }
@@ -156,7 +156,7 @@ impl Listener {
             }
             let count = left.min(700).min(self.filled - self.heard);
             for frame in self.heard..self.heard + count {
-                let both: u32 = self.memory.read(frame as usize % SOUND_FRAMES * 4);
+                let both: u32 = self.memory.read(frame as usize % PROGRAM_FRAMES * 4);
                 self.left.push(f32::from(both as i16) / 32_767.0);
                 self.right.push(f32::from((both >> 16) as i16) / 32_767.0);
             }

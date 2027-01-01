@@ -80,6 +80,7 @@ impl Setup {
             Section::Hardware => self.draw_hardware(scene, &mut flow),
             Section::Sound => self.draw_sound(scene, &mut flow),
             Section::Sharing => self.draw_sharing(scene, &mut flow),
+            Section::Parts => self.draw_parts(scene, &mut flow),
             Section::Place => self.draw_place(scene, &mut flow),
             Section::Updates => self.draw_updates(scene, &mut flow),
             Section::Power => draw_power(scene, &mut flow),
@@ -716,6 +717,12 @@ impl Setup {
             &Some(Question::RemoveDriver(ids)) => {
                 let (title, text) = self.remove_driver_text(ids);
                 (title, text, "Remove driver".into(), Look::Danger)
+            }
+            &Some(Question::Part(part, installs)) => {
+                let Some(question) = self.part_question(part, installs) else {
+                    return;
+                };
+                question
             }
             &Some(Question::LoadDriver(ids)) => {
                 let Some(load) = self.load_question(ids) else {

@@ -168,7 +168,8 @@ fn a_list_from_another_manager_alone_asks_for_nothing() {
     home.work(60);
     assert_eq!(home.end_of(1), Some(MoveEnd::Done));
     assert_eq!(home.count_in_new(), 2);
-    assert!(home.moving_of(0).is_none(), "the other one says nothing");
+    assert!(home.moving_of(0).is_some(), "both people see it");
+    assert_eq!(home.moving_of(0), home.moving_of(1));
 }
 
 /// It can happen at any time of a turn. The devices change hands without waiting, and
@@ -194,8 +195,13 @@ fn a_move_ends_when_somebody_else_manages_the_devices() {
         home.connect_things(1);
         home.work(600);
         assert_eq!(home.count_in_new(), told, "{after}");
-        assert_eq!(home.moving_of(0), last.as_ref(), "it stays as it was");
-        assert!(home.moving_of(1).is_none());
+        for at in [0, 1] {
+            assert_eq!(
+                home.moving_of(at),
+                last.as_ref(),
+                "{at}: it stays as it was"
+            );
+        }
     }
 }
 
@@ -291,4 +297,22 @@ fn automatic_firmware_comes_after_the_move() {
     assert!(home.versions().contains(&"0.9.2"));
     let is_new = |event: &DevicesEvent| matches!(event, DevicesEvent::Device(info) if matches!(info.update, Update::Sending { .. }));
     assert!(home.pcs[0].events.iter().any(is_new));
+}
+
+/// Otherwise both computers would give it a Wi-Fi at the same time.
+#[test]
+fn a_move_lets_go_of_what_a_person_has_at_another_computer() {
+    let mut home = Home::with_rule(2);
+    home.join(1, "Kitchen");
+    home.go_on(20);
+    home.press(0);
+    home.go_on(1);
+    assert!(home.pcs[0].center.devices.moves.has_turn());
+    let keys: Vec<PublicKey> = home.things.iter().map(|(thing, _)| thing.key()).collect();
+    for key in keys {
+        home.pcs[1].center.at_cable(key);
+    }
+    home.work(60);
+    assert_eq!(home.count_in_new(), 0);
+    assert!(home.end_of(0).is_some(), "it waits for nobody");
 }

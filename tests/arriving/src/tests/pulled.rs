@@ -18,8 +18,13 @@ const CARDS: [&str; 6] = [
 /// Whether everything has its end, and the device is where it belongs.
 fn is_done(home: &mut Home, sensor: usize) -> bool {
     let sees = home.pc().sees();
+    let end = match home.seat {
+        0 => QUESTION,
+        // Its first value comes to the computer that keeps the list.
+        _ => "Thermometer is ready.",
+    };
     let ends = [
-        QUESTION,
+        end,
         "Thermometer is already in your list.",
         "Thermometer is in your Wi-Fi again.",
     ];
@@ -27,7 +32,7 @@ fn is_done(home: &mut Home, sensor: usize) -> bool {
 }
 
 /// Does whatever leads to the end, until then or until somebody pulls it out.
-fn drive(home: &mut Home, sensor: usize) -> bool {
+pub fn drive(home: &mut Home, sensor: usize) -> bool {
     home.wait(120, |home| {
         let is_out = home.sensors[sensor].cable.is_none();
         if is_out || is_done(home, sensor) {
@@ -55,13 +60,13 @@ fn drive(home: &mut Home, sensor: usize) -> bool {
 
 /// `begin` returns a home and the device that is plugged in then. Returns at how many
 /// moments it was pulled out, and at how many of them it was paired already.
-fn pull_everywhere(begin: fn() -> (Home, usize), name: &str, password: &str) -> (usize, usize) {
+pub fn pull_everywhere(begin: fn() -> (Home, usize), name: &str, password: &str) -> (usize, usize) {
     let (mut pulled, mut paired) = (0, 0);
     for rounds in 0.. {
         let (mut home, sensor) = begin();
         home.pc().heard.clear();
         home.pull_after = Some((rounds, sensor));
-        home.plug(0, sensor);
+        home.plug(home.seat, sensor);
         assert!(drive(&mut home, sensor), "after {rounds}");
         if home.sensors[sensor].cable.is_some() {
             break;
@@ -72,7 +77,7 @@ fn pull_everywhere(begin: fn() -> (Home, usize), name: &str, password: &str) -> 
         let mut heard = home.pc().heard.iter();
         paired += usize::from(heard.any(|event| matches!(event, DevicesEvent::Paired { .. })));
 
-        home.plug(0, sensor);
+        home.plug(home.seat, sensor);
         let is_done = drive(&mut home, sensor);
         assert!(is_done, "after {rounds}: {}", home.pc().sees());
         assert_joined(&home, sensor, name, password);

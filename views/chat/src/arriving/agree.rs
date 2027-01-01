@@ -3,7 +3,7 @@
 use alloc::string::String;
 use evolos_device::Access;
 use evolos_devices_view::{Action as Change, WifiAct, access};
-use evolos_protocol::{DevicesRequest, KeysRequest, KeysState, PairWifi};
+use evolos_protocol::{DeskState, DevicesRequest, KeysRequest, KeysState, PairWifi};
 use evolos_setup::{Effect as Request, Section};
 
 use super::{Act, LETS, Stage, Way, guess::Usable, words};
@@ -15,6 +15,7 @@ impl App {
         let Some(card) = &self.arriving.card else {
             return;
         };
+        let port = card.port;
         match (card.stage.clone(), card.way.clone()) {
             // What this PC knows about it can be newer than the card.
             (Stage::Offer | Stage::Failed, Some(Way::Known(name) | Way::Open(name)))
@@ -33,6 +34,14 @@ impl App {
                 }
             },
             (Stage::Type, _) => self.use_typed(),
+            (Stage::Elsewhere(_), _) => match self.propose(port) {
+                Some((Stage::Elsewhere(desk), ..)) => {
+                    let is_asking = desk == DeskState::Asking;
+                    let problem = if is_asking { "" } else { words::STILL_AWAY };
+                    self.go(Stage::Elsewhere(desk), problem.into());
+                }
+                _ => self.begin(port, String::new()),
+            },
             (Stage::Unlock, _) => {
                 let passphrase = self.arriving.passphrase.text();
                 if self.setup.keys.can_try() && !passphrase.is_empty() {
@@ -88,6 +97,15 @@ impl App {
                 self.finish_card();
                 self.show(View::Devices);
                 self.devices.act(Change::Wifi(WifiAct::Open));
+            }
+            Act::Keeper => {
+                let keeper = self.keeper().map(|keeper| keeper.key);
+                self.finish_card();
+                self.show(View::Devices);
+                self.devices.act(Change::Back);
+                keeper
+                    .into_iter()
+                    .for_each(|key| self.devices.act(Change::AskManager(key)));
             }
             Act::Save => {
                 self.finish_card();
@@ -192,6 +210,9 @@ impl App {
             }
         };
         self.tell_devices_about_arrival(request);
+        if let Some(card) = &mut self.arriving.card {
+            card.has_begun = false;
+        }
         self.go(Stage::Pairing { id }, String::new());
     }
 

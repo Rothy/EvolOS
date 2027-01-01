@@ -2,11 +2,11 @@ use core::time::Duration;
 use evolos_device::PublicKey;
 use evolos_elements::font::Fonts;
 use evolos_protocol::{
-    ChangeProblem, Changing, Contact, DevicesEvent, DevicesRequest, JoinProblem, Joining,
-    ManagerInfo, UnitInfo,
+    ChangeProblem, Changing, Choice, Contact, DeskState, DeviceProblem, DevicesEvent,
+    DevicesRequest, JoinProblem, Joining, ManagerInfo, RemoteChoice, UnitInfo,
 };
 
-use crate::{Action, Devices, Field};
+use crate::{Action, Devices, Field, state::Question};
 
 fn named(name: &str) -> DevicesEvent {
     with_managers(name, [manager(1, "")].into())
@@ -43,6 +43,29 @@ fn passive() -> DevicesEvent {
 fn actions(view: &mut Devices) -> Vec<Action> {
     view.view(&mut Fonts::new(), (1366, 768));
     view.stops.iter().map(|stop| stop.action).collect()
+}
+
+#[test]
+fn whether_devices_can_be_changed_is_not_who_keeps_the_list() {
+    let mut view = Devices::default();
+    let now = |view: &Devices| (view.desk(), view.can_change(), view.keeps_list());
+    assert_eq!(now(&view), (DeskState::Here, true, true));
+    view.event(named("Home"));
+    assert_eq!(now(&view), (DeskState::Here, true, true));
+    view.event(passive());
+    assert_eq!(now(&view), (DeskState::Here, false, false));
+    for (desk, can_change) in [
+        (DeskState::Asking, true),
+        (DeskState::Open, true),
+        (DeskState::Away, false),
+        (DeskState::Older, false),
+        (DeskState::Newer, false),
+    ] {
+        view.event(DevicesEvent::Desk(desk));
+        assert_eq!(now(&view), (desk, can_change, false));
+    }
+    view.lost();
+    assert_eq!(now(&view), (DeskState::Here, true, true));
 }
 
 #[test]
@@ -160,7 +183,7 @@ fn a_person_joins_a_unit_and_compares_the_digits() {
     assert_eq!(view.take_effects(), []);
     view.act(Action::EndUnit);
     view.act(Action::Save);
-    assert_eq!(view.take_effects(), [], "only the active manager can");
+    assert_eq!(view.take_effects(), [], "only the one with the list can");
     view.act(Action::LeaveUnit);
     assert_eq!(view.take_effects(), [DevicesRequest::LeaveUnit]);
 }
@@ -228,7 +251,7 @@ fn a_manager_is_removed_after_a_question() {
 }
 
 #[test]
-fn a_person_makes_another_manager_active() {
+fn a_person_gives_the_list_to_another_computer() {
     let mut view = Devices::default();
     let kitchen = PublicKey([2; 32]);
     let managers = |contact| {
@@ -260,7 +283,7 @@ fn a_person_makes_another_manager_active() {
 }
 
 #[test]
-fn a_passive_manager_asks_the_active_one_only_if_it_is_there() {
+fn whoever_takes_over_asks_the_other_one_only_if_it_is_there() {
     let me = DevicesRequest::ChangeActive(PublicKey([2; 32]));
     for (contact, request) in [
         (Contact::Connected, me),
@@ -294,16 +317,117 @@ fn a_manager_says_in_one_short_line_when_it_was_there() {
     let state = |contact, is_active| {
         let mut other = manager(2, "Kitchen");
         (other.contact, other.is_active) = (contact, is_active);
-        view.manager_state(&other, false)
+        view.manager_state(&other)
     };
     let lost = Contact::Lost(Duration::ZERO);
     for (contact, is_active, text) in [
-        (Contact::None, true, "Active manager. Not reached yet"),
-        (Contact::None, false, "Passive manager. Not reached yet"),
-        (lost, true, "Active manager. Last contact: 12 minutes ago"),
-        (lost, false, "Passive manager. Last contact: 12 minutes ago"),
+        (Contact::None, true, "Keeps the list now. Not reached yet"),
+        (Contact::None, false, "Not reached yet"),
+        (
+            lost,
+            true,
+            "Keeps the list now. Last contact: 12 minutes ago",
+        ),
+        (lost, false, "Last contact: 12 minutes ago"),
+        (Contact::Connected, true, "Keeps the list now. Connected"),
+        (Contact::Connected, false, "Connected. Has the whole list"),
     ] {
         assert_eq!(state(contact, is_active), text);
+    }
+}
+
+/// Only the one with the list has a line to each of them.
+#[test]
+fn another_computer_says_nothing_about_a_third_one() {
+    let mut view = Devices::default();
+    view.event(passive());
+    view.event(DevicesEvent::Desk(DeskState::Open));
+    assert_eq!(view.manager_state(&manager(3, "Attic")), "");
+    let mut me = manager(2, "Kitchen");
+    me.is_me = true;
+    assert_eq!(view.manager_state(&me), "");
+    let mut keeper = manager(1, "");
+    (keeper.is_me, keeper.contact) = (false, Contact::Connected);
+    assert_eq!(view.manager_state(&keeper), "Keeps the list now. Connected");
+}
+
+/// A unit comes for many reasons, and only one of them is that the name was saved.
+#[test]
+fn a_new_name_of_the_unit_is_saved_only_if_the_answer_has_it() {
+    let mut view = Devices::default();
+    view.event(passive());
+    view.event(DevicesEvent::Desk(DeskState::Open));
+    view.act(Action::AskUnit);
+    assert!(actions(&mut view).contains(&Action::Save));
+    view.draft.unit.set("Workshop");
+    view.event(passive());
+    assert_eq!(view.draft.unit.text(), "Workshop", "nobody types it again");
+    view.act(Action::Save);
+    let rename = DevicesRequest::RenameUnit("Workshop".into());
+    assert_eq!(view.take_effects(), [rename]);
+    view.event(passive());
+    assert_eq!(view.question, Some(Question::Unit), "it is not saved yet");
+    assert!(!actions(&mut view).contains(&Action::Save));
+
+    let problem = DeviceProblem::LineEnded;
+    view.event(DevicesEvent::NotTaken {
+        device: None,
+        problem,
+    });
+    assert!(view.draft.problem.contains("nobody knows whether"));
+    assert!(actions(&mut view).contains(&Action::Save), "once more");
+    assert_eq!(view.draft.unit.text(), "Workshop");
+    view.act(Action::Save);
+    view.take_effects();
+    let mut unit = passive();
+    if let DevicesEvent::Unit(Some(unit)) = &mut unit {
+        unit.name = "Workshop".into();
+    }
+    view.event(unit);
+    assert_eq!(view.question, None);
+}
+
+/// The other computer has nothing new to say then, so nobody would end the waiting.
+#[test]
+fn whoever_saves_the_same_name_of_the_unit_waits_for_nothing() {
+    for name in ["Home", " Home "] {
+        for (unit, desk) in [
+            (passive(), DeskState::Open),
+            (named("Home"), DeskState::Here),
+        ] {
+            let mut view = Devices::default();
+            view.event(unit);
+            view.event(DevicesEvent::Desk(desk));
+            view.act(Action::AskUnit);
+            view.draft.unit.set(name);
+            view.act(Action::Save);
+            assert_eq!(view.take_effects(), [], "{name:?}, {desk:?}");
+            assert_eq!(view.question, None, "{name:?}, {desk:?}");
+        }
+    }
+}
+
+/// Whoever allowed it sees the other one join, also on a computer without the list.
+#[test]
+fn who_has_joined_does_not_depend_on_the_list() {
+    let known = DevicesEvent::Remote {
+        choice: RemoteChoice::new(Choice::Never, Choice::Never),
+        was_asked: false,
+        can_save: true,
+    };
+    for (allows, text) in [
+        (true, "The other computer belongs to Home now."),
+        (false, "This computer belongs to Home now."),
+    ] {
+        let mut view = Devices::default();
+        view.has_allowed = allows;
+        view.joining = Some(Joining::Connecting);
+        view.question = Some(Question::Meeting);
+        view.event(passive());
+        view.event(known.clone());
+        view.event(DevicesEvent::Joining(Joining::Joined));
+        let shown = crate::wifi_tests::texts(&mut view);
+        assert!(shown.contains(text), "{shown}");
     }
 }
 

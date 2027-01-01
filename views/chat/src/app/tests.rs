@@ -4,8 +4,8 @@ use evolos_actions::RemoteComputer;
 use evolos_elements::paint::{Item, damage};
 use evolos_protocol::{
     Addressing, Cloud, InstallProblem, Key, KeysEvent, KeysRequest, KeysState, ModelEvent,
-    ModelsEvent, ModelsRequest, NetworkRequest, RemoteModel, Saving, SettingsRequest, WindowEvent,
-    keys,
+    ModelsEvent, ModelsRequest, NetworkRequest, RemoteModel, Saving, SettingsRequest, SystemPart,
+    WindowEvent, keys,
 };
 use evolos_setup::{clock, network};
 use std::vec;
@@ -338,9 +338,12 @@ fn setup_opens_at_the_first_start() {
     first_start(&mut app);
     assert!(is_open(&app, Section::Keyboard));
     press(&mut app, keys::ESCAPE);
-    assert_eq!((app.view, app.take_effects()), (View::Chat, vec![]));
+    let without_music = Effect::Setup(Request::Part(SystemPart::Music, false));
+    assert_eq!(app.view, View::Chat);
+    assert_eq!(app.take_effects(), core::slice::from_ref(&without_music));
     app.settings(SettingsEvent::AllSent);
     assert_eq!(app.view, View::Chat, "only once");
+    assert_eq!(app.take_effects(), []);
 
     let mut app = started();
     first_start(&mut app);
@@ -351,7 +354,7 @@ fn setup_opens_at_the_first_start() {
         name: "setup".into(),
         value: "finished".into(),
     }));
-    assert_eq!(app.take_effects(), [finished]);
+    assert_eq!(app.take_effects(), [finished, without_music]);
     write(&mut app, "hello");
     assert_eq!(app.editor.text(), "hello");
 }

@@ -125,6 +125,7 @@ impl Manager {
                 self.tell(index, FromManager::Computer(self.info.computer.clone()))?;
                 (0..CELLS.len())
                     .try_for_each(|other| self.tell(index, self.cell_message(other)))?;
+                self.tell_sizes(index)?;
                 self.ask_to_replace(index)
             }
             Grant::Date => match self.info.date {

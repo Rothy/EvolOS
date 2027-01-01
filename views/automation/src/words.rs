@@ -10,7 +10,7 @@ pub(crate) const UNREADABLE: &str = "This version cannot read what Automation ha
 pub(crate) const UPDATE: &str = "It is probably from a newer EvolOS. An update brings it back. \
                                  Until then, nothing new is saved.";
 pub(crate) const UPDATE_OR_RUN_THERE: &str = "It is probably from a newer EvolOS. An update brings it back. Until then, nothing new is \
-     saved. To start over, let Automation run on the active manager.";
+     saved. To start over, let Automation run on the computer that keeps your list.";
 pub(crate) const FORGET: &str = "Forget what was saved?";
 pub(crate) const FORGOTTEN: &str = "Then EvolOS does not know any more what your sensors are for, and what you switched last. \
      Your devices and their own rules stay as they are.";
@@ -62,7 +62,8 @@ pub(crate) const fn explain(problem: ControlProblem) -> &'static str {
             "EvolOS has too much to do, or another question is open. Try again in a moment."
         }
         ControlProblem::Passive => {
-            "This EvolOS keeps a copy for its unit. Do this on the active manager."
+            "Automation runs on another computer of your unit, so nothing happened. Switch this \
+             there."
         }
         ControlProblem::Refused => "The device refused this, or its answer made no sense.",
         ControlProblem::Changed => "The device does something else by itself since a moment ago.",

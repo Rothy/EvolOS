@@ -1,9 +1,10 @@
-//! How a person makes another EvolOS the active manager, planned or because the
-//! active one is gone. See docs/adr/0051-units.md
+//! How a person lets another computer keep the list, planned or because the one that did
+//! is gone. See docs/adr/0051-units.md
 
 use alloc::{
     format,
     string::{String, ToString},
+    vec::Vec,
 };
 use core::mem::take;
 use evolos_device::PublicKey;
@@ -18,8 +19,14 @@ use crate::{Action, Devices, state::Question, unit::manager_name, words::since};
 
 type Scene<'a> = AnyScene<'a, Action>;
 
-const CABLE: &str = "A device that does not accept the new active manager needs the cable once. \
-                     Connect it to that PC by USB and pair it again. It keeps its name and its tags.";
+const CABLE: &str = "A device that does not accept the new computer needs the cable once. Connect \
+                     it to that PC by USB and pair it again. It keeps its name and its tags.";
+
+/// On the page of another computer, where the list is not there or is.
+const LIST_HERE: &str = "This computer keeps the list of your devices and talks to them. The list \
+                         can move to another computer.";
+const LIST_THERE: &str = "It keeps the list of your devices and talks to them. The list can move \
+                          to another computer.";
 
 impl Devices {
     pub(crate) fn manager(&self, wanted: impl Fn(&ManagerInfo) -> bool) -> Option<&ManagerInfo> {
@@ -32,8 +39,8 @@ impl Devices {
         active.is_some_and(|one| one.contact == Contact::Connected)
     }
 
-    /// Opens the question whether this EvolOS becomes the active manager, or the
-    /// unit if it is that already.
+    /// Opens the question whether this computer should keep the list, or the unit if it
+    /// does that already.
     pub fn ask_take_over(&mut self) {
         self.ask_unit();
         if self.is_passive() {
@@ -41,7 +48,7 @@ impl Devices {
         }
     }
 
-    /// The person wants the manager in the open dialog to be the active one.
+    /// The person wants the computer in the open dialog to keep the list.
     pub(crate) fn change_active(&mut self) {
         let request = match self.question {
             Some(Question::Manager(key)) if !self.is_passive() => DevicesRequest::ChangeActive(key),
@@ -70,14 +77,12 @@ impl Devices {
 
     /// Another manager took over while this one was away.
     pub(crate) fn show_overruled(&mut self, lost: &[String], more: u16) {
-        let mut text = String::from(
-            "Another EvolOS has become the active manager in the meantime. This one is passive now.",
-        );
+        let mut text = String::from("Another computer keeps the list now.");
         if !lost.is_empty() {
             let names = lost.join(", ");
             text += &format!(
-                " These devices were only in the list here: {names}. Pair them on the active \
-                 manager."
+                " These devices were only in the list here: {names}. Pair them again on any \
+                 computer of the unit."
             );
         }
         if more > 0 {
@@ -107,8 +112,8 @@ impl Devices {
         }
     }
 
-    /// The page of another EvolOS. Every manager sees how it is, and the active one can
-    /// do more with it.
+    /// The page of another EvolOS. Every manager sees how it is, and the one with the list
+    /// can do more with it.
     pub(crate) fn draw_manager(&mut self, scene: &mut Scene, key: PublicKey) {
         let mut scroll = take(&mut self.dialog);
         if let Some(one) = self.manager(|one| one.key == key) {
@@ -119,50 +124,53 @@ impl Devices {
             scene.dialog(&manager_name(one), &mut scroll, |scene, at| {
                 let mut flow = Flow::new(at);
                 flow.add(|at| self.draw_computer(scene, at, one));
-                let back = Button::new(Some(Action::AskUnit), "Back", Look::Outlined);
-                if self.is_passive() {
-                    flow.add(|at| scene.buttons(at, &[back]));
+                let mut buttons =
+                    Vec::from([Button::new(Some(Action::AskUnit), "Back", Look::Outlined)]);
+                let remove = Action::AskRemoveManager(key);
+                if self.can_remove(key) && self.may(remove) {
+                    buttons.push(Button::new(Some(remove), "Remove", Look::Danger));
+                }
+                if !self.keeps_list() {
+                    if one.is_active {
+                        flow.add(|at| scene.heading(at, 3, "Your devices"));
+                        let state = self.manager_state(one);
+                        flow.near(|at| scene.body(at, &state));
+                        flow.add(|at| scene.body(at, LIST_THERE));
+                    }
+                    flow.add(|at| scene.buttons(at, &buttons));
                     return flow.height();
                 }
                 flow.add(|at| scene.heading(at, 3, "Your devices"));
-                let state = self.manager_state(one, false);
+                let state = self.manager_state(one);
                 flow.near(|at| scene.body(at, &state));
-                let text = "Only the active manager uses and changes the devices. If you make this \
-                            one active, the EvolOS here becomes passive and keeps a copy.";
-                flow.add(|at| scene.body(at, text));
+                flow.add(|at| scene.body(at, LIST_HERE));
                 flow.add(|at| self.draw_part(scene, at, one));
                 self.draw_readiness(scene, &mut flow, one);
                 if !is_ready {
-                    let text = "It can become active as soon as it is connected and has the whole \
-                                list on its stick.";
+                    let text = "It can keep the list as soon as it is connected and has all of it \
+                                on its stick.";
                     flow.add(|at| scene.note(at, text));
                 }
-                flow.add(|at| {
-                    let remove = Some(Action::AskRemoveManager(key));
-                    let change = is_ready.then_some(Action::ChangeActive);
-                    let buttons = [
-                        back,
-                        Button::new(remove, "Remove", Look::Danger),
-                        Button::new(change, "Make it active", Look::Strong),
-                        self.part_button(one),
-                    ];
-                    scene.buttons(at, &buttons)
-                });
+                let change = is_ready.then_some(Action::ChangeActive);
+                buttons.push(Button::new(change, "Let it keep the list", Look::Strong));
+                buttons.push(self.part_button(one));
+                flow.add(|at| scene.buttons(at, &buttons));
                 flow.height()
             });
         }
         self.dialog = scroll;
     }
 
-    /// The question on a passive manager.
+    /// The question on a computer without the list.
     pub(crate) fn draw_take_over(&mut self, scene: &mut Scene) {
         let mut scroll = take(&mut self.dialog);
-        let title = "Make this EvolOS the active manager?";
+        let title = "Let this computer keep the list?";
         scene.dialog(title, &mut scroll, |scene, at| {
             let mut flow = Flow::new(at);
             if self.is_active_there() {
-                let text = "The active manager finishes what it is doing and sends its last \
-                            changes. Then it becomes passive, and this EvolOS uses the devices.";
+                let text = "The computer that keeps your list finishes what it is doing and sends \
+                            its last changes. Then this one keeps the list and talks to your \
+                            devices.";
                 flow.add(|at| scene.body(at, text));
             } else {
                 let active = self.manager(|one| one.is_active);
@@ -171,17 +179,18 @@ impl Devices {
                     Contact::Lost(time) => {
                         let ago = since(Some(time), self.now).to_lowercase();
                         format!(
-                            "The active manager is not connected. Last contact: {ago}. This EvolOS \
-                             does not know what was changed there since then."
+                            "The computer that keeps your list is not connected. Last contact: \
+                             {ago}. This one does not know what was changed there since then."
                         )
                     }
-                    _ => "The active manager was not reached since this EvolOS started. This \
-                          EvolOS does not know what was changed there since then."
+                    _ => "The computer that keeps your list was not reached since this one \
+                          started. This one does not know what was changed there since then."
                         .to_string(),
                 };
                 flow.add(|at| scene.body(at, &text));
-                let text = "Take over only if the active manager is broken or switched off. If only \
-                            the network between both is broken, two EvolOS use the same devices.";
+                let text = "Take over only if that computer is broken or switched off. If only the \
+                            network between both is broken, two computers talk to the same \
+                            devices, and some changes get lost.";
                 flow.add(|at| scene.alert(at, Tone::Warning, "", text));
             }
             if let Some(me) = self.manager(|one| one.is_me) {
@@ -213,8 +222,8 @@ impl Devices {
             Changing::Waiting | Changing::Done => None,
         };
         let title = match problem {
-            Some(_) => "The active manager stays the same",
-            None => "Changing the active manager",
+            Some(_) => "The list stays where it is",
+            None => "Your list moves to another computer",
         };
         scene.dialog(title, &mut scroll, |scene, at| {
             let mut flow = Flow::new(at);
@@ -223,7 +232,7 @@ impl Devices {
                 None => flow.add(|at| {
                     scene.body(
                         at,
-                        "Both EvolOS agree on who is active. This takes a few seconds.",
+                        "Both computers agree on who keeps it. This takes a few seconds.",
                     )
                 }),
             }
@@ -242,16 +251,17 @@ const fn explain(problem: ChangeProblem) -> &'static str {
              network?"
         }
         ChangeProblem::NotReady => {
-            "The passive manager does not have the whole list yet, or the active one is still \
-             busy. Try again in a moment."
+            "One of the two does not have the whole list yet, or the other one is still busy. Try \
+             again in a moment."
         }
         ChangeProblem::CannotSave => {
-            "The stick of the passive manager does not take the list, so it would lose everything \
-             with a restart."
+            "The stick of the computer that should keep the list does not take it, so a restart \
+             would lose everything."
         }
         ChangeProblem::NoAnswer => "The other EvolOS did not answer in time. Try again.",
         ChangeProblem::StillThere => {
-            "The active manager is connected again. Try again, and it hands over by itself."
+            "The computer that keeps your list is connected again. Try again, and it hands over \
+             by itself."
         }
     }
 }

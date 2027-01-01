@@ -228,7 +228,7 @@ Step 1 on 2026-12-28, step 2 on 2026-12-29, [groups](#groups) on 2026-12-30, and
 - Everything in the steps 3 to 6. All accepted outputs and contacts are on the list, nobody chooses. Of the measured values, only temperatures have [cards](0052-automation.md#what-is-built).
 - Two of the three operations: keeping a rule on a device, and letting a device use another one. A person does the second one on the [page of a device](0050-devices-talk-directly.md#how-evolos-introduces-them), without Automation.
 - **Ending a wish.** If the device has a rule for an output, switching it here stops the rule until the device starts again. The view says so.
-- **Orders and actions of the AI.** An order in the chat, such as "Turn on the garden light", still goes directly to device management, so it works only on the active manager. The AI has no action for things, and none for moving Automation.
+- **Orders and actions of the AI.** An order in the chat, such as "Turn on the garden light", still goes directly to device management and not through Automation. It works on every manager of a unit, as long as [the active one answers](0051-units.md#what-is-built-of-this). The AI has no action for things, and none for moving Automation.
 
 ### What a taken over Automation could do
 

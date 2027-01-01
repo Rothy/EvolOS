@@ -62,6 +62,12 @@ impl Updating {
         memory.duplicate(Rights::ALL)
     }
 
+    /// How large the signed list says that this file is.
+    pub fn bytes_of(&self, file: &str) -> Option<u64> {
+        let list = self.running.as_ref()?;
+        Some(list.file(file)?.bytes.into())
+    }
+
     /// This version runs now.
     pub fn takes(&mut self, list: List) {
         self.running = Some(list);

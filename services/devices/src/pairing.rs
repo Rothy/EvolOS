@@ -234,6 +234,26 @@ impl Pairing {
         progress
     }
 
+    /// The newest one, before each step: a Wi-Fi can take minutes, and somebody else can
+    /// lead by then. `None` if this EvolOS has no key any more.
+    pub fn follow(&mut self, lead: Option<Lead>, now: Duration) -> Progress {
+        let mut progress = Progress::default();
+        match lead {
+            None => self.fail(PairingProblem::NoKey, &mut progress),
+            Some(lead) if lead != self.lead => {
+                self.lead = lead;
+                if (Stage::Own..=Stage::Name).contains(&self.stage) {
+                    // It has heard of the old one. An answer that is still on its way
+                    // belongs to an older question.
+                    self.begin(Stage::Own, now);
+                    self.go_on(now, false, &mut progress);
+                }
+            }
+            Some(_) => {}
+        }
+        progress
+    }
+
     /// Whether this is the number of its question to the cell `keys`.
     pub fn has_number(&self, number: u32) -> bool {
         self.number == number
@@ -397,7 +417,7 @@ impl Pairing {
             Stage::Look | Stage::Network => Request::Network,
             Stage::Meet | Stage::Key => Request::Owners,
             Stage::Own => Request::AddOwner(Owner {
-                key: self.lead.me,
+                key: self.lead.leader,
                 name: OWNER.try_into().ok()?,
                 rights: Rights::ALL,
             }),
@@ -460,7 +480,7 @@ impl Pairing {
             // It makes its key only once it has secure random numbers.
             (Stage::Meet | Stage::Key, Reply::Owners { key: None, .. }) => self.wait(now),
             (Stage::Own, Reply::Owners { owners, .. }) => {
-                if owners.iter().any(|owner| owner.key == self.lead.me) {
+                if owners.iter().any(|owner| owner.key == self.lead.leader) {
                     self.begin(Stage::Trust, now);
                 } else {
                     self.fail(PairingProblem::Nonsense, progress);

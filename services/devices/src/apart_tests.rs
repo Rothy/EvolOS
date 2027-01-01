@@ -411,8 +411,11 @@ impl Apart {
         self.ask(at, DevicesRequest::Answer { number, agreed });
     }
 
+    /// What the log says about Automation.
     fn notes(&mut self, at: usize) -> Vec<&'static str> {
-        core::mem::take(&mut self.home.pcs[at].notes)
+        let mut notes = core::mem::take(&mut self.home.pcs[at].notes);
+        notes.retain(|note| note.starts_with("automation"));
+        notes
     }
 
     /// Who believes to have the devices and to run Automation.

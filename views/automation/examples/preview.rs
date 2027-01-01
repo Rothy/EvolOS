@@ -279,7 +279,8 @@ fn save_apart(folder: &Path) {
     for (name, back) in [
         ("now", Return::Now),
         ("not-yet", Return::NotYet),
-        ("on-active", Return::OnActive),
+        ("on-active", Return::OnActive { can_change: true }),
+        ("on-active-closed", Return::OnActive { can_change: false }),
     ] {
         let on = "Kitchen PC".to_string();
         let runs = Runs::Elsewhere { on, back };

@@ -2,10 +2,10 @@
 
 use alloc::string::String;
 use core::time::Duration;
-use evolos_automation_view::First;
+use evolos_automation_view::{First, Runs};
 use evolos_device::PublicKey;
 use evolos_devices_view::Action as Change;
-use evolos_protocol::KeysState;
+use evolos_protocol::{DeskState, KeysState};
 use evolos_setup::key_of;
 
 use super::{Stage, Way, words};
@@ -24,6 +24,8 @@ pub(super) struct Waiting {
     since: Duration,
     /// It only got its Wi-Fi back, so nobody waits for a value.
     pub is_known: bool,
+    /// Its first value comes to this computer, because Automation runs here.
+    pub has_value: bool,
     /// The first value, and when it came.
     first: Option<Duration>,
     /// It says that it is in the Wi-Fi, but does not answer there.
@@ -39,6 +41,7 @@ impl Waiting {
             device,
             since,
             is_known,
+            has_value: !is_known,
             first: None,
             is_unreached: false,
             is_late: false,
@@ -57,7 +60,8 @@ impl Waiting {
 
     pub fn key(&self) -> String {
         let news = (self.is_unreached, self.is_late, self.is_unplugged);
-        alloc::format!("{:x}", key_of(&(self.device, self.is_known, news)))
+        let kind = (self.is_known, self.has_value);
+        alloc::format!("{:x}", key_of(&(self.device, kind, news)))
     }
 
     /// When it says something else, if nothing happens until then.
@@ -171,15 +175,24 @@ impl App {
         let (is_hidden, old) = (card.is_hidden, waiting.clone());
         let is_connected = self.devices.is_connected(waiting.device);
         let waited = self.now.saturating_sub(waiting.since);
-        waiting.is_unreached = !is_connected && waited >= REACHED_WITHIN;
+        // Without the list, nobody here can say whether it is reached.
+        let can_tell = self.has_list() || old.is_unreached;
+        let is_over = !can_tell && self.devices.desk() != DeskState::Asking;
+        waiting.is_unreached = !is_connected && waited >= REACHED_WITHIN && can_tell;
+        waiting.has_value = !waiting.is_known && !matches!(self.runs(), Runs::Elsewhere { .. });
         waiting.is_unplugged &= !is_connected;
         let Some(name) = self.devices.name_of(waiting.device).map(String::from) else {
             // The list says it in a moment.
             return;
         };
-        if waiting.is_known {
-            if is_connected {
-                self.hint = Some((words::is_back(&name), false));
+        if !waiting.has_value {
+            if is_connected || is_over {
+                let hint = match (waiting.is_known, self.is_password_unsaved()) {
+                    (true, _) => words::is_back(&name),
+                    (false, false) => words::is_ready(&name),
+                    (false, true) => [&words::is_ready(&name), words::NOT_SAVED].join(" "),
+                };
+                self.hint = Some((hint, false));
                 return self.drop_card();
             }
         } else {
@@ -207,11 +220,11 @@ impl App {
             }
             waiting.is_late = waited >= PATIENCE;
         }
-        if is_hidden && (waiting.is_late || waiting.is_unreached && waiting.is_known) {
+        if is_hidden && (waiting.is_late || waiting.is_unreached && !waiting.has_value) {
             let hint = match (waiting.is_unplugged, waiting.is_late) {
                 (true, _) => words::has_no_power(&name),
                 (false, true) => words::is_late(&name),
-                (false, false) => words::is_away(&name),
+                (false, false) => words::is_away(&name, self.devices.keeps_list()),
             };
             self.hint = Some((hint, true));
             return self.drop_card();

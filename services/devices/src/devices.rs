@@ -1,8 +1,8 @@
 //! The list of all paired devices, and who gets which message.
 
 use alloc::{boxed::Box, format, rc::Rc, string::String, vec::Vec};
-use core::{iter, net::SocketAddr, time::Duration};
-use evolos_device::{Function, Functions, PublicKey, Reply, Request};
+use core::{net::SocketAddr, time::Duration};
+use evolos_device::{Function, Functions, MAX_NAME, PublicKey, Reply, Request};
 use evolos_protocol::{
     DeviceProblem, DeviceSetup, DeviceWifiRequest, DevicesEvent, DevicesRequest, MAX_DEVICES,
     MAX_FOLDERS, Tag,
@@ -16,7 +16,7 @@ use sha2::{Digest, Sha256};
 
 use crate::{
     device::{
-        Device, Outcome, Wish, is_name, is_same,
+        Device, Outcome, Wish, are_tags, is_name, is_same,
         leading::{Lead, short_name},
     },
     introducing::{Introducing, not_introduced},
@@ -103,6 +103,15 @@ pub enum NotAdded {
     Name,
 }
 
+/// Who has the page of a device open.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Watcher {
+    /// The chat of this computer.
+    Here,
+    /// A person at this other one.
+    Manager(PublicKey),
+}
+
 #[derive(Default)]
 pub struct Devices {
     pub(crate) all: Vec<Device>,
@@ -114,8 +123,8 @@ pub struct Devices {
     private_key: Option<[u8; 32]>,
     /// The place of this EvolOS in the unit.
     seat: Seat,
-    /// Its page is open.
-    watched: Option<PublicKey>,
+    /// The devices whose page is open, each watcher at most once.
+    watched: Vec<(Watcher, PublicKey)>,
     /// What the devices were told to know about the unit.
     lead: Option<Rc<Lead>>,
     pub(crate) updating: Updating,
@@ -192,14 +201,20 @@ impl Devices {
     /// What a device has to know about the unit, or about this EvolOS alone.
     /// `None` without a key and on a passive manager.
     pub fn lead_for_new(&self) -> Option<Lead> {
+        let lead = self.lead_at_cable()?;
+        (Some(lead.leader) == self.me()).then_some(lead)
+    }
+
+    /// The same for a device at the cable of any manager: it obeys the active one.
+    pub fn lead_at_cable(&self) -> Option<Lead> {
         let me = self.me()?;
         let Some(unit) = self.unit() else {
             return Some(Lead::alone(me));
         };
         let managers = unit.members.all.iter();
         let managers = managers.map(|one| (one.key, short_name(&one.name)));
-        (unit.role.active == me).then(|| Lead {
-            me,
+        Some(Lead {
+            leader: unit.role.active,
             number: unit.role.version.number,
             managers: managers.collect(),
         })
@@ -296,7 +311,16 @@ impl Devices {
     }
 
     fn is_wanted(&self, key: PublicKey) -> bool {
-        self.watched == Some(key) || self.introducing.is_running_on(key)
+        self.is_watched(key) || self.introducing.is_running_on(key)
+    }
+
+    /// Whether this one has the page of this device open.
+    pub fn is_watched_by(&self, who: Watcher, key: PublicKey) -> bool {
+        self.watched.contains(&(who, key))
+    }
+
+    fn is_watched(&self, key: PublicKey) -> bool {
+        self.watched.iter().any(|(_, device)| *device == key)
     }
 
     /// Whether this device can lose its line. It may finish reading its sensors, unless
@@ -329,11 +353,24 @@ impl Devices {
 
     /// This name, or the first one with a number behind it that no device has.
     pub fn free_name(&self, wish: &str) -> String {
-        let is_taken = |name: &String| self.all.iter().any(|device| is_same(&device.name, name));
-        let numbered = (2_u32..).map(|number| format!("{wish} {number}"));
-        let mut names = iter::once(String::from(wish)).chain(numbered);
-        // There are more names than devices.
-        names.find(|name| !is_taken(name)).unwrap_or_default()
+        first_free(wish, |name| {
+            self.all.iter().all(|device| !is_same(&device.name, name))
+        })
+    }
+
+    /// The name of a device that was just paired. It belongs to this EvolOS already, so a
+    /// name never stops it. One that is in the list keeps its own if nobody typed another.
+    pub fn name_for(&self, key: PublicKey, wish: &str, is_typed: bool) -> String {
+        match self.name(key).filter(|_| !is_typed) {
+            Some(own) => own.into(),
+            None => first_free(wish, |name| self.is_free(name, key)),
+        }
+    }
+
+    /// Whether a person has to say yes before this is switched.
+    pub fn needs_consent(&self, key: PublicKey, function: &str) -> bool {
+        let device = self.all.iter().find(|device| device.key == key);
+        device.is_some_and(|device| device.needs_consent(function))
     }
 
     /// A person was shown what this device measures, and wants to use it. If it
@@ -388,14 +425,7 @@ impl Devices {
     }
 
     fn sort_by(&mut self, folders: Vec<String>) -> bool {
-        let is_group = |group: &String| {
-            Tag {
-                group: None,
-                value: group.clone(),
-            }
-            .is_valid()
-        };
-        let is_fine = folders.len() <= MAX_FOLDERS && folders.iter().all(is_group);
+        let is_fine = are_folders(&folders);
         if is_fine {
             self.folders = folders;
         }
@@ -472,7 +502,7 @@ impl Devices {
         self.tell_lead();
         match input {
             Input::ChatConnected => {
-                self.watch(None, now);
+                self.watch(Watcher::Here, None, now);
                 let folders = DevicesEvent::Folders(self.folders.clone());
                 let devices = self.all.iter().flat_map(Device::show);
                 let events = [folders, self.show_unit()].into_iter().chain(devices);
@@ -506,13 +536,57 @@ impl Devices {
         }
     }
 
+    /// Why a request would change nothing, for those that [`Devices::handle`] drops without a
+    /// word. Those with a number get their own answer in any case.
+    pub fn objection(&self, request: &DevicesRequest) -> Option<DeviceProblem> {
+        let find = |key: &PublicKey| self.all.iter().find(|device| device.key == *key);
+        let (DevicesRequest::Read { device, .. }
+        | DevicesRequest::Switch { device, .. }
+        | DevicesRequest::Describe { device, .. }
+        | DevicesRequest::Tag { device, .. }
+        | DevicesRequest::Allow { device, .. }
+        | DevicesRequest::Rename { device, .. }
+        | DevicesRequest::Say { device, .. }
+        | DevicesRequest::Accept { device, .. }
+        | DevicesRequest::Remove { device }
+        | DevicesRequest::Setup { device, .. }
+        | DevicesRequest::Updates { device, .. }
+        | DevicesRequest::Update { device, .. }) = request
+        else {
+            let is_fine = !matches!(request, DevicesRequest::Folders(all) if !are_folders(all));
+            return (!is_fine).then_some(DeviceProblem::Busy);
+        };
+        let Some(known) = find(device) else {
+            return Some(DeviceProblem::UnknownDevice);
+        };
+        match request {
+            DevicesRequest::Tag { tags, .. } if !are_tags(tags) => Some(DeviceProblem::Busy),
+            DevicesRequest::Rename { name, .. } if !self.is_free(name, *device) => {
+                Some(DeviceProblem::Name)
+            }
+            DevicesRequest::Accept { functions, .. } if !known.can_accept(functions) => {
+                Some(DeviceProblem::Changed)
+            }
+            // It comes right behind a `Rename`. The list and the device never differ, whoever
+            // was faster.
+            DevicesRequest::Setup {
+                setup: DeviceSetup::Rename(name),
+                ..
+            } if known.name != *name => Some(DeviceProblem::ChangedMeanwhile),
+            _ => None,
+        }
+    }
+
     fn request(&mut self, request: DevicesRequest, now: Duration) -> Vec<Output> {
         if self.is_fixed() {
             return match request {
+                DevicesRequest::Setup { id, setup, .. } => {
+                    Wish::Setup(setup).forget();
+                    failed(id, DeviceProblem::Passive)
+                }
                 DevicesRequest::Read { id, .. }
                 | DevicesRequest::Switch { id, .. }
                 | DevicesRequest::Describe { id, .. }
-                | DevicesRequest::Setup { id, .. }
                 | DevicesRequest::Update { id, .. }
                 | DevicesRequest::EndIntroduction { id, .. }
                 | DevicesRequest::SetWifi { id, .. }
@@ -625,7 +699,7 @@ impl Devices {
             DevicesRequest::Accept { device, functions } => {
                 self.with(device, |device| device.accept_seen(&functions, now))
             }
-            DevicesRequest::Watch(device) => self.watch(device, now),
+            DevicesRequest::Watch(device) => self.watch(Watcher::Here, device, now),
             DevicesRequest::Setup { id, device, setup } => {
                 if let DeviceSetup::Join(_) = setup {
                     self.decide_wifi(device);
@@ -661,9 +735,7 @@ impl Devices {
                 Err(problem) => failed(id, problem),
             },
             DevicesRequest::Remove { device } => {
-                if self.watched == Some(device) {
-                    self.watched = None;
-                }
+                self.watched.retain(|(_, one)| *one != device);
                 let Some(index) = self.all.iter().position(|one| one.key == device) else {
                     return Vec::new();
                 };
@@ -687,18 +759,31 @@ impl Devices {
         }
     }
 
-    fn watch(&mut self, key: Option<PublicKey>, now: Duration) -> Vec<Output> {
-        if let Some(old) = self.watched.take() {
+    /// Somebody opens the page of a device, or closes it. The device is asked for its
+    /// details as long as anybody has it open.
+    pub fn watch(&mut self, who: Watcher, key: Option<PublicKey>, now: Duration) -> Vec<Output> {
+        let old = self.watched.iter().position(|(one, _)| *one == who);
+        if let Some((_, old)) = old.map(|at| self.watched.remove(at))
+            && !self.is_watched(old)
+        {
             self.with(old, |device| device.watch(false, now));
         }
-        self.watched = key.filter(|key| self.keys().any(|one| one == *key));
-        self.watched.map_or(Vec::new(), |key| {
-            self.with(key, |device| device.watch(true, now))
-        })
+        let Some(key) = key.filter(|key| self.knows(*key)) else {
+            return Vec::new();
+        };
+        self.watched.push((who, key));
+        self.with(key, |device| device.watch(true, now))
+    }
+
+    /// The chat here is gone, and what it wanted goes on.
+    pub fn chat_lost(&mut self) {
+        self.all.iter_mut().for_each(Device::chat_lost);
+        self.introducing.chat_lost();
     }
 
     fn wish(&mut self, id: u32, key: PublicKey, wish: Wish, now: Duration) -> Vec<Output> {
         if self.all.iter().all(|device| device.key != key) {
+            wish.forget();
             return failed(id, DeviceProblem::UnknownDevice);
         }
         self.with(key, |device| device.wish(id, wish, now))
@@ -740,6 +825,13 @@ impl Devices {
         // Whatever goes out right before that gets lost.
         outputs.extend(hangs_up.then_some(Output::HangUp(key)));
         outputs
+    }
+
+    /// Another list counts now, so nobody here does what still waits for a device of this
+    /// one. Whoever asked for it hears that.
+    fn give_up(&mut self) -> Vec<Output> {
+        let devices = self.all.iter_mut();
+        devices.flat_map(|device| told(device.end())).collect()
     }
 
     fn is_free(&self, name: &str, key: PublicKey) -> bool {
@@ -795,6 +887,7 @@ impl Part for Devices {
         let mut outputs: Vec<Output> = gone.chain(ended).map(Output::Chat).collect();
         outputs.extend(self.handle(Input::ChatConnected, now));
         outputs.extend(old.introducing.stopped().map(Output::Chat));
+        outputs.extend(old.give_up());
         Ok((outputs, overruled))
     }
 
@@ -806,11 +899,12 @@ impl Part for Devices {
             seat: self.seat.left(),
             ..Devices::default()
         };
-        let old = core::mem::replace(self, new);
+        let mut old = core::mem::replace(self, new);
         let gone = old.keys().map(DevicesEvent::Removed);
         let ended = old.introducing.replaced_by(&self.introducing);
         let mut outputs: Vec<Output> = gone.chain(ended).map(Output::Chat).collect();
         outputs.extend(self.handle(Input::ChatConnected, now));
+        outputs.extend(old.give_up());
         outputs
     }
 
@@ -829,6 +923,44 @@ impl Part for Devices {
         owners.peek()?;
         Some(owners.filter(|all| all.contains(&manager)).count() as u16)
     }
+}
+
+/// Nobody does this, so its password goes at once.
+pub(crate) fn forget(request: DevicesRequest) {
+    if let DevicesRequest::Setup { setup, .. } = request {
+        Wish::Setup(setup).forget();
+    }
+}
+
+/// The first one of `wish`, `wish 2`, `wish 3` and so on. A number that stands there already
+/// goes on.
+fn first_free(wish: &str, is_free: impl Fn(&str) -> bool) -> String {
+    let wish = if is_name(wish) { wish } else { "Device" };
+    if is_free(wish) {
+        return wish.into();
+    }
+    let split = wish.rsplit_once(' ');
+    let split = split.and_then(|(base, last)| Some((base, last.parse::<u16>().ok()?)));
+    let (base, last) = split.unwrap_or((wish, 1));
+    let mut numbered = (u32::from(last) + 1..).map(|number| {
+        let number = format!(" {number}");
+        let end = base.floor_char_boundary(MAX_NAME - number.len());
+        format!("{}{number}", base[..end].trim_end())
+    });
+    // There are more names than devices.
+    numbered.find(|name| is_free(name)).unwrap_or_default()
+}
+
+/// Whether these groups of tags can make the folders.
+fn are_folders(folders: &[String]) -> bool {
+    let is_group = |group: &String| {
+        Tag {
+            group: None,
+            value: group.clone(),
+        }
+        .is_valid()
+    };
+    folders.len() <= MAX_FOLDERS && folders.iter().all(is_group)
 }
 
 /// For whoever asked.

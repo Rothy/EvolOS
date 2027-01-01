@@ -40,7 +40,7 @@ impl Setup {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use evolos_protocol::{DeviceIds, DiskContent, DiskInfo};
+    use evolos_protocol::{DeviceIds, DiskContent, DiskInfo, SystemPart};
     use std::{collections::BTreeSet, time::Duration};
 
     /// A new question has to get a place here, so that the test below knows it.
@@ -61,7 +61,8 @@ mod tests {
             Some(Question::CopyKeys(_)) => Question::OpenNetwork("Cafe".into()),
             Some(Question::OpenNetwork(_)) => Question::RemoveDriver(DeviceIds::default()),
             Some(Question::RemoveDriver(_)) => Question::LoadDriver(DeviceIds::default()),
-            Some(Question::LoadDriver(_)) => return None,
+            Some(Question::LoadDriver(_)) => Question::Part(SystemPart::Music, true),
+            Some(Question::Part(..)) => return None,
         })
     }
 
@@ -74,6 +75,7 @@ mod tests {
             Question::Load("large".into()),
             Question::UseModel(1),
             Question::CopyKeys(2),
+            Question::Part(SystemPart::Music, false),
         ];
         let mut last = None;
         while let Some(question) = after(last.as_ref()) {

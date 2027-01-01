@@ -7,7 +7,7 @@ use evolos_device::{Access, Function, Functions, Kind, Link, Password, PublicKey
 use evolos_protocol::{DeviceConnectionRequest, DevicesEvent, DevicesRequest};
 
 use crate::{
-    Devices, Effect, arrivals::Agreed, center_tests::Home, pairing::Paired, tests::output,
+    Added, Devices, Effect, arrivals::Agreed, center_tests::Home, pairing::Paired, tests::output,
 };
 
 const GRACE: u64 = 7;
@@ -223,10 +223,14 @@ fn paired(reports: &[Function]) -> Home {
         key: Some(paired.key),
         functions: vec![sensors()],
         name: Some("Thermometer".into()),
+        is_typed: true,
     };
     // What came before belongs to the stick already.
     while home.center.next_save().is_some() {}
-    let (effects, _) = home.center.agreed(&agreed, &paired).unwrap();
+    let added = home.center.agreed(1, &agreed, &paired, home.now);
+    let Ok(Added::Here(effects, _)) = added else {
+        panic!("{added:?}");
+    };
     home.follow(effects);
     home
 }
@@ -269,7 +273,7 @@ fn a_device_that_only_got_its_wifi_stays_as_it_was() {
         key,
         addresses: vec!["192.168.1.99:48630".parse().unwrap()],
     };
-    let (effects, device) = home.center.agreed(&agreed, &paired).unwrap();
-    assert_eq!((effects.len(), device), (0, key));
+    let added = home.center.agreed(1, &agreed, &paired, home.now);
+    assert_eq!(added, Ok(Added::Here(Vec::new(), key)));
     assert_eq!(home.center.devices.save(), before);
 }

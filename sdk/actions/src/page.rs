@@ -25,6 +25,7 @@ pub enum PageId {
     Hardware,
     Sound,
     Sharing,
+    Parts,
     Disks,
     Updates,
     Power,
@@ -43,7 +44,7 @@ pub struct Page {
     phrases: &'static [&'static str],
 }
 
-pub static PAGES: [Page; 19] = [
+pub static PAGES: [Page; 20] = [
     Page {
         id: PageId::Views,
         name: "views",
@@ -186,6 +187,22 @@ pub static PAGES: [Page; 19] = [
         title: "Sharing",
         description: "what may be given away of what EvolOS builds",
         phrases: &["sharing", "teilen"],
+    },
+    Page {
+        id: PageId::Parts,
+        name: "parts",
+        title: "Install",
+        description: "parts of EvolOS that can be added and removed, such as the player for music",
+        phrases: &[
+            "parts",
+            "install",
+            "install parts",
+            "remove parts",
+            "teile",
+            "installieren",
+            "teile installieren",
+            "teile entfernen",
+        ],
     },
     Page {
         id: PageId::Disks,

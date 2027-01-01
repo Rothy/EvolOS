@@ -27,6 +27,7 @@ evolos-player-view = { path = "../player" }
 evolos-protocol = { path = "../../sdk/protocol" }
 evolos-saved = { path = "../../sdk/saved" }
 evolos-setup = { path = "../setup" }
+evolos-system-parts = { path = "../../sdk/system-parts" }
 evolos-tasks-view = { path = "../tasks" }
 evolos-views = { path = "../../sdk/views" }
 evolos-workshop-view = { path = "../workshop" }

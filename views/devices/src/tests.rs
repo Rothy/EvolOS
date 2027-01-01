@@ -6,7 +6,7 @@ use evolos_device::{
 };
 use evolos_elements::font::Fonts;
 use evolos_protocol::{
-    DeviceDetails, DeviceInfo, DeviceKind, DeviceProblem, DeviceSetup, DevicesEvent,
+    DeskState, DeviceDetails, DeviceInfo, DeviceKind, DeviceProblem, DeviceSetup, DevicesEvent,
     DevicesRequest, FIRST_RIGHTS, FunctionInfo, Harm, Key, Offers, PairWifi, PairingProblem,
     PairingStep, PartInfo, Plugged, PluggedState, Said, keys, read_tags, tags_text,
 };
@@ -14,10 +14,10 @@ use evolos_protocol::{
 use crate::{Action, Choose, Devices, Field, Show, Sort, WifiAct, explain, state::Question};
 
 pub(crate) const KEY: PublicKey = PublicKey([1; 32]);
-const OTHER: PublicKey = PublicKey([2; 32]);
+pub(crate) const OTHER: PublicKey = PublicKey([2; 32]);
 pub(crate) const SIZE: (i32, i32) = (1366, 768);
 
-fn function(name: &str, harm: Harm) -> FunctionInfo {
+pub(crate) fn function(name: &str, harm: Harm) -> FunctionInfo {
     FunctionInfo {
         function: Function {
             name: name.try_into().unwrap(),
@@ -35,7 +35,7 @@ fn function(name: &str, harm: Harm) -> FunctionInfo {
     }
 }
 
-fn add(view: &mut Devices, key: PublicKey, rights: Rights, functions: &[FunctionInfo]) {
+pub(crate) fn add(view: &mut Devices, key: PublicKey, rights: Rights, functions: &[FunctionInfo]) {
     view.event(DevicesEvent::Device(DeviceInfo {
         key,
         kind: DeviceKind::Embedded,
@@ -63,7 +63,7 @@ fn add(view: &mut Devices, key: PublicKey, rights: Rights, functions: &[Function
     }
 }
 
-fn three() -> [FunctionInfo; 3] {
+pub(crate) fn three() -> [FunctionInfo; 3] {
     [
         function("light", Harm::Harmless),
         function("heater", Harm::Possible),
@@ -568,6 +568,30 @@ fn a_device_at_usb_is_paired_and_opened() {
     assert!(actions(&mut view, SIZE).contains(&Action::AskPair(3)));
 }
 
+/// Before the first step, nothing happened to the device.
+#[test]
+fn without_the_list_a_person_reads_whether_the_device_is_ready() {
+    for has_begun in [false, true] {
+        let mut view = Devices::default();
+        view.event(plugged(embedded("Balcony")));
+        view.act(Action::AskPair(3));
+        view.act(Action::Save);
+        let effects = view.take_effects();
+        let [DevicesRequest::Pair { id, .. }] = effects[..] else {
+            panic!("{effects:?}");
+        };
+        if has_begun {
+            let step = PairingStep::Exchanging;
+            view.event(DevicesEvent::Pairing { id, step });
+        }
+        let problem = PairingProblem::Away;
+        view.event(DevicesEvent::NotPaired { id, problem });
+        let text = &view.draft.problem;
+        assert_eq!(text.contains("The device is ready"), has_begun, "{text}");
+        assert_eq!(text.contains("Switch it on"), !has_begun, "{text}");
+    }
+}
+
 #[test]
 fn whoever_cancels_ends_the_pairing() {
     let mut view = Devices::default();
@@ -1055,7 +1079,7 @@ fn the_dialogs_can_be_used_on_every_screen() {
     }
 }
 
-/// Only the active manager uses and changes devices.
+/// Also before the computer with the list has said anything.
 #[test]
 fn a_passive_manager_only_shows() {
     use evolos_protocol::{Contact, ManagerInfo, UnitInfo};
@@ -1077,15 +1101,28 @@ fn a_passive_manager_only_shows() {
         name: "Home".into(),
         managers: [manager(1), manager(2)].into(),
     })));
-    for size in [(1366, 2000), (640, 2000)] {
-        let page = actions(&mut view, size);
-        for action in &page {
-            let is_harmless = matches!(action, Action::Back | Action::Close);
-            assert!(is_harmless, "{action:?}");
+    let keeper = Action::AskManager(PublicKey([1; 32]));
+    for (desk, helps) in [
+        (DeskState::Here, None),
+        (DeskState::Away, Some(Action::AskUnit)),
+        (DeskState::Older, Some(keeper)),
+        (DeskState::Newer, None),
+    ] {
+        view.event(DevicesEvent::Desk(desk));
+        view.act(Action::Open(KEY));
+        for size in [(1366, 2000), (640, 2000)] {
+            let page = actions(&mut view, size);
+            for action in &page {
+                let is_harmless = matches!(action, Action::Back | Action::Close);
+                assert!(
+                    is_harmless || Some(*action) == helps,
+                    "{desk:?}: {action:?}"
+                );
+            }
         }
+        view.act(Action::Back);
+        let list = actions(&mut view, (1366, 768));
+        assert!(list.iter().any(|action| matches!(action, Action::Open(_))));
+        assert!(!list.contains(&Action::AskFolders) && !list.contains(&Action::AskMore));
     }
-    view.act(Action::Back);
-    let list = actions(&mut view, (1366, 768));
-    assert!(list.iter().any(|action| matches!(action, Action::Open(_))));
-    assert!(!list.contains(&Action::AskFolders) && !list.contains(&Action::AskMore));
 }

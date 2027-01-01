@@ -11,11 +11,11 @@ use core::time::Duration;
 use evolos_cell::{Handle, api::Error, log, now, wait};
 use evolos_device::{PublicKey, package::file_name};
 use evolos_devices::{
-    Arrivals, Center, Done, Effect, ForRemote, Found, Installing, Pairing, Ports, Probing,
+    Added, Arrivals, Center, Done, Effect, ForRemote, Found, Installing, Pairing, Ports, Probing,
     Progress, Queue, Told, Wanted, retry_after,
 };
 use evolos_protocol::{
-    BoardProblem, BoardStep, ConnectionEvent, Contact, ControlEvent, ControlRequest,
+    BoardProblem, BoardStep, ConnectionEvent, Contact, ControlEvent, ControlRequest, DeskState,
     DeviceConnectionRequest, DeviceListEvent, DeviceListRequest, DeviceWifiEvent,
     DeviceWifiRequest, DevicesEvent, DevicesRequest, FromManager, Joining, Link, MANAGER, MoveEnd,
     MoveStep, PairingProblem, PluggedState, Probe, ProbeProblem, Probed, ROUND, RemoteSide,
@@ -29,11 +29,17 @@ const RETRY: Duration = Duration::from_millis(1);
 /// So long the USB driver has to be quiet before a password goes to a device. If much
 /// waits in the driver, the news of a keyboard comes only after the rest.
 const QUIET: Duration = Duration::from_millis(100);
+/// One click can be hundreds of requests, more than a channel holds. So long after each of
+/// them, the chat gets nothing new from another computer: a request must not look as if the
+/// person had seen something that came after the click.
+const SAME_CLICK: Duration = Duration::from_millis(50);
 
 struct Cell {
     center: Center,
     manager: Link<ToManager, FromManager>,
     chat: Option<Link<DevicesEvent, DevicesRequest>>,
+    /// Until then, it may still say more because of the same click.
+    chat_speaks_until: Option<Duration>,
     /// For the chat. A list of hundreds of devices is longer than a channel.
     events: Queue,
     storage: Option<Link<DeviceListRequest, DeviceListEvent>>,
@@ -88,6 +94,7 @@ fn main() {
         center: Center::new(evolos_random::fill),
         manager: Link::new(Handle::given(MANAGER)),
         chat: None,
+        chat_speaks_until: None,
         events: Queue::default(),
         storage: None,
         ports: Ports::default(),
@@ -387,6 +394,11 @@ impl Cell {
     }
 
     fn serve_ports(&mut self) {
+        if let Some(pairing) = &mut self.pairing {
+            let lead = self.center.devices.lead_at_cable();
+            let progress = pairing.follow(lead, now());
+            self.pair_on(Some(progress));
+        }
         for _ in 0..ROUND {
             match self.driver.as_mut().map(Link::receive) {
                 Some(Ok(Some((event, _)))) => {
@@ -460,16 +472,30 @@ impl Cell {
         });
     }
 
+    /// Whether a new device can get into the list now. It is the own one, or the one of
+    /// another computer that answers.
+    fn can_add(&self) -> bool {
+        match self.center.desk_state() {
+            DeskState::Here => !self.center.devices.is_fixed(),
+            state => state == DeskState::Open,
+        }
+    }
+
     fn pair(&mut self, wanted: Wanted) {
         let (id, port) = (wanted.id, wanted.port);
+        // Only its Wi-Fi is something between the device and this computer.
+        if !wanted.is_rejoin && !self.can_add() {
+            let problem = PairingProblem::Away;
+            self.events.push(DevicesEvent::NotPaired { id, problem });
+            return;
+        }
         self.stop_probing();
         let is_free = self.pairing.is_none() && !self.is_taken(port) && self.ports.can_pair(port);
         let devices = &self.center.devices;
         let publisher = devices.publisher();
         let publisher = publisher.map(|publisher| PublicKey(publisher.public()));
-        let lead = devices.lead_for_new().zip(publisher);
+        let lead = devices.lead_at_cable().zip(publisher);
         let agreed = match self.arrivals.agree(&wanted, devices) {
-            _ if devices.is_fixed() => Err(PairingProblem::Passive),
             Err((problem, met)) => {
                 self.events.extend(met.map(DevicesEvent::Met));
                 Err(problem)
@@ -505,12 +531,20 @@ impl Cell {
         if let Some(result) = progress.result {
             let agreed = pairing.agreed.clone();
             self.pairing = None;
-            match result.and_then(|paired| self.center.agreed(&agreed, &paired)) {
-                Ok((effects, device)) => {
+            let added = result.and_then(|paired| {
+                let added = self.center.agreed(id, &agreed, &paired, now())?;
+                Ok((added, paired.key))
+            });
+            match added {
+                Ok((Added::Here(effects, device), _)) => {
                     log!("paired a device");
                     self.arrivals.forget(port);
                     self.follow(effects);
                     self.events.push(DevicesEvent::Paired { id, device });
+                }
+                Ok((Added::Later, key)) => {
+                    log!("paired a device for another computer");
+                    self.arrivals.hand_on(id, port, key, now());
                 }
                 Err(problem) => {
                     log!("not paired: {problem:?}");
@@ -695,6 +729,7 @@ impl Cell {
             }
             match self.chat.as_mut().map(Link::receive) {
                 Some(Ok(Some((request, _)))) => {
+                    self.chat_speaks_until = Some(now() + SAME_CLICK);
                     self.asked(request);
                     self.tell_chat();
                 }
@@ -764,10 +799,10 @@ impl Cell {
         self.events.extend(met);
     }
 
-    /// The next message waits until the chat has heard of the last one.
+    /// Also if the chat hangs. The other managers change devices through this computer.
     fn serve_network(&mut self) {
         for _ in 0..ROUND {
-            if self.events.is_long() {
+            if self.events.is_full() {
                 break;
             }
             match self.network.as_mut().map(Link::receive) {
@@ -908,13 +943,21 @@ impl Cell {
     fn tell_chat(&mut self) {
         let Some(chat) = &mut self.chat else {
             self.events.clear();
+            self.chat_speaks_until = None;
             return;
         };
+        // While it is there, `sleep` wakes up for what waits here.
+        self.chat_speaks_until = self.chat_speaks_until.filter(|until| *until > now());
+        let is_silent = self.chat_speaks_until.is_none();
         let mut result = chat.flush();
         while result.is_ok()
             && !chat.is_behind()
-            && let Some(event) = self.events.pop()
+            && let Some(event) = self.events.pop().or_else(|| {
+                // It counts as seen from now on.
+                is_silent.then(|| self.center.next_shown()).flatten()
+            })
         {
+            self.arrivals.told(&event, now());
             result = chat.send(&event);
         }
         if result.is_err() {
@@ -972,7 +1015,8 @@ impl Cell {
             let installing = self.installing.as_ref();
             let installing = installing.map(|one| one.deadline(now()));
             let devices = self.center.deadline(now());
-            let all = [devices, ports, arrivals, pairing, probing, installing];
+            let chat = self.chat_speaks_until;
+            let all = [devices, ports, arrivals, pairing, probing, installing, chat];
             let deadline = all.into_iter().flatten().min();
             let limit = deadline.map(|deadline| deadline.saturating_sub(now()));
             let behind = self.control_behind;

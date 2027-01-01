@@ -228,7 +228,7 @@ impl App {
         };
         let call = call.and_then(|call| self.with_value(call));
         let text = match &call {
-            Ok(call) => sentence(*call, is_named),
+            Ok(call) => self.told(*call, is_named),
             Err(problem) => problem.clone(),
         };
         self.did = call.is_ok().then(|| wish::did(&self.asked, &text));

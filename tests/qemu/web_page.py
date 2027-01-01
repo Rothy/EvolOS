@@ -34,7 +34,7 @@ BAR_COLOR = b"\x62\x88\x7f"
 # The name of the chosen cell and what it may do, beside the pointer.
 DETAILS = (1524, 840, 1700, 1010)
 AGAIN = (776, 580)
-FIRST_VIEW = (187, 285)
+FIRST_VIEW = (78, 285)
 
 
 def trust_test_sites(stick: Path) -> None:

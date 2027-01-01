@@ -2,7 +2,7 @@
 
 use crate::{FRAME, melody::melody};
 use evolos_cell::Memory;
-use evolos_protocol::{SOUND_FRAMES, SOUND_RATE, SoundEvent, SoundRequest};
+use evolos_protocol::{PROGRAM_FRAMES, SOUND_FRAMES, SOUND_RATE, SoundEvent, SoundRequest};
 
 /// Frames that are mixed before a person hears them. The driver keeps about 3840
 /// of them in the device, and the rest is for a mixer that is late.
@@ -52,7 +52,7 @@ impl<M> Default for Source<M> {
 }
 
 impl<M: Memory> Source<M> {
-    /// `memory` has at least [`SOUND_FRAMES`] frames.
+    /// `memory` has at least [`PROGRAM_FRAMES`] frames.
     pub fn share(&mut self, memory: M) {
         self.sound = Some(memory);
     }
@@ -72,7 +72,7 @@ impl<M: Memory> Source<M> {
             SoundRequest::Filled { frames, goes_on } => {
                 self.goes_on = goes_on;
                 // More than the memory has would be old sound.
-                self.filled = frames.min(self.taken + SOUND_FRAMES as u64);
+                self.filled = frames.min(self.taken + PROGRAM_FRAMES as u64);
             }
             SoundRequest::Pause(is_paused) => self.is_paused = is_paused,
         }
@@ -101,7 +101,7 @@ impl<M: Memory> Source<M> {
             return;
         };
         self.gain = toward(self.gain, if self.is_paused { 0.0 } else { 1.0 });
-        let frame: u32 = sound.read(self.taken as usize % SOUND_FRAMES * FRAME);
+        let frame: u32 = sound.read(self.taken as usize % PROGRAM_FRAMES * FRAME);
         self.taken += 1;
         for (side, value) in sides.iter_mut().zip([frame as u16, (frame >> 16) as u16]) {
             *side += f32::from(value as i16) * self.gain;
@@ -268,8 +268,8 @@ mod tests {
 
     /// Plays the same number on both sides, for so many frames.
     fn source(value: i16, frames: u64) -> Source<Ram> {
-        let memory = ram();
-        for frame in 0..SOUND_FRAMES {
+        let memory = Ram::new(PROGRAM_FRAMES * FRAME, 0);
+        for frame in 0..PROGRAM_FRAMES {
             let side = u32::from(value as u16);
             memory.write(frame * FRAME, side << 16 | side);
         }
@@ -401,7 +401,7 @@ mod tests {
     #[test]
     fn a_program_cannot_claim_more_than_its_memory() {
         let mut one = source(1000, u64::MAX);
-        assert_eq!(one.filled, SOUND_FRAMES as u64);
+        assert_eq!(one.filled, PROGRAM_FRAMES as u64);
         let mut empty = Source::<Ram>::default();
         empty.request(SoundRequest::Filled {
             frames: 100,
@@ -424,6 +424,20 @@ mod tests {
         one.request(filled(3000, false));
         mixer.mix(&mut [&mut one], &target);
         assert_eq!((one.late(), one.taken), (1, 3000));
+    }
+
+    #[test]
+    fn a_program_can_be_busy_for_half_a_second_after_a_pause() {
+        let (mut one, target) = (source(1000, PROGRAM_FRAMES as u64), ram());
+        let mut mixer = loud();
+        one.request(SoundRequest::Pause(true));
+        assert_eq!(mixer.mix(&mut [&mut one], &target), None);
+        one.request(SoundRequest::Pause(false));
+        for heard in (0..=u64::from(SOUND_RATE) / 2).step_by(480) {
+            mixer.played(heard);
+            mixer.mix(&mut [&mut one], &target);
+            assert_eq!((one.taken, one.late()), (heard + AHEAD, 0));
+        }
     }
 
     #[test]

@@ -55,13 +55,32 @@ pub(crate) const fn needs_you(update: &Update) -> bool {
     )
 }
 
+/// Where the newest firmware comes from.
+pub(crate) enum Stick {
+    Here,
+    /// The one of the computer with this name, which keeps the list.
+    Of(Option<String>),
+}
+
+impl Stick {
+    fn has_nothing(&self) -> String {
+        match self {
+            Stick::Here => "There is no newer firmware on the stick.".into(),
+            Stick::Of(Some(name)) => {
+                format!("There is no newer firmware on the stick of {name}.")
+            }
+            Stick::Of(None) => {
+                "There is no newer firmware on the stick of the computer that keeps your list."
+                    .into()
+            }
+        }
+    }
+}
+
 /// How far it is, in whole sentences.
-fn text(update: &Update) -> (Tone, String) {
+fn text(update: &Update, stick: &Stick) -> (Tone, String) {
     match update {
-        Update::Nothing => (
-            Tone::Info,
-            "There is no newer firmware on the stick.".into(),
-        ),
+        Update::Nothing => (Tone::Info, stick.has_nothing()),
         Update::Ready { version, waits } => {
             let text = match waits {
                 None => format!("Firmware {version} is ready."),
@@ -143,7 +162,12 @@ fn offer(device: &Device) -> Option<String> {
     }
 }
 
-pub(crate) fn draw(scene: &mut AnyScene<'_, Action>, at: At, device: &Device) -> i32 {
+pub(crate) fn draw(
+    scene: &mut AnyScene<'_, Action>,
+    at: At,
+    device: &Device,
+    stick: &Stick,
+) -> i32 {
     let info = &device.info;
     let mut flow = Flow::new(at);
     flow.add(|at| scene.heading(at, 3, "New firmware"));
@@ -152,7 +176,7 @@ pub(crate) fn draw(scene: &mut AnyScene<'_, Action>, at: At, device: &Device) ->
     flow.add(|at| scene.segments(at, "", &choices, chosen));
     flow.near(|at| scene.note(at, about(info.updates)));
     if info.updates != Updates::Never || info.update != Update::Nothing {
-        match text(&info.update) {
+        match text(&info.update, stick) {
             (Tone::Warning, text) => flow.add(|at| scene.alert(at, Tone::Warning, "", &text)),
             (_, text) => flow.add(|at| scene.body(at, &text)),
         }

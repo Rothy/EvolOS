@@ -31,6 +31,8 @@ REFUSED = "remote: refused: Never"
 # This cell has no program on the stick of the kitchen.
 MISSING = "SHARING.ELF"
 CONNECTED = "connected: 1, up to date: 1"
+ENDED = "the visit at the other manager ended"
+UNREACHABLE = "other managers: 2, connected: 0"
 
 
 def operate_other_computers(guest: Guest, person: Person, network: FakeNetwork) -> None:
@@ -72,6 +74,8 @@ def operate_other_computers(guest: Guest, person: Person, network: FakeNetwork) 
         open_page(attic, 2, failed="1")
         select_restart(attic)
         outputs.append(restart(attic, kitchen))
+        # The open page loses the button "Remove" then, which is no news of the kitchen.
+        counts_as_away(attic)
 
         # The most important case: nobody is there, and the chat hangs.
         second.stop()
@@ -152,6 +156,13 @@ def connects_by_itself(person: Person) -> None:
     person.guest.expect("[network] members can call: true", REPLY_TIMEOUT)
     person.wait_for_chat()
     person.look()
+
+
+def counts_as_away(person: Person) -> None:
+    """The computer with the list is off. Ten seconds after the line to it ended, the
+    unit comes once more."""
+    ended = person.guest.expect(ENDED, REPLY_TIMEOUT)
+    person.guest.expect(UNREACHABLE, REPLY_TIMEOUT, ended)
 
 
 def refuse_everything(kitchen: Person, attic: Person) -> None:

@@ -3,8 +3,10 @@
 use alloc::{collections::BTreeMap, format, string::String, vec::Vec};
 use evolos_actions::{Layout, RemoteComputer};
 use evolos_protocol::{
-    Address, Addressing, Cloud, MAX_CHOSEN, RemoteModel, Server, SettingsRequest, UpdateMode,
+    Address, Addressing, Cloud, MAX_CHOSEN, RemoteModel, Server, SettingsRequest, SystemPart,
+    UpdateMode,
 };
+use evolos_system_parts::{about, choices};
 use evolos_zones::{Zone, find};
 
 use crate::{Consent, Effect, Part, network::hardware_address, sound::Loudness, updates::MODES};
@@ -20,6 +22,8 @@ const SOUND: &str = "sound";
 const MUTED: &str = " muted";
 /// The number of the last list of drivers.
 const DRIVERS: &str = "drivers";
+/// Behind the name of a part. An older EvolOS skips such a line, and then has all parts.
+const PART: [(bool, &str); 2] = [(true, "installed"), (false, "removed")];
 /// With the place in the list behind it, beginning with 1.
 const MODEL: &str = "model.";
 const CLOUDS: [(Cloud, &str); 3] = [
@@ -41,6 +45,8 @@ pub enum Setting {
     Updates(UpdateMode),
     DriverList(u32),
     Sound(Loudness),
+    /// Whether this part of EvolOS is here.
+    Part(SystemPart, bool),
 }
 
 /// Remembers what was set since the start. That counts more than what was
@@ -101,6 +107,20 @@ impl Settings {
         self.set(DRIVERS.into(), format!("{number}"))
     }
 
+    /// Nothing if nobody can choose about this part.
+    pub fn part(&mut self, part: SystemPart, is_here: bool) -> Vec<Effect> {
+        let word = PART.iter().find(|one| one.0 == is_here);
+        match (&about(part).choice, word) {
+            (Some(choice), Some((_, word))) => self.set(choice.setting.into(), (*word).into()),
+            _ => Vec::new(),
+        }
+    }
+
+    /// Whether it was set since the start.
+    pub fn was_set(&self, name: &str) -> bool {
+        self.0.contains_key(name)
+    }
+
     /// The best one first.
     pub fn models(&mut self, models: &[RemoteModel]) -> Vec<Effect> {
         let places = 0..MAX_CHOSEN;
@@ -138,8 +158,12 @@ impl Settings {
 
     /// Understands a saved setting, unless the user set something else.
     pub fn read(&self, name: &str, value: &str) -> Option<Setting> {
-        if self.0.contains_key(name) {
+        if self.was_set(name) {
             return None;
+        }
+        if let Some((about, _)) = choices().find(|(_, choice)| choice.setting == name) {
+            let word = PART.iter().find(|one| one.1 == value)?;
+            return Some(Setting::Part(about.part, word.0));
         }
         match name {
             KEYBOARD => match value {
@@ -297,6 +321,12 @@ mod tests {
             saved.extend(lines(settings.sound(loudness)));
             expected.push(Setting::Sound(loudness));
         }
+        for (about, _) in choices() {
+            for is_here in [true, false] {
+                saved.extend(lines(settings.part(about.part, is_here)));
+                expected.push(Setting::Part(about.part, is_here));
+            }
+        }
         saved.extend(lines(settings.driver_list(u32::MAX)));
         expected.push(Setting::DriverList(u32::MAX));
         saved.extend(lines(settings.finished()));
@@ -352,6 +382,9 @@ mod tests {
             ("share.view", ""),
             ("share.", "always"),
             ("share.everything", "always"),
+            ("part.music", "yes"),
+            ("part.", "installed"),
+            ("part.tasks", "removed"),
             ("color", "blue"),
         ] {
             assert_eq!(settings.read(name, value), None, "{name} {value}");

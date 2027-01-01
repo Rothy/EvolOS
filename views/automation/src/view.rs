@@ -20,7 +20,7 @@ use evolos_elements::{
 use evolos_protocol::{ControlProblem, DevicesState, ThingKind};
 
 use crate::{
-    apart::{MOVED, NOT_ALLOWED, Runs},
+    apart::{MOVED, Runs},
     groups::{
         GroupStep,
         words::{GO_ON, NEW, list},
@@ -52,10 +52,13 @@ const INTRO: &str = "The outputs and contacts of your devices, sorted by room. W
                      switches by itself is in the net.";
 const RULES: &str = "If a device has a rule of its own for an output, switching it here stops that \
                      rule until the device starts again.";
+/// Without a name, because this view does not know the unit.
+const RUNS_ELSEWHERE: &str = "Automation runs on another computer of your unit. See and switch your \
+                              things there, or open the page of a device here.";
 const NOT_KNOWN: &str = "Not known";
 /// Where the states are, if this EvolOS has none.
 pub(crate) const WITH_OTHER: &str = "With the other EvolOS";
-pub(crate) const WITH_ACTIVE: &str = "With the active manager";
+pub(crate) const WITH_KEEPER: &str = "With another computer";
 const NO_ROOM: &str = "Give a device a tag such as \"Room: Kitchen\", and its things move there.";
 
 /// Left edge and width of the columns.
@@ -122,12 +125,9 @@ impl Automation {
                 "Device management has not answered yet. If this takes long, look at the cells.",
                 Some(cells),
             ),
-            (_, DevicesState::Passive, _) => (
-                "Nothing to show yet",
-                "This EvolOS keeps a copy for its unit. Pair devices and accept their functions on \
-                 the active manager.",
-                None,
-            ),
+            (_, DevicesState::Passive, _) => {
+                ("Automation runs on another computer", RUNS_ELSEWHERE, None)
+            }
             (_, _, Paired::Nothing) => (
                 "No devices yet",
                 "Connect a microcontroller with EvolOS Embedded to this PC by USB and pair it. \
@@ -245,11 +245,7 @@ impl Automation {
                 "Device management has not told everything yet. Until then, nothing can be \
                  switched here.",
             )),
-            DevicesState::Passive => Some((
-                Tone::Info,
-                "This EvolOS keeps a copy for its unit. See and switch your things on the active \
-                 manager.",
-            )),
+            DevicesState::Passive => Some((Tone::Info, RUNS_ELSEWHERE)),
             DevicesState::Active => None,
         };
         if let Some((tone, text)) = alert {
@@ -395,7 +391,7 @@ impl Automation {
             let place = At::new(at.x + INSET, at.y + height, at.width - 2 * INSET);
             let text = match (problem, &self.runs) {
                 (ControlProblem::Passive, Runs::Elsewhere { .. }) => MOVED,
-                (ControlProblem::NotAllowed, Runs::With { .. }) => NOT_ALLOWED,
+
                 _ => explain(problem),
             };
             height += scene.alert(place, Tone::Warning, "", text) + BESIDE;
@@ -489,7 +485,7 @@ impl Automation {
             DevicesState::Passive if matches!(self.runs, Runs::Elsewhere { .. }) => {
                 return Some((WITH_OTHER.into(), MUTED));
             }
-            DevicesState::Passive => return Some((WITH_ACTIVE.into(), MUTED)),
+            DevicesState::Passive => return Some((WITH_KEEPER.into(), MUTED)),
             // The list says it once for all of them.
             DevicesState::Missing => return None,
             DevicesState::Active => {}
@@ -511,11 +507,7 @@ impl Automation {
             return Some((text.into(), MUTED));
         }
         let only_shows = one.kind == ThingKind::Output && !one.may_switch;
-        // The page here is only a copy then, without any rights.
-        let text = match self.runs {
-            Runs::With { .. } => "Only to look at. The active manager says why",
-            _ => "Only to look at. The page of the device says why",
-        };
+        let text = "Only to look at. The page of the device says why";
         only_shows.then_some((text.into(), MUTED))
     }
 }

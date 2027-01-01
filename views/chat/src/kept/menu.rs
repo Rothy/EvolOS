@@ -100,7 +100,8 @@ impl App {
         scene.fill(Rect::new(area.right() - 1, area.y, 1, area.height), 0, LINE);
         scene.hit(area, Action::Nothing);
         let width = area.width - 2 * SIDE;
-        let foot = height_of(TO_SET_UP.len(), width) + 2 * GAP;
+        let to_set_up = self.installed(TO_SET_UP);
+        let foot = height_of(to_set_up.len(), width) + 2 * GAP;
         // On a tiny screen, all of it scrolls.
         let has_foot = foot <= area.height / 2;
         let foot = if has_foot { foot } else { 0 };
@@ -110,7 +111,7 @@ impl App {
             let mut flow = Flow::new(at);
             flow.add(|at| self.draw_views(scene, at));
             if !has_foot {
-                flow.apart(|at| draw_entries(scene, at, &TO_SET_UP));
+                flow.apart(|at| draw_entries(scene, at, &to_set_up));
             }
             flow.height()
         });
@@ -118,15 +119,23 @@ impl App {
         if has_foot {
             scene.fill(Rect::new(area.x, above.bottom(), above.width, 1), 0, LINE);
             let at = At::new(area.x + SIDE, above.bottom() + GAP, width);
-            draw_entries(scene, at, &TO_SET_UP);
+            draw_entries(scene, at, &to_set_up);
         }
+    }
+
+    /// Without the parts of EvolOS that are not installed.
+    fn installed<'a, const N: usize>(&self, entries: [Entry<'a>; N]) -> Vec<Entry<'a>> {
+        let entries = entries.into_iter();
+        entries
+            .filter(|entry| self.has_part_for(entry.action))
+            .collect()
     }
 
     fn draw_views(&self, scene: &mut Scene, at: At) -> i32 {
         let views = self.kept.sorted(self.setup.clock.on_the_wall());
         let has_none = views.is_empty();
         let own = views.into_iter().map(entry);
-        let entries: Vec<Entry> = FIRST.into_iter().chain(own).collect();
+        let entries: Vec<Entry> = self.installed(FIRST).into_iter().chain(own).collect();
         let mut flow = Flow::new(at);
         flow.add(|at| {
             scene.text((at.x, at.y + 2), HEADING, Face::Bold, TEXT, "Views");

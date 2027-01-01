@@ -10,6 +10,7 @@ use evolos_device::{MAX_TARGETS, Name, Permit, PublicKey, Refusal, Right, Target
 use evolos_protocol::{DeviceProblem, DevicesEvent, Introduction, IntroductionState};
 
 use crate::{
+    desk::{NOBODY, is_of_another},
     device::{Device, Wish, introducing::Neighbors, is_name, is_same},
     devices::{Devices, Output, failed},
 };
@@ -55,6 +56,14 @@ impl Introducing {
     pub fn stopped(&self) -> Option<DevicesEvent> {
         let running = self.running.as_ref();
         running.map(|it| not_introduced(it.id, None, DeviceProblem::Passive))
+    }
+
+    /// The chat here is gone. See [`NOBODY`].
+    pub fn chat_lost(&mut self) {
+        let running = self.running.iter_mut();
+        for one in running.filter(|one| !is_of_another(one.id)) {
+            one.id = NOBODY;
+        }
     }
 
     /// Whether a person waits for one.

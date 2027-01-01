@@ -199,6 +199,7 @@ impl Setup {
             Action::InstallUpdate => self.ask_updates(UpdateRequest::Install),
             Action::TrySound => self.effects.push(Effect::Sound(MixerRequest::Try)),
             Action::StopUpdate => self.ask_updates(UpdateRequest::Stop),
+            Action::Part(part) => self.ask_about_part(part),
             Action::Install(number) => {
                 if let Some(disk) = self.installable(number) {
                     self.ask(Question::Install(disk.clone()));
@@ -262,6 +263,7 @@ impl Setup {
                     Some(Question::OpenNetwork(name)) => self.join_wifi(name, WifiKey::Nothing),
                     Some(Question::RemoveDriver(ids)) => self.remove_driver(ids),
                     Some(Question::LoadDriver(ids)) => self.agree_to_load(ids),
+                    Some(Question::Part(part, is_here)) => self.agree_to_part(part, is_here),
                     None => {}
                 }
             }

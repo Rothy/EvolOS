@@ -1,14 +1,10 @@
 //! What the card for a new device says.
 
-use alloc::{
-    format,
-    string::{String, ToString},
-    vec::Vec,
-};
+use alloc::{borrow::Cow, format, string::String, vec::Vec};
 use evolos_device::{Link, PublicKey};
-use evolos_devices_view::manager_name;
+use evolos_devices_view::READY_WITHOUT_LIST;
 use evolos_elements::font::with_boxes;
-use evolos_protocol::{KeysState, Met, Tag};
+use evolos_protocol::{DeskState, KeysState, ManagerInfo, Met, Tag};
 
 use super::{Act, Card, Stage, Way, guess::Doubt};
 use crate::app::{Action, App};
@@ -19,11 +15,22 @@ pub(super) const KEYS_ARE_SILENT: &str =
     "EvolOS got no answer about the password. Try again in a moment.";
 pub(super) const NOT_SAVED: &str = "EvolOS forgets the Wi-Fi password when you switch this PC off. \
                                     Write \"wifi\" to save it.";
+pub(super) const STILL_AWAY: &str = "It still does not answer.";
 const FORGETS: &str = "EvolOS forgets the Wi-Fi password when you switch this PC off.";
 const UNREADABLE: &str = "EvolOS cannot read your file of keys. Type the Wi-Fi once.";
 const NO_POWER: &str =
     "The device does not answer. It needs power, for example from a USB charger.";
 const ON_ITS_OWN: &str = "The cable is out. The device needs power from somewhere else now.";
+/// For a new device while another computer keeps the list. The one that started the unit
+/// often has no name.
+const LIST_IS_AWAY: &str = "The computer that keeps your list does not answer";
+const SWITCH_IT_ON: &str = "Switch it on, or plug the device in there.";
+const KEEPS_THE_LIST: &str =
+    "It keeps the list of your devices. Switch it on, or plug the device in there.";
+const LIST_IS_OLDER: &str = "The computer that keeps your list has an older version. Update it to \
+                             change devices here.";
+const THIS_IS_OLDER: &str = "This computer has an older version. Update it to change devices here.";
+const ASKING: &str = "Asking for the state of your devices.";
 /// Most letters of a name in a sentence.
 const MOST: usize = 32;
 
@@ -62,9 +69,29 @@ pub(super) fn is_joining(name: &str) -> String {
     format!("This computer is joining \"{name}\" right now. Try again in a few seconds.")
 }
 
-pub(super) fn is_away(name: &str) -> String {
+/// `is_here`: this computer keeps the list. Only the one that does talks to the devices.
+pub(super) fn is_away(name: &str, is_here: bool) -> String {
     let name = plain(name);
-    format!("{name} has your Wi-Fi, but this computer does not reach it there.")
+    if is_here {
+        format!("{name} has your Wi-Fi, but this computer does not reach it there.")
+    } else {
+        format!(
+            "{name} has your Wi-Fi, but the computer that keeps your list does not reach it \
+             there."
+        )
+    }
+}
+
+fn does_not_answer(name: &str) -> String {
+    format!("{name} does not answer")
+}
+
+fn is_older(name: &str) -> String {
+    format!("{name} has an older version. Update it to change devices here.")
+}
+
+fn open(name: &str) -> String {
+    format!("Open {name}")
 }
 
 pub(super) fn no_password(name: &str) -> String {
@@ -109,11 +136,19 @@ fn unheard(name: &str) -> String {
     format!("EvolOS hears \"{name}\" only at 5 GHz. The device may not find it.")
 }
 
-fn unreached(name: &str) -> String {
-    format!(
-        "The device is in \"{name}\", but this computer does not reach it there. A guest Wi-Fi \
-         often keeps devices apart."
-    )
+/// `is_here`: as for [`is_away`].
+fn unreached(name: &str, is_here: bool) -> String {
+    if is_here {
+        format!(
+            "The device is in \"{name}\", but this computer does not reach it there. A guest \
+             Wi-Fi often keeps devices apart."
+        )
+    } else {
+        format!(
+            "The device is in \"{name}\", but the computer that keeps your list does not reach \
+             it there. A guest Wi-Fi often keeps devices apart."
+        )
+    }
 }
 
 /// The rule for all devices is not the Wi-Fi of this computer.
@@ -166,8 +201,10 @@ pub(super) struct Words {
     pub body: Vec<String>,
     pub note: String,
     /// Those without an action wait for something.
-    pub buttons: Vec<(Option<Action>, &'static str, Kind)>,
+    pub buttons: Vec<Choice>,
 }
+
+type Choice = (Option<Action>, Cow<'static, str>, Kind);
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum Kind {
@@ -177,20 +214,20 @@ pub(super) enum Kind {
     Quiet,
 }
 
-const NOT_NOW: (Option<Action>, &str, Kind) = (Some(Action::Cancel), "Not now", Kind::Other);
-const CLOSE: (Option<Action>, &str, Kind) = (Some(Action::Cancel), "Close", Kind::Other);
-const MEANWHILE: (Option<Action>, &str, Kind) = (
-    Some(Action::Cancel),
-    "Continue in the background",
-    Kind::Other,
-);
+const NOT_NOW: Choice = leaves("Not now");
+const CLOSE: Choice = leaves("Close");
+const MEANWHILE: Choice = leaves("Continue in the background");
 
-const fn does(act: Act, label: &'static str, kind: Kind) -> (Option<Action>, &'static str, Kind) {
-    (Some(Action::Device(act)), label, kind)
+const fn leaves(label: &'static str) -> Choice {
+    (Some(Action::Cancel), Cow::Borrowed(label), Kind::Other)
 }
 
-const OTHER_WIFI: (Option<Action>, &str, Kind) = does(Act::OtherWifi, "Another Wi-Fi", Kind::Other);
-const RULES: (Option<Action>, &str, Kind) = does(Act::Rules, "Change it for all", Kind::Other);
+const fn does(act: Act, label: &'static str, kind: Kind) -> Choice {
+    (Some(Action::Device(act)), Cow::Borrowed(label), kind)
+}
+
+const OTHER_WIFI: Choice = does(Act::OtherWifi, "Another Wi-Fi", Kind::Other);
+const RULES: Choice = does(Act::Rules, "Change it for all", Kind::Other);
 
 impl App {
     /// The name of a device in the list, for a sentence.
@@ -211,7 +248,10 @@ impl App {
             Some(Way::Known(name)) => keys != KeysState::Unknown && !self.around().is_joining(name),
             _ => true,
         };
-        let agree = |label| (may_agree.then_some(Action::Agree), label, Kind::First);
+        let agree = |label| {
+            let action = may_agree.then_some(Action::Agree);
+            (action, Cow::Borrowed(label), Kind::First)
+        };
         let mut words = Words {
             title: String::new(),
             alert: card.problem.clone(),
@@ -276,11 +316,7 @@ impl App {
                 let label = "Type the Wi-Fi";
                 words.buttons = Vec::from([NOT_NOW, does(Act::OtherWifi, label, Kind::Other)]);
             }
-            Stage::Elsewhere => {
-                words.title = "Use another computer".into();
-                words.body = Vec::from([self.who_manages()]);
-                words.buttons = Vec::from([CLOSE]);
-            }
+            Stage::Elsewhere(desk) => self.words_elsewhere(&mut words, *desk),
             Stage::Letting { .. } | Stage::Pairing { .. } => {
                 words.title = "Connecting the device".into();
                 words.body = Vec::from([match &card.way {
@@ -307,13 +343,13 @@ impl App {
                 };
                 words.alert = match (waiting.is_unreached, waiting.is_unplugged) {
                     (true, true) => NO_POWER.into(),
-                    (true, false) => unreached(&name),
+                    (true, false) => unreached(&name, self.devices.keeps_list()),
                     (false, _) => String::new(),
                 };
-                words.body = Vec::from([match (waiting.is_late, waiting.is_known) {
+                words.body = Vec::from([match (waiting.is_late, waiting.has_value) {
                     (true, _) => "It has not sent a value yet.".into(),
-                    (false, true) => "EvolOS waits until it answers there.".into(),
-                    (false, false) => "EvolOS waits for its first value.".into(),
+                    (false, false) => "EvolOS waits until it answers there.".into(),
+                    (false, true) => "EvolOS waits for its first value.".into(),
                 }]);
                 if waiting.is_unplugged && !waiting.is_unreached {
                     words.body.push(ON_ITS_OWN.into());
@@ -388,7 +424,8 @@ impl App {
         }
         let has_words = !self.arriving.passphrase.letters().is_empty();
         let open = (keys.can_try() && has_words).then_some(Action::Agree);
-        words.buttons = Vec::from([(open, "Open your keys", Kind::First), OTHER_WIFI, NOT_NOW]);
+        let open = (open, "Open your keys".into(), Kind::First);
+        words.buttons = Vec::from([open, OTHER_WIFI, NOT_NOW]);
     }
 
     fn words_to_type(&self, words: &mut Words, known: Option<String>) {
@@ -424,7 +461,7 @@ impl App {
         let has_name = !self.arriving.network.letters().is_empty();
         let is_ready = has_name && (is_beside || keys != KeysState::Unknown);
         let agree = is_ready.then_some(Action::Agree);
-        words.buttons.push((agree, label, Kind::First));
+        words.buttons.push((agree, label.into(), Kind::First));
         if !is_beside && !self.around().usable().is_empty() {
             words.buttons.push(OTHER_WIFI);
         }
@@ -447,15 +484,38 @@ impl App {
         }
     }
 
-    fn who_manages(&self) -> String {
+    /// The computer that keeps the list, as the unit says.
+    pub(super) fn keeper(&self) -> Option<&ManagerInfo> {
         let managers = self.devices.unit().into_iter();
         let mut managers = managers.flat_map(|unit| &unit.managers);
-        match managers.find(|one| one.is_active) {
-            Some(one) if !one.name.is_empty() => format!(
-                "The computer {} manages the devices. Plug it in there.",
-                manager_name(one)
-            ),
-            _ => "Another computer manages the devices. Plug it in there.".to_string(),
+        managers.find(|one| one.is_active)
+    }
+
+    fn words_elsewhere(&self, words: &mut Words, desk: DeskState) {
+        let name = self.keeper().map(|keeper| plain(&keeper.name));
+        let name = name.filter(|name| !name.trim().is_empty());
+        let name = name.as_deref();
+        words.title = "Use this device?".into();
+        words.buttons = Vec::from([CLOSE]);
+        let text = match desk {
+            DeskState::Asking => ASKING.into(),
+            DeskState::Newer => THIS_IS_OLDER.into(),
+            DeskState::Older => {
+                let label = name.map_or("Open its page".into(), |name| open(name).into());
+                let there = (Some(Action::Device(Act::Keeper)), label, Kind::First);
+                words.buttons.insert(0, there);
+                name.map_or(LIST_IS_OLDER.into(), is_older)
+            }
+            DeskState::Away | DeskState::Here | DeskState::Open => {
+                words.title = name.map_or(LIST_IS_AWAY.into(), does_not_answer);
+                let again = (Some(Action::Agree), "Try again".into(), Kind::First);
+                words.buttons.insert(0, again);
+                name.map_or(SWITCH_IT_ON, |_| KEEPS_THE_LIST).into()
+            }
+        };
+        // One that is ready says itself what to do.
+        if words.alert != READY_WITHOUT_LIST {
+            words.body.push(text);
         }
     }
 }

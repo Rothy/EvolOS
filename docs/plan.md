@@ -431,6 +431,10 @@ Every manager of a [unit](adr/0051-units.md) sees the state of its computers, up
 - **Cells of its own.** They exist only during a session and reach neither files nor the model.
 - **Later:** computers outside a unit, the way through the cloud, and a stick that is worthless when it is lost.
 
+### Robots, decided on 2027-01-01
+
+A person says what should move and what they have, and the AI helps to build it: a small car, a camera that turns, a boat, and a small drone with a flight controller of our own. What keeps it safe always runs on the robot, and the AI only gives goals. [ADR 0082](adr/0082-robots.md) has the decision and its limits. It comes after the strands that are already being built.
+
 ### Later: proposals, NOT APPROVED
 
 EvolOS should one day run portable apps, 3D applications and existing software, and stay independent, secure and open to everyone. These proposals show a way. They change neither the phases above nor the [next work packages](#next-work-packages), and nobody should build them yet.

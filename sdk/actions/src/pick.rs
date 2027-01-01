@@ -12,6 +12,11 @@ pub enum PickId {
     PlaySong,
     UseModel,
     RemoveModel,
+    JoinWifi,
+    BuildDriver,
+    LoadDriver,
+    StartDriver,
+    RemoveDriver,
 }
 
 #[derive(Debug)]
@@ -24,7 +29,7 @@ pub struct Pick {
     pub consent: Consent,
 }
 
-pub static PICKS: [Pick; 3] = [
+pub static PICKS: [Pick; 8] = [
     Pick {
         id: PickId::PlaySong,
         name: "play_song",
@@ -42,6 +47,38 @@ pub static PICKS: [Pick; 3] = [
         name: "remove_model",
         description: "removes the AI model with this name, after the user agreed",
         consent: Consent::Always,
+    },
+    Pick {
+        id: PickId::JoinWifi,
+        name: "join_wifi",
+        description: "connects to the Wi-Fi with this name. The user types the password",
+        // Without a cable, the PC can be offline afterwards.
+        consent: Consent::Always,
+    },
+    // Setup or the workshop asks before something happens with a driver.
+    Pick {
+        id: PickId::BuildDriver,
+        name: "build_driver",
+        description: "begins to build a driver for the device with this name",
+        consent: Consent::Never,
+    },
+    Pick {
+        id: PickId::LoadDriver,
+        name: "load_driver",
+        description: "looks for a ready driver for this device",
+        consent: Consent::Never,
+    },
+    Pick {
+        id: PickId::StartDriver,
+        name: "start_driver",
+        description: "starts the driver of this device again",
+        consent: Consent::ForOthers,
+    },
+    Pick {
+        id: PickId::RemoveDriver,
+        name: "remove_driver",
+        description: "removes the driver of this device",
+        consent: Consent::Never,
     },
 ];
 

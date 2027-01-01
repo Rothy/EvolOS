@@ -336,3 +336,68 @@ fn a_device_is_shown_once() {
         assert_eq!(view.runs_at(detail), runs, "{detail}");
     }
 }
+
+/// What the AI does with the name of a device is what its buttons do.
+#[test]
+fn a_device_is_found_by_its_name() {
+    use crate::DriverWish::{Build, Remove, Start};
+    let device = |product, port, name: &str| UsbDevice {
+        place: vec![1, port],
+        vendor: 8,
+        product,
+        name: name.into(),
+        ..UsbDevice::default()
+    };
+    let kept = |product, name: &str| KeptDriver {
+        is_camera: false,
+        device: TriedDevice {
+            vendor: 8,
+            product,
+            name: name.into(),
+            ..TriedDevice::default()
+        },
+        origin: None,
+        note: None,
+        share: None,
+    };
+    let mut view = Setup::default();
+    for new in [
+        device(1, 1, "Card Reader"),
+        device(1, 2, "Card Reader"),
+        device(2, 3, "Card Printer"),
+    ] {
+        view.unused(Some(new));
+    }
+    view.all_arrived();
+    let states = vec![Some(DriverState::Running), Some(DriverState::Failed), None];
+    view.show_drivers(vec![kept(1, "Card Reader"), kept(9, "Old scale")], states);
+
+    let (reader, shown) = view.device_called("card reader").unwrap();
+    assert_eq!((reader, shown.as_str()), (READER, "Card Reader"));
+    let several = view.device_called("card").unwrap_err();
+    assert!(several.contains("Card Reader, Card Printer"), "{several}");
+    for name in ["", "?", "Webcam"] {
+        assert!(view.device_called(name).is_err());
+    }
+
+    let (printer, _) = view.device_called("printer").unwrap();
+    let (scale, _) = view.device_called("scale").unwrap();
+    for (ids, wish, expected) in [
+        (reader, Build, Some(Action::Build(0))),
+        (reader, Start, Some(Action::StartAgain(1))),
+        (reader, Remove, Some(Action::RemoveDriver(reader))),
+        (printer, Build, Some(Action::Build(2))),
+        (printer, Start, None),
+        (printer, Remove, None),
+        (scale, Build, None),
+        (scale, Start, None),
+        // It is not connected, but its driver is there.
+        (scale, Remove, Some(Action::RemoveDriver(scale))),
+    ] {
+        assert_eq!(
+            view.driver_button(ids, wish).ok(),
+            expected,
+            "{ids:?} {wish:?}"
+        );
+    }
+}

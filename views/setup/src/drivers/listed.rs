@@ -205,6 +205,30 @@ impl Setup {
         }
     }
 
+    /// Loads what the list has for the device, or looks for it first.
+    pub(crate) fn button_to_load(&self, index: usize, ids: DeviceIds) -> Result<Action, String> {
+        use DriverState::{OnTrial, Waiting};
+        let listed = &self.drivers.listed;
+        let state = self.drivers.states.get(index).copied().flatten();
+        Err(match self.loadable(ids) {
+            _ if listed.search == Search::Impossible => {
+                "This EvolOS has no list of drivers.".into()
+            }
+            _ if listed.is_busy() => why(DriverProblem::Busy).into(),
+            Some(offer) if offer.needs_newer => {
+                "There is a driver for it, but it needs a newer version of EvolOS.".into()
+            }
+            Some(_) if matches!(state, Some(OnTrial | Waiting)) => {
+                "Its driver is being tried now.".into()
+            }
+            Some(_) => return Ok(Action::LoadDriver(index)),
+            None if state.is_some() => {
+                "You have a driver for it, and the list has no newer one.".into()
+            }
+            None => return Ok(Action::LookForDriver(index)),
+        })
+    }
+
     pub(crate) fn agree_to_load(&mut self, ids: DeviceIds) {
         self.drivers.listed.agreed = self.loadable(ids).cloned();
     }
@@ -382,6 +406,40 @@ mod tests {
             ),
         ] {
             begins_with(&mut with(search, offers), expected);
+        }
+    }
+
+    /// What the AI does with the name of a device is what its buttons do.
+    #[test]
+    fn a_driver_is_loaded_by_the_name_of_its_device() {
+        use crate::DriverWish::Load;
+        let button = |search, offers: &[ListedDriver], state| {
+            let mut view = with(search, offers);
+            view.show_drivers(Vec::new(), [state, None].into());
+            view.driver_button(READER, Load)
+        };
+        let (none, found, newer) = (&[][..], &[offer(false)][..], &[offer(true)][..]);
+        let running = Some(DriverState::Running);
+        for (search, offers, state, expected) in [
+            (Search::Ready, none, None, Ok(Action::LookForDriver(0))),
+            (Search::Done, none, None, Ok(Action::LookForDriver(0))),
+            (Search::Done, found, None, Ok(Action::LoadDriver(0))),
+            (Search::Impossible, none, None, Err("no list")),
+            (Search::Loading(READER), found, None, Err("")),
+            (Search::Done, newer, None, Err("newer version of EvolOS")),
+            (Search::Done, none, running, Err("no newer one")),
+            (
+                Search::Done,
+                found,
+                Some(DriverState::OnTrial),
+                Err("being tried"),
+            ),
+        ] {
+            match (button(search, offers, state), expected) {
+                (Ok(action), Ok(expected)) => assert_eq!(action, expected),
+                (Err(why), Err(part)) => assert!(why.contains(part), "{why}"),
+                (it, expected) => panic!("{it:?} instead of {expected:?}"),
+            }
         }
     }
 

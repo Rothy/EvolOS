@@ -3,7 +3,8 @@
 
 use alloc::{format, string::String, vec::Vec};
 use evolos_actions::{Call, PickId, may_be_later};
-use evolos_setup::{ModelAt, ModelWish, Section};
+use evolos_protocol::DeviceIds;
+use evolos_setup::{Action as Change, DriverWish, ModelAt, ModelWish, Section};
 
 use crate::app::{Action, App};
 
@@ -12,6 +13,9 @@ enum At {
     /// The number of the file, which is never used again for another one.
     Song(u32),
     Model(ModelAt),
+    /// The exact name.
+    Wifi(String),
+    Device(DeviceIds),
 }
 
 /// What a card or the next step is about.
@@ -20,6 +24,15 @@ pub(crate) struct Named {
     /// As the view shows it, not as somebody wrote it.
     pub name: String,
     at: At,
+}
+
+/// What a model hears of it later. It can be on another computer, so it gets no name that it
+/// did not say itself: not the full title, not the address of a server.
+pub(crate) const fn heard(is_done: bool) -> &'static str {
+    match is_done {
+        true => "Done. If something is left to do, I asked you on the screen.",
+        false => "I ask you first, or there is something left to do for you.",
+    }
 }
 
 /// Letters of a name that fit on the card. A file can have a much longer one.
@@ -32,10 +45,21 @@ fn short(name: String) -> String {
     }
 }
 
-const fn wish_of(id: PickId) -> ModelWish {
+const fn model_wish(id: PickId) -> Option<ModelWish> {
     match id {
-        PickId::RemoveModel => ModelWish::Remove,
-        PickId::PlaySong | PickId::UseModel => ModelWish::Use,
+        PickId::UseModel => Some(ModelWish::Use),
+        PickId::RemoveModel => Some(ModelWish::Remove),
+        _ => None,
+    }
+}
+
+const fn driver_wish(id: PickId) -> Option<DriverWish> {
+    match id {
+        PickId::BuildDriver => Some(DriverWish::Build),
+        PickId::LoadDriver => Some(DriverWish::Load),
+        PickId::StartDriver => Some(DriverWish::Start),
+        PickId::RemoveDriver => Some(DriverWish::Remove),
+        _ => None,
     }
 }
 
@@ -45,6 +69,11 @@ pub(crate) const fn card_of(id: PickId) -> (&'static str, &'static str) {
         PickId::PlaySong => ("Play this music?", "Play"),
         PickId::UseModel => ("Use this model?", "Use it"),
         PickId::RemoveModel => ("Remove this model?", "Remove"),
+        PickId::JoinWifi => ("Connect to this Wi-Fi?", "Connect"),
+        PickId::BuildDriver => ("Build a driver for this device?", "Build"),
+        PickId::LoadDriver => ("Look for a driver for this device?", "Look"),
+        PickId::StartDriver => ("Start the driver of this device again?", "Start"),
+        PickId::RemoveDriver => ("Remove the driver of this device?", "Remove"),
     }
 }
 
@@ -83,10 +112,22 @@ impl App {
         self.named = None;
         let named = match id {
             PickId::PlaySong => self.song_called(name)?,
-            PickId::UseModel | PickId::RemoveModel => {
+            PickId::JoinWifi => {
+                let (wifi, name) = self.setup.wifi_called(name)?;
+                let at = At::Wifi(wifi);
+                Named { name, at }
+            }
+            _ if let Some(wish) = model_wish(id) => {
                 let (at, name) = self.setup.model_called(name)?;
-                self.setup.can_change_model(&at, wish_of(id))?;
+                self.setup.can_change_model(&at, wish)?;
                 let at = At::Model(at);
+                Named { name, at }
+            }
+            _ => {
+                let wish = driver_wish(id).ok_or("This cannot be done.")?;
+                let (ids, name) = self.setup.device_called(name)?;
+                self.setup.driver_button(ids, wish)?;
+                let at = At::Device(ids);
                 Named { name, at }
             }
         };
@@ -125,7 +166,28 @@ impl App {
             (PickId::UseModel, false) => format!("Use {name}?"),
             (PickId::RemoveModel, true) => format!("{name} is removed."),
             (PickId::RemoveModel, false) => format!("Remove {name}?"),
+            (PickId::JoinWifi, true) => format!("Connecting to {name}."),
+            (PickId::JoinWifi, false) => format!("Connect to {name}?"),
+            (PickId::BuildDriver, _) => format!("Here you build a driver for {name}."),
+            (PickId::LoadDriver, _) if self.has_driver_for(at) => {
+                format!("There is a driver for {name}. Setup asks you before it is loaded.")
+            }
+            (PickId::LoadDriver, _) => format!("Looking for a driver for {name}."),
+            (PickId::StartDriver, true) => format!("The driver for {name} starts again."),
+            (PickId::StartDriver, false) => format!("Start the driver for {name} again?"),
+            (PickId::RemoveDriver, _) => {
+                format!("Setup asks you before it removes the driver for {name}.")
+            }
         }
+    }
+
+    /// Whether the list has one, so that Setup asks at once.
+    fn has_driver_for(&self, at: &At) -> bool {
+        let At::Device(ids) = *at else {
+            return false;
+        };
+        let button = self.setup.driver_button(ids, DriverWish::Load);
+        matches!(button, Ok(Change::LoadDriver(_)))
     }
 
     /// Does it with what [`App::with_name`] found.
@@ -141,7 +203,24 @@ impl App {
             At::Model(at) => {
                 // Its own question is there, and what comes of it.
                 self.open(Section::Model);
-                self.setup.change_model(&at, wish_of(id)).map(|_| ())
+                let wish = model_wish(id).unwrap_or(ModelWish::Use);
+                self.setup.change_model(&at, wish).map(|_| ())
+            }
+            At::Wifi(name) => {
+                self.open(Section::Network);
+                self.setup.choose_wifi_called(&name)
+            }
+            At::Device(ids) => {
+                self.open(Section::Hardware);
+                let button = driver_wish(id).map(|wish| self.setup.driver_button(ids, wish));
+                match button {
+                    Some(Ok(button)) => {
+                        self.change(button);
+                        Ok(())
+                    }
+                    Some(Err(problem)) => Err(problem),
+                    None => Ok(()),
+                }
             }
         };
         if let Err(problem) = done {

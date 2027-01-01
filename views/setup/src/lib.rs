@@ -32,7 +32,7 @@ mod values;
 mod view;
 mod wifi;
 
-pub use called::{ModelAt, ModelWish};
+pub use called::{DriverWish, ModelAt, ModelWish};
 pub use drivers::{DriverState, KeptDriver, Origin, listed::Search};
 pub use jobs::section_of;
 pub use marks::{Mark, Marked};

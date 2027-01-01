@@ -8,7 +8,7 @@ use crate::{
     devices::Ordered,
     line::without_frame,
     made::Built,
-    things::is_later_without,
+    things::{self, is_later_without},
     wish::{self, sentence},
 };
 use alloc::{
@@ -243,7 +243,11 @@ impl App {
             Ok(call) => self.told(*call, is_named),
             Err(problem) => problem.clone(),
         };
-        self.did = call.is_ok().then(|| wish::did(&self.asked, &text));
+        let heard = match &call {
+            Ok(Call::Choose(_)) => things::heard(is_named),
+            _ => text.as_str(),
+        };
+        self.did = call.is_ok().then(|| wish::did(&self.asked, heard));
         let place = self.messages.len() - 1;
         self.messages[place].text = text;
         if let Ok(call) = call {

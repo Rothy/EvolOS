@@ -165,7 +165,7 @@ fn a_wish_for_wifi_opens_the_networks() {
     }
 }
 
-pub(super) fn is_open(app: &App, section: Section) -> bool {
+pub fn is_open(app: &App, section: Section) -> bool {
     app.view == View::Setup && app.setup.section() == section
 }
 

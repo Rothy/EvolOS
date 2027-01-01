@@ -1,10 +1,13 @@
 use super::*;
 use crate::{
     app::{Effect, Question, View, tests::*},
+    drivers::tests::{build, device, plug, ready, saved},
     music::tests::play_music,
 };
 use alloc::vec::Vec;
-use evolos_protocol::{End, OwnFilesRequest, SettingsEvent};
+use evolos_protocol::{
+    End, OwnFilesRequest, Safety, SettingsEvent, WifiEvent, WifiNetwork, WifiState,
+};
 
 fn called(app: &mut App, question: &str, what: &str, name: &str) {
     let answer =
@@ -116,4 +119,106 @@ fn every_thing_has_a_card() {
         let (question, button) = card_of(pick.id);
         assert!(question.ends_with('?') && !button.is_empty());
     }
+}
+
+fn near(app: &mut App, names: &[&str]) {
+    app.setup.wifi(WifiEvent::State {
+        state: WifiState::Idle,
+        looking: false,
+    });
+    let network = |name: &&str| WifiNetwork {
+        name: (*name).into(),
+        signal: -50,
+        safety: Safety::Wpa2,
+        known: false,
+    };
+    app.setup.wifi(WifiEvent::Networks {
+        networks: names.iter().map(network).collect(),
+        last: true,
+    });
+}
+
+#[test]
+fn a_wifi_always_needs_a_yes() {
+    let mut app = started();
+    near(&mut app, &["Harbour", "Lighthouse"]);
+    let join = Call::Choose(PickId::JoinWifi);
+    called(&mut app, "Connect to harbour", "join_wifi", "harbour");
+    assert_eq!(app.question, Some(Question::Call(join)));
+    assert_eq!(app.messages[1].text, "Connect to Harbour?");
+    assert!(!is_open(&app, Section::Network));
+    click(&mut app, Action::Run(join));
+    assert!(is_open(&app, Section::Network));
+    assert_eq!(app.question, None);
+    assert_eq!(app.hint, None);
+}
+
+/// It can be on another computer.
+#[test]
+fn a_model_hears_no_names_that_it_did_not_say() {
+    let mut app = started();
+    near(&mut app, &["Harbour 1", "Harbour 2", "Lighthouse"]);
+    called(&mut app, "Connect to harbour", "join_wifi", "harbour");
+    let text = &app.messages[1].text;
+    assert!(
+        text.contains("Several") && !text.contains("Harbour"),
+        "{text}"
+    );
+    called(&mut app, "Connect to light", "join_wifi", "light");
+    assert_eq!(app.messages.last().unwrap().text, "Connect to Lighthouse?");
+    let heard = app.did.clone().unwrap();
+    assert!(!heard.contains("Lighthouse"), "{heard}");
+
+    let mut app = started();
+    play_music(&mut app);
+    called(&mut app, "play some rain", "play_song", "rain");
+    let heard = app.did.clone().unwrap();
+    assert!(!heard.contains("Evening"), "{heard}");
+}
+
+#[test]
+fn a_driver_begins_where_its_buttons_are() {
+    let mut app = started();
+    plug(&mut app, &[device(1, 2)]);
+    called(
+        &mut app,
+        "Build a driver for the reader",
+        "build_driver",
+        "reader",
+    );
+    assert_eq!(app.messages[1].text, "Here you build a driver for Reader.");
+    assert_eq!(app.view, View::Workshop);
+
+    for (what, text) in [
+        ("remove_driver", "You keep no driver for this device."),
+        ("start_driver", "Its driver does not have to start again."),
+    ] {
+        let mut app = started();
+        plug(&mut app, &[device(1, 2)]);
+        called(&mut app, "The reader, please", what, "reader");
+        assert_eq!(app.messages[1].text, text);
+        assert_eq!((app.view, app.question), (View::Chat, None));
+    }
+}
+
+#[test]
+fn a_driver_is_removed_only_after_setup_asked() {
+    let reader = device(1, 2);
+    let mut app = ready();
+    plug(&mut app, std::slice::from_ref(&reader));
+    build(&mut app, &reader, "go()");
+    plug(&mut app, std::slice::from_ref(&reader));
+    app.show(View::Chat);
+    app.take_effects();
+    called(
+        &mut app,
+        "Remove the driver of the reader",
+        "remove_driver",
+        "reader",
+    );
+    assert!(app.messages.last().unwrap().text.starts_with("Setup asks"));
+    assert!(is_open(&app, Section::Hardware));
+    assert_eq!(saved(app.take_effects()), [], "nothing is gone yet");
+    app.change(Change::Agree);
+    assert!(!saved(app.take_effects()).is_empty());
 }

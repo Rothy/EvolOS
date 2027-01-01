@@ -1,10 +1,12 @@
-//! Finds a model by its name for the AI, and does the same as its buttons.
+//! Finds a model, a Wi-Fi or a device by its name for the AI, and does the same as the
+//! buttons.
 
 use alloc::{format, string::String, vec::Vec};
-use evolos_protocol::{ModelOffer, ModelState, RemoteModel};
+use evolos_protocol::{DeviceIds, ModelOffer, ModelState, RemoteModel};
 
 use crate::{
     Action, Setup,
+    drivers::{plain, title},
     library::is_unusable,
     models::{Standing, described},
 };
@@ -24,45 +26,82 @@ pub enum ModelWish {
     Remove,
 }
 
+/// What somebody wants with a driver of their own or from the list.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DriverWish {
+    Build,
+    /// Loads it, or looks for one first.
+    Load,
+    Start,
+    Remove,
+}
+
 /// "Qwen 3 8b" means "Qwen3-8B".
 fn compact(name: &str) -> String {
     let letters = name.chars().filter(|letter| letter.is_alphanumeric());
     letters.flat_map(char::to_lowercase).collect()
 }
 
+enum Missed {
+    Nothing,
+    /// How a person sees them.
+    Several(Vec<String>),
+}
+
+/// Something that can be found, its name, and how a person sees it.
+struct Known<T> {
+    it: T,
+    name: String,
+    shown: String,
+}
+
+/// The one with this name, or else the only one whose name has it inside.
+fn the_one<T>(all: impl Iterator<Item = Known<T>>, wanted: &str) -> Result<(T, String), Missed> {
+    let (raw, wanted) = (wanted.trim(), compact(wanted));
+    let is_same = |one: &Known<T>| one.name == raw && !raw.is_empty();
+    let is_like = |one: &Known<T>| !wanted.is_empty() && compact(&one.name) == wanted;
+    let has = |one: &Known<T>| !wanted.is_empty() && compact(&one.name).contains(&wanted);
+    let mut all: Vec<Known<T>> = all.filter(|one| is_same(one) || has(one)).collect();
+    if all.iter().any(is_same) {
+        all.retain(is_same);
+    } else if all.iter().any(is_like) {
+        all.retain(is_like);
+    }
+    match all.len() {
+        0 => Err(Missed::Nothing),
+        1 => {
+            let one = all.remove(0);
+            Ok((one.it, one.shown))
+        }
+        _ => Err(Missed::Several(
+            all.into_iter().map(|one| one.shown).collect(),
+        )),
+    }
+}
+
 impl Setup {
     /// The model that somebody means and how a person sees it, or why there is none.
     pub fn model_called(&self, name: &str) -> Result<(ModelAt, String), String> {
-        let wanted = compact(name);
-        let here = self.library.offers().iter().map(|offer| {
-            let at = ModelAt::ThisPc(offer.id.clone());
-            (at, compact(&offer.name), offer.name.clone())
+        let here = self.library.offers().iter().map(|offer| Known {
+            it: ModelAt::ThisPc(offer.id.clone()),
+            name: offer.name.clone(),
+            shown: offer.name.clone(),
         });
         let (chosen, others) = (self.models.chosen(), self.models.others());
         let chosen = chosen.into_iter().map(|(_, model, _)| model);
         let others = others.into_iter().chain(self.models.in_the_cloud());
-        let elsewhere = chosen.chain(others.map(|(_, model)| model)).map(|model| {
-            let at = ModelAt::Elsewhere(model.clone());
-            (at, compact(&model.name), described(model))
+        let elsewhere = chosen.chain(others.map(|(_, model)| model));
+        let elsewhere = elsewhere.map(|model| Known {
+            it: ModelAt::Elsewhere(model.clone()),
+            name: model.name.clone(),
+            shown: described(model),
         });
-        let fits =
-            |(_, one, _): &(ModelAt, String, String)| !wanted.is_empty() && one.contains(&wanted);
-        let mut all: Vec<_> = here.chain(elsewhere).filter(fits).collect();
-        if all.iter().any(|(_, one, _)| *one == wanted) {
-            all.retain(|(_, one, _)| *one == wanted);
-        }
-        match all.len() {
-            0 => Err("EvolOS knows no model with this name.".into()),
-            1 => {
-                let (at, _, shown) = all.remove(0);
-                Ok((at, shown))
+        the_one(here.chain(elsewhere), name).map_err(|missed| match missed {
+            Missed::Nothing => "EvolOS knows no model with this name.".into(),
+            Missed::Several(names) => {
+                format!("Several models have this name: {}.", names.join(", "))
             }
-            _ => {
-                let names: Vec<String> = all.into_iter().map(|(.., shown)| shown).collect();
-                let names = names.join(", ");
-                Err(format!("Several models have this name: {names}."))
-            }
-        }
+        })
     }
 
     /// The button that does it, or why there is none now.
@@ -137,6 +176,97 @@ impl Setup {
             Ok(Action::Load(_)) => true,
             Ok(Action::UseModel(index)) => self.models.needs_consent(index),
             _ => false,
+        }
+    }
+}
+
+/// The Wi-Fi.
+impl Setup {
+    /// The exact name of the network that somebody means, and how a person sees it.
+    pub fn wifi_called(&mut self, name: &str) -> Result<(String, String), String> {
+        if !self.wifi.has_card() {
+            return Err("This PC has no Wi-Fi card that EvolOS can use.".into());
+        }
+        let all = self.wifi.shown().map(|network| Known {
+            it: network.name.clone(),
+            name: network.name.clone(),
+            shown: plain(&network.name),
+        });
+        let found = the_one(all, name);
+        let (network, shown) = match found {
+            Ok(found) => found,
+            Err(Missed::Nothing) => {
+                self.look_for_wifi();
+                let text = "EvolOS sees no Wi-Fi with this name. It looks again now.";
+                return Err(text.into());
+            }
+            Err(Missed::Several(_)) => {
+                let text = "Several networks have this name. Choose one in Setup, under Network.";
+                return Err(text.into());
+            }
+        };
+        if self.wifi.is_joined(&network) {
+            return Err(format!("This PC is connected to {shown} already."));
+        }
+        Ok((network, shown))
+    }
+
+    /// Chooses the network, in the open section. Its password or a yes may still be missing.
+    pub fn choose_wifi_called(&mut self, name: &str) -> Result<(), String> {
+        let place = self.wifi.place(name);
+        let place = place.ok_or("This Wi-Fi is out of reach now.")?;
+        // A second click would close it.
+        if !self.wifi.is_chosen(name) {
+            self.act(Action::ChooseWifi(place));
+        }
+        Ok(())
+    }
+}
+
+/// The drivers that a person keeps or needs.
+impl Setup {
+    /// The device that somebody means, and how a person sees it. Devices of the same kind
+    /// have the same driver.
+    pub fn device_called(&self, name: &str) -> Result<(DeviceIds, String), String> {
+        let unused = self.all_unused().iter();
+        let unused = unused.map(|device| (device.ids(), device.name.as_str()));
+        let mut all: Vec<Known<DeviceIds>> = Vec::new();
+        for (ids, name) in unused.chain(self.kept_devices()) {
+            if all.iter().all(|one| one.it != ids) {
+                let (title, _) = title(name, ids);
+                all.push(Known {
+                    it: ids,
+                    name: title.clone(),
+                    shown: title,
+                });
+            }
+        }
+        the_one(all.into_iter(), name).map_err(|missed| match missed {
+            Missed::Nothing => "Setup shows no device with this name that needs a driver.".into(),
+            Missed::Several(names) => {
+                format!("Several devices have this name: {}.", names.join(", "))
+            }
+        })
+    }
+
+    /// The button that does it, or why there is none now.
+    pub fn driver_button(&self, ids: DeviceIds, wish: DriverWish) -> Result<Action, String> {
+        let mut devices = self.all_unused().iter();
+        let index = devices.position(|device| device.ids() == ids);
+        let index = index.ok_or("This device is not connected.");
+        match wish {
+            DriverWish::Build => Ok(Action::Build(index?)),
+            DriverWish::Start => {
+                let all = self.all_unused().iter().enumerate();
+                let mut same = all.filter(|(_, device)| device.ids() == ids);
+                index?;
+                let index = same.find(|(index, _)| self.can_start_driver(*index));
+                let index = index.ok_or("Its driver does not have to start again.")?;
+                Ok(Action::StartAgain(index.0))
+            }
+            DriverWish::Load => self.button_to_load(index?, ids),
+            DriverWish::Remove if self.keeps_driver(ids) => Ok(Action::RemoveDriver(ids)),
+            DriverWish::Remove => Err("You keep no driver for this device.".into()),
         }
     }
 }

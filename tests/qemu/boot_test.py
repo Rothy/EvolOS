@@ -24,6 +24,7 @@ from build import CELLS as ALL_CELLS  # noqa: E402
 from build import build_system  # noqa: E402
 from chain_model import write_gguf  # noqa: E402
 from choose import MusicNetwork, choose_by_name  # noqa: E402
+from choose import call as choose_call  # noqa: E402
 from devices import NEW_FIRMWARE, install_firmware, pair_over_usb, start_paired, switch_light, use_device  # noqa: E402
 from failed import FAILED, report  # noqa: E402
 from fake_camera import FakeCamera  # noqa: E402
@@ -233,6 +234,11 @@ class Picture:
     def shows_setup(self) -> bool:
         """The open section is as high as the screen."""
         return self.color(self.width // 2, 3) == RAISED
+
+    def shows_question_of_setup(self) -> bool:
+        """Its box is bright, and the section behind it is dark."""
+        inside = (self.width - QUESTION[0]) // 2 + 10
+        return not self.shows_setup() and self.color(inside, (self.height - STRIP) // 2) == RAISED
 
     def shows_chat(self) -> bool:
         """At the start the screen is empty until EvolOS knows whether there are keys,
@@ -1015,6 +1021,16 @@ def use_own_driver(guest: Guest, person: Person, network: FakeNetwork) -> None:
     log = guest.expect("[driver 1] The slot is empty.", BOOT_TIMEOUT)
     guest.expect("[network] Online", BOOT_TIMEOUT)
     person.wait_for_chat()
+    # The model can only name the device. Setup asks, and the person says no.
+    server = network.server
+    server.first = [choose_call("remove_driver", "ccid")]
+    person.ask("I do not need the one for the cards any more")
+    person.wait("the question of Setup", Picture.shows_question_of_setup)
+    person.look()
+    guest.key("ret")
+    person.close_setup()
+    assert "saved a view" not in guest.output, "the driver stays"
+
     person.ask("show hardware")
     person.wait("EvolOS Setup", Picture.shows_setup)
     person.look()

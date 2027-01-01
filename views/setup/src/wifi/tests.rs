@@ -395,3 +395,44 @@ fn any_state_fits_on_any_screen() {
     screen.setup.wifi(state(WifiState::Broken("W".repeat(900))));
     walk(&mut screen);
 }
+
+/// What the AI does with the name of a network is what a person does with its button.
+#[test]
+fn a_network_is_chosen_by_its_name() {
+    let mut screen = with(nearby());
+    for (name, exact) in [("Harbour", "Harbour"), ("old router", "Old router")] {
+        let (network, shown) = screen.setup.wifi_called(name).unwrap();
+        assert_eq!((network.as_str(), shown.as_str()), (exact, exact));
+    }
+    for _ in 0..2 {
+        assert_eq!(screen.setup.choose_wifi_called("Harbour"), Ok(()));
+        assert!(screen.is_shown(PASSWORD), "a second time does not close it");
+    }
+    assert_eq!(screen.caused(), [], "the person types the password");
+    assert!(screen.setup.choose_wifi_called("Gone").is_err());
+
+    assert_eq!(screen.setup.choose_wifi_called("Cafe"), Ok(()));
+    assert_eq!(screen.caused(), [], "without a password, a person agrees");
+
+    screen.setup.wifi(joined("Harbour"));
+    let why = screen.setup.wifi_called("Harbour").unwrap_err();
+    assert!(why.contains("already"), "{why}");
+}
+
+/// A model can read the answer, and it does not have to know what is nearby.
+#[test]
+fn no_answer_names_the_networks_nearby() {
+    let mut screen = with(vec![
+        network("Harbour 1", -48, Safety::Wpa3),
+        network("Harbour 2", -66, Safety::Wpa2),
+    ]);
+    for (name, text) in [("harbour", "Several networks"), ("Lake", "looks again")] {
+        let why = screen.setup.wifi_called(name).unwrap_err();
+        assert!(why.contains(text), "{why}");
+        assert!(!why.contains("Harbour"), "{why}");
+    }
+    assert!(screen.setup.wifi_called("").is_err());
+    let mut without = Screen::full();
+    let why = without.setup.wifi_called("Harbour").unwrap_err();
+    assert!(why.contains("no Wi-Fi card"), "{why}");
+}

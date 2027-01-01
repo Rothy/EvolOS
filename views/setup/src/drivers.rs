@@ -153,6 +153,21 @@ impl Setup {
         kept.find(|it| it.device.ids() == ids)
     }
 
+    pub(crate) fn keeps_driver(&self, ids: DeviceIds) -> bool {
+        self.kept_driver(ids).is_some()
+    }
+
+    pub(crate) fn kept_devices(&self) -> impl Iterator<Item = (DeviceIds, &str)> {
+        let devices = self.drivers.kept.iter().map(|kept| &kept.device);
+        devices.map(|device| (device.ids(), device.name.as_str()))
+    }
+
+    /// Whether the driver of the device at this place ended.
+    pub(crate) fn can_start_driver(&self, index: usize) -> bool {
+        let state = self.drivers.states.get(index).copied().flatten();
+        state.is_some_and(DriverState::can_start)
+    }
+
     fn kept_alone(&self) -> impl Iterator<Item = &KeptDriver> {
         let is_there = |kept: &KeptDriver| {
             let mut unused = self.drivers.unused.iter();
@@ -200,7 +215,7 @@ impl Setup {
 }
 
 /// A device can come without a name. The numbers are always there.
-fn title(name: &str, ids: DeviceIds) -> (String, String) {
+pub(crate) fn title(name: &str, ids: DeviceIds) -> (String, String) {
     let bus = ids.bus;
     let ids = format!("{:04x}:{:04x}", ids.vendor, ids.product);
     let name = plain(name);
@@ -215,7 +230,7 @@ fn title(name: &str, ids: DeviceIds) -> (String, String) {
 }
 
 /// A device can call itself anything.
-fn plain(name: &str) -> String {
+pub(crate) fn plain(name: &str) -> String {
     let letters = name.chars();
     letters.filter(|letter| !letter.is_control()).collect()
 }

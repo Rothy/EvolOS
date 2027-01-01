@@ -26,5 +26,6 @@ buttons!(Action {
     Reach::Job(JobId::OnlyThisPc) => UseThisPc;
     Reach::Action("choose") => Load(_), Next(_), Remove(_), UseModel(_), RemoveModel(_),
         ChooseWifi(_), Build(_), StartAgain(_), LookForDriver(_), LoadDriver(_), RemoveDriver(_);
-    Reach::Missing => LookAgain, Install(_), Part(_);
+    Reach::Job(JobId::LookForModels) => LookAgain;
+    Reach::Missing => Install(_), Part(_);
 });

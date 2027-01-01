@@ -7,7 +7,8 @@ use crate::{
 };
 use alloc::vec::Vec;
 use evolos_protocol::{
-    End, OwnFilesRequest, Safety, SettingsEvent, WifiEvent, WifiNetwork, WifiState,
+    CellState, End, OwnFilesRequest, Safety, SettingsEvent, ToManager, WifiEvent, WifiNetwork,
+    WifiState,
 };
 
 fn called(app: &mut App, question: &str, what: &str, name: &str) {
@@ -202,6 +203,30 @@ fn what_belongs_to_a_device_is_not_for_a_computer() {
         let said = &app.messages.last().unwrap().text;
         assert!(said.contains("only for a device"), "{what}: {said}");
         assert_eq!((app.view, app.question), (View::Chat, None));
+    }
+}
+
+#[test]
+fn a_cell_starts_again_only_after_a_yes() {
+    let mut app = started();
+    app.cells = ["chat", "network", "view 1"]
+        .map(|name| cell(name, ""))
+        .into();
+    app.cells[2].state = CellState::NotNeeded;
+    called(&mut app, "The internet hangs", "restart_cell", "network");
+    let Some(Question::Call(call)) = app.question else {
+        panic!("no card");
+    };
+    let restart = Effect::Manager(ToManager::EndCell(1));
+    assert!(!app.take_effects().contains(&restart));
+    click(&mut app, Action::Run(call));
+    assert!(app.take_effects().contains(&restart));
+
+    for (name, why) in [("kitchen", "no cell"), ("view 1", "by itself")] {
+        called(&mut app, "Restart it", "restart_cell", name);
+        let said = &app.messages.last().unwrap().text;
+        assert!(said.contains(why), "{name}: {said}");
+        assert_eq!(app.question, None);
     }
 }
 

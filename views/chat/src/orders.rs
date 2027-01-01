@@ -131,6 +131,11 @@ pub(crate) const fn texts_of(id: JobId) -> Texts {
             "Use the other helper?",
             "Use it",
         ),
+        JobId::LookForModels => texts(
+            "Looking for your models in Microsoft Foundry.",
+            "Look again for your models in Microsoft Foundry?",
+            "Look",
+        ),
         JobId::ForgetAnalysis => Texts {
             note: "Everything about the old one is gone.",
             ..texts(

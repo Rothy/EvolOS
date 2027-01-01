@@ -4,6 +4,7 @@ use alloc::string::String;
 use evolos_actions::JobId;
 
 use crate::{Action, Section, Setup};
+use evolos_protocol::{KeysState, ModelList};
 
 /// Where somebody sees what comes of it.
 pub fn section_of(id: JobId) -> Option<Section> {
@@ -12,7 +13,9 @@ pub fn section_of(id: JobId) -> Option<Section> {
         JobId::CheckClock => Some(Section::Zone),
         JobId::FindUpdate | JobId::InstallUpdate | JobId::StopUpdate => Some(Section::Updates),
         JobId::LeaveWifi => Some(Section::Network),
-        JobId::GetModel | JobId::StopModel | JobId::OnlyThisPc => Some(Section::Model),
+        JobId::GetModel | JobId::StopModel | JobId::OnlyThisPc | JobId::LookForModels => {
+            Some(Section::Model)
+        }
         JobId::PlayMusic
         | JobId::PauseMusic
         | JobId::NextSong
@@ -59,6 +62,14 @@ impl Setup {
                 is_possible(in_use.is_some(), "This PC is not connected to a Wi-Fi.")
             }
             JobId::StopModel => is_possible(self.loads_models(), "No model is loading."),
+            JobId::LookForModels => is_possible(
+                self.can_look(),
+                match (self.keys.state, self.keys.list) {
+                    (KeysState::Locked, _) => "Open your keys in Setup first, under Model.",
+                    (_, ModelList::Looking) => "EvolOS looks for your models already.",
+                    _ => "Your keys have none for a project in Microsoft Foundry.",
+                },
+            ),
             JobId::GetModel
             | JobId::OnlyThisPc
             | JobId::PlayMusic
@@ -96,6 +107,7 @@ impl Setup {
             JobId::LeaveWifi => Action::LeaveWifi,
             JobId::StopModel => Action::StopLoading,
             JobId::OnlyThisPc => Action::UseThisPc,
+            JobId::LookForModels => Action::LookAgain,
             // It opens a question in its section, and the program opens that first.
             JobId::GetModel => Action::Recommended,
             // They belong to the program around Setup, or to other views.
@@ -129,7 +141,7 @@ mod tests {
     use crate::{Effect, state::tests::Screen, wifi::tests::joined};
     use alloc::vec;
     use evolos_actions::{Call, Change, SettingId, SettingValue};
-    use evolos_protocol::{UpdateMode, UpdateRequest, UpdateState, WifiRequest};
+    use evolos_protocol::{KeysRequest, UpdateMode, UpdateRequest, UpdateState, WifiRequest};
 
     fn with(state: UpdateState) -> Setup {
         let mut setup = Screen::full().setup;
@@ -184,6 +196,25 @@ mod tests {
         assert!(!setup.can_undo());
         setup.updates(UpdateState::NoKey);
         assert!(setup.now(SettingId::Updates).is_err());
+    }
+
+    #[test]
+    fn the_cloud_is_asked_again_only_with_a_key() {
+        let mut setup = Screen::full().setup;
+        for (state, list, why) in [
+            (KeysState::Locked, ModelList::None, "Open your keys"),
+            (KeysState::Open, ModelList::None, "none for a project"),
+            (KeysState::Open, ModelList::Looking, "already"),
+        ] {
+            (setup.keys.state, setup.keys.list) = (state, list);
+            let said = setup.can_do(JobId::LookForModels).unwrap_err();
+            assert!(said.contains(why), "{said}");
+        }
+        setup.keys.list = ModelList::Ready;
+        setup.take_effects();
+        setup.run(Call::Do(JobId::LookForModels));
+        let look = Effect::Keys(KeysRequest::Look);
+        assert_eq!(setup.take_effects(), [look]);
     }
 
     #[test]

@@ -2,12 +2,15 @@
 //! full name on the card and does the same as the buttons of the views.
 
 use alloc::{format, string::String, vec::Vec};
-use evolos_actions::{Call, PickId, may_be_later};
+use evolos_actions::{Call, Missed, PickId, may_be_later, the_one};
 use evolos_devices_view::{Called, DeviceWish};
 use evolos_protocol::DeviceIds;
 use evolos_setup::{Action as Change, DriverWish, ModelAt, ModelWish, Section};
 
-use crate::app::{Action, App};
+use crate::{
+    app::{Action, App},
+    view::cells::{can_restart, is_for_view},
+};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum At {
@@ -20,6 +23,8 @@ enum At {
     Device(DeviceIds),
     /// It is paired, or another computer of the unit.
     Owned(Called),
+    /// The exact name.
+    Cell(String),
 }
 
 /// What a card or the next step is about.
@@ -102,6 +107,7 @@ pub(crate) const fn card_of(id: PickId) -> (&'static str, &'static str) {
         PickId::AddConnection => ("Add a connection to this device?", "Add it"),
         PickId::UseOutput => ("Let this device use another one?", "Choose"),
         PickId::MoveDevice => ("Change the Wi-Fi of this device?", "Change it"),
+        PickId::RestartCell => ("Start this part of EvolOS again?", "Restart"),
     }
 }
 
@@ -145,6 +151,11 @@ impl App {
                 let at = At::Wifi(wifi);
                 Named { name, at }
             }
+            PickId::RestartCell => {
+                let name = self.cell_called(name)?;
+                let at = At::Cell(name.clone());
+                Named { name, at }
+            }
             _ if let Some(wish) = model_wish(id) => {
                 let (at, name) = self.setup.model_called(name)?;
                 self.setup.can_change_model(&at, wish)?;
@@ -168,6 +179,25 @@ impl App {
         let name = short(named.name);
         self.named = Some(Named { name, ..named });
         Ok(call)
+    }
+
+    /// The cell with this name, if the list of cells has the button to start it again.
+    fn cell_called(&self, name: &str) -> Result<String, String> {
+        let all = self.cells.iter().map(|cell| evolos_actions::Named {
+            it: cell,
+            name: cell.name.clone(),
+            shown: cell.name.clone(),
+        });
+        let (cell, name) = the_one(all, name).map_err(|missed| match missed {
+            Missed::Nothing => "EvolOS has no cell with this name.".into(),
+            Missed::Several(names) => {
+                format!("Several cells have this name: {}.", names.join(", "))
+            }
+        })?;
+        match can_restart(cell) && !is_for_view(cell) {
+            true => Ok(name),
+            false => Err("This cell starts by itself when something needs it.".into()),
+        }
     }
 
     fn song_called(&mut self, name: &str) -> Result<Named, String> {
@@ -219,6 +249,8 @@ impl App {
             (PickId::MoveAutomation, _) => {
                 format!("EvolOS asks you before Automation moves to {name}.")
             }
+            (PickId::RestartCell, true) => format!("{name} starts again."),
+            (PickId::RestartCell, false) => format!("Start {name} again?"),
             (PickId::RenameDevice, _) => format!("Here you change the name of {name}."),
             (PickId::TagDevice, _) => format!("Here you change the tags of {name}."),
             (PickId::AddConnection, _) => format!("Here you add a connection to {name}."),
@@ -266,6 +298,16 @@ impl App {
                     }
                     Some(Err(problem)) => Err(problem),
                     None => Ok(()),
+                }
+            }
+            At::Cell(name) => {
+                let place = self.cells.iter().position(|cell| cell.name == name);
+                match place {
+                    Some(place) => {
+                        self.act(Action::EndCell(place));
+                        Ok(())
+                    }
+                    None => Err("This cell is gone.".into()),
                 }
             }
             At::Owned(it) => {

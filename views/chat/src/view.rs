@@ -1,7 +1,7 @@
 //! Arranges the elements of the chat.
 
 mod alert;
-mod cells;
+pub(crate) mod cells;
 mod question;
 
 use alloc::{

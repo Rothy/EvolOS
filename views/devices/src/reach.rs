@@ -18,12 +18,13 @@ buttons!(Action {
     Reach::Job(JobId::LeaveUnit) => LeaveUnit;
     Reach::Job(JobId::EndUnit) => EndUnit;
     // They compare digits, give somebody rights, or answer an open question.
-    Reach::Person => SameDigits, AskAllow, AskAccess, Allowed(..), Allow(..), Agree;
+    Reach::Person => SameDigits, AskAllow, AskAccess, Allowed(..), Allow(..), Agree,
+        Accept, ChangeActive;
     Reach::Missing => AskMore, SaveTags, UseDevice(_),
         UseOutput(_), RepairUse(_), EndUse(_), Join(_),
-        Order(_), ChangeActive,
+        Order(_),
         Look(_), AskPair(_), Choose(_), Save,
-        RemoveFunction, Updates(_), Accept, SeeScreen, Operate;
+        RemoveFunction, Updates(_), SeeScreen, Operate;
 });
 
 buttons!(WifiAct {

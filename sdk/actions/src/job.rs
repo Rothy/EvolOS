@@ -37,6 +37,7 @@ pub enum JobId {
     MakeHelper,
     OtherHelper,
     ForgetAnalysis,
+    LookForModels,
 }
 
 #[derive(Debug)]
@@ -91,7 +92,7 @@ const OLD: &[&str] = &[
     "helfer",
 ];
 
-pub static JOBS: [Job; 28] = [
+pub static JOBS: [Job; 29] = [
     Job {
         id: JobId::PlayMusic,
         name: "play_music",
@@ -495,6 +496,19 @@ pub static JOBS: [Job; 28] = [
         consent: Consent::Always,
         phrases: &["forget old device", "altes gerät vergessen"],
         words: OLD,
+    },
+    Job {
+        id: JobId::LookForModels,
+        name: "look_for_cloud_models",
+        subject: Some(Subject::Models),
+        description: "asks Microsoft Foundry again which AI models the user has there",
+        consent: Consent::ForOthers,
+        phrases: &[
+            "look for cloud models",
+            "look for foundry models",
+            "suche cloud modelle",
+        ],
+        words: &["model", "models", "modell", "cloud", "foundry"],
     },
 ];
 

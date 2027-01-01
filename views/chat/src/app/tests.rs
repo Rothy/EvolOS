@@ -68,7 +68,7 @@ pub fn is_shown(app: &mut App, action: Action) -> bool {
     app.hits.iter().any(|hit| hit.1 == action)
 }
 
-pub(super) fn cell(name: &str, talks_to: &str) -> CellInfo {
+pub(crate) fn cell(name: &str, talks_to: &str) -> CellInfo {
     CellInfo {
         name: name.into(),
         state: CellState::Running,

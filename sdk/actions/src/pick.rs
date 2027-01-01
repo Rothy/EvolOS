@@ -26,6 +26,7 @@ pub enum PickId {
     AddConnection,
     UseOutput,
     MoveDevice,
+    RestartCell,
 }
 
 #[derive(Debug)]
@@ -40,7 +41,7 @@ pub struct Pick {
     pub consent: Consent,
 }
 
-pub static PICKS: [Pick; 17] = [
+pub static PICKS: [Pick; 18] = [
     Pick {
         id: PickId::PlaySong,
         name: "play_song",
@@ -163,6 +164,14 @@ pub static PICKS: [Pick; 17] = [
         subject: Subject::Devices,
         description: "changes the Wi-Fi of a device",
         consent: Consent::Never,
+    },
+    Pick {
+        id: PickId::RestartCell,
+        name: "restart_cell",
+        subject: Subject::Cells,
+        description: "starts a part of EvolOS again, such as network, model or sound",
+        // What it did at that moment is lost.
+        consent: Consent::Always,
     },
 ];
 

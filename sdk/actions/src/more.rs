@@ -23,10 +23,11 @@ pub enum Subject {
     Devices,
     Unit,
     OldDevice,
+    Cells,
 }
 
 /// With what somebody can do there, so that a model knows when to look.
-const SUBJECTS: [(Subject, &str, &str); 7] = [
+const SUBJECTS: [(Subject, &str, &str); 8] = [
     (Subject::Music, "music", "play a song"),
     (
         Subject::Models,
@@ -42,7 +43,7 @@ const SUBJECTS: [(Subject, &str, &str); 7] = [
     (
         Subject::Devices,
         "devices",
-        "open, change or remove a device or another computer, run Automation there",
+        "open, rename, change or remove a device or another computer, run Automation there",
     ),
     (
         Subject::Unit,
@@ -53,8 +54,9 @@ const SUBJECTS: [(Subject, &str, &str); 7] = [
     (
         Subject::OldDevice,
         "old_device",
-        "go on with an old device that gets a second life, stop or forget it",
+        "go on with an old device for a second life, stop or forget it",
     ),
+    (Subject::Cells, "cells", "restart a part of EvolOS"),
 ];
 
 impl Subject {

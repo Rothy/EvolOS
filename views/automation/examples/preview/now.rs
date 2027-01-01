@@ -2,8 +2,9 @@
 
 use std::path::Path;
 
+use evolos_actions::wanted_rooms;
 use evolos_automation_view::{Action, net::Step};
-use evolos_protocol::{AutomationEvent, Sensor, Thing, Use};
+use evolos_protocol::{AutomationEvent, RoomPart, RoomView, Sensor, Thing, Use};
 
 use super::{
     SMALL, USUAL, contact,
@@ -90,4 +91,39 @@ pub fn save_now(folder: &Path) {
     one.act(Step::Now);
     save(&mut one.view, folder, "now-05-one-room", USUAL);
     save(&mut one.view, folder, "now-05-one-room-small", SMALL);
+}
+
+/// What a person wants to see instead, as in the second draft.
+pub fn save_sights(folder: &Path) {
+    let see = |home: &mut Home, text: &str| {
+        let wish = wanted_rooms(text).expect(text);
+        home.view.see(&wish).expect(text);
+    };
+    let mut home = four_rooms();
+    home.act(Step::Now);
+    see(&mut home, "only the lamps and doors");
+    save_all(&mut home, folder, "now-06-lamps-doors");
+    see(&mut home, "larger");
+    save_all(&mut home, folder, "now-07-larger");
+    save(&mut home.view, folder, "now-07-larger-phone", (400, 760));
+    for (number, name, only) in [
+        (1, "Hall", vec![RoomPart::Lamps, RoomPart::Doors]),
+        (2, "", vec![RoomPart::Room("Kitchen".into())]),
+    ] {
+        home.view.event(AutomationEvent::View {
+            number,
+            view: RoomView {
+                name: name.into(),
+                net: 1,
+                only,
+                ..RoomView::default()
+            },
+        });
+    }
+    home.act(Step::Show(Some(1)));
+    save_all(&mut home, folder, "now-08-kept");
+    see(&mut home, "only the kitchen without the fan, larger");
+    save(&mut home.view, folder, "now-09-kitchen", USUAL);
+    see(&mut home, "nur die Temperaturen");
+    save(&mut home.view, folder, "now-10-temperatures", USUAL);
 }

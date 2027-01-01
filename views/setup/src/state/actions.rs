@@ -60,6 +60,7 @@ impl Setup {
             | Call::MakeAutomation
             | Call::ChangeAutomation
             | Call::RemoveAutomation
+            | Call::ChangeRooms
             | Call::ShutDown => {}
         }
     }

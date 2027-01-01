@@ -19,6 +19,9 @@ mod meanwhile_tests;
 mod plan;
 #[cfg(test)]
 mod plan_tests;
+mod rooms;
+#[cfg(test)]
+mod rooms_tests;
 #[cfg(test)]
 pub(crate) mod tests;
 

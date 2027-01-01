@@ -347,6 +347,8 @@ impl Automation {
                 self.net.asked.take_if(|asked| *asked == number);
                 self.net.changed();
             }
+            AutomationEvent::View { number, view } => self.follow_view(number, view),
+            AutomationEvent::ViewGone(number) => self.follow_gone_view(number),
             AutomationEvent::NetDevice(device) => {
                 self.nets.learn_device(device);
                 self.net.changed();
@@ -381,6 +383,7 @@ impl Automation {
         match self.nets.answered(id, is_saved) {
             Some(About::Draft) => self.draft_answered(is_saved),
             Some(About::Net) => self.net_answered(is_saved),
+            Some(About::View) => self.view_answered(),
             Some(About::Runs(_) | About::Gone(_)) | None => {}
         }
     }

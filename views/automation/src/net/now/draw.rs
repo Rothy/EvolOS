@@ -10,7 +10,7 @@ use evolos_elements::{
     paint::{Rect, Shape},
     scene::{Button, Look},
     style::{
-        AMBER, BESIDE, BODY, BUTTON, EDGE, GROUND, LINE, LIVING, MUTED, NEAR, RADIUS, RAISED,
+        AMBER, BESIDE, BUTTON, EDGE, GROUND, LINE, LIVING, MUTED, NEAR, RADIUS, RAISED,
         RAISED_MORE, RED, STROKE, TEXT, WARM, WARM_GROUND,
     },
 };
@@ -104,7 +104,9 @@ impl Automation {
         let room = (area.width, area.height);
         let sizes = rooms.iter().map(|one| (one.dots.len(), one.values.len()));
         let sizes: Vec<(usize, usize)> = sizes.collect();
-        let arranged = arrange(room, &sizes, |scale| wanted(scene, &rooms, scale));
+        let arranged = arrange(room, &sizes, self.net.sight.view.larger, |scale| {
+            wanted(scene, &rooms, scale)
+        });
         scroll.fit(arranged.height, area);
         let around = scene.clip;
         scene.clip = area.intersection(around);
@@ -114,20 +116,6 @@ impl Automation {
         self.net.now = scroll;
         // The keyboard comes to them after the things.
         scene.buttons(place, &ways);
-    }
-
-    /// Which net it is, and what a person can do here.
-    fn draw_about(&self, scene: &mut Scene, at: At, rooms: usize) -> i32 {
-        if self.nets.len() > 1 {
-            return self.draw_nets(scene, at);
-        }
-        let hint = match (self.room_in_sight(), rooms) {
-            (Some(_), _) => words::HINT_IN_ROOM,
-            (_, 0) => return 0,
-            (_, 1) => words::HINT_ALONE,
-            _ => words::HINT,
-        };
-        scene.paragraph((at.x, at.y), BODY, Face::Regular, MUTED, hint, at.width)
     }
 }
 

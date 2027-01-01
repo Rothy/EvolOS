@@ -3,6 +3,8 @@
 
 use alloc::{borrow::Cow, format, string::String};
 
+use evolos_protocol::RoomPart;
+
 use crate::groups::Sort;
 
 pub(super) const ON: &str = "on";
@@ -61,53 +63,82 @@ pub(super) fn not_known(count: usize, first: &str) -> String {
     }
 }
 
-pub(super) fn lamps_on(count: usize, first: &str) -> String {
-    match count {
-        1 => format!("One lamp is on: {first}."),
-        _ => format!("{} lamps are on.", number(count)),
+/// Whether there are more of them elsewhere, which the sentence does not count. Then it says
+/// "here", so that nobody takes it for the whole home.
+pub(super) fn lamps_on(count: usize, first: &str, is_here: bool) -> String {
+    match (count, is_here) {
+        (1, false) => format!("One lamp is on: {first}."),
+        (1, true) => format!("One lamp is on here: {first}."),
+        (_, false) => format!("{} lamps are on.", number(count)),
+        (_, true) => format!("{} lamps are on here.", number(count)),
     }
 }
 
 /// How many there are, and whether nothing is known about some others.
-pub(super) const fn lamps_off(count: usize, is_all: bool) -> &'static str {
-    match (is_all, count) {
-        (false, _) => "No other lamp is on.",
-        (_, 1) => "The lamp is off.",
-        _ => "All lamps are off.",
+pub(super) const fn lamps_off(count: usize, is_all: bool, is_here: bool) -> &'static str {
+    match (is_all, count, is_here) {
+        (false, _, false) => "No other lamp is on.",
+        (false, _, true) => "No other lamp is on here.",
+        (_, 1, false) => "The lamp is off.",
+        (_, 1, true) => "The lamp is off here.",
+        (_, _, false) => "All lamps are off.",
+        (_, _, true) => "All lamps are off here.",
     }
 }
 
 /// Something that is no lamp, and whether a lamp is on as well.
-pub(super) fn others_on(count: usize, first: &str, has_lamps: bool) -> String {
-    match (count, has_lamps) {
-        (1, true) => format!("One other thing is on: {first}."),
-        (1, false) => format!("One thing is on: {first}."),
-        (_, true) => format!("{} other things are on.", number(count)),
-        (_, false) => format!("{} things are on.", number(count)),
+pub(super) fn others_on(count: usize, first: &str, has_lamps: bool, is_here: bool) -> String {
+    match (count, has_lamps, is_here) {
+        (1, true, false) => format!("One other thing is on: {first}."),
+        (1, true, true) => format!("One other thing is on here: {first}."),
+        (1, false, false) => format!("One thing is on: {first}."),
+        (1, false, true) => format!("One thing is on here: {first}."),
+        (_, true, false) => format!("{} other things are on.", number(count)),
+        (_, true, true) => format!("{} other things are on here.", number(count)),
+        (_, false, false) => format!("{} things are on.", number(count)),
+        (_, false, true) => format!("{} things are on here.", number(count)),
     }
 }
 
-pub(super) const NOTHING_ON: &str = "Nothing is on.";
-
-pub(super) fn open(sort: Sort, count: usize, first: &str) -> String {
-    match (sort, count) {
-        (Sort::Windows, 1) => format!("One window is open: {first}."),
-        (Sort::Windows, _) => format!("{} windows are open.", number(count)),
-        (Sort::Doors, 1) => format!("One door is open: {first}."),
-        (Sort::Doors, _) => format!("{} doors are open.", number(count)),
-        (_, 1) => format!("Open: {first}."),
-        (_, _) => format!("{} windows and doors are open.", number(count)),
+pub(super) const fn nothing_on(is_here: bool) -> &'static str {
+    if is_here {
+        "Nothing is on here."
+    } else {
+        "Nothing is on."
     }
 }
 
-pub(super) const fn closed(sort: Sort, count: usize, is_all: bool) -> &'static str {
-    match (is_all, sort, count) {
-        (false, ..) => "Nothing else is open.",
-        (_, Sort::Windows, 1) => "The window is closed.",
-        (_, Sort::Windows, _) => "All windows are closed.",
-        (_, Sort::Doors, 1) => "The door is closed.",
-        (_, Sort::Doors, _) => "All doors are closed.",
-        _ => "All windows and doors are closed.",
+pub(super) fn open(sort: Sort, count: usize, first: &str, is_here: bool) -> String {
+    match (sort, count, is_here) {
+        (Sort::Windows, 1, false) => format!("One window is open: {first}."),
+        (Sort::Windows, 1, true) => format!("One window is open here: {first}."),
+        (Sort::Windows, _, false) => format!("{} windows are open.", number(count)),
+        (Sort::Windows, _, true) => format!("{} windows are open here.", number(count)),
+        (Sort::Doors, 1, false) => format!("One door is open: {first}."),
+        (Sort::Doors, 1, true) => format!("One door is open here: {first}."),
+        (Sort::Doors, _, false) => format!("{} doors are open.", number(count)),
+        (Sort::Doors, _, true) => format!("{} doors are open here.", number(count)),
+        (_, 1, false) => format!("Open: {first}."),
+        (_, 1, true) => format!("Open here: {first}."),
+        (_, _, false) => format!("{} windows and doors are open.", number(count)),
+        (_, _, true) => format!("{} windows and doors are open here.", number(count)),
+    }
+}
+
+pub(super) const fn closed(sort: Sort, count: usize, is_all: bool, is_here: bool) -> &'static str {
+    match (is_all, sort, count, is_here) {
+        (false, .., false) => "Nothing else is open.",
+        (false, .., true) => "Nothing else is open here.",
+        (_, Sort::Windows, 1, false) => "The window is closed.",
+        (_, Sort::Windows, 1, true) => "The window is closed here.",
+        (_, Sort::Windows, _, false) => "All windows are closed.",
+        (_, Sort::Windows, _, true) => "All windows are closed here.",
+        (_, Sort::Doors, 1, false) => "The door is closed.",
+        (_, Sort::Doors, 1, true) => "The door is closed here.",
+        (_, Sort::Doors, _, false) => "All doors are closed.",
+        (_, Sort::Doors, _, true) => "All doors are closed here.",
+        (.., false) => "All windows and doors are closed.",
+        (.., true) => "All windows and doors are closed here.",
     }
 }
 
@@ -116,7 +147,53 @@ pub(super) const NOBODY_KNOWS: &str = "EvolOS does not know yet how it is now.";
 /// There are only values.
 pub(super) const MEASURED: &str = "This is measured now.";
 pub(super) const NOTHING: &str = "Nothing in this net can be switched or measured yet.";
+/// The person said what they want to see.
+pub(super) const NOTHING_IN_SIGHT: &str = "Nothing of this is there now.";
 
 pub(super) const HINT: &str = "Select a thing to switch it, and a room to see only that one.";
 pub(super) const HINT_ALONE: &str = "Select a thing to switch it.";
 pub(super) const HINT_IN_ROOM: &str = "Select the room again to see all rooms.";
+
+/// What a view is called if it shows all there is, and the way back to that.
+pub(super) const EVERYTHING: &str = "Everything";
+pub(super) const LARGER: &str = "Larger";
+pub(super) const SMALLER: &str = "Smaller";
+pub(super) const KEEP: &str = "Keep this view";
+pub(super) const DROP: &str = "Remove this view";
+pub(super) const SHOW_EVERYTHING: &str = "Show everything";
+pub(super) const KEEPING: &str = "Saving the view...";
+pub(super) const NOT_KEPT: &str = "The view was not saved";
+pub(super) const TRY_AGAIN: &str = "It is still here. Try it again.";
+
+/// Everything of one kind, in a list and as a name.
+pub(super) const fn kind(part: &RoomPart) -> &'static str {
+    match part {
+        RoomPart::Lamps => "Lamps",
+        RoomPart::Windows => "Windows",
+        RoomPart::Doors => "Doors",
+        RoomPart::Others => "Other things",
+        RoomPart::Values => "Values",
+        RoomPart::Temperatures => "Temperatures",
+        RoomPart::Room(_) | RoomPart::Group(_) | RoomPart::Thing(_) => "",
+    }
+}
+
+/// A device or a group that a view still names.
+pub(super) const GONE: &str = "something that was removed";
+
+/// The name of a view.
+pub(super) fn without(names: &str) -> String {
+    format!("Without {names}")
+}
+
+pub(super) fn shows_only(names: &str) -> String {
+    format!("You see only: {names}.")
+}
+
+pub(super) fn shows_without(names: &str) -> String {
+    format!("Left out: {names}.")
+}
+
+pub(super) fn shows_only_without(only: &str, without: &str) -> String {
+    format!("You see only: {only}. Left out: {without}.")
+}

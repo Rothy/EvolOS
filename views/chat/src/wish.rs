@@ -164,6 +164,7 @@ pub fn sentence(call: Call, is_named: bool) -> String {
         Call::MakeAutomation => "A proposal for an automation.".into(),
         Call::ChangeAutomation => "Another version of the automation.".into(),
         Call::RemoveAutomation => "Remove the automation?".into(),
+        Call::ChangeRooms => "Another view of the rooms.".into(),
         Call::ShowDevices => "Here are your devices.".into(),
         Call::ReadDevice(function) => format!("Measuring {}.", quoted(&function)),
         Call::SwitchDevice(function, on) if is_named => {
@@ -263,7 +264,8 @@ pub(crate) mod tests {
         let actions = actions::ACTIONS
             .iter()
             .chain(&actions::CAMERA_ACTIONS)
-            .chain(&actions::AUTOMATION_ACTIONS);
+            .chain(&actions::AUTOMATION_ACTIONS)
+            .chain(&actions::ROOMS_ACTIONS);
         let actions = actions.map(|action| action.name.into());
         let there: Vec<String> = sections.into_iter().chain(actions).collect();
         let covered: Vec<&str> = handbook::topics().flat_map(|one| one.covers()).collect();

@@ -17,7 +17,33 @@ pub(super) struct Scale {
     pub dot: i32,
 }
 
-static SCALES: [Scale; 4] = [
+/// For whoever wants it larger, circles first become tighter, in percent. So the names are
+/// larger and nobody has to scroll, as long as that is possible.
+const TIGHT: [i32; 4] = [100, 85, 70, 55];
+
+/// As large as a view can be by itself. Those before it are for whoever wants it larger, such
+/// as on a wall.
+const USUAL: usize = 2;
+
+static SCALES: [Scale; 6] = [
+    Scale {
+        thing: Size(38, 47),
+        state: Size(30, 38),
+        room: Size(50, 62),
+        value: Size(38, 48),
+        radius: 184,
+        ring: 88,
+        dot: 30,
+    },
+    Scale {
+        thing: Size(30, 37),
+        state: Size(25, 32),
+        room: Size(40, 50),
+        value: Size(30, 38),
+        radius: 144,
+        ring: 70,
+        dot: 24,
+    },
     Scale {
         thing: Size(24, 30),
         state: Size(20, 26),
@@ -112,13 +138,14 @@ struct Around {
 
 impl Scale {
     /// For each thing: its place from the middle of the room.
-    fn around(&self, wanted: &Wanted, cell: i32) -> Around {
+    fn around(&self, wanted: &Wanted, cell: i32, part: i32) -> Around {
         let count = wanted.names.len() as i32;
         let inside = (wanted.title / 2 + NEAR_EDGE).max(wanted.inside * 6 / 10);
-        let radius = (self.radius + 3 * (count - 1).clamp(0, 20)).max(inside);
+        let (own, ring) = (self.radius * part / 100, self.ring * part / 100);
+        let radius = (own + 3 * (count - 1).clamp(0, 20)).max(inside);
         // A long name does not make a room larger than its place.
-        let radius = radius.min((cell / 2 - self.ring - self.dot).max(self.radius));
-        let reach = radius + self.ring;
+        let radius = radius.min((cell / 2 - ring - self.dot).max(own));
+        let reach = radius + ring;
         let least = self.thing.1 + self.state.1 + 4;
         let left = count / 2;
         let mut spots = Vec::with_capacity(wanted.names.len());
@@ -185,9 +212,9 @@ struct Try {
 }
 
 impl Try {
-    fn new(scale: &'static Scale, in_row: usize, wanted: &[Wanted], width: i32) -> Try {
+    fn new(scale: &'static Scale, in_row: usize, wanted: &[Wanted], width: i32, part: i32) -> Try {
         let cell = width / in_row as i32;
-        let rooms = wanted.iter().map(|one| scale.around(one, cell));
+        let rooms = wanted.iter().map(|one| scale.around(one, cell, part));
         let rooms: Vec<Around> = rooms.collect();
         let rows = || rooms.chunks(in_row);
         Try {
@@ -209,16 +236,21 @@ impl Try {
 }
 
 /// `rooms` says how many things and values each room has, and `wanted` measures the names of
-/// all rooms at a scale.
+/// all rooms at a scale. `larger` is how many steps larger it should be than it would be by
+/// itself. Then it scrolls if it has to.
 pub(super) fn arrange(
     room: (i32, i32),
     rooms: &[(usize, usize)],
+    larger: i8,
     mut wanted: impl FnMut(&Scale) -> Vec<Wanted>,
 ) -> Arranged {
     let (width, height) = room;
     let last = SCALES.len() - 1;
+    let mut forced = None;
     let in_rows = || 1..=rooms.len().min(MOST_IN_ROW);
-    for (number, scale) in SCALES.iter().enumerate() {
+    let mut number = USUAL;
+    while let Some(scale) = SCALES.get(number) {
+        let is_forced = forced == Some(number);
         let inside = |values: usize| scale.room.1 + values as i32 * scale.value.1;
         // With hundreds of names, measuring them takes most of the time. What does not even
         // fit without any name needs no measuring.
@@ -229,25 +261,40 @@ pub(super) fn arrange(
         });
         let bare: Vec<Wanted> = bare.collect();
         let fits = |one: &Try| one.height <= height && one.cut == 0;
-        let is_hopeless = !in_rows().any(|in_row| fits(&Try::new(scale, in_row, &bare, width)));
-        if is_hopeless && number != last {
+        let is_hopeless =
+            !in_rows().any(|in_row| fits(&Try::new(scale, in_row, &bare, width, 100)));
+        if is_hopeless && number != last && !is_forced {
+            number += 1;
             continue;
         }
         let mut wanted = wanted(scale);
         for (one, &(_, values)) in wanted.iter_mut().zip(rooms) {
             one.inside = inside(values);
         }
-        let all = in_rows().map(|in_row| Try::new(scale, in_row, &wanted, width));
-        let all: Vec<Try> = all.collect();
-        let fitting = all.iter().filter(|one| fits(one));
-        let mut found = fitting.min_by_key(|one| one.odd(room));
-        if number == last {
+        let parts = if is_forced { &TIGHT[..] } else { &TIGHT[..1] };
+        let mut all: Vec<Try> = Vec::new();
+        let mut found = None;
+        for &part in parts {
+            all = in_rows()
+                .map(|in_row| Try::new(scale, in_row, &wanted, width, part))
+                .collect();
+            let fitting = all.iter().enumerate().filter(|(_, one)| fits(one));
+            found = fitting.min_by_key(|(_, one)| one.odd(room));
+            if found.is_some() {
+                break;
+            }
+        }
+        let mut found = found.map(|(_, one)| one);
+        if number == last || is_forced {
             // Scrolling is better than names that nobody can read.
             let bad = |one: &&Try| (one.height - height).max(0) + 3 * one.cut;
             found = found.or_else(|| all.iter().min_by_key(bad));
         }
-        if let Some(found) = found {
-            return place(found, room);
+        let wanted = number.saturating_add_signed(-isize::from(larger)).min(last);
+        match found {
+            Some(found) if forced.is_some() || wanted == number => return place(found, room),
+            Some(_) => (forced, number) = (Some(wanted), wanted),
+            None => number += 1,
         }
     }
     Arranged {

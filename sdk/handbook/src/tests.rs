@@ -101,6 +101,8 @@ fn questions_about_this_computer_find_their_topic() {
         ("What switches my light?", "net"),
         ("Which lamps are still on?", "now"),
         ("Ist noch ein Fenster offen?", "now"),
+        ("How do I see only the lamps?", "room-views"),
+        ("Wie kann ich eine Ansicht speichern?", "room-views"),
         ("Can I run automation on another EvolOS?", "run-automation"),
         ("The PC with automation is broken", "run-automation"),
         ("Auf welchem PC läuft Automation?", "run-automation"),

@@ -254,7 +254,8 @@ impl App {
             | Call::ChangeView
             | Call::MakeAutomation
             | Call::ChangeAutomation
-            | Call::RemoveAutomation => {}
+            | Call::RemoveAutomation
+            | Call::ChangeRooms => {}
             Call::ShowDevices => {
                 let asked = self.asked.clone();
                 self.show_devices(&asked);
@@ -317,7 +318,7 @@ impl App {
                 Ok(_) => {}
                 Err(problem) => self.hint = Some((problem, true)),
             }
-        } else if self.order_plan(&text) {
+        } else if self.order_rooms(&text) || self.order_plan(&text) {
         } else if let Some(device) = upcycling::wish(&text) {
             self.editor.clear();
             self.open_analysis(device);

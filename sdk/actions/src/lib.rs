@@ -19,6 +19,7 @@ mod page;
 mod pick;
 mod plan;
 mod reach;
+mod rooms;
 mod setting;
 pub mod tree;
 mod view;
@@ -40,6 +41,9 @@ pub use plan::{
     is_about_plans, is_only_once, may_be_later, may_be_plan, names_state, plan_wish, wanted_plan,
 };
 pub use reach::{Buttons, Reach};
+pub use rooms::{
+    Keeps, ROOMS_ACTIONS, RoomsWish, about_rooms, room_kind, rooms_wish, wanted_rooms,
+};
 pub use setting::{
     Change, Range, SETTINGS, Setting, SettingId, SettingWish, Value as SettingValue, setting_wish,
 };
@@ -56,6 +60,7 @@ use more::MORE_FUNCTIONS;
 use page::OPEN_PAGE;
 use pick::CHOOSE;
 use plan::{CHANGE_AUTOMATION, MAKE_AUTOMATION, REMOVE_AUTOMATION};
+use rooms::CHANGE_ROOMS;
 use serde::{Deserialize, Deserializer, de::Error};
 use serde_json::Value;
 use setting::{CHANGE_SETTING, UNDO};
@@ -537,6 +542,8 @@ pub enum Call {
     ChangeAutomation,
     /// Asks whether the selected one shall go.
     RemoveAutomation,
+    /// Changes the open view of the rooms, see [`rooms_wish`].
+    ChangeRooms,
     ShowDevices,
     ReadDevice(DeviceFunction),
     SwitchDevice(DeviceFunction, bool),
@@ -580,6 +587,7 @@ impl Call {
             Call::MakeAutomation => MAKE_AUTOMATION,
             Call::ChangeAutomation => CHANGE_AUTOMATION,
             Call::RemoveAutomation => REMOVE_AUTOMATION,
+            Call::ChangeRooms => CHANGE_ROOMS,
             Call::ShowDevices => "show_devices",
             Call::ReadDevice(_) => "read_device",
             Call::SwitchDevice(..) => "switch_device",
@@ -610,6 +618,7 @@ impl Call {
             | Call::MakeAutomation
             | Call::ChangeAutomation
             | Call::RemoveAutomation
+            | Call::ChangeRooms
             | Call::ShowDevices
             | Call::ReadDevice(_) => Consent::Never,
             Call::SetKeyboard(_)
@@ -692,6 +701,7 @@ pub fn is_action(name: &str) -> bool {
 fn all() -> impl Iterator<Item = &'static Action> {
     let more = DEVICE_ACTIONS.iter().chain(&CAMERA_ACTIONS);
     let more = more.chain(&VIEW_ACTIONS).chain(&AUTOMATION_ACTIONS);
+    let more = more.chain(&ROOMS_ACTIONS);
     ACTIONS.iter().chain(more).chain([&MORE_FUNCTIONS])
 }
 
@@ -808,6 +818,7 @@ impl Written {
             MAKE_AUTOMATION => Some(Call::MakeAutomation),
             CHANGE_AUTOMATION => Some(Call::ChangeAutomation),
             REMOVE_AUTOMATION => Some(Call::RemoveAutomation),
+            CHANGE_ROOMS => Some(Call::ChangeRooms),
             "show_devices" => Some(Call::ShowDevices),
             "read_device" => self.function().map(Call::ReadDevice),
             "switch_device" => match self.argument("state")?.to_lowercase().as_str() {

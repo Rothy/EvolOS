@@ -427,6 +427,7 @@ fn main() {
     let only = std::env::args().nth(2);
     if only.as_deref() != Some("net") {
         now::save_now(&folder);
+        now::save_sights(&folder);
     }
     if only.as_deref() == Some("now") {
         return;

@@ -94,7 +94,17 @@ Built since 2027-01-01: the page "Now" of Automation, [`now`](../../views/automa
 - **With many things,** a room shows up to eight and says how many more there are. Selecting the room shows all of them.
 - **What is a lamp, a window or a door follows from its name,** as in the net. A contact that could be a button stands only in its room.
 
-Not built yet: to change the view with a sentence, to save several of them, and to show one on another device. The cards are still on the page "Things", until what they ask and say has another place.
+**Another view comes from a sentence**, also since 2027-01-01. "Only the lamps, and larger", "without the doors" or "only the kitchen" change it at once, because that switches nothing. Our choices:
+
+- **Plain sentences need no model,** in English and in German. Everything else goes to a model, which has one action for it, `change_rooms`. It gets that only while the page is open.
+- **A view is no list of things.** It keeps what was said: rooms, kinds such as lamps, groups and single things, what is left out, and how large. So a new lamp in the kitchen is there by itself.
+- **The sentence at the top says "here"** if there is more of the same elsewhere: "All lamps are off here." Otherwise somebody would take the kitchen for the whole home. If a view leaves out a whole kind, the sentence is silent about it.
+- **Larger means that the names are larger.** The circles become tighter first, and only then it scrolls.
+- **"Keep this view" saves it.** Until a person gives it a name, it is called by what it shows. To remove one needs no question, because it stays in sight and can be kept again.
+- **"Only" begins another view,** and the kept one stays as it was. "Larger", "also" and "without" change the one that is open.
+- **A view belongs to a [net](0057-the-net-of-automations.md#several-nets)** and goes with it. There are at most 32. The state of Automation has form 5 as soon as there was one, and an older EvolOS then offers to start over, as [with groups](0056-automation-beside-devices.md).
+
+Not built yet: to show a view on another device. The cards are still on the page "Things", until what they ask and say has another place.
 
 ### Safety does not depend on understanding
 

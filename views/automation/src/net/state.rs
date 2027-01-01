@@ -12,6 +12,7 @@ use super::{
     draft::{Draft, DraftStep},
     kind::Kind,
     model::{End, Key, Model, Source},
+    now::Sight,
     words::{self, Clock},
 };
 use crate::{
@@ -29,6 +30,11 @@ pub enum Step {
     ToNet,
     /// The rooms, and how it is there now.
     Now,
+    /// Shows the kept view of the rooms with this number, or everything.
+    Show(Option<u32>),
+    /// Keeps the view of the rooms, or keeps it no longer.
+    Keep,
+    Drop,
     /// Shows the net with this number.
     Net(u32),
     NewNet,
@@ -92,6 +98,7 @@ pub(crate) struct NetView {
     pub(super) foot: Scroll,
     pub(super) list: Scroll,
     pub(super) now: Scroll,
+    pub(super) sight: Sight,
     /// The height of the bar with the sentence in the last picture.
     pub(super) foot_height: i32,
     pub(super) is_small: bool,
@@ -119,6 +126,7 @@ impl NetView {
     /// Whoever opens the view again begins with the net. What they have not saved stays.
     pub fn close(&mut self) {
         self.page = Page::Net;
+        self.sight = Sight::default();
         self.foot_height = 0;
         self.look_away();
     }
@@ -292,6 +300,7 @@ impl Automation {
 
     pub(crate) fn refresh_net(&mut self) {
         if take(&mut self.net.is_stale) {
+            self.check_sight();
             self.net.model = self.make_model();
         }
     }
@@ -362,12 +371,25 @@ impl Automation {
                 Step::ToNet
             }
             Step::Now => {
+                // "What is on" means everything, also for somebody who is there already.
+                if self.net.page == Page::Now {
+                    self.show_view(None);
+                }
                 self.net.page = Page::Now;
                 (self.net.starts, self.net.place, self.net.effects) = (None, None, None);
                 self.filtered();
                 self.put_choice_aside();
                 self.hover = None;
                 Step::ToNet
+            }
+            Step::Show(number) => self.show_view(number),
+            Step::Keep => {
+                self.keep(None);
+                return;
+            }
+            Step::Drop => {
+                self.drop_view();
+                return;
             }
             Step::ToNet => {
                 let was_now = self.net.page == Page::Now;
@@ -480,7 +502,7 @@ impl Automation {
         }
     }
 
-    fn filtered(&mut self) {
+    pub(super) fn filtered(&mut self) {
         self.net.forget_selection();
         self.net.begin_columns();
         self.net.changed();
@@ -561,7 +583,12 @@ impl Automation {
             return self.edit_step(EditStep::Cancel);
         }
         if self.net.page == Page::Now && !self.net.shows_place() {
-            return self.step(Step::ToNet);
+            let is_changed = self.is_sight_changed();
+            return self.step(if is_changed {
+                Step::Show(None)
+            } else {
+                Step::ToNet
+            });
         }
         let draft = self.draft().filter(|_| self.net.page == Page::Net);
         let open = draft.map(|draft| draft.open);
@@ -642,6 +669,7 @@ impl Automation {
                 key_of(&(net.selected == Some(id), is_place))
             }
             Step::Net(number) => key_of(&name(number)),
+            Step::Show(_) | Step::Keep | Step::Drop => self.about_view_step(step),
             Step::Devices | Step::New => key_of(&self.nets.open().map(|(_, net)| &net.name)),
             Step::Pick(source) => {
                 let path = net.model.path(source);

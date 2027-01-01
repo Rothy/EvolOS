@@ -214,6 +214,9 @@ impl App {
         {
             return self.plan_of_model(call, &written);
         }
+        if call == Ok(Call::ChangeRooms) {
+            return self.rooms_of_model(&written);
+        }
         let is_named = match &call {
             // The small model is wrong too often to switch something by itself.
             // "At 10 pm" does not mean now.

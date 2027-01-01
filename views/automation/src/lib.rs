@@ -31,5 +31,6 @@ pub use alerts::Alert;
 pub use apart::{Return, Runs};
 pub use fresh::First;
 pub use groups::{GroupStep, Pick};
+pub use net::NoSight;
 pub use plans::{Meant, NoPlan};
 pub use state::{Action, Automation, Paired};

@@ -170,6 +170,7 @@ impl App {
                     Call::ChangeView => ("Change this view?", "", use_it),
                     Call::MakeAutomation => ("Propose this automation?", "", use_it),
                     Call::ChangeAutomation => ("Change this automation?", "", use_it),
+                    Call::ChangeRooms => ("Change this view?", "", use_it),
                     Call::RemoveAutomation => ("Remove this automation?", "", use_it),
                     Call::OpenSettings => ("Open the settings?", "", use_it),
                     Call::ShowHardware => ("Show the hardware?", "", use_it),

@@ -34,6 +34,7 @@ pub use devices::EditStep;
 pub use draft::{Dial, DraftStep};
 pub use kind::Kind;
 pub use model::Source;
+pub use now::NoSight;
 pub use sentence::Part;
 pub use state::Step;
 

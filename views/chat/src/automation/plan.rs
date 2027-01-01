@@ -312,16 +312,17 @@ impl App {
         if is_here {
             self.asked_by_automation.talk.meant = self.automation.meant();
         }
+        let is_far = self.setup.models.writer.is_some();
+        let rooms = self.rooms_facts(if is_far { MUCH } else { LITTLE });
         let is_meant = is_here || talk.asks || may_be_plan(question);
         if !is_meant || !self.has_things() {
-            return String::new();
+            return rooms;
         }
-        let is_far = self.setup.models.writer.is_some();
         let net = self
             .automation
             .about_net(if is_far { MUCH } else { LITTLE });
-        let mut text = String::new();
-        if !is_here {
+        let mut text = rooms;
+        if !is_here && !self.are_rooms_open() {
             text += &framed("There is a view with my automations.", &net);
         }
         // A small model reads slowly, and "Why is this on?" needs no action.
@@ -337,7 +338,12 @@ impl App {
         let name = self.automation.selected_name();
         let name = name.filter(|_| self.is_net_open());
         let about = name.map(|name| say_about(&one_line(&name)));
-        about.into_iter().chain([SAY.into()])
+        let say = if self.are_rooms_open() {
+            super::rooms::SAY
+        } else {
+            SAY
+        };
+        about.into_iter().chain([say.into()])
     }
 
     pub(crate) fn forget_plan_talk(&mut self) {

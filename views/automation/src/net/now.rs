@@ -1,16 +1,24 @@
 //! The view of how it is now: one sentence, and the rooms with their things around them.
 //! It builds itself, and fixed code writes the sentence, so it also works without a model.
+//! Whoever wants to see something else says so.
 //! See docs/adr/0052-automation.md#the-view-builds-itself
 
 mod arrange;
+mod change;
 mod draw;
 mod say;
+mod sight;
+mod views;
 mod words;
 
+pub use change::NoSight;
+pub(super) use sight::Sight;
 pub(super) use words::NOW;
 
 use alloc::{collections::BTreeMap, string::String, vec::Vec};
 use evolos_protocol::{ThingKind, Watched};
+
+use sight::{what_is, what_is_measured};
 
 use super::{
     kind::{Kind, of_output},
@@ -129,7 +137,7 @@ impl Automation {
     pub(super) fn things_now(&self, model: &Model) -> Vec<Fixed> {
         let in_net = self.things.with_ids();
         let in_net = in_net.filter(|(id, ..)| self.nets.has(&id.owner));
-        let all = in_net.map(|(id, number, one)| {
+        let all = in_net.filter_map(|(id, number, one)| {
             let is = match one.kind {
                 ThingKind::Output if of_output(one) == Kind::Light => Is::Lamp,
                 ThingKind::Output => Is::Output,
@@ -137,6 +145,9 @@ impl Automation {
                     .open_while(id)
                     .map_or(Is::Contact, |open_while| Is::Opening { open_while }),
             };
+            if !self.is_in_sight(id, one.room(), what_is(is, one)) {
+                return None;
+            }
             let place = model.place_of(one.room());
             let fixed = Fixed {
                 number,
@@ -144,7 +155,7 @@ impl Automation {
                 is,
                 place,
             };
-            (one, fixed)
+            Some((one, fixed))
         });
         let mut all: Vec<(&Kept, Fixed)> = all.collect();
         all.sort_by(|(one, here), (other, there)| {
@@ -164,12 +175,13 @@ impl Automation {
         let first = all.first().map(|one| one.fixed.place);
         // One room alone has room for everything.
         let is_alone = chosen.is_some() || all.iter().all(|one| Some(one.fixed.place) == first);
+        let has_contacts = is_alone || self.is_button_wanted();
         let places = self.net.model.places.iter().enumerate();
         let places = places.filter(|(place, _)| chosen.is_none_or(|chosen| chosen == *place));
         let rooms = places.map(|(place, known)| {
             // Nobody has to look at a button while there is more to see.
             let own = all.iter().filter(|one| {
-                one.fixed.place == place && (is_alone || one.fixed.is != Is::Contact)
+                one.fixed.place == place && (has_contacts || one.fixed.is != Is::Contact)
             });
             let own: Vec<&Here> = own.collect();
             let most = if !is_alone && own.len() > MOST {
@@ -233,6 +245,8 @@ impl Automation {
     pub(super) fn values_now(&self, model: &Model) -> BTreeMap<usize, Vec<(String, bool)>> {
         let values = self.sensors.all().map(|(_, one)| one);
         let values = values.filter(|one| one.thousandths.is_some() && self.nets.has(&one.id.owner));
+        let values = values
+            .filter(|one| self.is_in_sight(&one.id, one.room.as_deref(), what_is_measured(one)));
         let is_well = |watched| !matches!(watched, Watched::Alert { .. } | Watched::Silent { .. });
         let mut values: Vec<_> = values.collect();
         values.sort_by_key(|one| (is_well(one.watched), !one.unit.contains('°'), &one.id));

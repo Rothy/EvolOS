@@ -100,6 +100,7 @@ def make_automations(guest: Guest, person: Person, device: FakeDevice, own: str)
     person.press("esc")
     switch_off_what_is_on(guest, person)
     assert not device.light_is_on()
+    keep_a_view(guest, person)
 
     # The sun sets where the clock is. Nobody waits for it here.
     chat = person.look()
@@ -115,10 +116,7 @@ def make_automations(guest: Guest, person: Person, device: FakeDevice, own: str)
 
 def switch_off_what_is_on(guest: Guest, person: Person) -> None:
     """A sentence says how it is now, and the lamp is beside its room."""
-    chat = person.look()
-    person.ask("what is on")
-    person.wait("how it is now", lambda now: now != chat)
-    person.look()
+    see_how_it_is(person)
     guest.screenshot(ROOT / "target" / "now-on.png")
     for _ in ["Close", "Things", "Back to the net", LIGHT]:
         person.press("shift-tab")
@@ -128,6 +126,46 @@ def switch_off_what_is_on(guest: Guest, person: Person) -> None:
     person.look()
     guest.screenshot(ROOT / "target" / "now-off.png")
     leave(person)
+
+
+def keep_a_view(guest: Guest, person: Person) -> None:
+    """Plain sentences change how it is shown, and it is still there after a restart."""
+    see_how_it_is(person)
+    log = len(guest.output)
+    everything = person.look()
+    person.ask("only the lamps, and larger")
+    person.wait("only the lamps", lambda now: now != everything)
+    person.look()
+    guest.screenshot(ROOT / "target" / "now-lamps.png")
+    assert "[automate] views" not in guest.output[log:], "nobody wants to keep it yet"
+    person.ask("keep this as Hall")
+    guest.expect("[automate] views: 1", REPLY_TIMEOUT, log)
+    person.look()
+    guest.screenshot(ROOT / "target" / "now-kept.png")
+    leave(person)
+
+    log = len(guest.output)
+    person.open_cells()
+    person.restart_cell("automate")
+    guest.expect("[automate] nets: 1, plans: 3", REPLY_TIMEOUT, log)
+    guest.key("esc")
+    person.wait("the chat", lambda now: not now.shows_panel())
+    see_how_it_is(person)
+    everything = person.look()
+    person.ask("show hall")
+    person.wait("the kept view", lambda now: now != everything)
+    person.look()
+    guest.screenshot(ROOT / "target" / "now-hall.png")
+    person.ask("remove this view")
+    guest.expect("[automate] views: 0", REPLY_TIMEOUT, log)
+    leave(person)
+
+
+def see_how_it_is(person: Person) -> None:
+    chat = person.look()
+    person.ask("what is on")
+    person.wait("how it is now", lambda now: now != chat)
+    person.look()
 
 
 def be_reminded(guest: Guest, person: Person) -> None:

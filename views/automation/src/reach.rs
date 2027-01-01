@@ -33,6 +33,7 @@ buttons!(Step {
     Reach::Action("remove_automation") => AskToRemove(_);
     Reach::Person => Remove;
     Reach::Action("open_page") => Things, Now;
+    Reach::Action("change_rooms") => Show(_), Keep, Drop;
     Reach::Missing => Notice, Net(_), NewNet, Devices, Try, Runs(_);
 });
 

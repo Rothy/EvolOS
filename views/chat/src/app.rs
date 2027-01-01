@@ -349,6 +349,8 @@ pub struct App {
     pub(crate) orders: u32,
     /// The message that tells what became of the next order, with the question.
     pub(crate) answers_order: Option<(usize, String)>,
+    /// What a model wrote for the dialog that its call opens.
+    pub(crate) proposal: Option<String>,
     /// Setup had its chance to open by itself.
     was_welcomed: bool,
     /// All that was saved is here.
@@ -492,6 +494,7 @@ impl App {
             ordered: Vec::new(),
             orders: 0,
             answers_order: None,
+            proposal: None,
             was_welcomed: false,
             has_settings: false,
             now: Duration::ZERO,

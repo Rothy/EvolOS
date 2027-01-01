@@ -15,7 +15,9 @@ use alloc::{
     format,
     string::{String, ToString},
 };
-use evolos_actions::{Answer, Call, Consent, argument_name, is_name_in, may_be_call};
+use evolos_actions::{
+    Answer, Call, Consent, argument_name, argument_proposal, is_name_in, may_be_call,
+};
 use evolos_protocol::{End, ModelEvent, ModelRequest, Speed, parts};
 
 impl App {
@@ -200,6 +202,7 @@ impl App {
         let call = call.and_then(|call| self.with_device(call, &self.asked));
         let name = argument_name(&written);
         let call = call.and_then(|call| self.with_name(call, name.as_deref()));
+        self.proposal = argument_proposal(&written);
         if call == Ok(Call::OpenView) {
             return self.open_called(&name.unwrap_or_default());
         }

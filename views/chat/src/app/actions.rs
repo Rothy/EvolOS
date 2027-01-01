@@ -280,6 +280,7 @@ impl App {
     }
 
     fn send(&mut self) {
+        self.proposal = None;
         let text = self.editor.text();
         if self.line.changes
             && let View::Made(of) = self.view

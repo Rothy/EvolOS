@@ -254,7 +254,7 @@ impl Devices {
         let place = wanted.place.as_ref();
         let network = wanted.network.as_ref().map(|network| &network.0);
         let networks = &self.wifi.networks;
-        let choice = self.is_at(Step::Network).then(|| self.choices());
+        let choice = self.is_at(Step::Network).then(|| self.wifi_choices());
         let removal = self
             .is_at(Step::Remove)
             .then(|| self.after_removal(wanted.place.as_ref()));
@@ -434,7 +434,7 @@ impl Devices {
 
     /// The networks to choose from. The computer that keeps the list needs a password for
     /// each. Another one only says which, so it also offers those that the unit uses.
-    pub(super) fn choices(&self) -> Vec<String> {
+    pub(crate) fn wifi_choices(&self) -> Vec<String> {
         let networks = &self.wifi.networks;
         let mut all = networks.usable.clone();
         if self.keeps_list() {
@@ -454,7 +454,7 @@ impl Devices {
         if !self.is_at(Step::Network) {
             return;
         }
-        let chosen = self.choices().get(place).cloned();
+        let chosen = self.wifi_choices().get(place).cloned();
         if let Some(name) = chosen.filter(|name| !self.is_present_network(name)) {
             self.use_network(name, false);
         }

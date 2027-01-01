@@ -24,6 +24,7 @@ pub enum PickId {
     RenameDevice,
     TagDevice,
     AddConnection,
+    ChangeConnection,
     UseOutput,
     MoveDevice,
     RestartCell,
@@ -47,7 +48,7 @@ pub struct Pick {
     pub consent: Consent,
 }
 
-pub static PICKS: [Pick; 24] = [
+pub static PICKS: [Pick; 25] = [
     Pick {
         id: PickId::PlaySong,
         name: "play_song",
@@ -133,7 +134,7 @@ pub static PICKS: [Pick; 24] = [
         id: PickId::RemoveDevice,
         name: "remove_device",
         subject: Subject::Devices,
-        description: "removes a device or another computer from the list",
+        description: "removes a whole device or computer from the list",
         consent: Consent::Never,
     },
     Pick {
@@ -163,6 +164,13 @@ pub static PICKS: [Pick; 24] = [
         name: "add_connection",
         subject: Subject::DeviceParts,
         description: "adds a sensor or a switch to a device",
+        consent: Consent::Never,
+    },
+    Pick {
+        id: PickId::ChangeConnection,
+        name: "change_connection",
+        subject: Subject::DeviceParts,
+        description: "changes or removes the sensor or switch with this name",
         consent: Consent::Never,
     },
     Pick {

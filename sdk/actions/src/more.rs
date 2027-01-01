@@ -47,12 +47,12 @@ const SUBJECTS: [(Subject, &str, &str); 10] = [
     (
         Subject::Devices,
         "devices",
-        "open, rename, change or remove a device or another computer, run Automation there",
+        "open, rename, change or remove a whole device or computer, run Automation there",
     ),
     (
         Subject::DeviceParts,
         "device_parts",
-        "pair a device by USB, add a sensor to it, let devices work together",
+        "pair by USB; add, change or remove a sensor, switch or pin; let one use another",
     ),
     (
         Subject::DeviceGroups,
@@ -81,6 +81,21 @@ impl Subject {
     pub fn name(self) -> &'static str {
         let mut all = SUBJECTS.iter();
         all.find(|one| one.0 == self).map_or("", |one| one.1)
+    }
+
+    /// What somebody can say before for the dialogs that this function opens there.
+    pub(crate) fn proposal(self, function: &str) -> Option<&'static str> {
+        Some(match (self, function) {
+            (Subject::Devices, CHOOSE) | (Subject::DeviceGroups, DO) => {
+                "What the user wants there, such as the new name, the tags, the group or the \
+                 Wi-Fi. Leave it out if the user did not say it"
+            }
+            (Subject::DeviceParts, CHOOSE) => {
+                "What the user said of a sensor or switch, such as: fan, switch, pin 4. Or the \
+                 other device and its output. Else leave it out"
+            }
+            _ => return None,
+        })
     }
 
     /// How a model asks for it.
@@ -112,7 +127,7 @@ pub(crate) static MORE_FUNCTIONS: Action = Action {
     name: MORE,
     // Tried with a real model: "what no other function does" was not clear enough.
     description: "Call this first whenever the user names a certain song, AI model, Wi-Fi, \
-                  driver, device, computer or a unit. It shows the functions that find it by its \
+                  driver, device, computer or unit. It shows the functions that find it by its \
                   name, and no other function can do that",
     parameters: &[Parameter {
         name: "about",

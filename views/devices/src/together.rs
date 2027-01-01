@@ -56,6 +56,11 @@ impl Choice {
         self.ends.as_ref()
     }
 
+    #[cfg(test)]
+    pub fn function(&self) -> Option<&str> {
+        self.function.as_deref()
+    }
+
     /// The device whose outputs are shown.
     pub fn acts(&self) -> Option<PublicKey> {
         self.acts
@@ -626,7 +631,7 @@ impl Device {
     }
 
     /// Of an output with this name.
-    fn place_of(&self, name: &str) -> Option<usize> {
+    pub(crate) fn place_of(&self, name: &str) -> Option<usize> {
         let mut functions = self.functions.iter();
         functions.position(|one| is_output(&one.function) && one.function.name == name)
     }

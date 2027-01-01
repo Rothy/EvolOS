@@ -102,7 +102,17 @@ pub enum Kind {
     Pick,
     /// A [`Subject`].
     Subject,
+    /// What the user said for the dialog that opens. Only some subjects have one.
+    Proposal,
 }
+
+const PROPOSAL: Parameter = Parameter {
+    name: "value",
+    // Each subject has its own, see `Subject::proposal`.
+    description: "",
+    kind: Kind::Proposal,
+    required: false,
+};
 
 #[derive(Debug, PartialEq, Eq)]
 pub struct Choice {
@@ -238,12 +248,15 @@ pub static ACTIONS: [Action; 17] = [
     Action {
         name: DO,
         description: "Does one of these things on this computer",
-        parameters: &[Parameter {
-            name: "what",
-            description: "",
-            kind: Kind::Job,
-            required: true,
-        }],
+        parameters: &[
+            Parameter {
+                name: "what",
+                description: "",
+                kind: Kind::Job,
+                required: true,
+            },
+            PROPOSAL,
+        ],
     },
     Action {
         name: CHOOSE,
@@ -261,6 +274,7 @@ pub static ACTIONS: [Action; 17] = [
                 kind: Kind::Text,
                 required: true,
             },
+            PROPOSAL,
         ],
     },
     Action {
@@ -306,7 +320,11 @@ impl Action {
 
     /// Only with what belongs to this subject.
     fn describe_for(&self, subject: Option<Subject>) -> String {
-        let properties = self.parameters.iter().map(|one| one.describe(subject));
+        let proposal = subject.and_then(|subject| subject.proposal(self.name));
+        let properties = self.parameters.iter().filter_map(|one| match one.kind {
+            Kind::Proposal => Some(one.describe(subject, proposal?)),
+            _ => Some(one.describe(subject, one.description)),
+        });
         let properties: Vec<String> = properties.collect();
         let required = self.parameters.iter().filter(|one| one.required);
         let required: Vec<String> = required.map(|one| format!("\"{}\"", one.name)).collect();
@@ -325,7 +343,7 @@ impl Action {
 }
 
 impl Parameter {
-    fn describe(&self, subject: Option<Subject>) -> String {
+    fn describe(&self, subject: Option<Subject>, description: &str) -> String {
         let (kind, more) = match self.kind {
             Kind::Choice(choices) => {
                 let values = choices.iter().map(|one| format!("\"{}\"", one.value));
@@ -346,7 +364,7 @@ impl Parameter {
             Kind::Job => job::descriptions(subject),
             Kind::Pick => pick::descriptions(subject),
             Kind::Subject => more::descriptions(),
-            _ => self.description.into(),
+            _ => description.into(),
         };
         format!(
             r#""{}": {{"type": "{kind}", "description": "{description}"{more}}}"#,
@@ -642,6 +660,12 @@ pub fn argument_name(answer: &str) -> Option<String> {
     written.argument("name").map(String::from)
 }
 
+/// What the dialog that opens should have in its field, if a model wrote it.
+pub fn argument_proposal(answer: &str) -> Option<String> {
+    let written = written(answer)??;
+    written.argument(PROPOSAL.name).map(String::from)
+}
+
 /// None if the answer is for reading, and nothing in it if it is broken.
 fn written(answer: &str) -> Option<Option<Written>> {
     let text = unwrapped(answer);
@@ -750,7 +774,7 @@ impl Written {
         let is_known = |(name, value): (&String, &Value)| {
             let parameter = action.parameters.iter().find(|one| one.name == name);
             parameter.is_some_and(|one| {
-                let is_free = matches!(one.kind, Kind::Steps | Kind::Loose);
+                let is_free = matches!(one.kind, Kind::Steps | Kind::Loose | Kind::Proposal);
                 is_free || value.is_string() || value.is_null()
             })
         };
@@ -932,6 +956,37 @@ mod tests {
     }
 
     #[test]
+    fn a_model_says_what_a_dialog_should_have() {
+        for arguments in [
+            r#"{"what": "rename_device", "name": "lamp", "value": "Terrace"}"#,
+            r#"{"what": "rename_device", "name": "lamp"}"#,
+            // Nobody reads a list, but the dialog still opens.
+            r#"{"what": "rename_device", "name": "lamp", "value": ["Terrace"]}"#,
+        ] {
+            let answer = format!(r#"{{"name": "{CHOOSE}", "arguments": {arguments}}}"#);
+            assert_eq!(
+                read(&answer),
+                Answer::Call(Call::Choose(PickId::RenameDevice))
+            );
+            let is_text = arguments.contains(r#""Terrace"}"#);
+            let wanted = is_text.then_some("Terrace");
+            assert_eq!(argument_proposal(&answer).as_deref(), wanted);
+        }
+        // Once, where it is good for something.
+        let count = |text: &str| text.matches(r#""value": {"type""#).count();
+        for (subject, function) in [
+            (Subject::Devices, CHOOSE),
+            (Subject::DeviceParts, CHOOSE),
+            (Subject::DeviceGroups, DO),
+        ] {
+            let text = subject.functions();
+            assert!(text.contains(subject.proposal(function).unwrap()));
+            assert_eq!(count(&text), 1, "{subject:?}");
+        }
+        assert_eq!(count(&Subject::Music.functions()), 0);
+    }
+
+    #[test]
     fn every_action_is_described_in_json() {
         let read = |action: &Action| {
             let text: serde_json::Value = serde_json::from_str(&action.describe()).unwrap();
@@ -945,9 +1000,12 @@ mod tests {
             let schema = &text["parameters"];
             assert_eq!(schema["type"], "object");
             let properties = schema["properties"].as_object().unwrap();
-            assert_eq!(properties.len(), action.parameters.len());
+            // Only the subjects that have something to fill in say it.
+            let parameters = action.parameters.iter();
+            let parameters = parameters.filter(|one| one.kind != Kind::Proposal);
+            assert_eq!(properties.len(), parameters.clone().count());
             let required = schema["required"].as_array().cloned().unwrap_or_default();
-            for parameter in action.parameters {
+            for parameter in parameters {
                 let property = &properties[parameter.name];
                 assert_eq!(property["type"], "string");
                 let is_list = matches!(

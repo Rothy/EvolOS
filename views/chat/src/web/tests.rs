@@ -7,7 +7,6 @@ use crate::{
     hosted::tests::{closed, opened, paint, told},
     wish::tests::{online, time},
 };
-use evolos_actions::JobId;
 use evolos_elements::paint::Shape;
 use evolos_protocol::{
     End, Key, ModelEvent, ModelRequest, ViewsEvent, ViewsRequest, WebRequest, keys,
@@ -275,12 +274,31 @@ fn a_crash_ends_only_the_view() {
     assert!(effects.contains(&stop));
     assert_eq!(closed(&effects), [0; 0], "the manager knows it already");
     assert!(app.kept.called("example").is_some());
-    assert_eq!(app.can_do(JobId::OpenAgain), Ok(JobId::OpenAgain));
-    app.begin_job(JobId::OpenAgain);
-    assert!(app.can_do(JobId::OpenAgain).is_err(), "it opens");
+    click(&mut app, Action::OpenAgain);
     let effects = caused(&mut app);
     assert_eq!(opened(&effects), [0]);
     assert!(matches!(told(&effects, 0)[0], ToView::Open { .. }));
+}
+
+/// Somebody writes it in the line below the view.
+#[test]
+fn a_sentence_opens_a_view_again_that_stopped() {
+    let mut app = with_page();
+    caused(&mut app);
+    click(&mut app, Action::Write);
+    enter(&mut app, "open the view again");
+    let hint = app.hint.as_ref().map(|hint| hint.0.as_str());
+    assert_eq!(hint, Some("No view on the screen has stopped."));
+    assert_eq!(opened(&caused(&mut app)), [0; 0]);
+
+    app.view_lost(0);
+    caused(&mut app);
+    assert!(is_shown(&mut app, Action::OpenAgain));
+    click(&mut app, Action::Write);
+    enter(&mut app, "open the view again");
+    assert_eq!(opened(&caused(&mut app)), [0]);
+    assert!(!is_shown(&mut app, Action::OpenAgain));
+    assert!(app.messages.is_empty(), "no model hears of it");
 }
 
 #[test]

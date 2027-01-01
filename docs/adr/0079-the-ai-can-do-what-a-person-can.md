@@ -71,6 +71,8 @@ Later on the same day, EvolOS had more actions, and list and tree worked togethe
 
 **What only a few people need is looked up as well.** The jobs of a unit of computers, such as leaving or ending it, have no name that somebody chose, but every question would pay for their descriptions. So they are a subject of their own. A person who writes them needs no model.
 
+**A call can say what the dialog should have.** Who asks to call the balcony light "Terrace" does not want to type it again. So a strong model gives the new name, the tags, the pin, the output of another device, the group or the Wi-Fi with its call. It stands in the dialog, and a person agrees or changes it. If it does not fit, the dialog opens as if nobody had said it. Whether a switch can do harm, only a person says. This needs no further request, so it comes before steps in which the model sees each result. In a try with Mistral Medium on 2027-01-01, three sentences with such a text brought it along, and one without left it out.
+
 The measurement can be repeated: [`tree_tests.rs`](../../services/model/src/engine/tree_tests.rs). Most messages are no orders and end after the first check.
 
 ## Alternatives

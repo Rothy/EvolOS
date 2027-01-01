@@ -3,6 +3,7 @@
 
 use alloc::{format, string::String, vec::Vec};
 use evolos_actions::{Call, Missed, PickId, may_be_later, the_one};
+use evolos_device::PublicKey;
 use evolos_devices_view::{Called, DeviceWish};
 use evolos_player_view::Wish;
 use evolos_protocol::{DeviceIds, Updates};
@@ -26,6 +27,8 @@ enum At {
     Device(DeviceIds),
     /// It is paired, or another computer of the unit.
     Owned(Called),
+    /// A sensor or switch of a paired device, and its exact name.
+    Connection(PublicKey, String),
     /// The exact name.
     Cell(String),
 }
@@ -114,6 +117,7 @@ pub(crate) const fn card_of(id: PickId) -> (&'static str, &'static str) {
         PickId::RenameDevice => ("Change the name of this device?", "Change it"),
         PickId::TagDevice => ("Change the tags of this device?", "Change them"),
         PickId::AddConnection => ("Add a connection to this device?", "Add it"),
+        PickId::ChangeConnection => ("Change this connection?", "Change it"),
         PickId::UseOutput => ("Let this device use another one?", "Choose"),
         PickId::MoveDevice => ("Change the Wi-Fi of this device?", "Change it"),
         PickId::UpdatesAlone => ("Let this device get new firmware by itself?", "Let it"),
@@ -172,6 +176,11 @@ impl App {
                 let at = At::Wifi(wifi);
                 Named { name, at }
             }
+            PickId::ChangeConnection => {
+                let (device, it, name) = self.devices.connection_called(name)?;
+                let at = At::Connection(device, it);
+                Named { name, at }
+            }
             PickId::RestartCell => {
                 let name = self.cell_called(name)?;
                 let at = At::Cell(name.clone());
@@ -184,7 +193,18 @@ impl App {
                 Named { name, at }
             }
             _ if let Some(wish) = device_wish(id) => {
-                let (it, name) = self.devices.called(name)?;
+                let (it, name) = self.devices.called_for(name, wish)?;
+                // Tried with a real model: it took the heater of the balcony for the balcony.
+                if let (DeviceWish::Remove, Called::Device(device)) = (wish, it)
+                    && let Some((part, name)) = self.devices.part_in(device, &self.asked)
+                {
+                    let at = At::Connection(device, part);
+                    self.named = Some(Named {
+                        name: short(name),
+                        at,
+                    });
+                    return Ok(Call::Choose(PickId::ChangeConnection));
+                }
                 self.devices.steps_to(it, wish)?;
                 let at = At::Owned(it);
                 Named { name, at }
@@ -289,6 +309,7 @@ impl App {
             (PickId::RenameDevice, _) => format!("Here you change the name of {name}."),
             (PickId::TagDevice, _) => format!("Here you change the tags of {name}."),
             (PickId::AddConnection, _) => format!("Here you add a connection to {name}."),
+            (PickId::ChangeConnection, _) => format!("Here you change or remove {name}."),
             (PickId::UseOutput, _) => format!("Here you choose what {name} uses."),
             (PickId::MoveDevice, _) => format!("Here you change the Wi-Fi of {name}."),
         }
@@ -348,6 +369,11 @@ impl App {
                     }
                     None => Err("This cell is gone.".into()),
                 }
+            }
+            At::Connection(device, name) => {
+                self.show_devices("");
+                let steps = self.devices.steps_to_connection(device, &name);
+                steps.map(|steps| self.press_on_devices(steps))
             }
             At::Owned(it) => {
                 let wish = device_wish(id).unwrap_or(DeviceWish::Open);

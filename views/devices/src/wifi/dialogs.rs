@@ -111,7 +111,7 @@ impl Devices {
     fn draw_networks(&self, scene: &mut Scene, scroll: &mut Scroll, wanted: &Wanted) {
         let networks = &self.wifi.networks;
         let place = self.place_of(wanted);
-        let choices = self.choices();
+        let choices = self.wifi_choices();
         let names: Vec<String> = choices
             .iter()
             .map(|name| crate::words::plain(name))

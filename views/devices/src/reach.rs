@@ -24,10 +24,12 @@ buttons!(Action {
     Reach::Person => SameDigits, AskAllow, AskAccess, Allowed(..), Allow(..), Agree,
         Accept, ChangeActive;
     Reach::Job(JobId::TagDevices) => AskMore;
-    Reach::Missing => SaveTags, UseDevice(_),
+    // They keep what the dialog says, and a model can have written it there.
+    Reach::Person => SaveTags, Save;
+    Reach::Missing => UseDevice(_),
         UseOutput(_), Join(_),
         Order(_),
-        Choose(_), Save,
+        Choose(_),
         RemoveFunction, SeeScreen, Operate;
 });
 
@@ -35,10 +37,9 @@ buttons!(WifiAct {
     Reach::Picture => Filter(..), EndFilter, Type;
     Reach::Person => Retype(_), Unlock;
     Reach::Job(JobId::ShowDevicesWifi) => Open;
-    Reach::Job(JobId::ChangeDevicesWifi) => Change(_);
-    Reach::Job(JobId::GroupWifi) => AskGroup;
+    Reach::Job(JobId::ChangeDevicesWifi) => Change(_), Choose(_);
+    Reach::Job(JobId::GroupWifi) => AskGroup, Group(_);
     Reach::Job(JobId::RemoveDevicesWifi) => Remove(_);
     Reach::Job(JobId::MoveDevices) => Move(_);
     Reach::Job(JobId::StopMoving) => Stop;
-    Reach::Missing => Group(_), Choose(_);
 });

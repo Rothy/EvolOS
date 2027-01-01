@@ -1077,7 +1077,7 @@ impl Devices {
         }
     }
 
-    fn write_tags(&mut self, text: &str) {
+    pub(crate) fn write_tags(&mut self, text: &str) {
         self.tags.set(text);
         self.tags_problem.clear();
     }

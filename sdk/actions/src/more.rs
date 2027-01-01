@@ -83,6 +83,11 @@ impl Subject {
         all.find(|one| one.0 == self).map_or("", |one| one.1)
     }
 
+    /// Whether its dialogs have something to fill in that somebody can say before.
+    pub(crate) fn takes_proposal(self) -> bool {
+        matches!(self, Subject::Devices | Subject::DeviceGroups)
+    }
+
     /// How a model asks for it.
     pub fn call(self) -> String {
         let name = self.name();

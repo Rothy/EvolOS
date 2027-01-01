@@ -184,6 +184,10 @@ impl App {
             self.change_device(button);
             self.devices.opened_by_words();
         }
+        if let Some(text) = self.proposal.take() {
+            self.devices.propose(&text);
+            self.devices.opened_by_words();
+        }
     }
 
     pub(crate) fn show_unit(&mut self) {

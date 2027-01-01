@@ -272,7 +272,7 @@ impl App {
                 let wish = device_wish(id).unwrap_or(DeviceWish::Open);
                 self.show_devices("");
                 let steps = self.devices.steps_to(it, wish);
-                steps.map(|steps| steps.into_iter().for_each(|step| self.change_device(step)))
+                steps.map(|steps| self.press_on_devices(steps))
             }
         };
         if let Err(problem) = done {

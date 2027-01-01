@@ -303,6 +303,12 @@ impl Devices {
         self.focus = self.opener.filter(|_| is_open && uses_keyboard);
     }
 
+    /// A sentence or the AI opened the dialog, and nobody was on a button. After it, the Tab
+    /// key begins anew.
+    pub fn opened_by_words(&mut self) {
+        self.opener = None;
+    }
+
     fn save_name(&mut self) -> Result<(), String> {
         let name = String::from(self.draft.name.text().trim());
         let Some(device) = self.current() else {

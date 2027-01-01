@@ -178,6 +178,14 @@ impl App {
         begins.iter().any(|begin| plain.starts_with(begin)) && self.devices.named_in(text).is_some()
     }
 
+    /// Does what the buttons do, because somebody wrote or said it.
+    pub(crate) fn press_on_devices(&mut self, buttons: Vec<Change>) {
+        for button in buttons {
+            self.change_device(button);
+            self.devices.opened_by_words();
+        }
+    }
+
     pub(crate) fn show_unit(&mut self) {
         self.show(View::Devices);
         self.devices.act(Change::Back);

@@ -205,7 +205,7 @@ impl App {
             if id != JobId::AutomationHere {
                 self.show_devices("");
             }
-            steps.into_iter().for_each(|step| self.change_device(step));
+            self.press_on_devices(steps);
         }
     }
 

@@ -117,6 +117,8 @@ impl Whole {
                 | AutomationEvent::NetGone(_)
                 | AutomationEvent::Plan(_)
                 | AutomationEvent::PlanGone(_)
+                | AutomationEvent::View { .. }
+                | AutomationEvent::ViewGone(_)
                 | AutomationEvent::NetDevice(_)
                 | AutomationEvent::NetDeviceGone(_) => {}
                 AutomationEvent::Thing(thing) => {

@@ -70,6 +70,20 @@ impl Automation {
                 };
                 (is_possible, Note::PlanNotSaved)
             }
+            AutomationRequest::SaveView { id, number, view } => {
+                let is_possible = match can_save {
+                    true => self.watching.save_view(id, number, view),
+                    false => self.refuse(id),
+                };
+                (is_possible, Note::ViewNotSaved)
+            }
+            AutomationRequest::RemoveView { id, number } => {
+                let is_possible = match can_save {
+                    true => self.watching.remove_view(id, number),
+                    false => self.refuse(id),
+                };
+                (is_possible, Note::ViewNotSaved)
+            }
             AutomationRequest::TryPlan(number) => {
                 let around = Around {
                     things: &self.things,
@@ -312,6 +326,7 @@ impl Automation {
                 let (nets, plans) = self.watching.nets.counted();
                 Note::Nets(nets, plans)
             }
+            Some(About::View) => Note::Views(self.watching.nets.views().len()),
             Some(About::Sensor) | None => Note::Watches(self.watching.known().len()),
         }
     }
@@ -322,6 +337,7 @@ pub(super) fn not_saved(about: Option<About>) -> Note {
         Some(About::Group) => Note::GroupNotSaved,
         Some(About::Net) => Note::NetNotSaved,
         Some(About::Plan) => Note::PlanNotSaved,
+        Some(About::View) => Note::ViewNotSaved,
         Some(About::Sensor) | None => Note::NotSaved,
     }
 }

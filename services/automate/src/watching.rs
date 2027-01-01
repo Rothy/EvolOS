@@ -378,6 +378,7 @@ impl Watching {
                 Some(Said::Group { number, group, .. }) => self.groups.set(number, group),
                 Some(Said::Net { number, net, .. }) => self.nets.set_net(number, net),
                 Some(Said::Plan { number, plan, .. }) => self.nets.set_plan(number, plan),
+                Some(Said::View { number, view, .. }) => self.nets.set_view(number, view),
                 None => {}
             }
             self.for_chat.extend(asked.map(|id| match is_saved {
@@ -576,7 +577,9 @@ impl Watching {
                         let mut groups = group.iter();
                         groups.any(|group| group.members.contains(member))
                     }
-                    Said::Sensor(..) | Said::Net { .. } | Said::Plan { .. } => false,
+                    Said::Sensor(..) | Said::Net { .. } | Said::Plan { .. } | Said::View { .. } => {
+                        false
+                    }
                 })
             };
             self.groups.check_members(is_waiting, |member| {

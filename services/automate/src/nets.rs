@@ -1,16 +1,19 @@
-//! The nets of a person and the plans in them: what they may be, and what the chat has to
-//! hear of them. See docs/adr/0057-the-net-of-automations.md#several-nets
+//! The nets of a person, the plans in them and the views of their rooms: what they may be,
+//! and what the chat has to hear of them. See
+//! docs/adr/0057-the-net-of-automations.md#several-nets
 
 use alloc::{
     collections::{BTreeMap, BTreeSet, VecDeque},
     vec::Vec,
 };
-use evolos_protocol::{AutomationEvent, KnownPlan, LastRun, Net, Plan, PlanState, in_parts};
+use evolos_protocol::{
+    AutomationEvent, KnownPlan, LastRun, Net, Plan, PlanState, RoomView, in_parts,
+};
 
 use crate::{
     devices::Devices,
     groups::Arriving,
-    planned::{FIRST, Planned},
+    planned::{FIRST, Planned, SavedViews},
 };
 
 struct OneNet {
@@ -31,6 +34,9 @@ struct OnePlan {
 pub struct Nets {
     nets: BTreeMap<u32, OneNet>,
     plans: BTreeMap<u32, OnePlan>,
+    /// Nothing here depends on them. They are only kept.
+    views: SavedViews,
+    last_view: u32,
     /// The last numbers that were given, also if what got them is gone or never was saved.
     last_net: u32,
     last_plan: u32,
@@ -43,6 +49,10 @@ pub struct Nets {
     /// Not there any more, but the chat still knows them.
     gone_nets: BTreeSet<u32>,
     gone_plans: BTreeSet<u32>,
+    changed_views: BTreeSet<u32>,
+    gone_views: BTreeSet<u32>,
+    /// The views that the chat knows.
+    shown_views: BTreeSet<u32>,
     /// Those that run have to follow.
     pub has_new_plans: bool,
     /// How many nets and plans the log knows.
@@ -58,6 +68,8 @@ impl Default for Nets {
         Nets {
             nets: BTreeMap::from([(FIRST, first)]),
             plans: BTreeMap::new(),
+            views: SavedViews::new(),
+            last_view: 0,
             last_net: FIRST,
             last_plan: 0,
             devices: Devices::default(),
@@ -67,6 +79,9 @@ impl Default for Nets {
             changed_plans: BTreeSet::new(),
             gone_nets: BTreeSet::new(),
             gone_plans: BTreeSet::new(),
+            changed_views: BTreeSet::new(),
+            gone_views: BTreeSet::new(),
+            shown_views: BTreeSet::new(),
             has_new_plans: false,
             counted: (1, 0),
         }
@@ -102,6 +117,12 @@ impl Nets {
         Some(given)
     }
 
+    pub fn number_for_view(&mut self, number: Option<u32>) -> Option<u32> {
+        let given = number.or_else(|| self.last_view.checked_add(1))?;
+        self.last_view = self.last_view.max(given);
+        Some(given)
+    }
+
     /// What counts now.
     pub fn known(&self) -> Planned {
         let nets = self.nets.iter();
@@ -115,6 +136,8 @@ impl Nets {
                 .map(|(number, one)| (*number, one.plan.clone()))
                 .collect(),
             last_plan: self.last_plan,
+            views: self.views.clone(),
+            last_view: self.last_view,
             ..Planned::default()
         }
     }
@@ -127,7 +150,11 @@ impl Nets {
         self.plans.iter().map(|(number, one)| (*number, &one.plan))
     }
 
-    /// This is saved. `None` ends it, and all its plans.
+    pub fn views(&self) -> &SavedViews {
+        &self.views
+    }
+
+    /// This is saved. `None` ends it, and all its plans and views.
     pub fn set_net(&mut self, number: u32, net: Option<Net>) {
         let is_known = self.nets.remove(&number).is_some_and(|old| old.is_known);
         if let Some(net) = net {
@@ -142,6 +169,24 @@ impl Nets {
         let own = self.plans.iter().filter(|(_, one)| one.plan.net == number);
         let own: Vec<u32> = own.map(|(number, _)| *number).collect();
         own.into_iter().for_each(|plan| self.set_plan(plan, None));
+        let own = self.views.iter().filter(|(_, view)| view.net == number);
+        let own: Vec<u32> = own.map(|(number, _)| *number).collect();
+        own.into_iter().for_each(|view| self.set_view(view, None));
+    }
+
+    pub fn set_view(&mut self, number: u32, view: Option<RoomView>) {
+        match view {
+            Some(view) => {
+                self.views.insert(number, view);
+                self.changed_views.insert(number);
+            }
+            None => {
+                self.views.remove(&number);
+                if self.shown_views.remove(&number) {
+                    self.gone_views.insert(number);
+                }
+            }
+        }
     }
 
     pub fn set_plan(&mut self, number: u32, plan: Option<Plan>) {
@@ -171,6 +216,7 @@ impl Nets {
     pub fn remember(&mut self, new: Planned) {
         self.last_net = self.last_net.max(new.last_net);
         self.last_plan = self.last_plan.max(new.last_plan);
+        self.last_view = self.last_view.max(new.last_view);
         let known = self.known();
         // First the new ones, because plans can change to them.
         for (number, net) in &new.nets {
@@ -183,6 +229,14 @@ impl Nets {
                 self.set_plan(*number, Some(plan.clone()));
             }
         }
+        for (number, view) in &new.views {
+            if known.views.get(number) != Some(view) {
+                self.set_view(*number, Some(view.clone()));
+            }
+        }
+        let gone = known.views.keys();
+        let gone = gone.filter(|number| !new.views.contains_key(number));
+        gone.for_each(|number| self.set_view(*number, None));
         let gone = known
             .plans
             .keys()
@@ -224,10 +278,13 @@ impl Nets {
         self.devices.chat_connected();
         self.gone_nets.clear();
         self.gone_plans.clear();
+        self.gone_views.clear();
+        self.shown_views.clear();
         self.nets.values_mut().for_each(|one| one.is_known = false);
         self.plans.values_mut().for_each(|one| one.shown = None);
         self.changed_nets = self.nets.keys().copied().collect();
         self.changed_plans = self.plans.keys().copied().collect();
+        self.changed_views = self.views.keys().copied().collect();
     }
 
     /// Nobody waits for the rest any more, and nobody says it.
@@ -245,14 +302,17 @@ impl Nets {
         self.leaving.pop_front()
     }
 
-    /// The devices, then the nets and then their plans, so the chat knows what each one is
-    /// about.
+    /// The devices, then the nets and then their plans and views, so the chat knows what each
+    /// one is about.
     pub fn next_for_chat(&mut self) -> Option<AutomationEvent> {
         if self.is_telling() {
             return self.next_part();
         }
         if let Some(number) = self.gone_plans.pop_first() {
             return Some(AutomationEvent::PlanGone(number));
+        }
+        if let Some(number) = self.gone_views.pop_first() {
+            return Some(AutomationEvent::ViewGone(number));
         }
         // A plan that the chat still has in this net can be in another one now, and has to
         // go there first.
@@ -290,6 +350,12 @@ impl Nets {
             if one.shown.as_ref() != Some(&known) {
                 one.shown = Some(known.clone());
                 return Some(AutomationEvent::Plan(known));
+            }
+        }
+        while let Some(number) = self.changed_views.pop_first() {
+            if let Some(view) = self.views.get(&number).cloned() {
+                self.shown_views.insert(number);
+                return Some(AutomationEvent::View { number, view });
             }
         }
         None

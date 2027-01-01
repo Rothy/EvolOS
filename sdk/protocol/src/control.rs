@@ -106,7 +106,7 @@ pub const MAX_WISHES: usize = 4;
 /// The first byte of what Automation of this version keeps with
 /// [`ControlRequest::Keep`]. With another one, it is from another version, and
 /// Automation does not write over it.
-pub const STATE_FORM: u8 = 4;
+pub const STATE_FORM: u8 = 5;
 
 /// From this one up to [`STATE_FORM`], this version reads them all.
 pub const OLDEST_STATE_FORM: u8 = 1;

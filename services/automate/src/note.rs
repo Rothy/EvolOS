@@ -33,6 +33,9 @@ pub enum Note {
     Nets(usize, usize),
     NetNotSaved,
     PlanNotSaved,
+    /// How many views of the rooms somebody keeps.
+    Views(usize),
+    ViewNotSaved,
     /// The plan with this number switches so many outputs on, or off.
     PlanSwitches(u32, bool, usize),
     /// It started, but there is nothing that it may switch.
@@ -77,6 +80,8 @@ impl fmt::Display for Note {
             Note::Nets(nets, plans) => write!(f, "nets: {nets}, plans: {plans}"),
             Note::NetNotSaved => f.write_str("a net was not saved"),
             Note::PlanNotSaved => f.write_str("a plan was not saved"),
+            Note::Views(count) => write!(f, "views: {count}"),
+            Note::ViewNotSaved => f.write_str("a view was not saved"),
             Note::PlanSwitches(plan, true, count) => write!(f, "plan {plan} turns on: {count}"),
             Note::PlanSwitches(plan, false, count) => write!(f, "plan {plan} turns off: {count}"),
             Note::PlanCannot(plan) => write!(f, "plan {plan} may switch nothing"),

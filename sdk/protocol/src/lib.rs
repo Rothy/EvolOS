@@ -36,6 +36,7 @@ mod player;
 mod purpose;
 mod radio;
 mod remote;
+mod room_view;
 mod seed;
 mod serial;
 mod session;
@@ -141,6 +142,9 @@ pub use remote::{
     Choice, LEVEL_OF_HANDS, LEVEL_OF_SCREEN, MAX_CELL_NAME, MAX_VERSION, MOST_FAILED, PcOrder,
     PcSays, PcState, RemoteAnswer, RemoteChoice, RemoteQuestion, RemoteRefusal, RemoteWish, What,
     version_text,
+};
+pub use room_view::{
+    MAX_ROOM_PARTS, MAX_ROOM_VIEW_NAME, MAX_ROOM_VIEWS, MOST_LARGER, RoomPart, RoomView,
 };
 pub use seed::Seed;
 pub use serial::{MAX_SERIAL, MAX_WRITES, SerialEvent, SerialRequest};

@@ -1,5 +1,5 @@
-//! What was wanted last from each thing, what each sensor is for, the groups, the nets and
-//! their plans. Device management saves it and gives it back after a restart or on another EvolOS. It is
+//! What was wanted last from each thing, what each sensor is for, the groups, the nets with
+//! their plans, and the views. Device management saves it and gives it back after a restart or on another EvolOS. It is
 //! only compared and switches nothing.
 
 use alloc::{
@@ -23,6 +23,7 @@ use crate::{
 const FORM: u8 = STATE_FORM;
 /// What a state does not have is left out as before there was any, so an older EvolOS
 /// beside this one can read it too.
+const FORM_WITHOUT_VIEWS: u8 = 4;
 const FORM_WITHOUT_NETS: u8 = 3;
 const FORM_WITHOUT_GROUPS: u8 = 2;
 const FORM_WITHOUT_PURPOSES: u8 = 1;
@@ -324,7 +325,11 @@ fn write(saved: &Saved) -> Vec<u8> {
     let purposes: Vec<&Purpose> = saved.purposes.values().collect();
     let has_nets = saved.planned.is_worth_saving();
     let written = if has_nets {
-        postcard::to_allocvec(&(FORM, &saved.notes, purposes))
+        let form = match saved.planned.has_views() {
+            true => FORM,
+            false => FORM_WITHOUT_VIEWS,
+        };
+        postcard::to_allocvec(&(form, &saved.notes, purposes))
     } else if saved.has_groups() {
         postcard::to_allocvec(&(FORM_WITHOUT_NETS, &saved.notes, purposes))
     } else if !purposes.is_empty() {
@@ -335,8 +340,7 @@ fn write(saved: &Saved) -> Vec<u8> {
     let mut data = written.expect("it can always be written");
     data.extend(write_groups(saved));
     if has_nets {
-        let written = postcard::to_allocvec(&saved.planned);
-        data.extend(written.expect("it can always be written"));
+        data.extend(saved.planned.write());
     }
     data
 }
@@ -367,11 +371,11 @@ fn read(data: &[u8]) -> Result<Saved, Unreadable> {
         _ => read_all::<Purpose>(rest, MOST_PURPOSES)?,
     };
     let (groups, last_group, rest) = match *form {
-        FORM_WITHOUT_NETS | FORM => read_groups(rest)?,
+        FORM_WITHOUT_NETS | FORM_WITHOUT_VIEWS | FORM => read_groups(rest)?,
         _ => (Numbered::new(), 0, rest),
     };
     let (planned, rest) = match *form {
-        FORM => planned::read(rest)?,
+        FORM_WITHOUT_VIEWS | FORM => planned::read(rest, *form == FORM)?,
         _ => (Planned::default(), rest),
     };
     let is_good = notes.iter().all(|(id, _)| id.name.len() <= MAX_NAME)
@@ -537,7 +541,7 @@ mod tests {
 
             with.planned.last_plan = 1;
             let data = write(&with);
-            assert_eq!(data[0], FORM);
+            assert_eq!(data[0], FORM_WITHOUT_VIEWS);
             assert_eq!(read(&data), Ok(with.clone()));
             assert!(memory.keep(with, false));
         }

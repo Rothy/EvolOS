@@ -49,10 +49,11 @@ def choose_by_name(guest: Guest, person, network: MusicNetwork) -> None:
 
     # A name that is not there does nothing.
     server.first = [call("remove_model", "another-model")]
-    asked = len(server.conversations)
+    lines = person.look().answer_lines()
     person.ask("Away with the other one")
-    person.wait("the question", lambda _: len(server.conversations) > asked)
-    assert not person.look().shows_question()
+    # With a card open, this line is not seen and the scene fails.
+    person.wait("that there is no such model", lambda now: now.answer_lines() == lines + 1)
+    assert not person.look().shows_question(), "a card for a model that is not there"
 
     server.first = [call("remove_model", NAME)] * 2
     for agrees in (False, True):

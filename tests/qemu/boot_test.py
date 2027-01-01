@@ -1968,7 +1968,7 @@ SCENES = [
         lambda: MusicNetwork(REMOTE_LIST),
     ),
     (
-        "opens a device whose name a stronger model says, and removes it only after a yes",
+        "opens and renames a device whose name a stronger model says, and removes it only after a yes",
         name_a_device,
         {"answer": LIST},
         lambda: FakeNetwork(server=ModelServer(REMOTE_LIST), device=FakeDevice()),

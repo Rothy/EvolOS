@@ -1,4 +1,5 @@
-"""A strong model plays music, removes an AI model and opens a device, all by their names."""
+"""A strong model plays music, removes an AI model, and opens and renames a device, all by
+their names."""
 
 import json
 
@@ -24,8 +25,8 @@ class MusicNetwork(FakeNetwork):
         self.music.stop()
 
 
-def call(what: str, name: str) -> list[str]:
-    return [json.dumps({"name": "choose", "arguments": {"what": what, "name": name}})]
+def call(what: str, name: str, **more: str) -> list[str]:
+    return [json.dumps({"name": "choose", "arguments": {"what": what, "name": name, **more}})]
 
 
 def look_up(about: str) -> list[str]:
@@ -91,14 +92,14 @@ def name_a_device(guest: Guest, person, network: FakeNetwork) -> None:
 
 
 def open_and_remove(guest: Guest, person, server: ModelServer) -> None:
-    from boot_test import BOOT_TIMEOUT, PINK, Picture, choose_strong_model
+    from boot_test import BOOT_TIMEOUT, PINK, REPLY_TIMEOUT, Picture, choose_strong_model
 
     guest.expect("[devices] found 1 devices", BOOT_TIMEOUT)
     choose_strong_model(guest, person, server, is_new=False)
     chat = person.look().header()
 
-    def asks(text: str, what: str) -> None:
-        server.first = [look_up("devices"), call(what, "balcony")]
+    def asks(text: str, what: str, name: str, **more: str) -> None:
+        server.first = [look_up("devices"), call(what, name, **more)]
         person.ask(text)
 
     def shows_page(now: Picture) -> bool:
@@ -110,11 +111,31 @@ def open_and_remove(guest: Guest, person, server: ModelServer) -> None:
             person.look()
         person.wait("the chat", lambda now: now.header() == chat)
 
-    asks("Where do I see the one outside?", "open_device")
-    person.wait("the page of the device", shows_page)
-    back_to_chat(2)
+    def is_there(name: str) -> None:
+        asks("Where do I see the one outside?", "open_device", name)
+        person.wait(f"the page of {name}", shows_page)
+        back_to_chat(2)
+
+    # Nobody finds a device with this name, so the chat stays and says it in one line.
+    lines = person.look().answer_lines()
+    asks("Where is the one outside?", "open_device", "terrace")
+    person.wait("that there is none", lambda now: now.answer_lines() == lines + 1)
+    assert person.look().header() == chat
+
+    # The new name stands in the dialog already, so nobody types it.
     for agrees in (False, True):
-        asks("I gave the one outside away", "remove_device")
+        asks("The one outside is my terrace now", "rename_device", "balcony", value="Terrace")
+        person.wait("the dialog", Picture.shows_question_above_view)
+        person.look()
+        log = len(guest.output)
+        guest.key("ret" if agrees else "esc")
+        person.wait("the page", lambda now: shows_page(now) and not now.shows_question_above_view())
+        if agrees:
+            guest.expect("[storage] saved the list of devices", REPLY_TIMEOUT, log)
+        back_to_chat(2)
+        is_there("terrace" if agrees else "balcony")
+    for agrees in (False, True):
+        asks("I gave the one outside away", "remove_device", "terrace")
         person.wait("the question", Picture.shows_question_above_view)
         person.look()
         if agrees:
@@ -127,9 +148,9 @@ def open_and_remove(guest: Guest, person, server: ModelServer) -> None:
             person.wait("the page as before", shows_page)
             back_to_chat(2)
 
-    # Nobody finds it any more, so the chat stays.
-    lines = person.look().answer_lines()
-    asks("Where is the one outside?", "open_device")
-    person.wait("that it is gone", lambda now: now.answer_lines() == lines + 1)
-    assert person.look().header() == chat
+    # It is gone. By now the conversation is longer than the screen, so its lines say nothing.
+    asked = len(server.conversations)
+    asks("Where is the one outside?", "open_device", "terrace")
+    person.wait("both answers", lambda _: len(server.conversations) == asked + 2)
+    assert person.look().header() == chat, "a page for a device that is gone"
     person.shut_down()

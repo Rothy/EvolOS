@@ -4,6 +4,7 @@
 
 extern crate alloc;
 
+mod called;
 pub mod clock;
 mod disks;
 mod drivers;
@@ -31,6 +32,7 @@ mod values;
 mod view;
 mod wifi;
 
+pub use called::{ModelAt, ModelWish};
 pub use drivers::{DriverState, KeptDriver, Origin, listed::Search};
 pub use jobs::section_of;
 pub use marks::{Mark, Marked};

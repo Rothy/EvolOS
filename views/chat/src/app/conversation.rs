@@ -8,13 +8,14 @@ use crate::{
     devices::Ordered,
     line::without_frame,
     made::Built,
+    things::is_later_without,
     wish::{self, sentence},
 };
 use alloc::{
     format,
     string::{String, ToString},
 };
-use evolos_actions::{Answer, Call, Consent, may_be_call, view_name};
+use evolos_actions::{Answer, Call, Consent, argument_name, is_name_in, may_be_call};
 use evolos_protocol::{End, ModelEvent, ModelRequest, Speed, parts};
 
 impl App {
@@ -197,8 +198,10 @@ impl App {
         let call = call.filter(|_| !self.in_words && has_room);
         let call = call.ok_or_else(|| wish::UNUSABLE.into());
         let call = call.and_then(|call| self.with_device(call, &self.asked));
+        let name = argument_name(&written);
+        let call = call.and_then(|call| self.with_name(call, name.as_deref()));
         if call == Ok(Call::OpenView) {
-            return self.open_called(&view_name(&written).unwrap_or_default());
+            return self.open_called(&name.unwrap_or_default());
         }
         if let Ok(call @ (Call::UseView | Call::ChangeView)) = call {
             return self.act_in_view(call, &written);
@@ -222,6 +225,15 @@ impl App {
                 (is_strong || wish::is_named(*call, &self.asked))
                     && call.consent() != Consent::Always
                     && !self.asked_for_later()
+            }
+            // Who wrote the name means exactly this one.
+            Ok(call @ Call::Choose(_)) => {
+                let is_strong = self.setup.models.writer.is_some();
+                let name = name.as_deref().unwrap_or_default();
+                let is_written = is_name_in(name, &self.asked);
+                (is_strong || is_written)
+                    && call.consent() != Consent::Always
+                    && !is_later_without(name, &self.asked)
             }
             Ok(call) => wish::is_named(*call, &self.asked),
             Err(_) => false,

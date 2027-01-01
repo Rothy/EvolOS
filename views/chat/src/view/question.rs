@@ -24,6 +24,7 @@ use crate::{
     app::{Action, App, Question},
     orders::texts_of,
     settings::agreed_to,
+    things::card_of,
     web::Asked,
 };
 
@@ -72,6 +73,10 @@ impl App {
                     facts.extend((!about.is_empty()).then(|| ("Connected", about.into())));
                 }
                 facts
+            }
+            Question::Call(Call::Choose(_)) => {
+                let named = self.named.iter();
+                named.map(|named| ("Name", named.name.clone())).collect()
             }
             _ => vec![],
         };
@@ -152,6 +157,10 @@ impl App {
                         let texts = texts_of(id);
                         let button = (Action::Run(call), texts.button, Look::Strong);
                         (texts.question, texts.note, button)
+                    }
+                    Call::Choose(id) => {
+                        let (title, label) = card_of(id);
+                        (title, "", (Action::Run(call), label, Look::Strong))
                     }
                     Call::Set(..) => ("Change this setting?", value.as_str(), use_it),
                     Call::Undo => ("Take the last change back?", "", use_it),

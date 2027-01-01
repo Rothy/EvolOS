@@ -14,6 +14,7 @@ mod computer;
 mod devices;
 mod job;
 mod page;
+mod pick;
 mod plan;
 mod reach;
 mod setting;
@@ -29,6 +30,7 @@ pub use devices::{
 };
 pub use job::{JOBS, Job, JobId, job_wish};
 pub use page::{PAGES, Page, PageId, page_wish};
+pub use pick::{PICKS, Pick, PickId, is_name_in};
 pub use plan::{
     AUTOMATION_ACTIONS, NoWish, OneDay, PlanWish, StartWish, about_automation, asks_for_answer,
     is_about_plans, is_only_once, may_be_later, may_be_plan, names_state, plan_wish, wanted_plan,
@@ -47,6 +49,7 @@ use evolos_protocol::{Address, Addressing};
 use evolos_zones::{Zone, named};
 use job::DO;
 use page::OPEN_PAGE;
+use pick::CHOOSE;
 use plan::{CHANGE_AUTOMATION, MAKE_AUTOMATION, REMOVE_AUTOMATION};
 use serde::{Deserialize, Deserializer, de::Error};
 use serde_json::Value;
@@ -90,6 +93,8 @@ pub enum Kind {
     Page,
     /// The name of one of the [`JOBS`].
     Job,
+    /// The name of one of the [`PICKS`].
+    Pick,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -114,7 +119,7 @@ const LAYOUTS: &[Choice] = &[
 
 const OPEN_VIEW: &str = "open_view";
 
-pub static ACTIONS: [Action; 16] = [
+pub static ACTIONS: [Action; 17] = [
     Action {
         name: "set_keyboard",
         description: "Switches the keyboard layout of this computer, also if letters are mixed up \
@@ -234,6 +239,24 @@ pub static ACTIONS: [Action; 16] = [
         }],
     },
     Action {
+        name: CHOOSE,
+        description: "Does one of these with something that has a name",
+        parameters: &[
+            Parameter {
+                name: "what",
+                description: "",
+                kind: Kind::Pick,
+                required: true,
+            },
+            Parameter {
+                name: "name",
+                description: "Its name, as the user wrote it",
+                kind: Kind::Text,
+                required: true,
+            },
+        ],
+    },
+    Action {
         name: CHANGE_SETTING,
         description: "Changes a setting of this computer",
         parameters: &[
@@ -296,12 +319,14 @@ impl Parameter {
             Kind::Setting => ("string", format!(", \"enum\": [{}]", setting::names())),
             Kind::Page => ("string", format!(", \"enum\": [{}]", page::names())),
             Kind::Job => ("string", format!(", \"enum\": [{}]", job::names())),
+            Kind::Pick => ("string", format!(", \"enum\": [{}]", pick::names())),
             _ => ("string", String::new()),
         };
         let description = match self.kind {
             Kind::Setting => setting::descriptions(),
             Kind::Page => page::descriptions(),
             Kind::Job => job::descriptions(),
+            Kind::Pick => pick::descriptions(),
             _ => self.description.into(),
         };
         format!(
@@ -459,7 +484,7 @@ pub enum Call {
     ShowHardware,
     /// A view for what the user wrote.
     MakeTool,
-    /// The one that [`view_name`] finds in the answer.
+    /// The one that [`argument_name`] finds in the answer.
     OpenView,
     /// Does the steps that [`view_steps`] finds in the answer.
     UseView,
@@ -477,6 +502,8 @@ pub enum Call {
     ShowCamera,
     OpenPage(PageId),
     Do(JobId),
+    /// With what [`argument_name`] finds in the answer.
+    Choose(PickId),
     Set(SettingId, Change),
     /// Takes the last change of a setting back.
     Undo,
@@ -518,6 +545,7 @@ impl Call {
             Call::ShowCamera => SHOW_CAMERA,
             Call::OpenPage(_) => OPEN_PAGE,
             Call::Do(_) => DO,
+            Call::Choose(_) => CHOOSE,
             Call::Set(..) => CHANGE_SETTING,
             Call::Undo => UNDO,
             Call::Restart => "restart",
@@ -552,6 +580,7 @@ impl Call {
             | Call::Set(..)
             | Call::Undo => Consent::ForOthers,
             Call::Do(id) => id.job().consent,
+            Call::Choose(id) => id.pick().consent,
             Call::SetAddress(_) | Call::Restart | Call::ShutDown => Consent::Always,
         }
     }
@@ -584,8 +613,8 @@ pub fn read(answer: &str) -> Answer {
     }
 }
 
-/// What a model calls the view that it wants to open.
-pub fn view_name(answer: &str) -> Option<String> {
+/// The name in an answer: of the view that a model wants to open, or of what it chose.
+pub fn argument_name(answer: &str) -> Option<String> {
     let written = written(answer)??;
     written.argument("name").map(String::from)
 }
@@ -728,6 +757,10 @@ impl Written {
             SHOW_CAMERA => Some(Call::ShowCamera),
             OPEN_PAGE => page::called(self.argument("page")?).map(Call::OpenPage),
             DO => job::called(self.argument("what")?).map(Call::Do),
+            CHOOSE => {
+                self.argument("name")?;
+                pick::called(self.argument("what")?).map(Call::Choose)
+            }
             CHANGE_SETTING => {
                 let (id, change) =
                     setting::called(self.argument("setting")?, self.arguments.get("value"))?;
@@ -827,6 +860,10 @@ mod tests {
                 Answer::Call(Call::Do(JobId::NextSong)),
             ),
             (
+                r#"{"what": "play_song", "name": "Blue in Green"}"#,
+                Answer::Call(Call::Choose(PickId::PlaySong)),
+            ),
+            (
                 r#"{"setting": "volume", "value": "louder"}"#,
                 Answer::Call(Call::Set(SettingId::Volume, Change::More)),
             ),
@@ -847,14 +884,14 @@ mod tests {
     fn a_view_needs_a_name() {
         let call = r#"{"name": "open_view", "arguments": {"name": "Amazon prices"}}"#;
         for answer in [call.into(), format!("{MARK}{call}{END_MARK}")] {
-            assert_eq!(view_name(&answer).as_deref(), Some("Amazon prices"));
+            assert_eq!(argument_name(&answer).as_deref(), Some("Amazon prices"));
         }
         for arguments in ["{}", r#"{"name": ""}"#, r#"{"name": null}"#] {
             let answer = format!(r#"{{"name": "open_view", "arguments": {arguments}}}"#);
             assert_eq!(read(&answer), Answer::Unusable, "{answer}");
-            assert_eq!(view_name(&answer), None);
+            assert_eq!(argument_name(&answer), None);
         }
-        assert_eq!(view_name("Amazon is a shop"), None);
+        assert_eq!(argument_name("Amazon is a shop"), None);
     }
 
     #[test]
@@ -876,7 +913,11 @@ mod tests {
             for parameter in action.parameters {
                 let property = &properties[parameter.name];
                 assert_eq!(property["type"], "string");
-                if !matches!(parameter.kind, Kind::Setting | Kind::Page | Kind::Job) {
+                let is_list = matches!(
+                    parameter.kind,
+                    Kind::Setting | Kind::Page | Kind::Job | Kind::Pick
+                );
+                if !is_list {
                     assert_eq!(property["description"], parameter.description);
                 }
                 let is_required = required.contains(&parameter.name.into());

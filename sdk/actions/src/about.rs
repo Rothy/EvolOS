@@ -6,12 +6,13 @@ use crate::{
     ACTIONS, Action, OPEN_VIEW,
     job::DO,
     page::OPEN_PAGE,
+    pick::CHOOSE,
     setting::{CHANGE_SETTING, UNDO},
 };
 
 /// The small model takes other orders for one to open a view, so it learns how to do that only
 /// together with the names of the views. For the others, its place for orders has no room.
-const NOT_AMONG_ORDERS: [&str; 5] = [OPEN_VIEW, OPEN_PAGE, DO, CHANGE_SETTING, UNDO];
+const NOT_AMONG_ORDERS: [&str; 6] = [OPEN_VIEW, OPEN_PAGE, DO, CHOOSE, CHANGE_SETTING, UNDO];
 
 const WHO: &str = "You are the friendly assistant built into EvolOS, a free, open source \
     operating system with its own kernel, made by a community.";

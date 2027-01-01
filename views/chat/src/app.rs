@@ -51,6 +51,7 @@ use crate::{
     share::Sharing,
     shelf::Shelf,
     shown::Shown,
+    things::Named,
     unlock::Unlock,
     upcycling::{Lookup, helper::Helpers},
     web::Web,
@@ -381,6 +382,8 @@ pub struct App {
     pub(crate) asked: String,
     /// What the model does not know yet: the last order and what came of it.
     pub(crate) did: Option<String>,
+    /// The song or the model that the next step is about, see `things`.
+    pub(crate) named: Option<Named>,
     /// What a model is doing in an open view.
     pub(crate) steps: Option<crate::line::Steps>,
     /// The user wants an answer to it and no tool.
@@ -512,6 +515,7 @@ impl App {
             history_open: false,
             asked: String::new(),
             did: None,
+            named: None,
             steps: None,
             in_words: false,
             shown: None,

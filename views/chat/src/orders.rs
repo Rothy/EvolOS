@@ -112,6 +112,9 @@ impl App {
             let title = page.page().title;
             return format!("{title} is not on this PC yet. EvolOS can add it.");
         }
+        if let Call::Choose(id) = call {
+            return self.told_of(id, is_named);
+        }
         sentence(call, is_named)
     }
 

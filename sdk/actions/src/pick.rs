@@ -1,0 +1,108 @@
+//! What EvolOS does with something that has a name, such as a song. The view that lists such
+//! things finds the right one. A new kind comes into [`PICKS`].
+
+use alloc::{format, string::String, vec::Vec};
+
+use crate::{Consent, words};
+
+pub const CHOOSE: &str = "choose";
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum PickId {
+    PlaySong,
+    UseModel,
+    RemoveModel,
+}
+
+#[derive(Debug)]
+pub struct Pick {
+    pub id: PickId,
+    /// In a call.
+    pub name: &'static str,
+    /// For a model.
+    pub description: &'static str,
+    pub consent: Consent,
+}
+
+pub static PICKS: [Pick; 3] = [
+    Pick {
+        id: PickId::PlaySong,
+        name: "play_song",
+        description: "plays music from a stick, by words of its title or folder",
+        consent: Consent::ForOthers,
+    },
+    Pick {
+        id: PickId::UseModel,
+        name: "use_model",
+        description: "lets the AI model with this name answer, and offers to load it if it is missing",
+        consent: Consent::ForOthers,
+    },
+    Pick {
+        id: PickId::RemoveModel,
+        name: "remove_model",
+        description: "removes the AI model with this name, after the user agreed",
+        consent: Consent::Always,
+    },
+];
+
+impl PickId {
+    pub fn pick(self) -> &'static Pick {
+        let mut all = PICKS.iter();
+        all.find(|one| one.id == self).unwrap_or(&PICKS[0])
+    }
+}
+
+/// Whether the user wrote this name. Models make names up.
+pub fn is_name_in(name: &str, text: &str) -> bool {
+    let (name, text) = (words(name), words(text));
+    !name.is_empty() && name.iter().all(|word| text.contains(word))
+}
+
+/// For the enumeration of a tool.
+pub(crate) fn names() -> String {
+    let names = PICKS.iter().map(|one| format!("\"{}\"", one.name));
+    names.collect::<Vec<_>>().join(", ")
+}
+
+pub(crate) fn descriptions() -> String {
+    let all = PICKS.iter();
+    let all = all.map(|one| format!("{}: {}", one.name, one.description));
+    all.collect::<Vec<_>>().join(". ")
+}
+
+pub(crate) fn called(name: &str) -> Option<PickId> {
+    let mut all = PICKS.iter();
+    Some(all.find(|one| one.name == name)?.id)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{Answer, Call, argument_name, read};
+
+    #[test]
+    fn a_thing_needs_a_kind_and_a_name() {
+        for pick in &PICKS {
+            assert_eq!(pick.id.pick().name, pick.name);
+            let what = pick.name;
+            let answer = format!(
+                r#"{{"name": "{CHOOSE}", "arguments": {{"what": "{what}", "name": "Blue in Green"}}}}"#
+            );
+            assert_eq!(read(&answer), Answer::Call(Call::Choose(pick.id)));
+            assert_eq!(Call::Choose(pick.id).consent(), pick.consent);
+            assert_eq!(argument_name(&answer).as_deref(), Some("Blue in Green"));
+            let nameless =
+                format!(r#"{{"name": "{CHOOSE}", "arguments": {{"what": "{what}", "name": ""}}}}"#);
+            assert_eq!(read(&nameless), Answer::Unusable);
+        }
+        let other = r#"{"name": "choose", "arguments": {"what": "a_wife", "name": "Ann"}}"#;
+        assert_eq!(read(other), Answer::Unusable);
+    }
+
+    #[test]
+    fn a_made_up_name_is_noticed() {
+        assert!(is_name_in("Blue in Green", "play blue in green, please"));
+        assert!(!is_name_in("So What", "play something by Miles Davis"));
+        assert!(!is_name_in("", "play something"));
+    }
+}

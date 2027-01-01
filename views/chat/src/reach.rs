@@ -29,7 +29,10 @@ buttons!(Action {
 buttons!(Act {
     Reach::Picture => Type, Write(_), Keeper;
     Reach::Person => Unlock;
-    Reach::Missing => OtherWifi, Choose(_), Group(_), Stop, Show, Save, Rules;
+    Reach::Action("choose") => Show;
+    Reach::Action("open_page") => Save;
+    Reach::Job(JobId::ShowDevicesWifi) => Rules;
+    Reach::Missing => OtherWifi, Choose(_), Group(_), Stop;
 });
 
 // The AI starts after this page.
@@ -74,7 +77,7 @@ mod tests {
     /// AI cannot reach needs a good reason, see ADR 0079.
     /// The last one that was added installs and removes a part of EvolOS. The AI gets it with
     /// step 2 of ADR 0080.
-    const MISSING: usize = 62;
+    const MISSING: usize = 52;
 
     #[test]
     fn the_ai_loses_no_ability() {

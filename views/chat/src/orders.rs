@@ -144,6 +144,41 @@ pub(crate) const fn texts_of(id: JobId) -> Texts {
                 "Find out",
             )
         },
+        JobId::ShowDevicesWifi => texts(
+            "Here is the Wi-Fi of your devices.",
+            "Show the Wi-Fi of your devices?",
+            "Show it",
+        ),
+        JobId::ChangeDevicesWifi => texts(
+            "Here you choose the Wi-Fi for all devices.",
+            "Choose another Wi-Fi for all devices?",
+            "Choose",
+        ),
+        JobId::GroupWifi => texts(
+            "Here you choose the group.",
+            "Choose another Wi-Fi for a group of devices?",
+            "Choose",
+        ),
+        JobId::RemoveDevicesWifi => texts(
+            "EvolOS asks you before it forgets this Wi-Fi.",
+            "Forget which Wi-Fi your devices should use?",
+            "Forget it",
+        ),
+        JobId::MoveDevices => texts(
+            "EvolOS asks you before a device moves.",
+            "Move your devices to their Wi-Fi?",
+            "Move them",
+        ),
+        JobId::StopMoving => texts(
+            "No other device moves to the new Wi-Fi.",
+            "Stop moving devices to the new Wi-Fi?",
+            "Stop",
+        ),
+        JobId::TagDevices => texts(
+            "Here you write the tags for your devices.",
+            "Give all your devices a tag?",
+            "Write it",
+        ),
         JobId::LookForModels => texts(
             "Looking for your models in Microsoft Foundry.",
             "Look again for your models in Microsoft Foundry?",
@@ -306,6 +341,12 @@ impl App {
                     JobId::FindUnits,
                     JobId::TakeOver,
                     JobId::PairUsb,
+                    JobId::ShowDevicesWifi,
+                    JobId::ChangeDevicesWifi,
+                    JobId::GroupWifi,
+                    JobId::RemoveDevicesWifi,
+                    JobId::MoveDevices,
+                    JobId::TagDevices,
                 ];
                 let opens = opens.map(Call::Do).contains(&call);
                 let speaks = !matches!(call, Call::OpenPage(_))
@@ -320,6 +361,9 @@ impl App {
                     && let Some(section) = section_of(id)
                 {
                     self.open(section);
+                } else if let Call::Do(JobId::RemoveDevicesWifi | JobId::MoveDevices) = call {
+                    // The page has what to choose from.
+                    self.begin_job(JobId::ShowDevicesWifi);
                 } else if call == Call::Do(JobId::TakeOver) {
                     // The list shows who keeps it.
                     self.show_devices("");

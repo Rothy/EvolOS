@@ -40,6 +40,13 @@ pub enum JobId {
     LookForModels,
     PairUsb,
     LookAtUsb,
+    ShowDevicesWifi,
+    ChangeDevicesWifi,
+    GroupWifi,
+    RemoveDevicesWifi,
+    MoveDevices,
+    StopMoving,
+    TagDevices,
 }
 
 #[derive(Debug)]
@@ -94,7 +101,11 @@ const OLD: &[&str] = &[
     "helfer",
 ];
 
-pub static JOBS: [Job; 31] = [
+const GROUPS: &[&str] = &[
+    "device", "gerät", "group", "gruppe", "sensor", "lamp", "light", "licht", "wifi", "wi", "wlan",
+];
+
+pub static JOBS: [Job; 38] = [
     Job {
         id: JobId::PlayMusic,
         name: "play_music",
@@ -267,11 +278,8 @@ pub static JOBS: [Job; 31] = [
         consent: Consent::Always,
         phrases: &[
             "leave wifi",
-            "leave wi fi",
             "disconnect wifi",
-            "disconnect wi fi",
             "disconnect from wifi",
-            "disconnect from wi fi",
             "trenne wlan",
             "wlan trennen",
             "verlasse wlan",
@@ -533,6 +541,78 @@ pub static JOBS: [Job; 31] = [
             "usb gerät erkennen",
         ],
         words: &["device", "gerät", "usb"],
+    },
+    // The view of the devices asks before anything moves.
+    Job {
+        id: JobId::ShowDevicesWifi,
+        name: "show_devices_wifi",
+        subject: Some(Subject::DeviceGroups),
+        description: "shows which Wi-Fi the devices use",
+        consent: Consent::Never,
+        phrases: &["wifi of devices", "devices wifi", "wlan geräte"],
+        words: GROUPS,
+    },
+    Job {
+        id: JobId::ChangeDevicesWifi,
+        name: "change_devices_wifi",
+        subject: Some(Subject::DeviceGroups),
+        description: "opens the choice of another Wi-Fi for all devices",
+        consent: Consent::Never,
+        phrases: &[
+            "change wifi of devices",
+            "change wifi for devices",
+            "anderes wlan für geräte",
+        ],
+        words: GROUPS,
+    },
+    Job {
+        id: JobId::GroupWifi,
+        name: "set_group_wifi",
+        subject: Some(Subject::DeviceGroups),
+        description: "opens the choice of a group of devices that gets its own Wi-Fi",
+        consent: Consent::Never,
+        phrases: &[
+            "another wifi for group",
+            "change wifi of group",
+            "anderes wlan für gruppe",
+        ],
+        words: GROUPS,
+    },
+    Job {
+        id: JobId::RemoveDevicesWifi,
+        name: "remove_devices_wifi",
+        subject: Some(Subject::DeviceGroups),
+        description: "asks whether devices should no longer have a chosen Wi-Fi",
+        consent: Consent::Never,
+        phrases: &["remove wifi of devices", "remove wifi of group"],
+        words: GROUPS,
+    },
+    Job {
+        id: JobId::MoveDevices,
+        name: "move_devices",
+        subject: Some(Subject::DeviceGroups),
+        description: "asks whether the devices that are not in their Wi-Fi should move there",
+        consent: Consent::Never,
+        phrases: &["move devices", "geräte umziehen"],
+        words: GROUPS,
+    },
+    Job {
+        id: JobId::StopMoving,
+        name: "stop_moving_devices",
+        subject: Some(Subject::DeviceGroups),
+        description: "moves no other device to the new Wi-Fi",
+        consent: Consent::ForOthers,
+        phrases: &["stop moving devices", "umzug geräte stoppen"],
+        words: GROUPS,
+    },
+    Job {
+        id: JobId::TagDevices,
+        name: "tag_devices",
+        subject: Some(Subject::DeviceGroups),
+        description: "opens the dialog that gives all devices in the list a tag",
+        consent: Consent::Never,
+        phrases: &["tag devices", "geräte taggen"],
+        words: GROUPS,
     },
 ];
 

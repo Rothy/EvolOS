@@ -501,3 +501,29 @@ fn escape_leads_back_step_by_step() {
     assert_eq!(app.view, View::Chat);
     assert_eq!(sent(&mut app), []);
 }
+
+/// Without the mouse, and without a model. Nothing leaves the chat before a yes.
+#[test]
+fn a_sentence_opens_the_page_or_its_dialogs() {
+    for (text, shown) in [
+        ("Wi-Fi of my devices", "Wi-Fi of your devices"),
+        ("Change the Wi-Fi of the devices", "Harbour"),
+        ("Tag all devices", "Tag 3 devices"),
+    ] {
+        let mut app = house(&["Home", "Harbour"], KeysState::Open);
+        app.show(View::Chat);
+        enter(&mut app, text);
+        assert_eq!(app.view, View::Devices, "{text}");
+        assert_says(&mut app, shown);
+        assert_eq!(app.hint, None, "{text}");
+        assert_eq!(sent(&mut app), [], "{text}");
+    }
+    // The page is open, so that somebody can choose there.
+    let mut app = house(&["Home"], KeysState::Open);
+    rules(&mut app, &[("", "Home"), ("Room: Garage", "Garage")]);
+    app.show(View::Chat);
+    enter(&mut app, "Remove the Wi-Fi of the devices");
+    assert_says(&mut app, "Another Wi-Fi for a group");
+    let hint = app.hint.as_ref().map(|hint| hint.0.as_str());
+    assert!(hint.is_some_and(|hint| hint.contains("several Wi-Fi networks")));
+}

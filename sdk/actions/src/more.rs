@@ -23,13 +23,15 @@ pub enum Subject {
     Devices,
     /// Its connections, and what it does together with others.
     DeviceParts,
+    /// What many of them get at once.
+    DeviceGroups,
     Unit,
     OldDevice,
     Cells,
 }
 
 /// With what somebody can do there, so that a model knows when to look.
-const SUBJECTS: [(Subject, &str, &str); 9] = [
+const SUBJECTS: [(Subject, &str, &str); 10] = [
     (Subject::Music, "music", "play a song"),
     (
         Subject::Models,
@@ -51,6 +53,11 @@ const SUBJECTS: [(Subject, &str, &str); 9] = [
         Subject::DeviceParts,
         "device_parts",
         "pair a device by USB, add a sensor to it, let devices work together",
+    ),
+    (
+        Subject::DeviceGroups,
+        "device_groups",
+        "choose the Wi-Fi of all devices or a group, move them there, tag all",
     ),
     (
         Subject::Unit,

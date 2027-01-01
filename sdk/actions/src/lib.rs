@@ -13,6 +13,7 @@ mod camera;
 mod computer;
 mod devices;
 mod job;
+mod named;
 mod page;
 mod pick;
 mod plan;
@@ -29,6 +30,7 @@ pub use devices::{
     DEVICE_ACTIONS, DeviceFunction, FunctionName, about_devices, is_written_in, wanted_state,
 };
 pub use job::{JOBS, Job, JobId, job_wish};
+pub use named::{Missed, Named, the_one};
 pub use page::{PAGES, Page, PageId, page_wish};
 pub use pick::{PICKS, Pick, PickId, is_name_in};
 pub use plan::{

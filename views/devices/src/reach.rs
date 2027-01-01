@@ -9,13 +9,15 @@ buttons!(Action {
     Reach::Picture => Close, Back, Show(_), Kind(_), Folder(_), Up(_), AskFolders, Level(_),
         AskTags, Tag(_), Details(_), StepBack, Write(_), Cancel, AllVisits;
     Reach::Action("switch_device") => Switch(..);
+    Reach::Action("choose") => Open(_), Remove, Install, AskManager(_), AskRemoveManager(_),
+        AskRunThere(_);
     // They compare digits, give somebody rights, or answer an open question.
     Reach::Person => SameDigits, AskAllow, AskAccess, Allowed(..), Allow(..), Agree;
-    Reach::Missing => Open(_), AskMore, EditTags, SaveTags, AddFunction, AskUse, UseDevice(_),
+    Reach::Missing => AskMore, EditTags, SaveTags, AddFunction, AskUse, UseDevice(_),
         UseOutput(_), RepairUse(_), EndUse(_), AskUnit, EndUnit, FindUnits, Join(_),
-        AskRemoveManager(_), LeaveUnit, AskManager(_), Order(_), AskTakeOver, ChangeActive,
-        AskRunThere(_), RunHere, AskName, AskNetwork, Look(_), AskPair(_), Choose(_), Save,
-        RemoveFunction, Updates(_), Install, Accept, Remove, SeeScreen, Operate;
+        LeaveUnit, Order(_), AskTakeOver, ChangeActive,
+        RunHere, AskName, AskNetwork, Look(_), AskPair(_), Choose(_), Save,
+        RemoveFunction, Updates(_), Accept, SeeScreen, Operate;
 });
 
 buttons!(WifiAct {

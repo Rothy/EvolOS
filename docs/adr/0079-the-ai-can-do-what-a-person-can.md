@@ -81,7 +81,7 @@ The measurement can be repeated: [`tree_tests.rs`](../../services/model/src/engi
 1. Every button names its way. The sound becomes the first setting with one value for Setup, the music, a sentence and the AI.
 2. Measure the tree with the small model, and build it in. Done, see above.
 3. Pages, music, updates and leaving the Wi-Fi. Done. Then one view after the other, until nothing is missing. What has a name, such as a song or an AI model, is chosen with one action for all of them, and the view that lists it finds the right one. So far only strong models know this action.
-4. Several steps for strong models.
+4. The search and several steps for strong models. Their list of actions has reached the length that a test allows, so the search comes before more actions.
 5. Devices, drivers, views somebody built and programs outside bring their own.
 
 ## Consequences

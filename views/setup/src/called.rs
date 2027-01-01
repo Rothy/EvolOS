@@ -2,6 +2,7 @@
 //! buttons.
 
 use alloc::{format, string::String, vec::Vec};
+use evolos_actions::{Missed, Named, the_one};
 use evolos_protocol::{DeviceIds, ModelOffer, ModelState, RemoteModel};
 
 use crate::{
@@ -36,53 +37,10 @@ pub enum DriverWish {
     Remove,
 }
 
-/// "Qwen 3 8b" means "Qwen3-8B".
-fn compact(name: &str) -> String {
-    let letters = name.chars().filter(|letter| letter.is_alphanumeric());
-    letters.flat_map(char::to_lowercase).collect()
-}
-
-enum Missed {
-    Nothing,
-    /// How a person sees them.
-    Several(Vec<String>),
-}
-
-/// Something that can be found, its name, and how a person sees it.
-struct Known<T> {
-    it: T,
-    name: String,
-    shown: String,
-}
-
-/// The one with this name, or else the only one whose name has it inside.
-fn the_one<T>(all: impl Iterator<Item = Known<T>>, wanted: &str) -> Result<(T, String), Missed> {
-    let (raw, wanted) = (wanted.trim(), compact(wanted));
-    let is_same = |one: &Known<T>| one.name == raw && !raw.is_empty();
-    let is_like = |one: &Known<T>| !wanted.is_empty() && compact(&one.name) == wanted;
-    let has = |one: &Known<T>| !wanted.is_empty() && compact(&one.name).contains(&wanted);
-    let mut all: Vec<Known<T>> = all.filter(|one| is_same(one) || has(one)).collect();
-    if all.iter().any(is_same) {
-        all.retain(is_same);
-    } else if all.iter().any(is_like) {
-        all.retain(is_like);
-    }
-    match all.len() {
-        0 => Err(Missed::Nothing),
-        1 => {
-            let one = all.remove(0);
-            Ok((one.it, one.shown))
-        }
-        _ => Err(Missed::Several(
-            all.into_iter().map(|one| one.shown).collect(),
-        )),
-    }
-}
-
 impl Setup {
     /// The model that somebody means and how a person sees it, or why there is none.
     pub fn model_called(&self, name: &str) -> Result<(ModelAt, String), String> {
-        let here = self.library.offers().iter().map(|offer| Known {
+        let here = self.library.offers().iter().map(|offer| Named {
             it: ModelAt::ThisPc(offer.id.clone()),
             name: offer.name.clone(),
             shown: offer.name.clone(),
@@ -91,7 +49,7 @@ impl Setup {
         let chosen = chosen.into_iter().map(|(_, model, _)| model);
         let others = others.into_iter().chain(self.models.in_the_cloud());
         let elsewhere = chosen.chain(others.map(|(_, model)| model));
-        let elsewhere = elsewhere.map(|model| Known {
+        let elsewhere = elsewhere.map(|model| Named {
             it: ModelAt::Elsewhere(model.clone()),
             name: model.name.clone(),
             shown: described(model),
@@ -187,7 +145,7 @@ impl Setup {
         if !self.wifi.has_card() {
             return Err("This PC has no Wi-Fi card that EvolOS can use.".into());
         }
-        let all = self.wifi.shown().map(|network| Known {
+        let all = self.wifi.shown().map(|network| Named {
             it: network.name.clone(),
             name: network.name.clone(),
             shown: plain(&network.name),
@@ -230,11 +188,11 @@ impl Setup {
     pub fn device_called(&self, name: &str) -> Result<(DeviceIds, String), String> {
         let unused = self.all_unused().iter();
         let unused = unused.map(|device| (device.ids(), device.name.as_str()));
-        let mut all: Vec<Known<DeviceIds>> = Vec::new();
+        let mut all: Vec<Named<DeviceIds>> = Vec::new();
         for (ids, name) in unused.chain(self.kept_devices()) {
             if all.iter().all(|one| one.it != ids) {
                 let (title, _) = title(name, ids);
-                all.push(Known {
+                all.push(Named {
                     it: ids,
                     name: title.clone(),
                     shown: title,

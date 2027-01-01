@@ -18,7 +18,7 @@ type Scene<'a> = AnyScene<'a, Action>;
 const RUNS_THERE: &str = "Automation runs there and uses the devices of this EvolOS.";
 /// Nobody can move it while the devices change hands either, and the service does not
 /// say which reason it is.
-const NOT_THERE: &str = "Automation cannot run there right now. If this stays for more than a \
+pub(crate) const NOT_THERE: &str = "Automation cannot run there right now. If this stays for more than a \
                          minute, one of the two needs the newest version of EvolOS, or this one \
                          cannot save it on its stick.";
 const NOT_HERE: &str = "Automation cannot run here again right now. If this stays for more than a \

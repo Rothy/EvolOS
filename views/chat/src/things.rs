@@ -1,8 +1,9 @@
-//! Songs and models that the AI names: finds the one it means, shows its full name on the card
+//! What the AI names, such as a song, a model or a device: finds the one it means, shows its full name on the card
 //! and does the same as the buttons of the views.
 
 use alloc::{format, string::String, vec::Vec};
 use evolos_actions::{Call, PickId, may_be_later};
+use evolos_devices_view::{Called, DeviceWish};
 use evolos_protocol::DeviceIds;
 use evolos_setup::{Action as Change, DriverWish, ModelAt, ModelWish, Section};
 
@@ -15,7 +16,10 @@ enum At {
     Model(ModelAt),
     /// The exact name.
     Wifi(String),
+    /// It needs a driver.
     Device(DeviceIds),
+    /// It is paired, or another computer of the unit.
+    Owned(Called),
 }
 
 /// What a card or the next step is about.
@@ -63,6 +67,16 @@ const fn driver_wish(id: PickId) -> Option<DriverWish> {
     }
 }
 
+const fn device_wish(id: PickId) -> Option<DeviceWish> {
+    match id {
+        PickId::OpenDevice => Some(DeviceWish::Open),
+        PickId::UpdateDevice => Some(DeviceWish::Update),
+        PickId::RemoveDevice => Some(DeviceWish::Remove),
+        PickId::MoveAutomation => Some(DeviceWish::RunAutomation),
+        _ => None,
+    }
+}
+
 /// The question on the card, and its button.
 pub(crate) const fn card_of(id: PickId) -> (&'static str, &'static str) {
     match id {
@@ -74,6 +88,10 @@ pub(crate) const fn card_of(id: PickId) -> (&'static str, &'static str) {
         PickId::LoadDriver => ("Look for a driver for this device?", "Look"),
         PickId::StartDriver => ("Start the driver of this device again?", "Start"),
         PickId::RemoveDriver => ("Remove the driver of this device?", "Remove"),
+        PickId::OpenDevice => ("Open this device?", "Open"),
+        PickId::UpdateDevice => ("Install the new firmware on this device?", "Install"),
+        PickId::RemoveDevice => ("Remove this device?", "Remove"),
+        PickId::MoveAutomation => ("Run Automation on this computer?", "Run it there"),
     }
 }
 
@@ -121,6 +139,12 @@ impl App {
                 let (at, name) = self.setup.model_called(name)?;
                 self.setup.can_change_model(&at, wish)?;
                 let at = At::Model(at);
+                Named { name, at }
+            }
+            _ if let Some(wish) = device_wish(id) => {
+                let (it, name) = self.devices.called(name)?;
+                self.devices.steps_to(it, wish)?;
+                let at = At::Owned(it);
                 Named { name, at }
             }
             _ => {
@@ -178,6 +202,13 @@ impl App {
             (PickId::RemoveDriver, _) => {
                 format!("Setup asks you before it removes the driver for {name}.")
             }
+            (PickId::OpenDevice, _) => format!("Here is {name}."),
+            (PickId::UpdateDevice, true) => format!("{name} gets the new firmware."),
+            (PickId::UpdateDevice, false) => format!("Install the new firmware on {name}?"),
+            (PickId::RemoveDevice, _) => format!("EvolOS asks you before it removes {name}."),
+            (PickId::MoveAutomation, _) => {
+                format!("EvolOS asks you before Automation moves to {name}.")
+            }
         }
     }
 
@@ -221,6 +252,12 @@ impl App {
                     Some(Err(problem)) => Err(problem),
                     None => Ok(()),
                 }
+            }
+            At::Owned(it) => {
+                let wish = device_wish(id).unwrap_or(DeviceWish::Open);
+                self.show_devices("");
+                let steps = self.devices.steps_to(it, wish);
+                steps.map(|steps| steps.into_iter().for_each(|step| self.change_device(step)))
             }
         };
         if let Err(problem) = done {

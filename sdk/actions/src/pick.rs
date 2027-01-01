@@ -17,6 +17,10 @@ pub enum PickId {
     LoadDriver,
     StartDriver,
     RemoveDriver,
+    OpenDevice,
+    UpdateDevice,
+    RemoveDevice,
+    MoveAutomation,
 }
 
 #[derive(Debug)]
@@ -29,7 +33,7 @@ pub struct Pick {
     pub consent: Consent,
 }
 
-pub static PICKS: [Pick; 8] = [
+pub static PICKS: [Pick; 12] = [
     Pick {
         id: PickId::PlaySong,
         name: "play_song",
@@ -39,19 +43,19 @@ pub static PICKS: [Pick; 8] = [
     Pick {
         id: PickId::UseModel,
         name: "use_model",
-        description: "lets the AI model with this name answer, and offers to load it if it is missing",
+        description: "lets this AI model answer, and offers to load it if it is missing",
         consent: Consent::ForOthers,
     },
     Pick {
         id: PickId::RemoveModel,
         name: "remove_model",
-        description: "removes the AI model with this name, after the user agreed",
+        description: "removes this AI model",
         consent: Consent::Always,
     },
     Pick {
         id: PickId::JoinWifi,
         name: "join_wifi",
-        description: "connects to the Wi-Fi with this name. The user types the password",
+        description: "connects to this Wi-Fi. The user types the password",
         // Without a cable, the PC can be offline afterwards.
         consent: Consent::Always,
     },
@@ -59,7 +63,7 @@ pub static PICKS: [Pick; 8] = [
     Pick {
         id: PickId::BuildDriver,
         name: "build_driver",
-        description: "begins to build a driver for the device with this name",
+        description: "builds a driver for this device",
         consent: Consent::Never,
     },
     Pick {
@@ -78,6 +82,31 @@ pub static PICKS: [Pick; 8] = [
         id: PickId::RemoveDriver,
         name: "remove_driver",
         description: "removes the driver of this device",
+        consent: Consent::Never,
+    },
+    Pick {
+        id: PickId::OpenDevice,
+        name: "open_device",
+        description: "opens the page of a device in the house or another computer with EvolOS",
+        consent: Consent::Never,
+    },
+    Pick {
+        id: PickId::UpdateDevice,
+        name: "update_device",
+        description: "installs new firmware on a device in the house",
+        consent: Consent::Always,
+    },
+    // The view of the devices asks.
+    Pick {
+        id: PickId::RemoveDevice,
+        name: "remove_device",
+        description: "removes a device or another computer from the list",
+        consent: Consent::Never,
+    },
+    Pick {
+        id: PickId::MoveAutomation,
+        name: "run_automation_on",
+        description: "runs Automation on another computer with EvolOS",
         consent: Consent::Never,
     },
 ];

@@ -1,5 +1,6 @@
 use super::*;
 use crate::{
+    afar::tests::unit,
     app::{Effect, Question, View, tests::*},
     drivers::tests::{build, device, plug, ready, saved},
     music::tests::play_music,
@@ -151,6 +152,37 @@ fn a_wifi_always_needs_a_yes() {
     assert!(is_open(&app, Section::Network));
     assert_eq!(app.question, None);
     assert_eq!(app.hint, None);
+}
+
+/// The page of a device opens at once. What changes something waits for a yes there.
+#[test]
+fn a_device_or_a_computer_is_opened_by_its_name() {
+    let mut app = started();
+    app.devices_connected();
+    app.device(unit());
+    called(
+        &mut app,
+        "Where is the one for cooking?",
+        "open_device",
+        "kitchen",
+    );
+    assert_eq!(app.messages[1].text, "Here is Kitchen.");
+    assert_eq!(app.view, View::Devices);
+    assert!(app.devices.shows_computer());
+
+    app.show(View::Chat);
+    called(
+        &mut app,
+        "Move it to the kitchen",
+        "run_automation_on",
+        "kitchen",
+    );
+    let said = &app.messages.last().unwrap().text;
+    assert!(
+        said.contains("Only the computer that keeps the list"),
+        "{said}"
+    );
+    assert_eq!((app.view, app.question), (View::Chat, None));
 }
 
 /// It can be on another computer.

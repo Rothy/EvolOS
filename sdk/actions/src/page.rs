@@ -71,7 +71,7 @@ pub static PAGES: [Page; 21] = [
         id: PageId::Automation,
         name: "automation",
         title: "Automation",
-        description: "what happens by itself in the house",
+        description: "what happens by itself",
         phrases: &[
             "automation",
             "automations",
@@ -84,7 +84,7 @@ pub static PAGES: [Page; 21] = [
         id: PageId::Now,
         name: "rooms",
         title: "Now",
-        description: "what is on or open now",
+        description: "what is on or open",
         phrases: &[
             "now",
             "rooms",

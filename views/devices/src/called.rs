@@ -2,11 +2,14 @@
 //! somebody wants with it.
 
 use alloc::{format, string::String, vec, vec::Vec};
-use evolos_actions::{Missed, Named, the_one};
+use evolos_actions::{Missed, Named, is_written_in, the_one};
 use evolos_device::{PublicKey, Right};
 use evolos_protocol::{DeviceKind, Updates};
 
-use crate::{Action, Devices, apart::NOT_THERE, firmware::offer, unit::manager_name, words::plain};
+use crate::{
+    Action, Devices, apart::NOT_THERE, firmware::offer, jobs::NO_CHANGE, state::Known,
+    unit::manager_name, words::plain,
+};
 
 const GONE: &str = "This device is gone.";
 const NOT_CONNECTED: &str = "This device is not connected.";
@@ -43,7 +46,81 @@ pub enum DeviceWish {
     RepairUse,
 }
 
+/// The one that the text means: by its own name, or together with that of its device, such as
+/// "the light in the kitchen".
+pub(crate) fn the_connection<'a>(all: &[Known<'a>], text: &str) -> Result<Known<'a>, Missed> {
+    let has = |name: &str| is_written_in(name, text);
+    let mut both: Vec<_> = all.iter().filter(|one| has(one.name)).collect();
+    both.retain(|one| has(one.device_name));
+    // "Garden light" does not mean "light".
+    let longest = both.iter().map(|one| one.name.len()).max();
+    both.retain(|one| Some(one.name.len()) == longest);
+    if let [one] = both[..] {
+        return Ok(*one);
+    }
+    let named = |with_device: bool| {
+        let all = all.iter().map(move |one| {
+            let (device, name) = (one.device_name, one.name);
+            Named {
+                it: *one,
+                name: match with_device {
+                    true => format!("{device} {name}"),
+                    false => name.into(),
+                },
+                shown: shown(one),
+            }
+        });
+        the_one(all, text)
+    };
+    let (one, _) = named(false).or_else(|missed| match missed {
+        Missed::Nothing => named(true),
+        several => Err(several),
+    })?;
+    Ok(one)
+}
+
+fn shown(one: &Known) -> String {
+    format!("{}: {}", plain(one.device_name), plain(one.name))
+}
+
 impl Devices {
+    /// The sensor or switch that this name means: its device, its exact name, and how a person
+    /// sees it.
+    pub fn connection_called(&self, name: &str) -> Result<(PublicKey, String, String), String> {
+        let all: Vec<Known> = self.functions().collect();
+        let one = the_connection(&all, name).map_err(|missed| match missed {
+            Missed::Nothing => "Your devices have no sensor and no switch with this name.".into(),
+            Missed::Several(names) => format!("Several have this name: {}.", names.join(", ")),
+        })?;
+        Ok((one.device, one.name.into(), shown(&one)))
+    }
+
+    /// The sensor or switch of this device that the text names, as in "remove the heater from
+    /// the balcony". The name of the device itself can have such a word, too.
+    pub fn part_in(&self, device: PublicKey, text: &str) -> Option<(String, String)> {
+        let all = self.device(device)?.known();
+        let named = all.filter(|one| {
+            is_written_in(one.name, text) && !is_written_in(one.name, one.device_name)
+        });
+        let one = named.max_by_key(|one| one.name.len())?;
+        Some((one.name.into(), shown(&one)))
+    }
+
+    /// The buttons that open it.
+    pub fn steps_to_connection(
+        &self,
+        device: PublicKey,
+        name: &str,
+    ) -> Result<Vec<Action>, String> {
+        let mut functions = self.device(device).ok_or(GONE)?.functions.iter();
+        let place = functions.position(|one| one.function.name == name);
+        let place = place.ok_or("This connection is gone.")?;
+        if !self.may(Action::Details(place)) {
+            return Err(NO_CHANGE.into());
+        }
+        Ok(vec![Action::Open(device), Action::Details(place)])
+    }
+
     /// What this name means, and how a person sees it.
     pub fn called(&self, name: &str) -> Result<(Called, String), String> {
         let devices = self.all.iter().map(|device| &device.info);
@@ -60,6 +137,27 @@ impl Devices {
             Missed::Nothing => "Your list has no device and no computer with this name.".into(),
             Missed::Several(names) => format!("Several have this name: {}.", names.join(", ")),
         })
+    }
+
+    /// The same, and for a wish that only changes a device also "the button in the hall", if
+    /// the device is called "Hall".
+    pub fn called_for(&self, name: &str, wish: DeviceWish) -> Result<(Called, String), String> {
+        let found = self.called(name);
+        let sets_up = matches!(
+            wish,
+            DeviceWish::Connection
+                | DeviceWish::Output
+                | DeviceWish::EndUse
+                | DeviceWish::RepairUse
+        );
+        let inside = self.named_in(name).filter(|_| sets_up && found.is_err());
+        match inside.and_then(|key| self.device(key)) {
+            Some(device) => {
+                let it = Called::Device(device.info.key);
+                Ok((it, plain(&device.info.name)))
+            }
+            None => found,
+        }
     }
 
     /// The buttons that lead there one after the other, or why it cannot be done now. What
@@ -125,7 +223,7 @@ impl Devices {
             }
         };
         if !self.may(last) {
-            return Err("This computer cannot change your devices right now.".into());
+            return Err(NO_CHANGE.into());
         }
         Ok(match it {
             Called::Device(key) => vec![Action::Open(key), last],
@@ -187,11 +285,11 @@ mod tests {
     use super::*;
     use crate::{
         state::Question,
-        tests::{KEY, OTHER, add},
+        tests::{KEY, OTHER, add, function},
         unit_tests::{manager, with_managers},
     };
     use evolos_device::Rights;
-    use evolos_protocol::{DevicesRequest, Update};
+    use evolos_protocol::{DevicesRequest, Harm, Update};
 
     const KITCHEN: PublicKey = PublicKey([12; 32]);
 
@@ -227,6 +325,52 @@ mod tests {
         assert_eq!(called("kitchen"), Ok(kitchen));
         assert!(called("Study").is_err(), "this computer itself");
         assert!(called("device").unwrap_err().contains("Device 1, Device 2"));
+    }
+
+    #[test]
+    fn a_part_of_a_device_leads_to_it_but_removes_nothing() {
+        let view = with_kitchen();
+        let text = "the button at Device 2";
+        let found = Ok((Called::Device(OTHER), "Device 2".into()));
+        assert_eq!(view.called_for(text, DeviceWish::Output), found);
+        for wish in [DeviceWish::Remove, DeviceWish::Update] {
+            assert!(view.called_for(text, wish).is_err(), "{wish:?}");
+        }
+        let both = "the button at Device 1 and Device 2";
+        assert!(view.called_for(both, DeviceWish::Output).is_err());
+    }
+
+    #[test]
+    fn a_sensor_or_switch_is_found_with_or_without_its_device() {
+        let mut view = Devices::default();
+        let all = |names: &[&str]| -> Vec<_> {
+            let all = names.iter().map(|name| function(name, Harm::Unknown));
+            all.collect()
+        };
+        add(&mut view, KEY, Rights::ALL, &all(&["light", "pump"]));
+        add(
+            &mut view,
+            OTHER,
+            Rights::ALL,
+            &all(&["light", "garden light"]),
+        );
+        let called = |name| {
+            let found = view.connection_called(name);
+            found.map(|(device, name, _)| (device, name))
+        };
+        for (text, device, name) in [
+            ("Pump", KEY, "pump"),
+            ("light of device 1", KEY, "light"),
+            ("Device 2: light", OTHER, "light"),
+            ("garden light on Device 2", OTHER, "garden light"),
+            ("garden", OTHER, "garden light"),
+        ] {
+            assert_eq!(called(text), Ok((device, name.into())), "{text}");
+        }
+        let why = called("light").unwrap_err();
+        assert!(why.contains("Device 1: light, Device 2: light"), "{why}");
+        assert!(called("heater").unwrap_err().contains("no sensor"));
+        assert!(view.steps_to_connection(KEY, "heater").is_err());
     }
 
     #[test]

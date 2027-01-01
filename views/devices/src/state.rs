@@ -266,6 +266,7 @@ pub struct Known<'a> {
     pub device_name: &'a str,
     pub name: &'a str,
     pub said: &'a Said,
+    pub(crate) function: &'a Function,
 }
 
 pub struct Devices {
@@ -469,14 +470,7 @@ impl Devices {
     }
 
     pub fn functions(&self) -> impl Iterator<Item = Known<'_>> {
-        self.all.iter().flat_map(|device| {
-            device.functions.iter().map(|one| Known {
-                device: device.info.key,
-                device_name: &device.info.name,
-                name: &one.function.name,
-                said: &one.said,
-            })
-        })
+        self.all.iter().flat_map(Device::known)
     }
 
     /// The device whose name is in the text, if it is only one.
@@ -747,6 +741,17 @@ impl Devices {
 }
 
 impl Device {
+    /// What a person accepted.
+    pub(crate) fn known(&self) -> impl Iterator<Item = Known<'_>> {
+        self.functions.iter().map(|one| Known {
+            device: self.info.key,
+            device_name: &self.info.name,
+            name: &one.function.name,
+            said: &one.said,
+            function: &one.function,
+        })
+    }
+
     fn fits(&self, show: Show) -> bool {
         match show {
             Show::All => true,

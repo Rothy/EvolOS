@@ -108,8 +108,8 @@ pub enum Kind {
 
 const PROPOSAL: Parameter = Parameter {
     name: "value",
-    description: "What the user wants there, such as the new name, the tags, the group or the \
-                  Wi-Fi. Leave it out if the user did not say it",
+    // Each subject has its own, see `Subject::proposal`.
+    description: "",
     kind: Kind::Proposal,
     required: false,
 };
@@ -320,10 +320,11 @@ impl Action {
 
     /// Only with what belongs to this subject.
     fn describe_for(&self, subject: Option<Subject>) -> String {
-        let takes = subject.is_some_and(Subject::takes_proposal);
-        let known = |one: &&Parameter| one.kind != Kind::Proposal || takes;
-        let properties = self.parameters.iter().filter(known);
-        let properties = properties.map(|one| one.describe(subject));
+        let proposal = subject.and_then(|subject| subject.proposal(self.name));
+        let properties = self.parameters.iter().filter_map(|one| match one.kind {
+            Kind::Proposal => Some(one.describe(subject, proposal?)),
+            _ => Some(one.describe(subject, one.description)),
+        });
         let properties: Vec<String> = properties.collect();
         let required = self.parameters.iter().filter(|one| one.required);
         let required: Vec<String> = required.map(|one| format!("\"{}\"", one.name)).collect();
@@ -342,7 +343,7 @@ impl Action {
 }
 
 impl Parameter {
-    fn describe(&self, subject: Option<Subject>) -> String {
+    fn describe(&self, subject: Option<Subject>, description: &str) -> String {
         let (kind, more) = match self.kind {
             Kind::Choice(choices) => {
                 let values = choices.iter().map(|one| format!("\"{}\"", one.value));
@@ -363,7 +364,7 @@ impl Parameter {
             Kind::Job => job::descriptions(subject),
             Kind::Pick => pick::descriptions(subject),
             Kind::Subject => more::descriptions(),
-            _ => self.description.into(),
+            _ => description.into(),
         };
         format!(
             r#""{}": {{"type": "{kind}", "description": "{description}"{more}}}"#,
@@ -971,10 +972,18 @@ mod tests {
             let wanted = is_text.then_some("Terrace");
             assert_eq!(argument_proposal(&answer).as_deref(), wanted);
         }
-        let has_it = |text: &str| text.contains(PROPOSAL.description);
-        assert!(has_it(&Subject::Devices.functions()));
-        assert!(has_it(&Subject::DeviceGroups.functions()));
-        assert!(!has_it(&Subject::Music.functions()) && !has_it(&about()));
+        // Once, where it is good for something.
+        let count = |text: &str| text.matches(r#""value": {"type""#).count();
+        for (subject, function) in [
+            (Subject::Devices, CHOOSE),
+            (Subject::DeviceParts, CHOOSE),
+            (Subject::DeviceGroups, DO),
+        ] {
+            let text = subject.functions();
+            assert!(text.contains(subject.proposal(function).unwrap()));
+            assert_eq!(count(&text), 1, "{subject:?}");
+        }
+        assert_eq!(count(&Subject::Music.functions()), 0);
     }
 
     #[test]

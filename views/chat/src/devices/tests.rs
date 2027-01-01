@@ -464,3 +464,55 @@ fn a_sentence_opens_the_page_for_new_firmware() {
     }
     assert!(!app.asks_to_update("update my text"));
 }
+
+/// Only its dialog opens, and a person changes or removes it there.
+#[test]
+fn a_connection_opens_by_its_own_name() {
+    let mut app = at_home();
+    let mut called = |name: &str| {
+        let answer = format!(
+            r#"{{"name": "choose", "arguments": {{"what": "change_connection", "name": "{name}"}}}}"#
+        );
+        app.show(View::Chat);
+        exchange(&mut app, "Please do that", &answer, End::Finished);
+        let changes =
+            |one: &Effect| matches!(one, Effect::Devices(DevicesRequest::Describe { .. }));
+        assert!(!app.take_effects().iter().any(changes));
+        (app.view, self::answer(&app).to_string())
+    };
+    let (view, said) = called("heater");
+    assert_eq!(
+        (view, &*said),
+        (View::Devices, "Here you change or remove Balcony: heater.")
+    );
+    let (view, said) = called("fan");
+    assert!(
+        view == View::Chat && said.contains("Balcony: fan, Cellar: fan"),
+        "{said}"
+    );
+}
+
+/// A model can take the sensor for the whole device. The words of the person decide.
+#[test]
+fn who_removes_a_switch_does_not_lose_the_device() {
+    for (asked, said) in [
+        (
+            "Remove the heater from the balcony device",
+            "change or remove Balcony: heater.",
+        ),
+        (
+            "Remove the garden light of the balcony",
+            "change or remove Balcony: garden light.",
+        ),
+        (
+            "Remove the balcony device",
+            "asks you before it removes Balcony.",
+        ),
+    ] {
+        let mut app = at_home();
+        let call =
+            r#"{"name": "choose", "arguments": {"what": "remove_device", "name": "balcony"}}"#;
+        exchange(&mut app, asked, call, End::Finished);
+        assert!(answer(&app).contains(said), "{asked}: {}", answer(&app));
+    }
+}

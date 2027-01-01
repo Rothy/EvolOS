@@ -70,8 +70,8 @@ pub(crate) struct Draft {
     pub passphrase: Editor,
     /// The device could take another connection when the dialog opened. What a person wrote
     /// about it stays also if the device goes away.
-    wires: bool,
-    sort: Sort,
+    pub wires: bool,
+    pub sort: Sort,
     active_low: bool,
     safe: bool,
     pull: Pull,

@@ -54,7 +54,7 @@ devices = true
 [[page]]
 address = "features"
 name = "Features"
-title = "Features of EvolOS: build with AI, automation, remote maintenance"
+title = "EvolOS features: build with AI, automation, remote access"
 description = "What EvolOS can do: build tools and drivers with AI, switch things at home, keep an overview of many boards and look after other PCs."
 index = true
 
@@ -76,14 +76,14 @@ description = "Say what you want in the chat. EvolOS knows what can do harm, suc
 wiki = "Places"
 headline = "Automation, rethought with AI"
 section = "Home automation with AI"
-lead = "You say what you want, and the AI finds the right switch. EvolOS asks first, unless you said that it is harmless. The switches, contacts and sensors of your home are together in one list."
-answers = ["automation", "sensors", "run-automation"]
-picture = "device-question.png"
+lead = "You say what you want, and the AI finds the right switch. EvolOS asks first, unless you said that it is harmless. One net shows what happens in your home by itself, and why."
+answers = ["make-automation", "remind-me", "net", "automation", "sensors", "run-automation"]
+picture = "automation-net.png"
 
 [[page]]
 address = "features/device-management"
 name = "Device management"
-title = "Device management with EvolOS: from three devices to three hundred"
+title = "Device management for ESP32 boards, from 3 to 300"
 description = "One list for all microcontrollers with EvolOS Embedded, sorted by place and room, with a copy on a second computer."
 wiki = "Device-management"
 lead = "Device management in EvolOS is one list for all your microcontrollers with EvolOS Embedded, in one home or at many places. A second computer can keep a copy."
@@ -103,7 +103,7 @@ answers = ["other-computers", "other-screens", "operate", "device-firmware"]
 [[page]]
 address = "security"
 name = "Trust and security"
-title = "Trust and security: every part of EvolOS runs in its own cell"
+title = "EvolOS security: every part runs in its own cell"
 description = "An own microkernel, cells with few rights, and an AI that only proposes. See what protects you and what is not proven yet."
 wiki = "Trust-and-security"
 lead = "EvolOS splits the system into isolated cells that may only do what they need, also the AI. This page shows what protects you and what is not proven yet."
@@ -128,7 +128,7 @@ handbook = true
 [[page]]
 address = "docs"
 name = "Documentation"
-title = "EvolOS documentation"
+title = "EvolOS documentation: guides for users and developers"
 description = "Guides for starting EvolOS from a USB stick, for its architecture, for microcontrollers and for taking part."
 index = true
 note = "Why things are the way they are is in the [decisions](docs/adr)."
@@ -150,22 +150,22 @@ source = "docs/architecture.md"
 [[page]]
 address = "docs/plan"
 name = "Plan"
-title = "The plan for EvolOS"
-description = "Where EvolOS is going. Most of the plan is not built yet."
+title = "The plan for EvolOS, a new AI-centric operating system"
+description = "Where EvolOS is going: an independent operating system with a local AI, isolated cells and its own drivers. Most of the plan is not built yet."
 source = "docs/plan.md"
 
 [[page]]
 address = "docs/testing"
 name = "Test EvolOS"
 title = "Build and test EvolOS on your PC with QEMU"
-description = "What you need to build EvolOS, how to open it in a window and which tests exist."
+description = "What you need to build EvolOS from source, how to open it in a window on your PC without a second computer, and which tests exist."
 source = "docs/testing.md"
 
 [[page]]
 address = "docs/embedded"
 name = "EvolOS Embedded"
 title = "EvolOS Embedded: a guide for ESP32 boards"
-description = "How to put EvolOS Embedded on a board, pair it over USB and use its sensors and outputs."
+description = "How to put EvolOS Embedded on an ESP32 board, pair it over USB and use its sensors and outputs in your home network, without a cloud."
 source = "embedded/README.md"
 
 [[page]]
@@ -178,8 +178,8 @@ source = "drivers/README.md"
 [[page]]
 address = "docs/contributing"
 name = "Take part"
-title = "Take part in EvolOS"
-description = "Ideas, hardware reports, ready-made views and code: how to contribute to EvolOS."
+title = "Contribute to EvolOS, an open source operating system"
+description = "You can help with ideas, reports about your hardware, ready-made views, drivers and Rust code. How to start, and the rules for pull requests."
 source = "CONTRIBUTING.md"
 
 [[page]]

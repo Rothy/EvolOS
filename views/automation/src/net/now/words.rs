@@ -53,6 +53,14 @@ pub(super) fn not_reached(count: usize, first: &str) -> String {
     }
 }
 
+/// A lamp, a window or something else that was never measured, or too long ago.
+pub(super) fn not_known(count: usize, first: &str) -> String {
+    match count {
+        1 => format!("One state is not known: {first}."),
+        _ => format!("{} states are not known.", number(count)),
+    }
+}
+
 pub(super) fn lamps_on(count: usize, first: &str) -> String {
     match count {
         1 => format!("One lamp is on: {first}."),

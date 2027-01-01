@@ -2,6 +2,7 @@
 //! measured: what is not known is never called off or closed.
 
 use alloc::{string::String, vec::Vec};
+use evolos_protocol::DevicesState;
 
 use super::{Here, Is, words};
 use crate::{
@@ -42,7 +43,9 @@ fn sort_of<'a>(all: impl Iterator<Item = &'a Here<'a>>) -> Sort {
 }
 
 impl Automation {
-    /// What is wrong comes first, then light, then the rest, then windows and doors.
+    /// What is wrong or not known comes first, then light, then the rest, then windows and
+    /// doors. Whoever reads that something is off or closed gets up for nothing else, so each
+    /// gap in it has to be said before.
     pub(super) fn say_now(&self, all: &[Here], has_values: bool) -> String {
         // Only one alone is named.
         let first = |of: &Count| match of.on[..] {
@@ -60,9 +63,23 @@ impl Automation {
             said.push(words::not_reached(away.len(), from));
         }
 
+        let of_state = all.iter().filter(|one| one.fixed.is != Is::Contact);
+        let not_known: Vec<&Here> = of_state
+            .clone()
+            .filter(|one| one.known == Known::NotMeasured)
+            .collect();
+        match not_known[..] {
+            [] => {}
+            [one] => said.push(words::not_known(1, &capital(&Names::new(self).of(one.one)))),
+            _ if not_known.len() == of_state.count() => said.push(words::NOBODY_KNOWS.into()),
+            _ => said.push(words::not_known(not_known.len(), "")),
+        }
+        // Something that is not even in the list can be on.
+        let has_all = self.devices == DevicesState::Active && !self.things.has_ignored;
+
         let lamps = count(all, |one| one.fixed.is == Is::Lamp);
         match lamps.on.len() {
-            0 if lamps.known == 0 => {}
+            0 if lamps.known == 0 || !has_all => {}
             0 => {
                 let is_all = lamps.known == lamps.all;
                 said.push(words::lamps_off(lamps.all, is_all).into());
@@ -72,7 +89,7 @@ impl Automation {
 
         let others = count(all, |one| one.fixed.is == Is::Output);
         match others.on.len() {
-            0 if lamps.all == 0 && others.known > 0 && others.known == others.all => {
+            0 if has_all && lamps.all == 0 && others.known > 0 && others.known == others.all => {
                 said.push(words::NOTHING_ON.into());
             }
             0 => {}
@@ -84,7 +101,7 @@ impl Automation {
 
         let openings = count(all, is_opening);
         match openings.on.len() {
-            0 if openings.known == 0 => {}
+            0 if openings.known == 0 || !has_all => {}
             0 => {
                 let sort = sort_of(all.iter().filter(|one| is_opening(one)));
                 let is_all = openings.known == openings.all;

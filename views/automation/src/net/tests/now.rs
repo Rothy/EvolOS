@@ -109,9 +109,6 @@ fn the_sentence_never_claims_what_nobody_knows() {
     for lie in ["off", "closed"] {
         assert!(!says(&mut view, lie), "{lie}");
     }
-    let mut view = now([window(1, "Kitchen", None), window(2, "Hall", Some(true))]);
-    assert!(says(&mut view, "Nothing else is open."));
-    assert!(!says(&mut view, "All windows are closed."));
 
     // A contact that was measured long ago is no closed window.
     let old = Thing {
@@ -119,6 +116,63 @@ fn the_sentence_never_claims_what_nobody_knows() {
         ..window(1, "Kitchen", Some(true))
     };
     assert!(!says(&mut now([old]), "closed"));
+}
+
+/// "Nothing else is open" is only true after everything that could be open was named.
+#[test]
+fn the_sentence_names_what_is_not_known_before_it_calms_anybody() {
+    let lamp = |owner, on| output(owner, &format!("lamp {owner}"), "Kitchen", on);
+    let fan = |on| output(9, "fan", "Kitchen", on);
+    let old = Thing {
+        measured: Some(NOW - Duration::from_secs(3600)),
+        ..window(1, "Kitchen", Some(true))
+    };
+    let (kitchen, hall) = (window(1, "Kitchen", None), |on| window(2, "Hall", on));
+    for (things, wanted) in [
+        (
+            vec![kitchen.clone(), hall(Some(true))],
+            "One state is not known: Window (Kitchen). Nothing else is open.",
+        ),
+        (
+            vec![old, hall(Some(true))],
+            "One state is not known: Window (Kitchen). Nothing else is open.",
+        ),
+        (
+            vec![kitchen.clone(), hall(Some(false))],
+            "One state is not known: Window (Kitchen). One window is open: Window (Hall).",
+        ),
+        (
+            vec![lamp(1, None), lamp(2, Some(false))],
+            "One state is not known: Lamp 1. No other lamp is on.",
+        ),
+        (
+            vec![lamp(1, None), lamp(2, Some(true))],
+            "One state is not known: Lamp 1. One lamp is on: Lamp 2.",
+        ),
+        (
+            vec![lamp(1, Some(false)), fan(None)],
+            "One state is not known: Fan. The lamp is off.",
+        ),
+        (
+            vec![lamp(1, None), lamp(2, None), hall(Some(true))],
+            "Two states are not known. The window is closed.",
+        ),
+    ] {
+        assert!(says(&mut now(things), wanted), "{wanted}");
+    }
+
+    // As long as some devices have not answered, one of them can have a lamp that is on.
+    let mut view = now([lamp(1, Some(false)), hall(Some(true))]);
+    assert!(says(&mut view, "The lamp is off. The window is closed."));
+    for state in [DevicesState::Missing, DevicesState::Passive] {
+        view.event(AutomationEvent::Devices(state));
+        assert!(!says(&mut view, "The lamp is off."), "{state:?}");
+        assert!(!says(&mut view, "The window is closed."), "{state:?}");
+        assert!(says(&mut view, "EvolOS does not know yet how it is now."));
+    }
+    let mut view = now([lamp(1, Some(true))]);
+    view.event(AutomationEvent::Devices(DevicesState::Missing));
+    assert!(says(&mut view, "One lamp is on: Lamp 1."));
 }
 
 #[test]

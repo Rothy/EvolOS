@@ -88,7 +88,7 @@ This makes plugging in work on a weak PC too. What the AI builds can become a re
 
 Built since 2027-01-01: the page "Now" of Automation, [`now`](../../views/automation/src/net/now.rs). The following is our choice:
 
-- **The sentence claims nothing that nobody measured.** A device that is not reached comes first, then lamps, then what else is on, then windows and doors. "All lamps are off" is only there if each of them was measured.
+- **The sentence claims nothing that nobody measured.** A device that is not reached comes first and then what was not measured, so that "Nothing else is open" is true. Then come lamps, then what else is on, then windows and doors. "All lamps are off" is only there if each of them was measured and no device is missing.
 - **A name never decides how a sentence is built,** because "Garden lights" is a plural and a sentence has to be translatable. So it says "One lamp is on: Reading lamp."
 - **Everything keeps its place** while lamps go on and off. The places follow from the names and the window.
 - **With many things,** a room shows up to eight and says how many more there are. Selecting the room shows all of them.

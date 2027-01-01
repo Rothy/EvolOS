@@ -213,7 +213,7 @@ impl NetView {
     }
 
     /// The same for a room.
-    fn shows_place(&self) -> bool {
+    pub(super) fn shows_place(&self) -> bool {
         let place = self.place.as_ref();
         place.is_some_and(|place| self.model.place(place).is_some())
     }
@@ -393,6 +393,7 @@ impl Automation {
             }
             Step::ToNet => {
                 let was_now = self.net.page == Page::Now;
+                self.net.sight.came = None;
                 self.net.page = Page::Net;
                 self.net.changed();
                 self.put_choice_aside();
@@ -585,7 +586,7 @@ impl Automation {
         if self.net.page == Page::Now && !self.net.shows_place() {
             let is_changed = self.is_sight_changed();
             return self.step(if is_changed {
-                Step::Show(None)
+                Step::Show(self.net.sight.came)
             } else {
                 Step::ToNet
             });
@@ -644,7 +645,8 @@ impl Automation {
             // It is still there when the person comes back.
             return draft.open.is_some() || !self.has_unsaved();
         }
-        matches!(net.page, Page::Devices | Page::Now)
+        net.page == Page::Devices
+            || net.page == Page::Now && !self.is_as_it_came()
             || net.asked.is_some()
             || net.shows_source()
             || net.shows_selected()

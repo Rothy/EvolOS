@@ -14,7 +14,7 @@ buttons!(Action {
     Reach::Action("make_tool") => Build, TryAgain;
     Reach::Action("choose") => EndCell(_);
     Reach::Action("change_view") => RepairView;
-    Reach::Action("open_view") => OpenView(_), OpenKept(_);
+    Reach::Action("open_view") => OpenView(_), OpenKept(_), OpenRooms(_);
     Reach::Action("show_devices") => OpenDevices;
     // They answer an open question, say that the person saw something, give something away, or
     // decide what a page or another computer may do.

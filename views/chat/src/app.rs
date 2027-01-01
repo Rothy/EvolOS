@@ -129,6 +129,8 @@ pub enum Action {
     AnswerInstead,
     /// Opens a view of the menu.
     OpenKept(u32),
+    /// Opens a view of the rooms, which Automation keeps.
+    OpenRooms(u32),
     /// What belongs to EvolOS is in the menu too.
     OpenChat,
     OpenDevices,

@@ -244,6 +244,32 @@ impl Automation {
 
 /// Views that a person keeps.
 impl Automation {
+    /// The kept views of all nets, and what they are called.
+    pub fn room_views(&self) -> Vec<(u32, String)> {
+        let views = self.nets.views();
+        let views = views.map(|(number, view)| (number, self.name_of_view(view)));
+        views.collect()
+    }
+
+    /// Opens a kept view from outside, such as from the menu.
+    pub fn open_room_view(&mut self, number: u32) {
+        if self.nets.view(number).is_none() {
+            return;
+        }
+        self.act(Action::Net(Step::Now));
+        self.act(Action::Net(Step::Show(Some(number))));
+        self.net.sight.came = Some(number);
+    }
+
+    /// Whether the person sees just what they have opened from outside.
+    pub(in crate::net) fn is_as_it_came(&self) -> bool {
+        let sight = &self.net.sight;
+        sight.came.is_some()
+            && sight.of == sight.came
+            && self.kept_view() == Some(&sight.view)
+            && !self.net.shows_place()
+    }
+
     /// The view as it was kept, if it is one.
     pub(super) fn kept_view(&self) -> Option<&RoomView> {
         self.nets.view(self.net.sight.of?)
@@ -253,6 +279,11 @@ impl Automation {
         let kept = number.and_then(|number| self.nets.view(number).cloned());
         let net = self.net.sight.view.net;
         let of = number.filter(|_| kept.is_some());
+        if let Some(kept) = &kept {
+            self.nets.choose(kept.net);
+        } else {
+            self.net.sight.came = None;
+        }
         let view = kept.unwrap_or(RoomView {
             net,
             ..RoomView::default()
@@ -344,6 +375,9 @@ impl Automation {
         if sight.of == Some(number) {
             (sight.of, sight.view.name) = (None, String::new());
         }
+        if sight.came == Some(number) {
+            sight.came = None;
+        }
         self.net.changed();
     }
 
@@ -361,7 +395,7 @@ impl Automation {
         }
     }
 
-    /// Whether Escape leads back to everything.
+    /// Whether Escape leads back to everything, or to the view that the person opened.
     pub(in crate::net) fn is_sight_changed(&self) -> bool {
         !is_everything(&self.net.sight.view)
     }

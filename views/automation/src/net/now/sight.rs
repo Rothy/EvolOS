@@ -19,6 +19,8 @@ pub(in crate::net) struct Sight {
     pub view: RoomView,
     /// The kept view that it began with.
     pub of: Option<u32>,
+    /// The kept view that the person opened from outside, so Escape leads back out of it.
+    pub came: Option<u32>,
     /// What is on its way to be kept.
     pub sent: Option<RoomView>,
 }

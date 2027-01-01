@@ -8,7 +8,8 @@ use super::{
 use crate::app::{View, tests::*};
 use evolos_automation_view::{Action as ThingChange, net::Step};
 use evolos_protocol::{
-    AutomationRequest, End, ModelEvent, ModelRequest, Net, NetDevice, RoomPart, in_parts, owner,
+    AutomationRequest, End, ModelEvent, ModelRequest, Net, NetDevice, RoomPart, RoomView, in_parts,
+    keys, owner,
 };
 
 /// The rooms, with a lamp and a pump.
@@ -137,4 +138,78 @@ fn an_unknown_name_is_said_by_a_model_answer_too() {
     let said = &app.messages.last().unwrap().text;
     assert!(said.contains("called \"sauna\""), "{said}");
     assert!(is_there(&mut app, "Pump"), "nothing has changed");
+}
+
+/// In the chat, with two kept views.
+fn with_kept() -> App {
+    let mut app = at_rooms();
+    for (number, part, name) in [(1, RoomPart::Lamps, "Hall wall"), (2, RoomPart::Others, "")] {
+        let view = RoomView {
+            net: 1,
+            only: [part].into(),
+            name: name.into(),
+            ..RoomView::default()
+        };
+        app.automation(AutomationEvent::View { number, view });
+    }
+    app.act(Action::BackToChat);
+    app.view();
+    app.take_effects();
+    app
+}
+
+fn shows_lamps(app: &mut App) -> bool {
+    app.view();
+    app.view == View::Automation && is_there(app, "Lamp") && !is_there(app, "Pump")
+}
+
+#[test]
+fn a_kept_view_is_in_the_menu() {
+    let mut app = with_kept();
+    app.act(Action::ShowViews);
+    app.view();
+    assert!(is_there(&mut app, "Hall wall"));
+    assert_eq!(app.focus, Some(Action::OpenRooms(1)));
+    press(&mut app, keys::ENTER);
+    assert!(app.shown.is_none() && shows_lamps(&mut app));
+    press(&mut app, keys::ESCAPE);
+    assert_eq!(app.view, View::Chat, "it leads back at once");
+    app.automation(AutomationEvent::ViewGone(1));
+    app.act(Action::ToggleCells);
+    assert!(!is_there(&mut app, "Hall wall"));
+}
+
+#[test]
+fn its_name_opens_it_without_a_model() {
+    for text in [
+        "Hall wall",
+        "show hall wall",
+        "Hall",
+        "zeig mir bitte Hall wall",
+    ] {
+        let mut app = with_kept();
+        says(&mut app, text);
+        assert!(shows_lamps(&mut app), "{text}");
+        assert!(app.messages.is_empty() && app.editor.is_blank(), "{text}");
+    }
+    for text in ["mach hall wall an", "turn hall wall off", "hall wall on"] {
+        let mut app = with_kept();
+        says(&mut app, text);
+        assert_eq!(app.view, View::Chat, "{text}");
+    }
+}
+
+#[test]
+fn a_model_opens_it_by_its_name() {
+    let mut app = with_kept();
+    let told = learns(
+        &mut app,
+        "open the view for the wall please, if there is one",
+    );
+    assert!(told.contains("Hall wall"), "{told}");
+    let call = r#"{"name": "open_view", "arguments": {"name": "hall wall"}}"#;
+    app.model(text(0, call));
+    app.model(done(0, End::Finished, 90));
+    assert!(shows_lamps(&mut app));
+    assert_eq!(app.messages.last().unwrap().text, "Here is Hall wall.");
 }

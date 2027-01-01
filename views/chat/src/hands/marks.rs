@@ -150,6 +150,7 @@ impl App {
                 key_of(&(self.chat, length))
             }
             Action::OpenKept(id) => key_of(&self.kept.get(id).map(|view| &view.name)),
+            Action::OpenRooms(number) => key_of(&self.name_of_rooms(number)),
             // They are about the last answer.
             Action::TryAgain
             | Action::BuildAnyway

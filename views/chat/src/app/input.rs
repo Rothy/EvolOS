@@ -478,6 +478,7 @@ pub(super) fn is_in_menu(action: Action) -> bool {
     matches!(
         action,
         Action::OpenKept(_)
+            | Action::OpenRooms(_)
             | Action::OpenChat
             | Action::OpenDevices
             | Action::OpenAutomation

@@ -171,6 +171,7 @@ fn the_sentence_is_about_what_is_shown() {
         assert!(says(&mut with(text), wanted), "{text}");
     }
     let mut view = with("only other things");
+    assert!(says(&mut view, "One thing is on here: Fan."), "a lamp too");
     let fan = output(2, "fan", "Kitchen", Some(false));
     view.event(AutomationEvent::Thing(fan));
     assert!(says(&mut view, "Nothing is on here."), "a lamp is on");
@@ -404,4 +405,54 @@ fn escape_leads_back_to_everything_first() {
     see(&mut view, "only the lamps").unwrap();
     act(&mut view, Step::Now);
     assert_eq!(there(&mut view).len(), 7);
+}
+
+#[test]
+fn a_view_from_the_menu_leads_out_at_once() {
+    let mut view = rooms();
+    learn_net(
+        &mut view,
+        2,
+        &Net {
+            name: "Garage".into(),
+            ..Net::default()
+        },
+    );
+    for (number, parts, name) in [
+        (1, [RoomPart::Lamps], "Hallway"),
+        (2, [RoomPart::Doors], ""),
+    ] {
+        view.event(AutomationEvent::View {
+            number,
+            view: kept(&parts, name),
+        });
+    }
+    let named = [(1, "Hallway".into()), (2, "Doors".into())];
+    assert_eq!(view.room_views(), named);
+    act(&mut view, Step::Net(2));
+    view.act(Action::Close);
+    view.open_room_view(1);
+    assert_eq!(
+        there(&mut view),
+        ["Sink lamp", "Hall lamp"],
+        "its net opens"
+    );
+    assert_eq!(press(&mut view, keys::ESCAPE), Some(Action::Close));
+    // What the person changed goes first.
+    view.open_room_view(1);
+    see(&mut view, "larger").unwrap();
+    press(&mut view, keys::ESCAPE);
+    assert_eq!(there(&mut view), ["Sink lamp", "Hall lamp"]);
+    assert_eq!(press(&mut view, keys::ESCAPE), Some(Action::Close));
+    // Whoever wants to see everything is no longer in that view.
+    view.open_room_view(1);
+    act(&mut view, Step::Show(None));
+    assert_ne!(press(&mut view, keys::ESCAPE), Some(Action::Close));
+    view.act(Action::Close);
+    view.open_room_view(1);
+    view.event(AutomationEvent::ViewGone(1));
+    press(&mut view, keys::ESCAPE);
+    assert_eq!(there(&mut view).len(), 7);
+    view.open_room_view(1);
+    assert_eq!(view.room_views().len(), 1);
 }

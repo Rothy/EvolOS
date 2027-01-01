@@ -14,6 +14,7 @@ use crate::{
 use alloc::{
     format,
     string::{String, ToString},
+    vec::Vec,
 };
 use evolos_actions::{
     Answer, Call, Consent, argument_name, argument_proposal, is_name_in, may_be_call,
@@ -265,15 +266,14 @@ impl App {
 
     /// Opens the view that a model named.
     fn open_called(&mut self, name: &str) {
-        let view = self.kept.called(name);
-        let name = view.and_then(|id| self.kept.get(id));
-        let text = name.map(|view| format!("Here is {}.", view.name));
+        let view = self.view_called(name);
+        let text = view.as_ref().map(|(_, name)| format!("Here is {name}."));
         self.did = text.as_ref().map(|text| wish::did(&self.asked, text));
         if let Some(message) = self.messages.last_mut() {
             message.text = text.unwrap_or(wish::NO_VIEW.into());
         }
-        if let Some(view) = view {
-            self.open_kept(view);
+        if let Some((view, _)) = view {
+            self.act(view);
         }
     }
 
@@ -402,7 +402,9 @@ impl App {
         }
         if !in_words {
             let wall = self.setup.clock.on_the_wall();
-            let names = self.kept.names_for(&text, wall);
+            let rooms = self.rooms_in_menu();
+            let rooms: Vec<&str> = rooms.iter().map(|(_, name)| &name[..]).collect();
+            let names = self.kept.names_for(&text, &rooms, wall);
             if !names.is_empty() {
                 before += &wish::about_views(&names);
             }

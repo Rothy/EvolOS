@@ -98,7 +98,9 @@ impl Automation {
             0 => {}
             count => {
                 let has_lamps = !lamps.on.is_empty();
-                said.push(words::others_on(count, &first(&others), has_lamps, is_part));
+                // Nobody has said anything about the lamps that are not shown.
+                let is_here = is_part || lamps.all == 0 && has_less;
+                said.push(words::others_on(count, &first(&others), has_lamps, is_here));
             }
         }
 

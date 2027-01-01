@@ -2,7 +2,7 @@
 
 mod driver;
 pub(crate) mod menu;
-mod name;
+pub(crate) mod name;
 mod old_device;
 mod page;
 mod record;
@@ -356,13 +356,21 @@ impl Views {
         self.find(|names| name::called(name, names))
     }
 
-    /// The names for a model, if the question can be about them.
-    pub fn names_for(&self, question: &str, wall: Option<u64>) -> Vec<&str> {
-        if !name::is_about(question, &self.names()) {
+    /// The names for a model, if the question can be about them. The views of the rooms come
+    /// first, as in the menu.
+    pub fn names_for<'a>(
+        &'a self,
+        question: &str,
+        rooms: &[&'a str],
+        wall: Option<u64>,
+    ) -> Vec<&'a str> {
+        let all = [&self.names(), rooms].concat();
+        if !name::is_about(question, &all) {
             return Vec::new();
         }
         let views = self.sorted(wall).into_iter().chain(self.get(SETUP));
-        views.map(|view| &view.name[..]).collect()
+        let views = views.map(|view| &view.name[..]);
+        rooms.iter().copied().chain(views).collect()
     }
 }
 

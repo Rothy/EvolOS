@@ -1,12 +1,18 @@
 //! The way from a sentence to another view of the rooms. It only changes what the person
 //! sees, so it happens at once, whoever says it.
 
-use alloc::{format, string::String};
+use alloc::{format, string::String, vec::Vec};
 use evolos_actions::{about_rooms, rooms_wish, wanted_rooms};
 use evolos_automation_view::NoSight;
 
-use crate::{app::App, kept::one_line, wish};
+use crate::{
+    app::{Action, App},
+    kept::{name, one_line},
+    wish,
+};
 
+/// "Mach die Lampen an" wants light, also if there is a view with the name "Lampen".
+const SWITCHES: [&str; 8] = ["on", "off", "up", "down", "an", "aus", "auf", "zu"];
 const SHOWN: &str = "The view shows it now.";
 /// In the empty line below the rooms.
 pub(super) const SAY: &str = "Say what you want to see, such as: only the lamps, and larger";
@@ -69,6 +75,56 @@ impl App {
         if let Some(message) = self.messages.last_mut() {
             message.text = text;
         }
+    }
+
+    /// The kept views of the rooms, which the menu shows before the other views. They are
+    /// only there while Automation is.
+    pub(crate) fn rooms_in_menu(&self) -> Vec<(u32, String)> {
+        if self.has_part_for(Action::OpenNow) {
+            self.automation.room_views()
+        } else {
+            Vec::new()
+        }
+    }
+
+    pub(crate) fn name_of_rooms(&self, number: u32) -> Option<String> {
+        let mut all = self.rooms_in_menu().into_iter();
+        all.find(|(one, _)| *one == number).map(|(_, name)| name)
+    }
+
+    /// The view with exactly this name.
+    pub(crate) fn view_named(&self, text: &str) -> Option<Action> {
+        let kept = self.kept.named(text).map(Action::OpenKept);
+        kept.or_else(|| self.rooms_called(text, name::named))
+    }
+
+    /// The only view that a part of its name can mean.
+    pub(crate) fn view_meant(&self, text: &str) -> Option<Action> {
+        let kept = self.kept.meant(text).map(Action::OpenKept);
+        kept.or_else(|| self.rooms_called(text, name::meant))
+    }
+
+    /// What a model calls it, and its whole name.
+    pub(crate) fn view_called(&self, name: &str) -> Option<(Action, String)> {
+        if let Some(view) = self.kept.called(name).and_then(|id| self.kept.get(id)) {
+            return Some((Action::OpenKept(view.id), view.name.clone()));
+        }
+        let all = self.rooms_in_menu();
+        let names: Vec<&str> = all.iter().map(|(_, name)| &name[..]).collect();
+        let (number, name) = &all[name::called(name, &names)?];
+        Some((Action::OpenRooms(*number), name.clone()))
+    }
+
+    fn rooms_called(&self, text: &str, find: fn(&str, &[&str]) -> Option<usize>) -> Option<Action> {
+        if wish::words(text)
+            .iter()
+            .any(|word| SWITCHES.contains(&&word[..]))
+        {
+            return None;
+        }
+        let all = self.rooms_in_menu();
+        let names: Vec<&str> = all.iter().map(|(_, name)| &name[..]).collect();
+        find(text, &names).map(|index| Action::OpenRooms(all[index].0))
     }
 
     pub(crate) fn are_rooms_open(&self) -> bool {

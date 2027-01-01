@@ -23,6 +23,9 @@ REPLY_TIMEOUT = 60
 # A contact is read about every ten seconds here, and a visit can come in between.
 CONTACT_TIMEOUT = 90
 MINUTE = 60
+# Comes with each plan that somebody saved. SAVED says nothing about that: a light that
+# was switched is saved too, up to ten seconds later.
+COUNTED = "[automate] nets:"
 # Until the person has written the sentence and saved it.
 TIME_TO_WRITE = 100
 
@@ -40,7 +43,7 @@ def make_automations(guest: Guest, person: Person, device: FakeDevice, own: str)
     starts = next_minute(TIME_TO_WRITE)
     log = len(guest.output)
     propose(person, f"turn the {LIGHT} on for 1 minute at {clock(starts)}")
-    assert not device.light_is_on() and SAVED not in guest.output[log:], "nobody agreed yet"
+    assert not device.light_is_on() and COUNTED not in guest.output[log:], "nobody agreed yet"
     save(guest, person, 1)
     assert "chat gets a question" not in guest.output[log:]
     wait_until(starts - 5)
@@ -171,7 +174,7 @@ def save(guest: Guest, person: Person, count: int) -> None:
     # A key that was meant for something else saves nothing.
     guest.key("ret")
     time.sleep(2)
-    assert SAVED not in guest.output[log:], "nobody agreed yet"
+    assert COUNTED not in guest.output[log:], "nobody agreed yet"
     person.press("tab")
     person.press("ret")
     expect_saved(guest, person, count, log)

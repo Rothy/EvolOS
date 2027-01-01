@@ -4,12 +4,13 @@
 use alloc::{format, string::String, vec, vec::Vec};
 use evolos_actions::{Missed, Named, the_one};
 use evolos_device::{PublicKey, Right};
-use evolos_protocol::DeviceKind;
+use evolos_protocol::{DeviceKind, Updates};
 
 use crate::{Action, Devices, apart::NOT_THERE, firmware::offer, unit::manager_name, words::plain};
 
 const GONE: &str = "This device is gone.";
 const NOT_CONNECTED: &str = "This device is not connected.";
+const NOT_EMBEDDED: &str = "This works only for a device with EvolOS Embedded.";
 const NO_SETUP: &str =
     "For this, turn on \u{201c}Change the setup\u{201d} on the page of the device.";
 
@@ -36,6 +37,10 @@ pub enum DeviceWish {
     /// It should use an output of another device.
     Output,
     Wifi,
+    /// What happens with new firmware from now on.
+    Updates(Updates),
+    EndUse,
+    RepairUse,
 }
 
 impl Devices {
@@ -104,6 +109,20 @@ impl Devices {
                 self.can_set_up(key)?;
                 Action::AskNetwork
             }
+            (Called::Device(key), DeviceWish::Updates(updates)) => {
+                let info = &self.device(key).ok_or(GONE)?.info;
+                if info.kind != DeviceKind::Embedded {
+                    return Err(NOT_EMBEDDED.into());
+                }
+                if updates != Updates::Never && !info.rights.has(Right::Develop) {
+                    return Err(NO_SETUP.into());
+                }
+                Action::Updates(updates)
+            }
+            (Called::Device(key), DeviceWish::EndUse) => Action::EndUse(self.only_use(key, false)?),
+            (Called::Device(key), DeviceWish::RepairUse) => {
+                Action::RepairUse(self.only_use(key, true)?)
+            }
         };
         if !self.may(last) {
             return Err("This computer cannot change your devices right now.".into());
@@ -137,7 +156,7 @@ impl Devices {
         }
         let info = &device.info;
         Err(if info.kind != DeviceKind::Embedded {
-            "This works only for a device with EvolOS Embedded.".into()
+            NOT_EMBEDDED.into()
         } else if !info.is_connected {
             NOT_CONNECTED.into()
         } else if device.changed.is_some() {
@@ -331,6 +350,23 @@ mod tests {
             view.event(evolos_protocol::DevicesEvent::Device(info));
             let why = goes(&mut view, "Device 2", DeviceWish::Output).unwrap_err();
             assert!(why.starts_with(part), "{why}");
+        }
+    }
+
+    #[test]
+    fn what_happens_with_new_firmware_follows_the_sentence() {
+        for updates in [Updates::Automatic, Updates::Manual, Updates::Never] {
+            let mut view = with_kitchen();
+            goes(&mut view, "Device 2", DeviceWish::Updates(updates)).unwrap();
+            let device = OTHER;
+            let told = DevicesRequest::Updates { device, updates };
+            assert!(view.take_effects().contains(&told));
+
+            let mut info = view.all[1].info.clone();
+            info.rights.develop = false;
+            view.event(evolos_protocol::DevicesEvent::Device(info));
+            let can = goes(&mut view, "Device 2", DeviceWish::Updates(updates));
+            assert_eq!(can.is_ok(), updates == Updates::Never, "{updates:?}");
         }
     }
 

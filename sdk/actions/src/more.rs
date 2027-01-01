@@ -21,18 +21,20 @@ pub enum Subject {
     Network,
     Drivers,
     Devices,
+    /// Its connections, and what it does together with others.
+    DeviceParts,
     Unit,
     OldDevice,
     Cells,
 }
 
 /// With what somebody can do there, so that a model knows when to look.
-const SUBJECTS: [(Subject, &str, &str); 8] = [
+const SUBJECTS: [(Subject, &str, &str); 9] = [
     (Subject::Music, "music", "play a song"),
     (
         Subject::Models,
         "models",
-        "load, stop loading, use or remove an AI model",
+        "load, stop loading, use or remove an AI model, let only this PC answer",
     ),
     (Subject::Network, "network", "join a Wi-Fi"),
     (
@@ -44,6 +46,11 @@ const SUBJECTS: [(Subject, &str, &str); 8] = [
         Subject::Devices,
         "devices",
         "open, rename, change or remove a device or another computer, run Automation there",
+    ),
+    (
+        Subject::DeviceParts,
+        "device_parts",
+        "pair a device by USB, add a sensor to it, let devices work together",
     ),
     (
         Subject::Unit,

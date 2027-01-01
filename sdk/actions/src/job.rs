@@ -38,6 +38,8 @@ pub enum JobId {
     OtherHelper,
     ForgetAnalysis,
     LookForModels,
+    PairUsb,
+    LookAtUsb,
 }
 
 #[derive(Debug)]
@@ -92,7 +94,7 @@ const OLD: &[&str] = &[
     "helfer",
 ];
 
-pub static JOBS: [Job; 29] = [
+pub static JOBS: [Job; 31] = [
     Job {
         id: JobId::PlayMusic,
         name: "play_music",
@@ -309,7 +311,7 @@ pub static JOBS: [Job; 29] = [
     Job {
         id: JobId::OnlyThisPc,
         name: "only_this_computer",
-        subject: None,
+        subject: Some(Subject::Models),
         description: "lets only the AI model on this computer answer, no other one",
         consent: Consent::ForOthers,
         phrases: &["use only pc", "use only computer", "nur dieser pc"],
@@ -509,6 +511,28 @@ pub static JOBS: [Job; 29] = [
             "suche cloud modelle",
         ],
         words: &["model", "models", "modell", "cloud", "foundry"],
+    },
+    Job {
+        id: JobId::PairUsb,
+        name: "pair_usb_device",
+        subject: Some(Subject::DeviceParts),
+        description: "pairs the device at USB, after the user agreed",
+        consent: Consent::Never,
+        phrases: &["pair device", "pair usb device", "gerät koppeln"],
+        words: &["device", "gerät", "usb"],
+    },
+    Job {
+        id: JobId::LookAtUsb,
+        name: "look_at_usb_device",
+        subject: Some(Subject::DeviceParts),
+        description: "finds out what the device at USB is, which can restart it",
+        consent: Consent::Always,
+        phrases: &[
+            "look at usb device",
+            "find out usb device",
+            "usb gerät erkennen",
+        ],
+        words: &["device", "gerät", "usb"],
     },
 ];
 

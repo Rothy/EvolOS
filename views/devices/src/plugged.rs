@@ -248,10 +248,47 @@ impl Devices {
         flow.height()
     }
 
+    /// The only port with this button, or why there is none.
+    pub(crate) fn only_port(&self, pairs: bool) -> Result<u32, String> {
+        let has_button = |one: &&Plugged| match plug_button(one, self.paired_at(one.port)) {
+            Some((Action::AskPair(_), ..)) => pairs,
+            Some((Action::Look(_), ..)) => !pairs,
+            _ => false,
+        };
+        let mut all = self.plugged.iter().filter(has_button);
+        let Some(one) = all.next() else {
+            return Err(match pairs {
+                true => "No device with EvolOS Embedded waits at USB.".into(),
+                false => "No device that EvolOS could look at waits at USB.".into(),
+            });
+        };
+        match all.next() {
+            Some(_) => Err("There are several at USB. Choose one in the list of devices.".into()),
+            None => Ok(one.port),
+        }
+    }
+
     /// The device at this port, unless a person removed it from the list.
     fn paired_at(&self, port: u32) -> Option<&Device> {
         let (_, key) = self.paired.iter().find(|&&(one, _)| one == port)?;
         self.all.iter().find(|device| device.info.key == *key)
+    }
+}
+
+/// What a person can do with it, with the label and the look of the button.
+fn plug_button(one: &Plugged, device: Option<&Device>) -> Option<(Action, &'static str, Look)> {
+    let look = |label| Some((Action::Look(one.port), label, Look::Outlined));
+    match &one.state {
+        PluggedState::Waiting => look("Find out"),
+        PluggedState::Silent | PluggedState::Failed | PluggedState::Board(_) => look("Look again"),
+        PluggedState::Embedded { .. } => Some(match device {
+            Some(device) if device.info.is_connected => {
+                (Action::Open(device.info.key), "Open", Look::Outlined)
+            }
+            Some(_) => (Action::AskPair(one.port), "Another Wi-Fi", Look::Outlined),
+            None => (Action::AskPair(one.port), "Pair", Look::Strong),
+        }),
+        PluggedState::Looking | PluggedState::Unsupported(_) | PluggedState::OtherVersion => None,
     }
 }
 
@@ -267,27 +304,13 @@ fn draw_one(scene: &mut Scene, at: At, one: &Plugged, device: Option<&Device>) -
         ),
         None => describe(one),
     };
-    let look = |label| Button::new(Some(Action::Look(one.port)), label, Look::Outlined);
-    let button = match &one.state {
-        PluggedState::Waiting => Some(look("Find out")),
-        PluggedState::Silent | PluggedState::Failed | PluggedState::Board(_) => {
-            Some(look("Look again"))
+    let button = plug_button(one, device).map(|(action, label, look)| {
+        let button = Button::new(Some(action), label, look);
+        match look {
+            Look::Strong => button.icon(Icon::Plus),
+            _ => button,
         }
-        PluggedState::Embedded { .. }
-            if let Some(device) = device.filter(|one| one.info.is_connected) =>
-        {
-            let open = Some(Action::Open(device.info.key));
-            Some(Button::new(open, "Open", Look::Outlined))
-        }
-        PluggedState::Embedded { .. } => {
-            let pair = Some(Action::AskPair(one.port));
-            Some(match device {
-                Some(_) => Button::new(pair, "Another Wi-Fi", Look::Outlined),
-                None => Button::new(pair, "Pair", Look::Strong).icon(Icon::Plus),
-            })
-        }
-        PluggedState::Looking | PluggedState::Unsupported(_) | PluggedState::OtherVersion => None,
-    };
+    });
     scene.tile(at, RAISED, &title, &text, button.as_slice())
 }
 

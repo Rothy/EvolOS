@@ -192,7 +192,7 @@ pub static PAGES: [Page; 20] = [
         id: PageId::Parts,
         name: "parts",
         title: "Install",
-        description: "parts of EvolOS that can be added and removed, such as the player for music",
+        description: "parts of EvolOS that can be added and removed, such as the music player",
         phrases: &[
             "parts",
             "install",

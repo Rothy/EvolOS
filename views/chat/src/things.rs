@@ -4,7 +4,7 @@
 use alloc::{format, string::String, vec::Vec};
 use evolos_actions::{Call, Missed, PickId, may_be_later, the_one};
 use evolos_devices_view::{Called, DeviceWish};
-use evolos_protocol::DeviceIds;
+use evolos_protocol::{DeviceIds, Updates};
 use evolos_setup::{Action as Change, DriverWish, ModelAt, ModelWish, Section};
 
 use crate::{
@@ -83,6 +83,11 @@ const fn device_wish(id: PickId) -> Option<DeviceWish> {
         PickId::AddConnection => Some(DeviceWish::Connection),
         PickId::UseOutput => Some(DeviceWish::Output),
         PickId::MoveDevice => Some(DeviceWish::Wifi),
+        PickId::UpdatesAlone => Some(DeviceWish::Updates(Updates::Automatic)),
+        PickId::UpdatesAsked => Some(DeviceWish::Updates(Updates::Manual)),
+        PickId::UpdatesNever => Some(DeviceWish::Updates(Updates::Never)),
+        PickId::EndUse => Some(DeviceWish::EndUse),
+        PickId::RepairUse => Some(DeviceWish::RepairUse),
         _ => None,
     }
 }
@@ -107,6 +112,11 @@ pub(crate) const fn card_of(id: PickId) -> (&'static str, &'static str) {
         PickId::AddConnection => ("Add a connection to this device?", "Add it"),
         PickId::UseOutput => ("Let this device use another one?", "Choose"),
         PickId::MoveDevice => ("Change the Wi-Fi of this device?", "Change it"),
+        PickId::UpdatesAlone => ("Let this device get new firmware by itself?", "Let it"),
+        PickId::UpdatesAsked => ("Ask you before this device gets new firmware?", "Ask me"),
+        PickId::UpdatesNever => ("Give this device no new firmware any more?", "Never"),
+        PickId::EndUse => ("End that these devices work together?", "End it"),
+        PickId::RepairUse => ("Let these devices work together again?", "Set it up"),
         PickId::RestartCell => ("Start this part of EvolOS again?", "Restart"),
     }
 }
@@ -249,6 +259,18 @@ impl App {
             (PickId::MoveAutomation, _) => {
                 format!("EvolOS asks you before Automation moves to {name}.")
             }
+            (PickId::UpdatesAlone, true) => format!("{name} gets new firmware by itself now."),
+            (PickId::UpdatesAlone, false) => format!("Let {name} get new firmware by itself?"),
+            (PickId::UpdatesAsked, true) => {
+                format!("{name} gets new firmware only when you say so.")
+            }
+            (PickId::UpdatesAsked, false) => {
+                format!("Give {name} new firmware only when you say so?")
+            }
+            (PickId::UpdatesNever, true) => format!("{name} gets no new firmware any more."),
+            (PickId::UpdatesNever, false) => format!("Give {name} no new firmware any more?"),
+            (PickId::EndUse, _) => format!("EvolOS asks you before it ends this for {name}."),
+            (PickId::RepairUse, _) => format!("EvolOS asks you before it sets up {name} again."),
             (PickId::RestartCell, true) => format!("{name} starts again."),
             (PickId::RestartCell, false) => format!("Start {name} again?"),
             (PickId::RenameDevice, _) => format!("Here you change the name of {name}."),

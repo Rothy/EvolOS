@@ -27,6 +27,11 @@ pub enum PickId {
     UseOutput,
     MoveDevice,
     RestartCell,
+    UpdatesAlone,
+    UpdatesAsked,
+    UpdatesNever,
+    EndUse,
+    RepairUse,
 }
 
 #[derive(Debug)]
@@ -41,7 +46,7 @@ pub struct Pick {
     pub consent: Consent,
 }
 
-pub static PICKS: [Pick; 18] = [
+pub static PICKS: [Pick; 23] = [
     Pick {
         id: PickId::PlaySong,
         name: "play_song",
@@ -147,14 +152,14 @@ pub static PICKS: [Pick; 18] = [
     Pick {
         id: PickId::AddConnection,
         name: "add_connection",
-        subject: Subject::Devices,
+        subject: Subject::DeviceParts,
         description: "adds a sensor or a switch to a device",
         consent: Consent::Never,
     },
     Pick {
         id: PickId::UseOutput,
         name: "use_output",
-        subject: Subject::Devices,
+        subject: Subject::DeviceParts,
         description: "lets a device use an output of another one",
         consent: Consent::Never,
     },
@@ -172,6 +177,42 @@ pub static PICKS: [Pick; 18] = [
         description: "starts a part of EvolOS again, such as network, model or sound",
         // What it did at that moment is lost.
         consent: Consent::Always,
+    },
+    Pick {
+        id: PickId::UpdatesAlone,
+        name: "update_device_by_itself",
+        subject: Subject::Devices,
+        description: "lets a device get new firmware by itself from now on",
+        consent: Consent::Always,
+    },
+    Pick {
+        id: PickId::UpdatesAsked,
+        name: "update_device_when_asked",
+        subject: Subject::Devices,
+        description: "installs new firmware on a device only when the user says so",
+        consent: Consent::ForOthers,
+    },
+    Pick {
+        id: PickId::UpdatesNever,
+        name: "never_update_device",
+        subject: Subject::Devices,
+        description: "offers a device no new firmware any more",
+        consent: Consent::ForOthers,
+    },
+    // The view of the devices asks.
+    Pick {
+        id: PickId::EndUse,
+        name: "end_use",
+        subject: Subject::DeviceParts,
+        description: "ends that a device uses an output of another one",
+        consent: Consent::Never,
+    },
+    Pick {
+        id: PickId::RepairUse,
+        name: "repair_use",
+        subject: Subject::DeviceParts,
+        description: "sets that up again after a device lost it",
+        consent: Consent::Never,
     },
 ];
 

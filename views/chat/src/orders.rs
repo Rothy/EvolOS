@@ -131,6 +131,19 @@ pub(crate) const fn texts_of(id: JobId) -> Texts {
             "Use the other helper?",
             "Use it",
         ),
+        JobId::PairUsb => texts(
+            "Here you pair the device.",
+            "Pair the device at USB?",
+            "Pair",
+        ),
+        JobId::LookAtUsb => Texts {
+            note: "This can restart it, so make sure that no machine is working with it.",
+            ..texts(
+                "EvolOS finds out what the device is.",
+                "Find out what the device at USB is?",
+                "Find out",
+            )
+        },
         JobId::LookForModels => texts(
             "Looking for your models in Microsoft Foundry.",
             "Look again for your models in Microsoft Foundry?",
@@ -292,6 +305,7 @@ impl App {
                     JobId::ShowUnit,
                     JobId::FindUnits,
                     JobId::TakeOver,
+                    JobId::PairUsb,
                 ];
                 let opens = opens.map(Call::Do).contains(&call);
                 let speaks = !matches!(call, Call::OpenPage(_))

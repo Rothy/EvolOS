@@ -309,6 +309,25 @@ impl Devices {
         }
     }
 
+    /// The only output of another device that this one uses, or the other way round. With
+    /// `lost`, only what a device does not have any more.
+    pub(crate) fn only_use(&self, key: PublicKey, lost: bool) -> Result<u32, String> {
+        let is_meant = |(_, info): &(&u32, &IntroductionInfo)| {
+            let one = &info.introduction;
+            let is_lost = info.state == IntroductionState::Lost;
+            (one.asks == key || one.acts == key) && can_end(info.state) && (is_lost || !lost)
+        };
+        let mut all = self.introductions.iter().filter(is_meant);
+        match (all.next(), all.next()) {
+            (Some((number, _)), None) => Ok(*number),
+            (None, _) if lost => Err("Nothing between this device and others is lost.".into()),
+            (None, _) => Err("This device works with no other one.".into()),
+            (Some(_), Some(_)) => {
+                Err("This device works with several others. Choose one on its page.".into())
+            }
+        }
+    }
+
     fn obstacle(
         &self,
         device: &Device,

@@ -179,7 +179,7 @@ pub static ACTIONS: [Action; 17] = [
     },
     Action {
         name: "check_network",
-        description: "Tests the connection of this computer to the network and the internet, also \
+        description: "Tests the connection to the network and the internet, also \
                       if it does not work",
         parameters: &[],
     },

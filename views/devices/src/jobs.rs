@@ -25,6 +25,9 @@ impl Devices {
             }
             JobId::TakeOver | JobId::LeaveUnit | JobId::EndUnit if self.unit().is_none() => NO_UNIT,
             JobId::TakeOver if !self.is_passive() => "This computer keeps the list already.",
+            JobId::PairUsb | JobId::LookAtUsb => {
+                return self.only_port(id == JobId::PairUsb).map(|_| ());
+            }
             JobId::LeaveUnit if !self.is_passive() => {
                 "This computer keeps the list. It can end the unit, or leave it after another \
                  computer took over."
@@ -46,6 +49,16 @@ impl Devices {
             JobId::AutomationHere => vec![Action::RunHere],
             JobId::LeaveUnit => vec![Action::AskUnit, Action::LeaveUnit],
             JobId::EndUnit => vec![Action::AskUnit, Action::EndUnit],
+            JobId::PairUsb => self
+                .only_port(true)
+                .map(Action::AskPair)
+                .into_iter()
+                .collect(),
+            JobId::LookAtUsb => self
+                .only_port(false)
+                .map(Action::Look)
+                .into_iter()
+                .collect(),
             _ => Vec::new(),
         }
     }
@@ -58,7 +71,7 @@ mod tests {
         state::Question,
         unit_tests::{manager, with_managers},
     };
-    use evolos_protocol::DevicesRequest;
+    use evolos_protocol::{DevicesEvent, DevicesRequest, Plugged, PluggedState};
 
     /// This computer and the kitchen.
     fn unit(keeps_list: bool) -> Devices {
@@ -119,6 +132,39 @@ mod tests {
         let mut alone = Devices::default();
         let sent = does(&mut alone, JobId::FindUnits).unwrap();
         assert!(sent.contains(&DevicesRequest::FindUnits));
+    }
+
+    #[test]
+    fn a_device_at_usb_is_meant_only_if_there_is_one() {
+        let plug = |view: &mut Devices, port, state| {
+            view.event(DevicesEvent::Plugged(Plugged {
+                port,
+                name: "Board".into(),
+                state,
+            }));
+            view.take_effects();
+        };
+        let embedded = || PluggedState::Embedded {
+            name: "Lamp".into(),
+            chip: "ESP32-C3".into(),
+            firmware: "0.10.0".into(),
+            id: [1; 6],
+        };
+        let mut view = Devices::default();
+        for id in [JobId::PairUsb, JobId::LookAtUsb] {
+            assert!(does(&mut view, id).unwrap_err().contains("at USB"));
+        }
+        plug(&mut view, 1, PluggedState::Waiting);
+        plug(&mut view, 2, embedded());
+        let look = DevicesRequest::Look { port: 1 };
+        assert!(does(&mut view, JobId::LookAtUsb).unwrap().contains(&look));
+        does(&mut view, JobId::PairUsb).unwrap();
+        assert_eq!(view.question, Some(Question::Pair(2)));
+        view.act(Action::Cancel);
+        plug(&mut view, 3, embedded());
+        let why = does(&mut view, JobId::PairUsb).unwrap_err();
+        assert!(why.contains("several"), "{why}");
+        assert_eq!(view.question, None);
     }
 
     #[test]

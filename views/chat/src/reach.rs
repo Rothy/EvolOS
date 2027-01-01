@@ -74,7 +74,7 @@ mod tests {
     /// AI cannot reach needs a good reason, see ADR 0079.
     /// The last one that was added installs and removes a part of EvolOS. The AI gets it with
     /// step 2 of ADR 0080.
-    const MISSING: usize = 67;
+    const MISSING: usize = 62;
 
     #[test]
     fn the_ai_loses_no_ability() {

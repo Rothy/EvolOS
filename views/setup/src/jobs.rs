@@ -34,7 +34,9 @@ pub fn section_of(id: JobId) -> Option<Section> {
         | JobId::GoOnAnalysis
         | JobId::MakeHelper
         | JobId::OtherHelper
-        | JobId::ForgetAnalysis => None,
+        | JobId::ForgetAnalysis
+        | JobId::PairUsb
+        | JobId::LookAtUsb => None,
     }
 }
 
@@ -90,7 +92,9 @@ impl Setup {
             | JobId::GoOnAnalysis
             | JobId::MakeHelper
             | JobId::OtherHelper
-            | JobId::ForgetAnalysis => Ok(id),
+            | JobId::ForgetAnalysis
+            | JobId::PairUsb
+            | JobId::LookAtUsb => Ok(id),
         }
     }
 
@@ -129,7 +133,9 @@ impl Setup {
             | JobId::GoOnAnalysis
             | JobId::MakeHelper
             | JobId::OtherHelper
-            | JobId::ForgetAnalysis => return,
+            | JobId::ForgetAnalysis
+            | JobId::PairUsb
+            | JobId::LookAtUsb => return,
         };
         self.act(action);
     }

@@ -196,7 +196,8 @@ pub(crate) mod tests {
     };
     use evolos_actions::JobId;
     use evolos_protocol::{
-        Address, AnalysisStep, DevicesRequest, NetworkStage, Step, TimeEvent, TimeSource,
+        Address, AnalysisStep, DevicesEvent, DevicesRequest, NetworkStage, Plugged, PluggedState,
+        Step, TimeEvent, TimeSource,
     };
     use evolos_setup::Section;
     use evolos_zones::named;
@@ -336,6 +337,19 @@ pub(crate) mod tests {
                 } else if job == Some(JobId::GoOnAnalysis) {
                     crate::upcycling::tests::go_to(&mut app, AnalysisStep::Photo);
                 }
+                if let Some(JobId::PairUsb | JobId::LookAtUsb) = job {
+                    let lamp = PluggedState::Embedded {
+                        name: "Lamp".into(),
+                        chip: "ESP32-C3".into(),
+                        firmware: "0.10.0".into(),
+                        id: [1; 6],
+                    };
+                    for (port, state) in [(1, PluggedState::Waiting), (2, lamp)] {
+                        let name = "Board".into();
+                        app.device(DevicesEvent::Plugged(Plugged { port, name, state }));
+                    }
+                    app.take_effects();
+                }
                 if topic.name == "music" {
                     play_music(&mut app);
                 }
@@ -347,8 +361,10 @@ pub(crate) mod tests {
                 enter(&mut app, text);
                 let does_it = app.take_effects().iter().any(|effect| {
                     let runs = DevicesRequest::RunAutomation(CELLAR);
+                    let looks = DevicesRequest::Look { port: 1 };
                     matches!(effect, Effect::OwnFiles(_) | Effect::Player(_))
                         || *effect == Effect::Devices(runs)
+                        || *effect == Effect::Devices(looks)
                 });
                 let is_understood = if does_it {
                     true

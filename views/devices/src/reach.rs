@@ -10,21 +10,24 @@ buttons!(Action {
         AskTags, Tag(_), Details(_), StepBack, Write(_), Cancel, AllVisits;
     Reach::Action("switch_device") => Switch(..);
     Reach::Action("choose") => Open(_), Remove, Install, AskManager(_), AskRemoveManager(_),
-        AskRunThere(_), AskName, EditTags, AddFunction, AskUse, AskNetwork;
+        AskRunThere(_), AskName, EditTags, AddFunction, AskUse, AskNetwork,
+        Updates(_), EndUse(_), RepairUse(_);
     Reach::Job(JobId::ShowUnit) => AskUnit;
     Reach::Job(JobId::FindUnits) => FindUnits;
     Reach::Job(JobId::TakeOver) => AskTakeOver;
     Reach::Job(JobId::AutomationHere) => RunHere;
     Reach::Job(JobId::LeaveUnit) => LeaveUnit;
     Reach::Job(JobId::EndUnit) => EndUnit;
+    Reach::Job(JobId::PairUsb) => AskPair(_);
+    Reach::Job(JobId::LookAtUsb) => Look(_);
     // They compare digits, give somebody rights, or answer an open question.
     Reach::Person => SameDigits, AskAllow, AskAccess, Allowed(..), Allow(..), Agree,
         Accept, ChangeActive;
     Reach::Missing => AskMore, SaveTags, UseDevice(_),
-        UseOutput(_), RepairUse(_), EndUse(_), Join(_),
+        UseOutput(_), Join(_),
         Order(_),
-        Look(_), AskPair(_), Choose(_), Save,
-        RemoveFunction, Updates(_), SeeScreen, Operate;
+        Choose(_), Save,
+        RemoveFunction, SeeScreen, Operate;
 });
 
 buttons!(WifiAct {

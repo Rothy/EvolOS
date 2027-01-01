@@ -8,6 +8,7 @@ use evolos_setup::{Section, section_of};
 
 use crate::{
     app::{Action, App, View},
+    arriving::Act,
     settings::setting_call,
     wish::sentence,
 };
@@ -179,6 +180,16 @@ pub(crate) const fn texts_of(id: JobId) -> Texts {
             "Give all your devices a tag?",
             "Write it",
         ),
+        JobId::StopPairing => texts("The pairing has ended.", "Stop pairing the device?", "Stop"),
+        JobId::OpenAgain => texts("Opening it again.", "Open it again?", "Open"),
+        JobId::CrashChat => Texts {
+            note: "Only the chat stops, and EvolOS starts it again.",
+            ..texts(
+                "The chat crashes.",
+                "Crash the chat on purpose?",
+                "Crash it",
+            )
+        },
         JobId::LookForModels => texts(
             "Looking for your models in Microsoft Foundry.",
             "Look again for your models in Microsoft Foundry?",
@@ -285,6 +296,15 @@ impl App {
         if let Some(can) = button {
             return can;
         }
+        match id {
+            JobId::StopPairing if !self.arriving.is_busy() => {
+                return Err("No device is being paired now.".into());
+            }
+            JobId::OpenAgain if !self.can_open_again() => {
+                return Err("No view on the screen has stopped.".into());
+            }
+            _ => {}
+        }
         self.devices.can_do(id)?;
         self.setup.can_do(id)
     }
@@ -297,6 +317,12 @@ impl App {
             self.follow_music(&wish);
         } else if id == JobId::NewChat {
             self.act(Action::NewChat);
+        } else if id == JobId::StopPairing {
+            self.act_on_arrival(Act::Stop);
+        } else if id == JobId::OpenAgain {
+            self.act(Action::OpenAgain);
+        } else if id == JobId::CrashChat {
+            self.act(Action::Crash);
         } else if let Some(button) = self.workshop.button_for(id) {
             if let Ok(button) = button {
                 self.show(View::Workshop);

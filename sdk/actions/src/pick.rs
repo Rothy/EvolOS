@@ -32,6 +32,7 @@ pub enum PickId {
     UpdatesNever,
     EndUse,
     RepairUse,
+    JumpTo,
 }
 
 #[derive(Debug)]
@@ -46,12 +47,20 @@ pub struct Pick {
     pub consent: Consent,
 }
 
-pub static PICKS: [Pick; 23] = [
+pub static PICKS: [Pick; 24] = [
     Pick {
         id: PickId::PlaySong,
         name: "play_song",
         subject: Subject::Music,
         description: "plays music from a stick, by words of its title or folder",
+        consent: Consent::ForOthers,
+    },
+    // Its name is a time.
+    Pick {
+        id: PickId::JumpTo,
+        name: "jump_to",
+        subject: Subject::Music,
+        description: "goes to a time in the open song. The name is the time, such as 1:30",
         consent: Consent::ForOthers,
     },
     Pick {

@@ -1,6 +1,6 @@
 //! What the view knows and what a person does in it, without drawing it.
 
-use alloc::{string::String, vec::Vec};
+use alloc::{format, string::String, vec::Vec};
 use core::mem::{replace, take};
 use evolos_actions::Layout;
 use evolos_elements::{
@@ -20,7 +20,7 @@ use evolos_setup::keyboard;
 
 use crate::{
     shown::{found, is_same, sort, title},
-    wish::Wish,
+    wish::{Wish, wish},
 };
 
 /// Letters in the search.
@@ -428,6 +428,22 @@ impl Player {
             Wish::Skip(by) => self.jump(self.position().saturating_add_signed(by)),
         }
         Ok(())
+    }
+
+    /// Where this time is in the open music, in milliseconds.
+    pub fn time_called(&self, name: &str) -> Result<u64, &'static str> {
+        if self.open.is_none() {
+            return Err("Open some music first.");
+        }
+        let to = match wish(&format!("jump to {name}"), true) {
+            Some(Wish::Jump(to)) => to,
+            _ => return Err("Say the time as minutes and seconds, such as 1:30."),
+        };
+        match self.length() {
+            None => Err("EvolOS cannot jump in this music."),
+            Some(length) if to > length => Err("This music is shorter."),
+            Some(_) => Ok(to),
+        }
     }
 
     /// Whether the list of the music is here. The first time, it has to be looked for.

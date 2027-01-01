@@ -23,16 +23,19 @@ buttons!(Action {
     Reach::Action("open_page") => Open(_), OpenModels, OpenKeys, OpenAutomation, OpenThings,
         OpenTasks, OpenMusic, OpenUpcycling, ShowViews, ToggleCells;
     Reach::Job(JobId::NewChat) => NewChat;
-    Reach::Missing => Crash, BuildAnyway, ShowAlert, OpenAgain;
+    Reach::Job(JobId::CrashChat) => Crash;
+    Reach::Job(JobId::OpenAgain) => OpenAgain;
+    Reach::Missing => BuildAnyway, ShowAlert;
 });
 
 buttons!(Act {
     Reach::Picture => Type, Write(_), Keeper;
-    Reach::Person => Unlock;
+    // While the card asks, nobody can write to the chat, and it waits for an answer.
+    Reach::Person => Unlock, OtherWifi, Choose(_), Group(_);
     Reach::Action("choose") => Show;
     Reach::Action("open_page") => Save;
     Reach::Job(JobId::ShowDevicesWifi) => Rules;
-    Reach::Missing => OtherWifi, Choose(_), Group(_), Stop;
+    Reach::Job(JobId::StopPairing) => Stop;
 });
 
 // The AI starts after this page.
@@ -77,7 +80,7 @@ mod tests {
     /// AI cannot reach needs a good reason, see ADR 0079.
     /// The last one that was added installs and removes a part of EvolOS. The AI gets it with
     /// step 2 of ADR 0080.
-    const MISSING: usize = 52;
+    const MISSING: usize = 45;
 
     #[test]
     fn the_ai_loses_no_ability() {

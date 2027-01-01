@@ -9,6 +9,5 @@ buttons!(Action {
     Reach::Setting(SettingId::Volume) => Volume;
     Reach::Action("open_page") => ShowCells;
     Reach::Job(JobId::PauseMusic) => Toggle;
-    Reach::Action("choose") => Open(_);
-    Reach::Missing => Position;
+    Reach::Action("choose") => Open(_), Position;
 });

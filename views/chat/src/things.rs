@@ -4,6 +4,7 @@
 use alloc::{format, string::String, vec::Vec};
 use evolos_actions::{Call, Missed, PickId, may_be_later, the_one};
 use evolos_devices_view::{Called, DeviceWish};
+use evolos_player_view::Wish;
 use evolos_protocol::{DeviceIds, Updates};
 use evolos_setup::{Action as Change, DriverWish, ModelAt, ModelWish, Section};
 
@@ -16,6 +17,8 @@ use crate::{
 enum At {
     /// The number of the file, which is never used again for another one.
     Song(u32),
+    /// In the open song, in milliseconds.
+    Time(u64),
     Model(ModelAt),
     /// The exact name.
     Wifi(String),
@@ -96,6 +99,7 @@ const fn device_wish(id: PickId) -> Option<DeviceWish> {
 pub(crate) const fn card_of(id: PickId) -> (&'static str, &'static str) {
     match id {
         PickId::PlaySong => ("Play this music?", "Play"),
+        PickId::JumpTo => ("Jump to this time in the music?", "Jump"),
         PickId::UseModel => ("Use this model?", "Use it"),
         PickId::RemoveModel => ("Remove this model?", "Remove"),
         PickId::JoinWifi => ("Connect to this Wi-Fi?", "Connect"),
@@ -156,6 +160,13 @@ impl App {
         self.named = None;
         let named = match id {
             PickId::PlaySong => self.song_called(name)?,
+            PickId::JumpTo => {
+                let to = self.player.time_called(name)?;
+                let seconds = to / 1000;
+                let name = format!("{}:{:02}", seconds / 60, seconds % 60);
+                let at = At::Time(to);
+                Named { name, at }
+            }
             PickId::JoinWifi => {
                 let (wifi, name) = self.setup.wifi_called(name)?;
                 let at = At::Wifi(wifi);
@@ -235,6 +246,8 @@ impl App {
         match (id, is_done) {
             (PickId::PlaySong, true) => format!("Playing {name}."),
             (PickId::PlaySong, false) => format!("Play {name}?"),
+            (PickId::JumpTo, true) => format!("The music goes on at {name}."),
+            (PickId::JumpTo, false) => format!("Jump to {name} in the music?"),
             (PickId::UseModel, true) if asks => format!("{name} needs your yes first."),
             (PickId::UseModel, true) => format!("{name} answers next."),
             (PickId::UseModel, false) => format!("Use {name}?"),
@@ -300,6 +313,10 @@ impl App {
                 true => Ok(()),
                 false => Err("This music is gone.".into()),
             },
+            At::Time(to) => {
+                self.follow_music(&Wish::Jump(to));
+                Ok(())
+            }
             At::Model(at) => {
                 // Its own question is there, and what comes of it.
                 self.open(Section::Model);

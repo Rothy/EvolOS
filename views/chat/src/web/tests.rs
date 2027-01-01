@@ -7,6 +7,7 @@ use crate::{
     hosted::tests::{closed, opened, paint, told},
     wish::tests::{online, time},
 };
+use evolos_actions::JobId;
 use evolos_elements::paint::Shape;
 use evolos_protocol::{
     End, Key, ModelEvent, ModelRequest, ViewsEvent, ViewsRequest, WebRequest, keys,
@@ -274,7 +275,9 @@ fn a_crash_ends_only_the_view() {
     assert!(effects.contains(&stop));
     assert_eq!(closed(&effects), [0; 0], "the manager knows it already");
     assert!(app.kept.called("example").is_some());
-    click(&mut app, Action::OpenAgain);
+    assert_eq!(app.can_do(JobId::OpenAgain), Ok(JobId::OpenAgain));
+    app.begin_job(JobId::OpenAgain);
+    assert!(app.can_do(JobId::OpenAgain).is_err(), "it opens");
     let effects = caused(&mut app);
     assert_eq!(opened(&effects), [0]);
     assert!(matches!(told(&effects, 0)[0], ToView::Open { .. }));

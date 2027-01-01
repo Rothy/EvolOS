@@ -6,6 +6,7 @@ use crate::{
     automation::tests::{self as automation, pass},
     devices::tests::info,
 };
+use evolos_actions::JobId;
 use evolos_automation_view::Action as ThingChange;
 use evolos_device::{Change, NetworkStatus};
 use evolos_devices_view::access;
@@ -813,6 +814,22 @@ fn a_person_can_stop_and_decline() {
     );
     settle(&mut app);
     assert_eq!(app.question, None);
+}
+
+#[test]
+fn a_sentence_ends_the_pairing_that_runs() {
+    let mut app = asked_about(thermometer(1), &["Home"], KeysState::Open);
+    let why = app.can_do(JobId::StopPairing).unwrap_err();
+    assert!(why.contains("No device"), "{why}");
+    click(&mut app, AGREE);
+    lets(&mut app);
+    press(&mut app, keys::ESCAPE);
+    settle(&mut app);
+    assert_eq!(app.question, None, "it goes on behind the chat");
+    enter(&mut app, "stop pairing");
+    let stop = Effect::Devices(DevicesRequest::StopPairing);
+    assert_eq!(sent(&mut app), [stop]);
+    assert!(app.can_do(JobId::StopPairing).is_err());
 }
 
 /// Wherever a password or the name of a network could turn up besides the card.

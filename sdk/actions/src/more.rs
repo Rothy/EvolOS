@@ -32,7 +32,7 @@ pub enum Subject {
 
 /// With what somebody can do there, so that a model knows when to look.
 const SUBJECTS: [(Subject, &str, &str); 10] = [
-    (Subject::Music, "music", "play a song"),
+    (Subject::Music, "music", "play a song, jump in it"),
     (
         Subject::Models,
         "models",
@@ -70,7 +70,11 @@ const SUBJECTS: [(Subject, &str, &str); 10] = [
         "old_device",
         "go on with an old device for a second life, stop or forget it",
     ),
-    (Subject::Cells, "cells", "restart a part of EvolOS"),
+    (
+        Subject::Cells,
+        "cells",
+        "restart a part of EvolOS, open a failed view again",
+    ),
 ];
 
 impl Subject {

@@ -47,6 +47,9 @@ pub enum JobId {
     MoveDevices,
     StopMoving,
     TagDevices,
+    StopPairing,
+    OpenAgain,
+    CrashChat,
 }
 
 #[derive(Debug)]
@@ -105,7 +108,7 @@ const GROUPS: &[&str] = &[
     "device", "gerät", "group", "gruppe", "sensor", "lamp", "light", "licht", "wifi", "wi", "wlan",
 ];
 
-pub static JOBS: [Job; 38] = [
+pub static JOBS: [Job; 41] = [
     Job {
         id: JobId::PlayMusic,
         name: "play_music",
@@ -329,7 +332,7 @@ pub static JOBS: [Job; 38] = [
         id: JobId::NewChat,
         name: "new_chat",
         subject: None,
-        description: "forgets this conversation and starts a new one, after the user agreed",
+        description: "starts a new conversation, after the user agreed",
         // It asks by itself if there is something to forget.
         consent: Consent::Never,
         phrases: &[
@@ -613,6 +616,36 @@ pub static JOBS: [Job; 38] = [
         consent: Consent::Never,
         phrases: &["tag devices", "geräte taggen"],
         words: GROUPS,
+    },
+    Job {
+        id: JobId::StopPairing,
+        name: "stop_pairing",
+        subject: Some(Subject::DeviceParts),
+        description: "ends the pairing that runs now",
+        consent: Consent::ForOthers,
+        phrases: &["stop pairing", "cancel pairing", "koppeln abbrechen"],
+        words: &["pair", "pairing", "koppeln", "kopplung", "device", "gerät"],
+    },
+    Job {
+        id: JobId::OpenAgain,
+        name: "open_again",
+        subject: Some(Subject::Cells),
+        description: "opens the view on the screen again that stopped or did not open",
+        consent: Consent::ForOthers,
+        // "Open again" would leave only "again", which can mean everything.
+        phrases: &["view again", "connect again", "ansicht erneut"],
+        words: &[
+            "again", "erneut", "nochmal", "wieder", "view", "ansicht", "restart",
+        ],
+    },
+    Job {
+        id: JobId::CrashChat,
+        name: "crash_chat",
+        subject: Some(Subject::Cells),
+        description: "crashes the chat on purpose, to show that EvolOS keeps running",
+        consent: Consent::Always,
+        phrases: &["crash chat", "chat abstürzen lassen"],
+        words: &["crash", "abstürz", "absturz"],
     },
 ];
 

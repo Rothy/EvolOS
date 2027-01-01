@@ -43,7 +43,10 @@ pub fn section_of(id: JobId) -> Option<Section> {
         | JobId::RemoveDevicesWifi
         | JobId::MoveDevices
         | JobId::StopMoving
-        | JobId::TagDevices => None,
+        | JobId::TagDevices
+        | JobId::StopPairing
+        | JobId::OpenAgain
+        | JobId::CrashChat => None,
     }
 }
 
@@ -108,7 +111,10 @@ impl Setup {
             | JobId::RemoveDevicesWifi
             | JobId::MoveDevices
             | JobId::StopMoving
-            | JobId::TagDevices => Ok(id),
+            | JobId::TagDevices
+            | JobId::StopPairing
+            | JobId::OpenAgain
+            | JobId::CrashChat => Ok(id),
         }
     }
 
@@ -156,7 +162,10 @@ impl Setup {
             | JobId::RemoveDevicesWifi
             | JobId::MoveDevices
             | JobId::StopMoving
-            | JobId::TagDevices => return,
+            | JobId::TagDevices
+            | JobId::StopPairing
+            | JobId::OpenAgain
+            | JobId::CrashChat => return,
         };
         self.act(action);
     }

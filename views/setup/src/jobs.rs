@@ -36,7 +36,14 @@ pub fn section_of(id: JobId) -> Option<Section> {
         | JobId::OtherHelper
         | JobId::ForgetAnalysis
         | JobId::PairUsb
-        | JobId::LookAtUsb => None,
+        | JobId::LookAtUsb
+        | JobId::ShowDevicesWifi
+        | JobId::ChangeDevicesWifi
+        | JobId::GroupWifi
+        | JobId::RemoveDevicesWifi
+        | JobId::MoveDevices
+        | JobId::StopMoving
+        | JobId::TagDevices => None,
     }
 }
 
@@ -94,7 +101,14 @@ impl Setup {
             | JobId::OtherHelper
             | JobId::ForgetAnalysis
             | JobId::PairUsb
-            | JobId::LookAtUsb => Ok(id),
+            | JobId::LookAtUsb
+            | JobId::ShowDevicesWifi
+            | JobId::ChangeDevicesWifi
+            | JobId::GroupWifi
+            | JobId::RemoveDevicesWifi
+            | JobId::MoveDevices
+            | JobId::StopMoving
+            | JobId::TagDevices => Ok(id),
         }
     }
 
@@ -135,7 +149,14 @@ impl Setup {
             | JobId::OtherHelper
             | JobId::ForgetAnalysis
             | JobId::PairUsb
-            | JobId::LookAtUsb => return,
+            | JobId::LookAtUsb
+            | JobId::ShowDevicesWifi
+            | JobId::ChangeDevicesWifi
+            | JobId::GroupWifi
+            | JobId::RemoveDevicesWifi
+            | JobId::MoveDevices
+            | JobId::StopMoving
+            | JobId::TagDevices => return,
         };
         self.act(action);
     }

@@ -310,12 +310,16 @@ impl Action {
         let properties: Vec<String> = properties.collect();
         let required = self.parameters.iter().filter(|one| one.required);
         let required: Vec<String> = required.map(|one| format!("\"{}\"", one.name)).collect();
+        // Each question pays for it, and an empty list says nothing.
+        let required = match required.is_empty() {
+            true => String::new(),
+            false => format!(r#", "required": [{}]"#, required.join(", ")),
+        };
         format!(
-            r#"{{"type": "function", "function": {{"name": "{}", "description": "{}", "parameters": {{"type": "object", "properties": {{{}}}, "required": [{}]}}}}}}"#,
+            r#"{{"type": "function", "function": {{"name": "{}", "description": "{}", "parameters": {{"type": "object", "properties": {{{}}}{required}}}}}}}"#,
             self.name,
             self.description,
             properties.join(", "),
-            required.join(", "),
         )
     }
 }
@@ -424,6 +428,10 @@ fn ordered(text: &str) -> Vec<String> {
         "meinen", "meinem", "der", "die", "das", "den", "dem", "alle", "ein", "eine",
     ];
     let mut words = words(&text.replace('-', " "));
+    // "Wi-Fi" has one form in the phrases.
+    while let Some(at) = words.windows(2).position(|two| two == ["wi", "fi"]) {
+        words.splice(at..at + 2, ["wifi".into()]);
+    }
     // "Settings" alone means something.
     if words.len() > 1 {
         words.retain(|word| !SMALL.contains(&word.as_str()));
@@ -938,7 +946,7 @@ mod tests {
             assert_eq!(schema["type"], "object");
             let properties = schema["properties"].as_object().unwrap();
             assert_eq!(properties.len(), action.parameters.len());
-            let required = schema["required"].as_array().unwrap();
+            let required = schema["required"].as_array().cloned().unwrap_or_default();
             for parameter in action.parameters {
                 let property = &properties[parameter.name];
                 assert_eq!(property["type"], "string");

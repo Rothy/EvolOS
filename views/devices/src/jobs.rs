@@ -3,8 +3,9 @@
 use alloc::{string::String, vec, vec::Vec};
 use evolos_actions::JobId;
 
-use crate::{Action, Devices, apart::NOT_HERE};
+use crate::{Action, Devices, WifiAct, apart::NOT_HERE};
 
+pub(crate) const NO_CHANGE: &str = "This computer cannot change your devices right now.";
 const NO_UNIT: &str = "This computer is in no unit.";
 
 impl Devices {
@@ -28,6 +29,8 @@ impl Devices {
             JobId::PairUsb | JobId::LookAtUsb => {
                 return self.only_port(id == JobId::PairUsb).map(|_| ());
             }
+            JobId::TagDevices if !self.may(Action::AskMore) => NO_CHANGE,
+            JobId::TagDevices if self.all.is_empty() => "You have no devices yet.",
             JobId::LeaveUnit if !self.is_passive() => {
                 "This computer keeps the list. It can end the unit, or leave it after another \
                  computer took over."
@@ -35,7 +38,7 @@ impl Devices {
             JobId::EndUnit if self.is_passive() => {
                 "Only the computer that keeps the list can end the unit. This one can leave it."
             }
-            _ => return Ok(()),
+            _ => return self.wifi_act(id).map_or(Ok(()), |act| act.map(|_| ())),
         };
         Err(why.into())
     }
@@ -59,7 +62,11 @@ impl Devices {
                 .map(Action::Look)
                 .into_iter()
                 .collect(),
-            _ => Vec::new(),
+            JobId::TagDevices => vec![Action::AskMore],
+            _ => match self.wifi_act(id) {
+                Some(Ok(act)) => vec![Action::Wifi(WifiAct::Open), Action::Wifi(act)],
+                _ => Vec::new(),
+            },
         }
     }
 }
@@ -69,8 +76,10 @@ mod tests {
     use super::*;
     use crate::{
         state::Question,
+        tests::{KEY, add},
         unit_tests::{manager, with_managers},
     };
+    use evolos_device::Rights;
     use evolos_protocol::{DevicesEvent, DevicesRequest, Plugged, PluggedState};
 
     /// This computer and the kitchen.
@@ -132,6 +141,17 @@ mod tests {
         let mut alone = Devices::default();
         let sent = does(&mut alone, JobId::FindUnits).unwrap();
         assert!(sent.contains(&DevicesRequest::FindUnits));
+    }
+
+    #[test]
+    fn all_devices_get_a_tag_at_once() {
+        let mut view = Devices::default();
+        let why = does(&mut view, JobId::TagDevices).unwrap_err();
+        assert!(why.contains("no devices"), "{why}");
+        add(&mut view, KEY, Rights::ALL, &[]);
+        view.take_effects();
+        assert_eq!(does(&mut view, JobId::TagDevices), Ok(Vec::new()));
+        assert_eq!(view.question, Some(Question::MoreTags));
     }
 
     #[test]

@@ -9,6 +9,7 @@ mod dialogs;
 mod flow;
 #[cfg(test)]
 mod flow_tests;
+mod jobs;
 #[cfg(test)]
 mod tests;
 #[cfg(test)]

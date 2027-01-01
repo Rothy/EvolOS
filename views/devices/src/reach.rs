@@ -23,7 +23,8 @@ buttons!(Action {
     // They compare digits, give somebody rights, or answer an open question.
     Reach::Person => SameDigits, AskAllow, AskAccess, Allowed(..), Allow(..), Agree,
         Accept, ChangeActive;
-    Reach::Missing => AskMore, SaveTags, UseDevice(_),
+    Reach::Job(JobId::TagDevices) => AskMore;
+    Reach::Missing => SaveTags, UseDevice(_),
         UseOutput(_), Join(_),
         Order(_),
         Choose(_), Save,
@@ -33,5 +34,11 @@ buttons!(Action {
 buttons!(WifiAct {
     Reach::Picture => Filter(..), EndFilter, Type;
     Reach::Person => Retype(_), Unlock;
-    Reach::Missing => Open, AskGroup, Group(_), Change(_), Remove(_), Move(_), Stop, Choose(_);
+    Reach::Job(JobId::ShowDevicesWifi) => Open;
+    Reach::Job(JobId::ChangeDevicesWifi) => Change(_);
+    Reach::Job(JobId::GroupWifi) => AskGroup;
+    Reach::Job(JobId::RemoveDevicesWifi) => Remove(_);
+    Reach::Job(JobId::MoveDevices) => Move(_);
+    Reach::Job(JobId::StopMoving) => Stop;
+    Reach::Missing => Group(_), Choose(_);
 });

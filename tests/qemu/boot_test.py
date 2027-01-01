@@ -23,6 +23,7 @@ from automation import replace_automation, use_automation, with_intruder  # noqa
 from build import CELLS as ALL_CELLS  # noqa: E402
 from build import build_system  # noqa: E402
 from chain_model import write_gguf  # noqa: E402
+from choose import MusicNetwork, choose_by_name  # noqa: E402
 from devices import NEW_FIRMWARE, install_firmware, pair_over_usb, start_paired, switch_light, use_device  # noqa: E402
 from failed import FAILED, report  # noqa: E402
 from fake_camera import FakeCamera  # noqa: E402
@@ -1940,6 +1941,12 @@ SCENES = [
         strong_model,
         {"answer": LIST},
         lambda: FakeNetwork(server=ModelServer(REMOTE_LIST)),
+    ),
+    (
+        "plays a song and removes a model whose names a stronger model says, the last only after a yes",
+        choose_by_name,
+        {"answer": LIST},
+        lambda: MusicNetwork(REMOTE_LIST),
     ),
     (
         "answers a question about the open view, uses it and changes it",

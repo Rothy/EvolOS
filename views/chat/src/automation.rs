@@ -44,7 +44,7 @@ use crate::{
     app::{Action, App, Effect, Question},
     view::Scene,
 };
-pub(crate) use plan::SAY_MORE;
+pub(crate) use plan::{NOT_SIMPLE, SAY_MORE, WITHOUT_MODEL};
 
 /// What is asked for Automation. The devices cell knows only one question at a
 /// time.

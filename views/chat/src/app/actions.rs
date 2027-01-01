@@ -1,6 +1,6 @@
 //! What the user or the model wants to happen.
 
-use super::{Action, App, Effect, Question, STARTERS, View};
+use super::{Action, App, Effect, Model, Question, STARTERS, View};
 use crate::{
     hands::Deed,
     made::Origin,
@@ -420,6 +420,14 @@ impl App {
             self.sends_when_ready = true;
             let hint = "EvolOS sends your message as soon as the model is ready.";
             self.hint = Some((hint.into(), false));
+        }
+        let is_without = matches!(self.model, Model::Unavailable(_));
+        if !self.editor.is_blank()
+            && self.hint.is_none()
+            && is_without
+            && self.view == View::Automation
+        {
+            self.hint = Some((crate::automation::NOT_SIMPLE.into(), true));
         }
     }
 

@@ -32,6 +32,12 @@ const NOT_SAVED: &str = "What is open here is not saved yet, so Cancel is enough
 const SELECT: &str = "Select the automation that you mean, then say it again.";
 /// In the empty line below the net.
 const SAY: &str = "Say what should happen, or ask why";
+/// Below the line in Automation, where most sentences need no model.
+pub(crate) const WITHOUT_MODEL: &str =
+    "Simple sentences work here. For everything else, EvolOS needs a model.";
+/// The words stay so that the person can change them.
+pub(crate) const NOT_SIMPLE: &str =
+    "Without a model, EvolOS does not understand this sentence. Say it more simply.";
 /// In the empty conversation above it.
 pub(crate) const SAY_MORE: &str = "Say what should happen by itself, such as \"Turn the hall light \
     off at 22:00\". Or ask why something is on.";

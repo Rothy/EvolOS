@@ -698,6 +698,9 @@ impl App {
             let name = &cell.name;
             let text = "Open the cells at the top left to start it.";
             (format!("The {name} cell has failed. {text}"), true)
+        } else if matches!(self.model, Model::Unavailable(_)) && self.view == View::Automation {
+            // A warning beside a sentence that has just worked would look like a failure.
+            (crate::automation::WITHOUT_MODEL.into(), false)
         } else if let Model::Unavailable(reason) = &self.model {
             (format!("There is no model: {reason}."), true)
         } else if self.errand.is_asked {

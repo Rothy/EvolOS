@@ -213,3 +213,19 @@ fn a_model_opens_it_by_its_name() {
     assert!(shows_lamps(&mut app));
     assert_eq!(app.messages.last().unwrap().text, "Here is Hall wall.");
 }
+
+#[test]
+fn a_sentence_that_worked_gets_no_warning() {
+    let mut app = at_rooms();
+    app.model(ModelEvent::Unavailable("MODEL.GGU is missing".into()));
+    says(&mut app, "only the lamps");
+    assert!(!is_there(&mut app, "Pump"));
+    assert!(is_there(&mut app, "Simple sentences work here."));
+    assert!(!app.status().1 && !is_there(&mut app, "MODEL.GGU"));
+    says(&mut app, "how nice it is at home");
+    assert!(app.status().1 && is_there(&mut app, "Say it more simply."));
+    assert!(!app.editor.is_blank(), "the words stay");
+    app.show(View::Chat);
+    app.hint = None;
+    assert!(app.status().1, "the chat needs it");
+}

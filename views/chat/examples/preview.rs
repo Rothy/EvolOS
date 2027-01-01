@@ -16,7 +16,7 @@ use evolos_protocol::{
     NetworkStage, NetworkState, Offers, OwnFile, OwnFilesEvent, Paper, PcOrder, PciRange,
     PlayerProblem, PlayerState, Playing, Question, RemoteModel, RemoteQuestion, RemoteWish,
     RoomPart, RoomView, Safety, Said, Saving, Sensor, Server, SettingsEvent, SharingEvent,
-    SharingProblem, Side, SignIn, Speed, Step, SystemPart, Tag, Thing, ThingId, ThingKind,
+    SharingProblem, Shown, Side, SignIn, Speed, Step, SystemPart, Tag, Thing, ThingId, ThingKind,
     TimeEvent, TimeSource, UpdateProblem, UpdateState, UsbDevice, UsbEndpoint, UsbKind, Use,
     Watched, WifiEvent, WifiNetwork, WifiProblem, WifiState, WindowEvent, WorkshopEvent,
     WorkshopState, in_parts, keys,
@@ -952,6 +952,35 @@ fn keep_rooms(all: &mut Pictures) {
     }
 }
 
+/// The ways out of kiosk mode.
+fn kiosk(all: &mut Pictures) {
+    let escape = |all: &mut Pictures| {
+        all.app.window(WindowEvent::Key(Key {
+            usage: keys::ESCAPE,
+            ..Key::default()
+        }));
+    };
+    for (state, name) in [
+        (KeysState::NoFile, "kiosk-end"),
+        (KeysState::Open, "kiosk-end-passphrase"),
+    ] {
+        all.app.setup.keys(KeysEvent::State(state));
+        all.app.setup.show_view(1, Shown::Forced);
+        all.save("kiosk", USUAL);
+        for _ in 0..3 {
+            escape(all);
+        }
+        for size in [USUAL, SMALL] {
+            all.save(&format!("{name}-{}", size.0), size);
+        }
+        escape(all);
+        all.app.setup.show_view(1, Shown::Automatic);
+    }
+    all.app.setup.keys(KeysEvent::State(KeysState::Unknown));
+    all.app.act(Action::BackToChat);
+    all.app.act(Action::ShowViews);
+}
+
 fn menus(all: &mut Pictures) {
     all.app.act(Action::ShowViews);
     all.save("menus-few", USUAL);
@@ -978,6 +1007,7 @@ fn menus(all: &mut Pictures) {
     all.save("menus-view", USUAL);
     keep_rooms(all);
     all.save("menus-rooms", USUAL);
+    kiosk(all);
     all.app.automation_lost();
     all.app.act(Action::OpenDevices);
     all.save("menus-devices", USUAL);

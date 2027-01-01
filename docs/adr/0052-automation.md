@@ -105,7 +105,7 @@ Built since 2027-01-01: the page "Now" of Automation, [`now`](../../views/automa
 - **Kept views are in the [menu](0034-views-that-stay.md),** before the views that the AI has built, and their name opens them from everywhere. Their order never changes, because they are for every day. Escape leads back to where the person came from. Words such as "on" and "off" open no view, because "Mach die Lampen an" wants light also if a view has the name "Lampen".
 - **A view belongs to a [net](0057-the-net-of-automations.md#several-nets)** and goes with it. There are at most 32. The state of Automation has form 5 as soon as there was one, and an older EvolOS then offers to start over, as [with groups](0056-automation-beside-devices.md).
 
-Not built yet: to show a view on another device. The cards are still on the page "Things", until what they ask and say has another place.
+**A kept view can be the only thing on the screen.** [Kiosk mode](0058-views-on-devices.md#what-is-built) does that on this EvolOS. Not built yet: to show a view on another device. The cards are still on the page "Things", until what they ask and say has another place.
 
 ### Safety does not depend on understanding
 

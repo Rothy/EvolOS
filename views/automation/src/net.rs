@@ -20,6 +20,7 @@ mod paths;
 mod picture;
 mod propose;
 mod route;
+mod screens;
 mod sensors;
 mod sentence;
 mod state;

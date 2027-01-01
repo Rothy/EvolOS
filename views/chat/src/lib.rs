@@ -15,6 +15,7 @@ mod drivers;
 mod hands;
 pub mod hosted;
 mod kept;
+mod kiosk;
 mod line;
 mod listed;
 mod made;

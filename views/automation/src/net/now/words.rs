@@ -150,6 +150,9 @@ pub(super) const NOTHING: &str = "Nothing in this net can be switched or measure
 /// The person said what they want to see.
 pub(super) const NOTHING_IN_SIGHT: &str = "Nothing of this is there now.";
 
+/// In kiosk mode, before the view is there.
+pub(super) const WAITS: &str = "One moment. This view comes as soon as Automation is ready.";
+
 pub(super) const HINT: &str = "Select a thing to switch it, and a room to see only that one.";
 pub(super) const HINT_ALONE: &str = "Select a thing to switch it.";
 pub(super) const HINT_IN_ROOM: &str = "Select the room again to see all rooms.";
@@ -159,6 +162,9 @@ pub(super) const EVERYTHING: &str = "Everything";
 pub(super) const LARGER: &str = "Larger";
 pub(super) const SMALLER: &str = "Smaller";
 pub(super) const KEEP: &str = "Keep this view";
+/// The name of a view with everything, if nobody gave it another one.
+pub(super) const OVERVIEW: &str = "Overview";
+pub(super) const WHERE: &str = "Where it is shown";
 pub(super) const DROP: &str = "Remove this view";
 pub(super) const SHOW_EVERYTHING: &str = "Show everything";
 pub(super) const KEEPING: &str = "Saving the view...";

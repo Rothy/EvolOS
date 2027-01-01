@@ -21,7 +21,7 @@ mod plan;
 mod plan_tests;
 mod rooms;
 #[cfg(test)]
-mod rooms_tests;
+pub(crate) mod rooms_tests;
 #[cfg(test)]
 pub(crate) mod tests;
 
@@ -89,6 +89,12 @@ impl App {
     }
 
     pub fn automation(&mut self, event: AutomationEvent) {
+        if let AutomationEvent::ViewGone(number) = event {
+            if self.setup.kiosk() == Some(number) {
+                self.end_kiosk();
+            }
+            self.setup.forget_view(number);
+        }
         self.automation.event(event);
         self.end_plan_hint();
         self.follow_groups();

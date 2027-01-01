@@ -4,7 +4,7 @@ use std::path::Path;
 
 use evolos_actions::wanted_rooms;
 use evolos_automation_view::{Action, net::Step};
-use evolos_protocol::{AutomationEvent, RoomPart, RoomView, Sensor, Thing, Use};
+use evolos_protocol::{AutomationEvent, RoomPart, RoomView, Sensor, Shown, Thing, Use};
 
 use super::{
     SMALL, USUAL, contact,
@@ -126,4 +126,32 @@ pub fn save_sights(folder: &Path) {
     save(&mut home.view, folder, "now-09-kitchen", USUAL);
     see(&mut home, "nur die Temperaturen");
     save(&mut home.view, folder, "now-10-temperatures", USUAL);
+    save_kiosk(folder);
+}
+
+/// Where a view is shown, and the view alone on a screen.
+fn save_kiosk(folder: &Path) {
+    let mut home = four_rooms();
+    home.act(Step::Now);
+    let view = RoomView {
+        name: "Overview".into(),
+        net: 1,
+        without: vec![RoomPart::Others],
+        ..RoomView::default()
+    };
+    home.view.event(AutomationEvent::View { number: 1, view });
+    home.act(Step::Show(Some(1)));
+    save(&mut home.view, folder, "now-11-button", USUAL);
+    home.act(Step::Screens);
+    home.view.set_own_screen(Shown::Automatic, false);
+    save_all(&mut home, folder, "now-12-where");
+    home.act(Step::AskForKiosk);
+    save_all(&mut home, folder, "now-13-ask");
+    save(&mut home.view, folder, "now-13-ask-phone", (400, 760));
+    home.view.set_own_screen(Shown::Never, true);
+    home.act(Step::Assign(Shown::Never));
+    save(&mut home.view, folder, "now-14-not", USUAL);
+    home.view.set_kiosk(Some(1));
+    save_all(&mut home, folder, "now-15-kiosk");
+    save(&mut home.view, folder, "now-15-kiosk-800", (800, 480));
 }

@@ -1,6 +1,6 @@
 # ADR 0058: Views are made in Automation and shown on other devices
 
-- **Status:** Accepted by the maintainer on 2026-12-28. Who can end a kiosk, and how a view is assigned, decided on 2027-01-01. Not built yet
+- **Status:** Accepted by the maintainer on 2026-12-28. Who can end a kiosk, and how a view is assigned, decided on 2027-01-01. [Partly built](#what-is-built): on the EvolOS itself, not yet on other ones
 - **Date:** 2026-12-28
 
 ## Context
@@ -60,6 +60,28 @@ Our choices for it:
 ### What a device gets
 
 The view and the states of the things in it, over the encrypted connection of the unit. It does not get the other things, the automations or any key. Wishes go to the active EvolOS for automation, which checks them.
+
+## What is built
+
+Since 2027-01-01, for the EvolOS on which a person sits and without another one:
+
+- **The page "Where should this view be shown?"** with this EvolOS as the only screen. A button at a kept view opens it, or the sentence "kiosk mode", which keeps the view first. A model can open the page too, but only a person starts kiosk mode.
+- **Three of the four choices.** Manual is missing, because here the person who would be asked is the one who decides.
+- **Kiosk mode.** The [chat](../../views/chat/src/kiosk.rs) draws only the view, and no key, no card and no alert gets past it. The setting is saved with the others, so each start leads into it. The notice that somebody sees or operates this screen stays above it.
+- **The way out at the device.** Holding the screen for three seconds or pressing Escape three times leads to the question. With a file of keys, `keys` checks the passphrase, also while the keys are open. Without one, a yes is enough.
+
+Our choices:
+
+- **The view begins anew** after a minute without anybody, if somebody has looked at one room. Nobody is there to go back.
+- **If the view is removed, kiosk mode ends.** An empty screen helps nobody.
+- **The choice who can end it is not offered yet.** As long as no other EvolOS can end it, "remote only" would be "never". So it can always be ended at the device.
+
+Not built: other devices, groups of them, ending it from afar, and the pale values with the time since when the network is gone.
+
+Known limits:
+
+- **With a file of keys, a start asks for the passphrase first,** and the view comes after it or after "Continue without your keys". After a power cut, such a kiosk waits for a person.
+- It was tried in QEMU and not on a real PC, and not with a finger on a real touchscreen.
 
 ## Alternatives
 

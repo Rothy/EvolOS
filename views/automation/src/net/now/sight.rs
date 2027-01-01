@@ -175,6 +175,10 @@ impl Automation {
         }
     }
 
+    pub(in crate::net) fn name_of_sight(&self) -> String {
+        self.name_of_view(&self.net.sight.view)
+    }
+
     /// The same in a sentence, or nothing if everything is there.
     pub(super) fn about_sight(&self) -> String {
         let view = &self.net.sight.view;

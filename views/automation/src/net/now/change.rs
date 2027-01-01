@@ -6,7 +6,7 @@ use evolos_actions::{Keeps, RoomsWish, room_kind};
 use evolos_elements::names::same_letters;
 use evolos_protocol::{AutomationRequest, MAX_ROOM_VIEWS, MOST_LARGER, RoomPart, RoomView};
 
-use super::sight::is_everything;
+use super::{sight::is_everything, words};
 use crate::{
     net::{
         model::Key,
@@ -117,13 +117,31 @@ impl Automation {
         if let Some(keeps) = &wish.keeps {
             self.can_keep(keeps, of)?;
         }
+        let is_kept = || of.and_then(|number| self.nets.view(number)) == Some(&view);
+        let keeps_first = wish.where_shown && wish.keeps.is_none() && !is_kept();
+        if keeps_first {
+            if !self.may_keep_view() {
+                return Err(NoSight::NotNow);
+            }
+            self.can_keep(&Keeps::Now(None), of)?;
+        }
         self.nets.choose(view.net);
         self.look_at(view, of);
         match &wish.keeps {
             Some(Keeps::Now(name)) => self.keep(name.as_deref()),
             Some(Keeps::Name(name)) => self.rename(name),
             Some(Keeps::NoLonger) => self.drop_view(),
+            None if keeps_first => {
+                // "Everything" is the name of the way back.
+                let has_no_name = is_everything(&self.net.sight.view) && of.is_none();
+                let other = self.view_named(words::OVERVIEW);
+                let is_free = other.is_none_or(|(_, view)| is_everything(view));
+                self.keep((has_no_name && is_free).then_some(words::OVERVIEW));
+            }
             None => {}
+        }
+        if wish.where_shown {
+            self.act(Action::Net(Step::Screens));
         }
         Ok(())
     }

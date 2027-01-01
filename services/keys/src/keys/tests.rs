@@ -102,6 +102,7 @@ fn a_passphrase_opens_the_keys() {
         .0
         .handle(Input::Chat(KeysRequest::Open(PASSPHRASE.into())));
     let expected = [
+        Output::Chat(KeysEvent::Proven),
         Output::Picker(CloudEvent::Models(models())),
         Output::Chat(keeping()),
         Output::Chat(KeysEvent::Models(models())),
@@ -109,6 +110,22 @@ fn a_passphrase_opens_the_keys() {
         Output::Chat(KeysEvent::State(KeysState::Open)),
     ];
     assert_eq!(outputs, expected);
+    let picker = world.0.handle(Input::PickerConnected);
+    assert_eq!(picker, [Output::Picker(CloudEvent::Models(models()))]);
+}
+
+/// Kiosk mode only ends for somebody who knows it, also while the keys are open.
+#[test]
+fn a_passphrase_is_checked_while_the_keys_are_open() {
+    let mut world = World::opened();
+    let wrong = world.open("a");
+    assert_eq!(wrong.first(), Some(&KeysEvent::WrongPassphrase));
+    let right = world.open(PASSPHRASE);
+    assert_eq!(right.first(), Some(&KeysEvent::Proven));
+    for said in [wrong, right] {
+        let state = KeysEvent::State(KeysState::Open);
+        assert_eq!(said.last(), Some(&state), "they stay open");
+    }
     let picker = world.0.handle(Input::PickerConnected);
     assert_eq!(picker, [Output::Picker(CloudEvent::Models(models()))]);
 }

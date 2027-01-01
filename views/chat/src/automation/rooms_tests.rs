@@ -13,7 +13,7 @@ use evolos_protocol::{
 };
 
 /// The rooms, with a lamp and a pump.
-fn at_rooms() -> App {
+pub(crate) fn at_rooms() -> App {
     let mut app = with(&["lamp", "pump"]);
     for (data, last) in in_parts(&(1_u32, Net::default())) {
         app.automation(AutomationEvent::Net { data, last });
@@ -29,13 +29,13 @@ fn at_rooms() -> App {
     app
 }
 
-fn says(app: &mut App, text: &str) {
+pub(crate) fn says(app: &mut App, text: &str) {
     app.focus = app.field();
     enter(app, text);
     app.view();
 }
 
-fn is_there(app: &mut App, text: &str) -> bool {
+pub(crate) fn is_there(app: &mut App, text: &str) -> bool {
     texts(app).iter().any(|one| one.contains(text))
 }
 
@@ -141,7 +141,7 @@ fn an_unknown_name_is_said_by_a_model_answer_too() {
 }
 
 /// In the chat, with two kept views.
-fn with_kept() -> App {
+pub(crate) fn with_kept() -> App {
     let mut app = at_rooms();
     for (number, part, name) in [(1, RoomPart::Lamps, "Hall wall"), (2, RoomPart::Others, "")] {
         let view = RoomView {

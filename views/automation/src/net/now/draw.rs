@@ -31,10 +31,10 @@ use crate::{
 };
 
 /// The sentence has to be read from afar, so it is as large as fits on two lines.
-const SAID: [Size; 4] = [Size(42, 50), Size(34, 42), Size(27, 35), Size(21, 29)];
+pub(super) const SAID: [Size; 4] = [Size(42, 50), Size(34, 42), Size(27, 35), Size(21, 29)];
 const LINES: usize = 2;
 /// From the left edge to the sentence.
-const LEFT: i32 = 36;
+pub(super) const LEFT: i32 = 36;
 const SMALL_LEFT: i32 = 16;
 /// Below this width, there is no room for a margin.
 const NARROW: i32 = 760;
@@ -65,16 +65,22 @@ impl Automation {
         };
         let has_values = rooms.iter().any(|room| !room.values.is_empty());
         let said = self.say_now(&all, has_values);
+        let is_kiosk = self.net.own.is_kiosk;
         let ways = ways();
         let own: i32 = ways.iter().map(|one| scene.width_of(one)).sum::<i32>() + BESIDE;
         let place = At::new(whole.width - STRIP - own, (STRIP - BUTTON) / 2, own);
+        let place = if is_kiosk {
+            At::new(whole.width - left, left, 0)
+        } else {
+            place
+        };
         // Beside the buttons if it is short, and else below them.
         let mut y = place.y;
         let beside = place.x - left - 2 * BESIDE;
         let (size, lines) = match fitting(scene, &said, beside, 1) {
             Some(found) if found.0.0 >= SAID[1].0 => found,
             _ => {
-                y += BUTTON + NEAR;
+                y += if is_kiosk { 0 } else { BUTTON + NEAR };
                 let width = whole.width - 2 * left;
                 fitting(scene, &said, width, LINES).unwrap_or_else(|| {
                     let size = SAID[SAID.len() - 1];
@@ -90,7 +96,11 @@ impl Automation {
         let about = At::new(left, y + NEAR, whole.width - 2 * left);
         y += NEAR + self.draw_about(scene, about, rooms.len()) + BESIDE;
         let at = At::new(left, y, whole.width - 2 * left);
-        y += match self.draw_notice(scene, at) {
+        let notice = match is_kiosk {
+            true => 0,
+            false => self.draw_notice(scene, at),
+        };
+        y += match notice {
             0 => 0,
             height => height + BESIDE,
         };
@@ -115,7 +125,9 @@ impl Automation {
         scene.clip = around;
         self.net.now = scroll;
         // The keyboard comes to them after the things.
-        scene.buttons(place, &ways);
+        if !is_kiosk {
+            scene.buttons(place, &ways);
+        }
     }
 }
 

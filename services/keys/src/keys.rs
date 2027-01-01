@@ -257,6 +257,7 @@ impl<M: Memory> Keys<M> {
                     }
                     (self.keys, self.projects) = usable(entries);
                     self.state = KeysState::Open;
+                    self.outputs.push(Output::Chat(KeysEvent::Proven));
                     self.tell_picker();
                     self.save();
                 }
@@ -265,6 +266,13 @@ impl<M: Memory> Keys<M> {
                 }
                 Err(Refusal::Fault(fault)) => self.state = KeysState::Unusable(fault),
             }
+        } else if self.state == KeysState::Open {
+            // Somebody has to prove that they know it. Nothing else changes.
+            let said = match self.entries(passphrase) {
+                Ok(_) => KeysEvent::Proven,
+                Err(_) => KeysEvent::WrongPassphrase,
+            };
+            self.outputs.push(Output::Chat(said));
         }
         self.tell_chat();
     }

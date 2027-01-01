@@ -27,6 +27,13 @@ const NAME: i32 = 260;
 impl Automation {
     /// Returns the height.
     pub(super) fn draw_about(&self, scene: &mut Scene, at: At, rooms: usize) -> i32 {
+        if self.net.own.is_kiosk {
+            let is_in_room = self.room_in_sight().is_some();
+            let hint = is_in_room.then_some(words::HINT_IN_ROOM);
+            return hint.map_or(0, |hint| {
+                scene.paragraph((at.x, at.y), BODY, Face::Regular, MUTED, hint, at.width)
+            });
+        }
         let mut y = 0;
         if self.nets.len() > 1 {
             y += self.draw_nets(scene, at) + NEAR;
@@ -85,6 +92,7 @@ impl Automation {
         let button = |step, label, look| Button::new(Some(Action::Net(step)), label, look);
         let mut buttons: Vec<Button<Action>> = Vec::new();
         if may && is_kept {
+            buttons.push(button(Step::Screens, words::WHERE, Look::Outlined));
             buttons.push(button(Step::Drop, words::DROP, Look::Quiet));
         } else if may {
             buttons.push(button(Step::Keep, words::KEEP, Look::Outlined));

@@ -4,6 +4,7 @@
 use alloc::{format, string::String, vec::Vec};
 use evolos_actions::{about_rooms, rooms_wish, wanted_rooms};
 use evolos_automation_view::NoSight;
+use evolos_protocol::Shown;
 
 use crate::{
     app::{Action, App},
@@ -81,7 +82,9 @@ impl App {
     /// only there while Automation is.
     pub(crate) fn rooms_in_menu(&self) -> Vec<(u32, String)> {
         if self.has_part_for(Action::OpenNow) {
-            self.automation.room_views()
+            let mut views = self.automation.room_views();
+            views.retain(|(number, _)| self.setup.shown(*number) != Shown::Never);
+            views
         } else {
             Vec::new()
         }

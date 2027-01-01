@@ -23,6 +23,8 @@ const LONGEST: Duration = Duration::from_secs(8);
 /// Usually the keys are found before anybody asks why the screen is empty.
 const QUIET: Duration = Duration::from_secs(2);
 const COLUMN: i32 = 440;
+/// Nobody answers the question at a screen that everybody passes.
+const LEFT_ALONE: Duration = Duration::from_secs(60);
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 enum Phase {
@@ -32,6 +34,11 @@ enum Phase {
     /// person did nothing until then.
     Late,
     Asking,
+    /// Somebody wants to end kiosk mode, see [`crate::kiosk`].
+    Leaving {
+        needs_passphrase: bool,
+        since: Duration,
+    },
     /// Does not come back until the next start of the PC.
     #[default]
     Over,
@@ -96,15 +103,51 @@ impl Unlock {
 
     /// Covers everything else.
     pub(crate) fn is_open(&self) -> bool {
-        matches!(self.phase, Phase::Waiting | Phase::Asking)
+        matches!(self.phase, Phase::Waiting | Phase::Asking) || self.is_leaving()
     }
 
     /// Whether it wants the passphrase now.
     pub(crate) fn asks(&self) -> bool {
-        self.phase == Phase::Asking
+        self.phase == Phase::Asking || self.is_leaving() && self.has_field()
+    }
+
+    pub(crate) fn is_leaving(&self) -> bool {
+        matches!(self.phase, Phase::Leaving { .. })
+    }
+
+    fn has_field(&self) -> bool {
+        !matches!(
+            self.phase,
+            Phase::Leaving {
+                needs_passphrase: false,
+                ..
+            }
+        )
+    }
+
+    /// Asks whether to end kiosk mode, and for the passphrase if there is one.
+    pub(crate) fn leave(&mut self, needs_passphrase: bool, now: Duration) {
+        self.passphrase.clear();
+        (self.button, self.pressed, self.hover) = (false, None, None);
+        self.phase = Phase::Leaving {
+            needs_passphrase,
+            since: now,
+        };
+        self.focus = if needs_passphrase {
+            Action::Write
+        } else {
+            Action::Continue
+        };
+    }
+
+    pub(crate) fn close(&mut self) {
+        self.end();
     }
 
     pub(crate) fn rest(&self, now: Duration) -> Option<Duration> {
+        if let Phase::Leaving { since, .. } = self.phase {
+            return Some((since + LEFT_ALONE).saturating_sub(now));
+        }
         let began = self.began.filter(|_| self.phase == Phase::Waiting)?;
         let waited = now.saturating_sub(began);
         let limit = if waited < QUIET { QUIET } else { LONGEST };
@@ -166,6 +209,7 @@ impl Unlock {
     ) -> Option<Action> {
         let is_in_field = self.focus == Action::Write;
         match key.usage {
+            keys::ESCAPE if self.is_leaving() => return Some(Action::Continue),
             keys::ESCAPE => self.passphrase.clear(),
             keys::TAB | keys::UP | keys::DOWN => {
                 let forward = key.usage == keys::DOWN || key.usage == keys::TAB && !key.shift;
@@ -181,7 +225,11 @@ impl Unlock {
             }
             _ => {
                 let edit = keyboard::edit(layout, key)?;
-                if !setup.keys.is_opening && (is_in_field || matches!(edit, Edit::Insert(_))) {
+                let has_field = self.has_field();
+                if has_field
+                    && !setup.keys.is_opening
+                    && (is_in_field || matches!(edit, Edit::Insert(_)))
+                {
                     self.focus = Action::Write;
                     self.passphrase.edit(fonts, edit);
                     setup.keys.is_wrong = false;
@@ -209,7 +257,7 @@ impl Unlock {
         self.scroll = scroll;
         let drawn = scene.finish();
         (self.hits, self.stops) = (drawn.hits, drawn.stops);
-        if !self.stops.iter().any(|stop| stop.action == self.focus) {
+        if self.has_field() && !self.stops.iter().any(|stop| stop.action == self.focus) {
             self.focus = Action::Write;
         }
         drawn.items
@@ -223,8 +271,22 @@ impl Unlock {
             }
             return flow.height();
         }
-        flow.add(|at| scene.heading(at, 1, "Open your keys"));
-        let text = "They open your models in the cloud and your Wi-Fi.";
+        let (title, text, yes, no) = if self.is_leaving() {
+            (
+                "End kiosk mode?",
+                "EvolOS then shows the chat and the menu again.",
+                "End kiosk mode",
+                "Back to the view",
+            )
+        } else {
+            (
+                "Open your keys",
+                "They open your models in the cloud and your Wi-Fi.",
+                "Open your keys",
+                "Continue without your keys",
+            )
+        };
+        flow.add(|at| scene.heading(at, 1, title));
         flow.near(|at| scene.body(at, text));
         let field = Field {
             label: "Passphrase",
@@ -235,16 +297,29 @@ impl Unlock {
             error: known.problem,
         };
         let write = (!known.is_opening).then_some(Action::Write);
-        flow.add(|at| scene.field(at, &field, &mut self.passphrase, write));
-        let can_open = known.can_try && !self.passphrase.letters().is_empty();
+        if self.has_field() {
+            flow.add(|at| scene.field(at, &field, &mut self.passphrase, write));
+        }
+        let can_open = if self.has_field() {
+            known.can_try && !self.passphrase.letters().is_empty()
+        } else {
+            true
+        };
         let open = can_open.then_some(Action::Open);
         let skip = Some(Action::Continue);
         let buttons = [
-            Button::new(open, "Open your keys", Look::Strong),
-            Button::new(skip, "Continue without your keys", Look::Outlined),
+            Button::new(open, yes, Look::Strong),
+            Button::new(skip, no, Look::Outlined),
         ];
         flow.add(|at| scene.buttons(at, &buttons));
+        if !self.has_field() {
+            return flow.height();
+        }
+        let is_leaving = self.is_leaving();
         flow.near(|at| {
+            if is_leaving {
+                return scene.note(at, "It is the passphrase that opens your keys.");
+            }
             scene.note(
                 at,
                 "You can also open them later, in Setup under Language model.",
@@ -268,6 +343,12 @@ impl Unlock {
 impl App {
     pub(crate) fn follow_keys(&mut self) {
         if self.unlock.phase == Phase::Over {
+            return;
+        }
+        if let Phase::Leaving { since, .. } = self.unlock.phase {
+            if self.now.saturating_sub(since) >= LEFT_ALONE {
+                self.unlock.end();
+            }
             return;
         }
         let began = *self.unlock.began.get_or_insert(self.now);
@@ -299,6 +380,9 @@ impl App {
             return false;
         }
         let layout = self.layout();
+        if let Phase::Leaving { since, .. } = &mut self.unlock.phase {
+            *since = self.now;
+        }
         let action = match event {
             // A passphrase that comes too early must not end up in the chat.
             _ if self.unlock.phase == Phase::Waiting => None,
@@ -316,9 +400,10 @@ impl App {
             _ => None,
         };
         match action {
+            Some(Action::Open) if !self.unlock.has_field() => self.end_kiosk(),
             Some(Action::Open) => {
                 let passphrase = self.unlock.passphrase.text();
-                if self.setup.keys.can_try() && !passphrase.is_empty() {
+                if self.can_try_passphrase() && !passphrase.is_empty() {
                     self.unlock.passphrase.clear();
                     self.setup.try_passphrase(passphrase);
                 }
@@ -339,13 +424,19 @@ impl App {
         true
     }
 
+    fn can_try_passphrase(&self) -> bool {
+        let keys = &self.setup.keys;
+        // In kiosk mode, they can be open already.
+        keys.can_try() || self.unlock.is_leaving() && !keys.is_opening
+    }
+
     pub(crate) fn draw_unlock(&mut self) -> Vec<Item> {
         let keys = &self.setup.keys;
         let began = self.unlock.began.unwrap_or(self.now);
         let known = Known {
             layout: self.setup.layout,
             far: self.layout_of_far(),
-            can_try: keys.can_try(),
+            can_try: self.can_try_passphrase(),
             is_opening: keys.is_opening,
             problem: match (keys.is_wrong, self.can_write()) {
                 (true, _) => "That passphrase does not open your keys. Try again.",

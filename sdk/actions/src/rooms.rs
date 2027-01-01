@@ -34,6 +34,8 @@ pub struct RoomsWish {
     /// So many steps.
     pub larger: i8,
     pub keeps: Option<Keeps>,
+    /// Asks on which EvolOS the view is shown, and how. Only a person decides that.
+    pub where_shown: bool,
 }
 
 /// What a person wants to have for later.
@@ -117,6 +119,12 @@ const NAMES: &str = "call name rename nenne nenn benenne";
 /// Behind these: "save this view".
 const THIS: &str = "it this that the view das es die diese dieses sie ansicht so dir";
 const AS: &str = "as als unter under";
+const KIOSK: &str = "kiosk kioskmode kiosk-mode kioskmodus kiosk-modus";
+const MODE: &str = "mode modus view ansicht";
+/// Around [`KIOSK`], such as "show this view in kiosk mode" or "start the kiosk mode".
+const BEFORE_KIOSK: &str = "in im as als the den a einen ein einem into to for zum zur";
+const KIOSK_ALONE: &str = "show zeig zeige start starte begin open öffne make mach mache use nutze \
+    put it this that the view das es die diese dieses sie ansicht";
 
 fn has(all: &str, word: &str) -> bool {
     all.split_whitespace().any(|one| one == word)
@@ -167,6 +175,31 @@ impl<'a> Words<'a> {
             steps = Some(steps.unwrap_or_default().saturating_add(step));
         }
         steps
+    }
+
+    /// What is left of "the kitchen in kiosk mode" without the last words, if these are there.
+    fn before_kiosk(&self) -> Option<Words<'a>> {
+        let mut rest = self.small.len();
+        let mut skip = |words: &str| {
+            let before = self.small[..rest].iter().rev();
+            rest -= before.take_while(|word| has(words, word)).count();
+            rest
+        };
+        skip(POLITE);
+        let end = skip(MODE);
+        if skip(KIOSK) == end {
+            return None;
+        }
+        let end = skip(BEFORE_KIOSK);
+        let is_alone = |word: &String| has(KIOSK_ALONE, word) || has(POLITE, word);
+        let end = match self.small[..end].iter().all(is_alone) {
+            true => 0,
+            false => end,
+        };
+        Some(Words {
+            written: self.written[..end].to_vec(),
+            small: self.small[..end].to_vec(),
+        })
     }
 
     /// "Save this view as Hall" or "call it Hall".
@@ -294,11 +327,15 @@ pub fn wanted_rooms(text: &str) -> Option<RoomsWish> {
         let ends = ends.filter(|(_, word)| has(AND, word)).map(|(at, _)| at);
         let mut start = 0;
         for end in ends.chain([whole.small.len()]) {
-            let words = Words {
+            let mut words = Words {
                 written: whole.written[start..end].to_vec(),
                 small: whole.small[start..end].to_vec(),
             };
             start = end + 1;
+            if let Some(rest) = words.before_kiosk() {
+                reader.wish.where_shown = true;
+                words = rest;
+            }
             if words.small.is_empty() {
                 continue;
             }
@@ -322,6 +359,9 @@ pub fn wanted_rooms(text: &str) -> Option<RoomsWish> {
         }
     }
     let wish = reader.wish;
+    if wish.where_shown && wish.keeps == Some(Keeps::NoLonger) {
+        return None;
+    }
     (wish != RoomsWish::default()).then_some(wish)
 }
 
@@ -384,6 +424,13 @@ const ROOMS: Action = Action {
             kind: Kind::Choice(YES),
             required: false,
         },
+        Parameter {
+            name: "kiosk",
+            description: "Only for kiosk mode, or to show the view on a screen: opens the page \
+                          where the user sets it",
+            kind: Kind::Choice(YES),
+            required: false,
+        },
     ],
 };
 
@@ -426,8 +473,11 @@ pub fn rooms_wish(answer: &str) -> Option<RoomsWish> {
     let name = |name: &str| written.argument(name).map(|name| name.trim().to_string());
     wish.shows.extend(name("open"));
     wish.keeps = name("keep_as").map(|name| Keeps::Now(Some(name)));
-    if small("remove").is_some_and(|text| has("yes true", &text)) {
+    let is_yes = |name: &str| small(name).is_some_and(|text| has("yes true", &text));
+    if is_yes("remove") {
         wish.keeps = Some(Keeps::NoLonger);
+    } else {
+        wish.where_shown = is_yes("kiosk");
     }
     (wish != RoomsWish::default()).then_some(wish)
 }
@@ -616,10 +666,46 @@ mod tests {
                 },
                 &["only the lamps, larger, and save it as Hall"],
             ),
+            (
+                kiosk(),
+                &[
+                    "kiosk mode",
+                    "Kiosk-Modus bitte",
+                    "start kiosk mode",
+                    "show this view in kiosk mode",
+                    "Zeig das im Kioskmodus",
+                    "use it as a kiosk",
+                ],
+            ),
+            (
+                RoomsWish {
+                    where_shown: true,
+                    ..shows(&["Hall"])
+                },
+                &[
+                    "show Hall in kiosk mode",
+                    "Hall, kiosk mode",
+                    "Hall as a kiosk",
+                ],
+            ),
+            (
+                RoomsWish {
+                    where_shown: true,
+                    ..keeps(hall())
+                },
+                &["save it as Hall, in kiosk mode"],
+            ),
         ] {
             for sentence in sentences {
                 assert_eq!(wanted_rooms(sentence), Some(wanted.clone()), "{sentence}");
             }
+        }
+    }
+
+    fn kiosk() -> RoomsWish {
+        RoomsWish {
+            where_shown: true,
+            ..RoomsWish::default()
         }
     }
 
@@ -635,6 +721,8 @@ mod tests {
             "call Hall",
             "save the lamps",
             "save it as",
+            "remove Hall, kiosk mode",
+            "how does the kiosk mode of the neighbours work and what do they pay for it",
             "Only the lamps. And a story",
             "only the things that somebody has used during the last week",
             &"only lamps ".repeat(30),
@@ -684,6 +772,7 @@ mod tests {
             ),
             (r#"{"open": "Hall"}"#, shows(&["Hall"])),
             (r#"{"remove": "yes"}"#, keeps(Keeps::NoLonger)),
+            (r#"{"kiosk": "yes"}"#, kiosk()),
             (
                 r#"{"keep_as": "Hall"}"#,
                 keeps(Keeps::Now(Some("Hall".into()))),

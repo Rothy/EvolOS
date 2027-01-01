@@ -24,6 +24,7 @@ mod hardware;
 mod install;
 mod internet;
 pub mod keys;
+mod kiosk;
 mod library;
 mod link;
 mod meeting;
@@ -109,6 +110,7 @@ pub use hardware::{
 };
 pub use install::{InstallEvent, InstallProblem};
 pub use internet::{FetchEvent, FetchProblem, FetchRequest, InternetRequest};
+pub use kiosk::Shown;
 pub use library::{
     LibraryEvent, LibraryProblem, LibraryRequest, MAX_OFFER_ABOUT, MAX_OFFER_ID, MAX_OFFER_TEXT,
     MAX_OFFERS, ModelOffer, ModelState, is_offer_id,

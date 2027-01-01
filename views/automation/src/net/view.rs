@@ -45,6 +45,10 @@ impl Automation {
             self.net.foot_height = 0;
             return self.draw_now(scene, whole);
         }
+        if self.net.page == Page::Screens {
+            self.net.foot_height = 0;
+            return self.draw_screens(scene, whole);
+        }
         self.net.is_small = whole.width < LEAST.0 || whole.height < LEAST.1;
         if self.net.is_small {
             self.net.foot_height = 0;

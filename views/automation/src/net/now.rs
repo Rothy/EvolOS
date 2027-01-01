@@ -6,6 +6,7 @@
 mod arrange;
 mod change;
 mod draw;
+mod kiosk;
 mod say;
 mod sight;
 mod views;
@@ -16,7 +17,7 @@ pub(super) use sight::Sight;
 pub(super) use words::NOW;
 
 use alloc::{collections::BTreeMap, string::String, vec::Vec};
-use evolos_protocol::{ThingKind, Watched};
+use evolos_protocol::{Harm, ThingKind, Watched};
 
 use sight::{what_is, what_is_measured};
 
@@ -304,7 +305,8 @@ impl Automation {
         // Without a measurement, the last answer says which way it goes.
         let measured = one.reported.or(one.answer.map(|answer| answer.measured));
         let on = !measured.unwrap_or(false);
-        let may = self.may_switch(one);
+        // In kiosk mode, nobody is there who could answer a question.
+        let may = self.may_switch(one) && (one.harm == Harm::Harmless || !self.net.own.is_kiosk);
         let name = if has_double {
             full_name(one)
         } else {

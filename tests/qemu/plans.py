@@ -150,6 +150,7 @@ def keep_a_view(guest: Guest, person: Person) -> None:
     person.open_cells()
     person.restart_cell("automate")
     guest.expect("[automate] nets: 1, plans: 3", REPLY_TIMEOUT, log)
+    person.look()
     guest.screenshot(ROOT / "target" / "now-menu.png")
     guest.key("esc")
     person.wait("the chat", lambda now: not now.shows_panel())
@@ -158,11 +159,56 @@ def keep_a_view(guest: Guest, person: Person) -> None:
     person.wait("the kept view", lambda now: now != chat)
     person.look()
     guest.screenshot(ROOT / "target" / "now-hall.png")
+    show_nothing_else(guest, person)
+    log = len(guest.output)
+    chat = person.look()
+    person.ask("show hall")
+    person.wait("the kept view", lambda now: now != chat)
+    person.look()
     person.ask("remove this view")
     guest.expect("[automate] views: 0", REPLY_TIMEOUT, log)
     person.press("esc")  # Out of the line where the sentence was
     person.press("esc")  # Back to everything
     leave(person)
+
+
+def show_nothing_else(guest: Guest, person: Person) -> None:
+    """Kiosk mode starts only by a click, also holds after a power cut, and ends with a yes."""
+    before = person.look()
+    person.ask("kiosk mode")
+    person.wait("where it is shown", lambda now: now != before)
+    person.look()
+    guest.screenshot(ROOT / "target" / "kiosk-where.png")
+    log = len(guest.output)
+    for _ in ["Close", "Back to the view", "Kiosk mode"]:
+        person.press("shift-tab")
+    person.press("ret")
+    person.look()
+    guest.screenshot(ROOT / "target" / "kiosk-ask.png")
+    assert " settings" not in guest.output[log:], "the person still reads what it means"
+    person.press("ret")
+    guest.expect(" settings", REPLY_TIMEOUT, log)
+    person.look()
+    guest.screenshot(ROOT / "target" / "kiosk.png")
+
+    guest.cut_power(has_stick=True)
+    guest.expect("[automate] nets: 1, plans: 3", BOOT_TIMEOUT)
+    guest.expect("[automate] things: 2, ready", BOOT_TIMEOUT)
+    time.sleep(5)
+    alone = person.look()
+    guest.screenshot(ROOT / "target" / "kiosk-restarted.png")
+    for key in ("meta_l", "a", "slash", "esc"):
+        guest.key(key)
+    assert person.look() == alone, "no menu, no line and no way back"
+    time.sleep(3)
+    for _ in range(3):
+        guest.key("esc")
+    person.wait("the question at the way out", lambda now: now != alone)
+    person.look()
+    guest.screenshot(ROOT / "target" / "kiosk-end.png")
+    person.press("up")
+    guest.key("ret")
+    person.wait_for_chat()
 
 
 def see_how_it_is(person: Person) -> None:

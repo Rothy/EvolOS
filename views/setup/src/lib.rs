@@ -13,6 +13,7 @@ mod install;
 mod jobs;
 pub mod keyboard;
 mod keys;
+mod kiosk;
 mod library;
 pub mod map;
 mod marks;

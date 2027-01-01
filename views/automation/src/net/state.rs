@@ -3,7 +3,7 @@
 use alloc::vec::Vec;
 use core::{mem::take, time::Duration};
 use evolos_elements::flow::{Scroll, Stop};
-use evolos_protocol::{AutomationRequest, PlanStart};
+use evolos_protocol::{AutomationRequest, PlanStart, Shown};
 use evolos_setup::key_of;
 use evolos_zones::Zone;
 
@@ -13,6 +13,7 @@ use super::{
     kind::Kind,
     model::{End, Key, Model, Source},
     now::Sight,
+    screens::{Own, step_of},
     words::{self, Clock},
 };
 use crate::{
@@ -35,6 +36,12 @@ pub enum Step {
     /// Keeps the view of the rooms, or keeps it no longer.
     Keep,
     Drop,
+    /// The page that says where the kept view is shown.
+    Screens,
+    /// What this EvolOS should do with it. The program around the view carries it out.
+    Assign(Shown),
+    /// Says first what kiosk mode means.
+    AskForKiosk,
     /// Shows the net with this number.
     Net(u32),
     NewNet,
@@ -69,6 +76,8 @@ pub(crate) enum Page {
     Devices,
     /// How it is now, room by room.
     Now,
+    /// Where a kept view of the rooms is shown.
+    Screens,
 }
 
 /// The columns of the net.
@@ -99,6 +108,7 @@ pub(crate) struct NetView {
     pub(super) list: Scroll,
     pub(super) now: Scroll,
     pub(super) sight: Sight,
+    pub(crate) own: Own,
     /// The height of the bar with the sentence in the last picture.
     pub(super) foot_height: i32,
     pub(super) is_small: bool,
@@ -391,6 +401,23 @@ impl Automation {
                 self.drop_view();
                 return;
             }
+            Step::Screens => {
+                if self.net.sight.of.is_none() && self.net.sight.sent.is_none() {
+                    return;
+                }
+                self.net.page = Page::Screens;
+                self.net.own.is_asked = false;
+                self.hover = None;
+                Step::Show(self.net.sight.of)
+            }
+            Step::AskForKiosk => {
+                self.net.own.is_asked = true;
+                Step::Assign(Shown::Forced)
+            }
+            Step::Assign(shown) => {
+                self.net.own.is_asked = false;
+                step_of(shown)
+            }
             Step::ToNet => {
                 let was_now = self.net.page == Page::Now;
                 self.net.sight.came = None;
@@ -583,6 +610,10 @@ impl Automation {
         if self.net.page == Page::Devices {
             return self.edit_step(EditStep::Cancel);
         }
+        if self.net.page == Page::Screens {
+            self.net.page = Page::Now;
+            return self.go(has_focus.then_some(Action::Net(Step::Screens)));
+        }
         if self.net.page == Page::Now && !self.net.shows_place() {
             let is_changed = self.is_sight_changed();
             return self.step(if is_changed {
@@ -645,7 +676,7 @@ impl Automation {
             // It is still there when the person comes back.
             return draft.open.is_some() || !self.has_unsaved();
         }
-        net.page == Page::Devices
+        matches!(net.page, Page::Devices | Page::Screens)
             || net.page == Page::Now && !self.is_as_it_came()
             || net.asked.is_some()
             || net.shows_source()
@@ -671,7 +702,12 @@ impl Automation {
                 key_of(&(net.selected == Some(id), is_place))
             }
             Step::Net(number) => key_of(&name(number)),
-            Step::Show(_) | Step::Keep | Step::Drop => self.about_view_step(step),
+            Step::Show(_)
+            | Step::Keep
+            | Step::Drop
+            | Step::Screens
+            | Step::Assign(_)
+            | Step::AskForKiosk => self.about_view_step(step),
             Step::Devices | Step::New => key_of(&self.nets.open().map(|(_, net)| &net.name)),
             Step::Pick(source) => {
                 let path = net.model.path(source);

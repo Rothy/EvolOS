@@ -18,7 +18,7 @@ use evolos_protocol::{
     ToManager, UsbDevice, ViewsRequest, WebRequest, WorkshopRequest,
 };
 
-use evolos_automation_view::{Action as ThingChange, Automation};
+use evolos_automation_view::{Action as ThingChange, Automation, net::Step};
 use evolos_devices_view::{Action as DeviceChange, Devices};
 use evolos_elements::{
     editor::Editor,
@@ -43,6 +43,7 @@ use crate::{
     hands::{Deed, Hands},
     hosted::{Order, Places},
     kept::Views,
+    kiosk::Kiosk,
     line::Line,
     listed::ListedDrivers,
     made::{Built, Open, Origin},
@@ -368,6 +369,7 @@ pub struct App {
     pub(crate) web: Web,
     pub(crate) kept: Views,
     pub(crate) shelf: Shelf,
+    pub(crate) kiosk: Kiosk,
     pub(crate) sharing: Sharing,
     pub(crate) line: Line,
     pub(crate) editor: Editor,
@@ -508,6 +510,7 @@ impl App {
             web: Web::default(),
             kept: Views::default(),
             shelf: Shelf::default(),
+            kiosk: Kiosk::default(),
             sharing: Sharing::default(),
             line: Line::default(),
             editor: Editor::new(MAX_LETTERS),
@@ -632,6 +635,7 @@ impl App {
     pub fn tick(&mut self, now: Duration) {
         self.now = now;
         self.follow_keys();
+        self.follow_kiosk();
         self.setup.clock.tick(now);
         self.devices.tick(now);
         self.devices.set_clock(self.setup.clock);
@@ -663,6 +667,7 @@ impl App {
             self.rest_of_building(),
             self.rest_of_newer(),
             self.unlock.rest(self.now),
+            self.rest_of_kiosk(),
             self.rest_of_restart(),
             self.rest_of_groups(),
             self.rest_of_screens(),
@@ -1049,6 +1054,7 @@ impl App {
                 let request = DevicesRequest::StartAutomationOver;
                 self.effects.push(Effect::Devices(request));
             }
+            ThingChange::Net(Step::Assign(shown)) => self.assign_view(shown),
             ThingChange::Switch(number, _) => self.wants_thing_alone(number),
             ThingChange::SwitchGroup(group, on) => self.switch_group(group, on),
             ThingChange::Search

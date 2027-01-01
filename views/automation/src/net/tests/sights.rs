@@ -7,7 +7,7 @@ use evolos_protocol::{KnownGroup, MAX_ROOM_VIEWS, RoomPart, RoomView, Sensor, Us
 use crate::NoSight;
 
 /// Two rooms with lamps, a fan, a window, a door and values.
-fn rooms() -> Automation {
+pub(super) fn rooms() -> Automation {
     let mut view = Automation::default();
     view.tick(NOW);
     view.connected();
@@ -38,7 +38,7 @@ fn rooms() -> Automation {
     view
 }
 
-fn see(view: &mut Automation, text: &str) -> Result<(), NoSight> {
+pub(super) fn see(view: &mut Automation, text: &str) -> Result<(), NoSight> {
     view.see(&wanted_rooms(text).expect(text))
 }
 
@@ -50,7 +50,7 @@ fn with(text: &str) -> Automation {
 }
 
 /// What of these is there.
-fn there(view: &mut Automation) -> Vec<&'static str> {
+pub(super) fn there(view: &mut Automation) -> Vec<&'static str> {
     // With their states, because the line above names what is left out.
     let all = [
         ("Sink lamp", " off"),
@@ -75,7 +75,7 @@ fn kept(only: &[RoomPart], name: &str) -> RoomView {
 }
 
 /// What was sent to be kept, with its answer.
-fn save(view: &mut Automation, given: u32) -> (Option<u32>, RoomView) {
+pub(super) fn save(view: &mut Automation, given: u32) -> (Option<u32>, RoomView) {
     let sent = view.take_effects().pop();
     let Some(AutomationRequest::SaveView {
         id,

@@ -82,7 +82,7 @@ This makes plugging in work on a weak PC too. What the AI builds can become a re
 
 - **One sentence at the top,** to be read from the other side of the room: "Two lamps are on. One door is open: Terrace door."
 - **Each room is a circle** with its temperature, and its things are around it. If a lamp is on, the room glows. A tap on a lamp switches it.
-- **Nobody has to arrange anything.** Whoever wants another view says so: "Only the lamps, and larger." On a wall there is no line to write, and one sees and switches only [what the view shows](0058-views-on-devices.md#a-forced-view).
+- **Nobody has to arrange anything.** Whoever wants another view says so: "Only the lamps, and larger." In [kiosk mode](0058-views-on-devices.md) there is no line to write, and one sees and switches only [what the view shows](0058-views-on-devices.md#a-forced-view).
 
 **Fixed code writes the sentence, not the AI.** So it changes as soon as EvolOS notices something, costs nothing, and is there without a model and without the internet. A model is only needed to change what the view shows.
 

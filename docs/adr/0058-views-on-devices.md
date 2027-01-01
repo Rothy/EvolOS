@@ -68,7 +68,7 @@ Since 2027-01-01, for the EvolOS on which a person sits and without another one:
 - **The page "Where should this view be shown?"** with this EvolOS as the only screen. A button at a kept view opens it, or the sentence "kiosk mode", which keeps the view first. A model can open the page too, but only a person starts kiosk mode.
 - **Three of the four choices.** Manual is missing, because here the person who would be asked is the one who decides.
 - **Kiosk mode.** The [chat](../../views/chat/src/kiosk.rs) draws only the view, and no key, no card and no alert gets past it. The setting is saved with the others, so each start leads into it. The notice that somebody sees or operates this screen stays above it.
-- **The way out at the device.** Holding the screen for three seconds or pressing Escape three times leads to the question. With a file of keys, `keys` checks the passphrase, also while the keys are open. Without one, a yes is enough.
+- **The way out at the device.** Holding the screen for three seconds or pressing Escape three times leads to the question. With a file of keys, `keys` checks the passphrase, also while the keys are open. Without one, a yes is enough, and also if the file is damaged, because then no passphrase could be right. While EvolOS still looks for the keys, the question waits up to eight seconds for them. If it finds none, a yes is enough, so that a missing stick locks nobody in.
 
 Our choices:
 

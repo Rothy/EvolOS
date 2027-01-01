@@ -10,8 +10,8 @@ use crate::{
 };
 use evolos_automation_view::{Action as ThingChange, net::Step};
 use evolos_protocol::{
-    AutomationEvent, AutomationRequest, DevicesEvent, KeysEvent, KeysRequest, SettingsEvent,
-    SettingsRequest,
+    AutomationEvent, AutomationRequest, DevicesEvent, KeyFileFault, KeysEvent, KeysRequest,
+    SettingsEvent, SettingsRequest,
 };
 use evolos_setup::{Effect as Request, Marked};
 
@@ -26,6 +26,7 @@ fn kiosk() -> App {
     app.change_thing(ThingChange::Net(Step::Assign(Shown::Forced)));
     app.view();
     assert!(app.is_kiosk());
+    app.keys(KeysEvent::State(KeysState::NoFile));
     app
 }
 
@@ -163,6 +164,54 @@ fn only_the_passphrase_ends_it_if_there_is_one() {
         app.view();
         assert!(!app.is_kiosk() && app.view == View::Chat, "{state:?}");
     }
+}
+
+/// Right after a start, nobody knows yet whether there is a passphrase.
+#[test]
+fn a_yes_is_not_enough_before_the_keys_are_found() {
+    let searching = || {
+        let mut app = kiosk();
+        app.keys(KeysEvent::State(KeysState::Unknown));
+        escape_three_times(&mut app);
+        assert!(is_there(&mut app, "Looking for your keys."));
+        press(&mut app, keys::UP);
+        press(&mut app, keys::ENTER);
+        assert!(app.is_kiosk());
+        if !is_there(&mut app, QUESTION) {
+            escape_three_times(&mut app);
+        }
+        app
+    };
+    let mut app = searching();
+    app.keys(KeysEvent::State(KeysState::Locked));
+    pass(&mut app, 10);
+    assert!(is_there(&mut app, "Passphrase"));
+    press(&mut app, keys::A);
+    press(&mut app, keys::ENTER);
+    assert!(app.is_kiosk());
+    // Without the stick, nobody is locked in.
+    let mut app = searching();
+    assert!(
+        app.rest()
+            .is_some_and(|rest| rest <= Duration::from_secs(8))
+    );
+    pass(&mut app, 8_100);
+    assert!(!is_there(&mut app, "Looking for your keys."));
+    press(&mut app, keys::UP);
+    press(&mut app, keys::ENTER);
+    assert!(!app.is_kiosk());
+}
+
+/// No passphrase opens it, so asking for one would lock everybody in.
+#[test]
+fn a_damaged_file_of_keys_asks_only_for_a_yes() {
+    let mut app = kiosk();
+    app.keys(KeysEvent::State(KeysState::Unusable(KeyFileFault::Damaged)));
+    escape_three_times(&mut app);
+    assert!(!is_there(&mut app, "Passphrase"));
+    press(&mut app, keys::UP);
+    press(&mut app, keys::ENTER);
+    assert!(!app.is_kiosk());
 }
 
 /// Somebody else opens the keys, for example from another computer.

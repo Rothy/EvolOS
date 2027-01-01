@@ -36,12 +36,24 @@ enum Phase {
     Asking,
     /// Somebody wants to end kiosk mode, see [`crate::kiosk`].
     Leaving {
-        needs_passphrase: bool,
-        since: Duration,
+        proof: Proof,
+        opened: Duration,
+        /// When somebody did something there.
+        used: Duration,
     },
     /// Does not come back until the next start of the PC.
     #[default]
     Over,
+}
+
+/// What somebody needs to end kiosk mode.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Proof {
+    /// Nobody knows yet whether there are keys.
+    Unknown,
+    Passphrase,
+    /// There is no passphrase that could be right.
+    Yes,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -116,28 +128,49 @@ impl Unlock {
     }
 
     fn has_field(&self) -> bool {
-        !matches!(
-            self.phase,
-            Phase::Leaving {
-                needs_passphrase: false,
-                ..
-            }
-        )
+        self.proof().is_none_or(|proof| proof == Proof::Passphrase)
+    }
+
+    fn proof(&self) -> Option<Proof> {
+        match self.phase {
+            Phase::Leaving { proof, .. } => Some(proof),
+            _ => None,
+        }
     }
 
     /// Asks whether to end kiosk mode, and for the passphrase if there is one.
-    pub(crate) fn leave(&mut self, needs_passphrase: bool, now: Duration) {
+    pub(crate) fn leave(&mut self, keys: KeysState, now: Duration) {
         self.passphrase.clear();
         (self.button, self.pressed, self.hover) = (false, None, None);
         self.phase = Phase::Leaving {
-            needs_passphrase,
-            since: now,
+            proof: Proof::Unknown,
+            opened: now,
+            used: now,
         };
-        self.focus = if needs_passphrase {
-            Action::Write
-        } else {
-            Action::Continue
+        self.focus = Action::Continue;
+        self.follow_proof(keys, now);
+    }
+
+    /// The keys can be found while the question is there already.
+    fn follow_proof(&mut self, keys: KeysState, now: Duration) {
+        let Phase::Leaving { proof, opened, .. } = &mut self.phase else {
+            return;
         };
+        let new = match keys {
+            KeysState::Locked | KeysState::Open => Proof::Passphrase,
+            KeysState::NoFile | KeysState::Unusable(_) => Proof::Yes,
+            // A stick that is gone must not lock anybody in.
+            KeysState::Unknown if now.saturating_sub(*opened) >= LONGEST => Proof::Yes,
+            KeysState::Unknown => Proof::Unknown,
+        };
+        if *proof != new {
+            *proof = new;
+            self.pressed = None;
+            self.focus = match new {
+                Proof::Passphrase => Action::Write,
+                _ => Action::Continue,
+            };
+        }
     }
 
     pub(crate) fn close(&mut self) {
@@ -145,8 +178,18 @@ impl Unlock {
     }
 
     pub(crate) fn rest(&self, now: Duration) -> Option<Duration> {
-        if let Phase::Leaving { since, .. } = self.phase {
-            return Some((since + LEFT_ALONE).saturating_sub(now));
+        if let Phase::Leaving {
+            proof,
+            opened,
+            used,
+        } = self.phase
+        {
+            let alone = (used + LEFT_ALONE).saturating_sub(now);
+            let known = (opened + LONGEST).saturating_sub(now);
+            return Some(match proof {
+                Proof::Unknown => alone.min(known),
+                _ => alone,
+            });
         }
         let began = self.began.filter(|_| self.phase == Phase::Waiting)?;
         let waited = now.saturating_sub(began);
@@ -300,10 +343,13 @@ impl Unlock {
         if self.has_field() {
             flow.add(|at| scene.field(at, &field, &mut self.passphrase, write));
         }
-        let can_open = if self.has_field() {
-            known.can_try && !self.passphrase.letters().is_empty()
-        } else {
-            true
+        if self.proof() == Some(Proof::Unknown) {
+            flow.add(|at| scene.note(at, "Looking for your keys."));
+        }
+        let can_open = match self.proof() {
+            Some(Proof::Unknown) => false,
+            Some(Proof::Yes) => true,
+            _ => known.can_try && !self.passphrase.letters().is_empty(),
         };
         let open = can_open.then_some(Action::Open);
         let skip = Some(Action::Continue);
@@ -345,11 +391,11 @@ impl App {
         if self.unlock.phase == Phase::Over {
             return;
         }
-        if let Phase::Leaving { since, .. } = self.unlock.phase {
-            if self.now.saturating_sub(since) >= LEFT_ALONE {
+        if let Phase::Leaving { used, .. } = self.unlock.phase {
+            if self.now.saturating_sub(used) >= LEFT_ALONE {
                 self.unlock.end();
             }
-            return;
+            return self.unlock.follow_proof(self.setup.keys.state, self.now);
         }
         let began = *self.unlock.began.get_or_insert(self.now);
         let has_no_question = self.cells.iter().any(|cell| match cell.name.as_str() {
@@ -380,9 +426,10 @@ impl App {
             return false;
         }
         let layout = self.layout();
-        if let Phase::Leaving { since, .. } = &mut self.unlock.phase {
-            *since = self.now;
+        if let Phase::Leaving { used, .. } = &mut self.unlock.phase {
+            *used = self.now;
         }
+        self.unlock.follow_proof(self.setup.keys.state, self.now);
         let action = match event {
             // A passphrase that comes too early must not end up in the chat.
             _ if self.unlock.phase == Phase::Waiting => None,
@@ -400,7 +447,8 @@ impl App {
             _ => None,
         };
         match action {
-            Some(Action::Open) if !self.unlock.has_field() => self.end_kiosk(),
+            Some(Action::Open) if self.unlock.proof() == Some(Proof::Yes) => self.end_kiosk(),
+            Some(Action::Open) if !self.unlock.has_field() => {}
             Some(Action::Open) => {
                 let passphrase = self.unlock.passphrase.text();
                 if self.can_try_passphrase() && !passphrase.is_empty() {

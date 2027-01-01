@@ -85,7 +85,7 @@ impl App {
         self.kiosk.escapes = None;
         // The button is still down, and what it is on must not switch.
         self.automation.let_go();
-        self.unlock.leave(self.has_passphrase(), self.now);
+        self.unlock.leave(self.setup.keys.state, self.now);
     }
 
     pub(crate) fn end_kiosk(&mut self) {

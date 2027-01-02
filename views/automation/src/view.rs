@@ -50,8 +50,8 @@ const ABOVE: i32 = (ROW - BODY.1) / 2;
 
 const INTRO: &str = "The outputs and contacts of your devices, sorted by room. What EvolOS \
                      switches by itself is in the net.";
-const RULES: &str = "If a device has a rule of its own for an output, switching it here stops that \
-                     rule until the device starts again.";
+const RULES: &str = "If another tool gave a device a rule for an output, switching it here stops \
+                     that rule until the device starts again.";
 /// Without a name, because this view does not know the unit.
 const RUNS_ELSEWHERE: &str = "Automation runs on another computer of your unit. See and switch your \
                               things there, or open the page of a device here.";

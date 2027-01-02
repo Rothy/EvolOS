@@ -2308,7 +2308,7 @@ def run(*parts: str) -> None:
             if chain:
                 model = folder / "chain.gguf"
                 write_gguf(model, **chain)
-            build_system(folder / "stick", model, has_embedded=False)
+            build_system(folder / "stick", model, is_complete=False)
             saved = folder / "stick" / "EVOLOS" / "SAVED"
             shutil.rmtree(saved, ignore_errors=True)
             memory = 1024

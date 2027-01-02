@@ -23,6 +23,8 @@ For maintainers. A PC takes a new version only with the signature of a key it kn
    python tools/release.py "$HOME/.ssh/evolos-updates" --draft
    ```
 
+   The build also collects the [license texts](../LICENSING.md#work-of-others) of all packages. It ends with the name of a package that has none, and says where to put the text.
+
    Without `--draft`, nothing leaves your PC, and the signed files are in `target/publish`. If `ssh-agent` holds your key, nobody has to enter the passphrase. Load the key for a few hours only, for example with `ssh-add -t 4h`.
 3. Try the version on a real PC: copy the folders `EFI` and `EVOLOS` from the zip file onto a stick.
 4. Publish the draft on GitHub as the latest release. Only then other PCs find it.

@@ -92,19 +92,20 @@ def build_system(
     folder: Path,
     model: Path | None = MODEL,
     for_test: dict[str, str] | None = None,
-    has_embedded: bool = True,
+    is_complete: bool = True,
 ) -> None:
-    """Fills a folder with everything a stick needs. It works without a model too, and without the firmware
-    for microcontrollers, which tests do not need."""
+    """Fills a folder with everything a stick needs. It works without a model too. Tests do not need
+    the firmware for microcontrollers and the license texts, so their build may leave them out."""
     cells = {f"{cell.upper()}.ELF": cell for cell in (*CELLS, INTERPRETER, PAGE, MADE, *CAMERA, *REMOTE)}
     build_folder(folder, cells, for_test)
-    firmware = place(folder / "EVOLOS")
-    if has_embedded:
+    others = place(folder / "EVOLOS")
+    if is_complete:
         import embedded
+        import licenses
 
-        firmware += embedded.place(folder / "EVOLOS")
+        others += embedded.place(folder / "EVOLOS") + licenses.place(folder / "EVOLOS")
     if gets_updates(build_environment(for_test)):
-        write_list(folder / "EVOLOS", [KERNEL, *cells, *firmware])
+        write_list(folder / "EVOLOS", [KERNEL, *cells, *others])
     else:
         (folder / "EVOLOS" / LIST_FILE).unlink(missing_ok=True)
     (folder / "EVOLOS" / "MODEL.NRM").unlink(missing_ok=True)

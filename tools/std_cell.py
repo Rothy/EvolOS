@@ -32,8 +32,13 @@ def sysroot() -> Path:
     return Path(asked.stdout.strip())
 
 
+def library() -> Path:
+    """The source of the standard library."""
+    return sysroot() / "lib" / "rustlib" / "src" / "rust" / "library"
+
+
 def variables() -> dict[str, str]:
-    has_source = (sysroot() / "lib" / "rustlib" / "src" / "rust" / "library").exists()
+    has_source = library().exists()
     if not has_source and SOURCE_OF_STD not in os.environ:
         subprocess.run(["rustup", "component", "add", "rust-src"], cwd=ROOT, check=True)
     # Stable Rust only builds `std` itself with this variable.

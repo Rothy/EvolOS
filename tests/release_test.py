@@ -1,4 +1,5 @@
-"""Signs a small version with a key that is made for this test only, and never reaches GitHub."""
+"""Signs a small version with a key that is made for this test only, and never reaches GitHub.
+Also looks whether everything from others in the programs has its license text."""
 
 import subprocess
 import sys
@@ -9,6 +10,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "tools"))
 
+import licenses  # noqa: E402
 import release  # noqa: E402
 import test_channel  # noqa: E402
 from versions import (  # noqa: E402
@@ -114,6 +116,45 @@ def the_list_is_uploaded_last(folder: Path) -> None:
     assert [file.name for file in test_channel.in_order(files)] == ["CLOCK.ELF", KERNEL, LIST_FILE]
 
 
+def everything_from_others_has_its_license_text(folder: Path) -> None:
+    found = licenses.packages()
+    # One from each program: cells, kernel, firmware, player, page and the standard library.
+    names = {one.name for one in found}
+    assert {"smoltcp", "uefi", "esp-hal", "symphonia", "blitz-dom", "stylo", "boa_engine", "std"} <= names, names
+    assert not {name for name in names if name.startswith("evolos-")}, "our own is under our license"
+    assert licenses.place(folder) == [licenses.FILE]
+    text = (folder / licenses.FILE).read_text(encoding="utf-8")
+    words = " ".join(text.split())
+    for one in found:
+        assert f"\n{one.name} {one.version}, {one.license}, https://" in text, one
+        # The same text with other line breaks is in the file only once.
+        assert all(" ".join(part.split()) in words for part in one.texts()), one
+    for name in (
+        "LICENSE", "LICENSES/MPL-2.0.txt", "vendor/nightrun/LICENSE", "elements/assets/OFL.txt",
+        "boot/assets/SPLEEN-LICENSE", "drivers/net/igc/LICENSE-INTEL", "drivers/net/iwx/LICENSE-OPENBSD",
+    ):
+        assert licenses.read(ROOT / name) in text, name
+
+
+def a_missing_license_text_ends_the_build(folder: Path) -> None:
+    def texts(license: str, name: str = "strange", is_part: bool = False) -> list[str]:
+        return licenses.Package(name, "1.0.0", license, "https://example.org", package, is_part).texts()
+
+    package = folder / "project" / "strange"
+    package.mkdir(parents=True)
+    for license in ("MIT", "MIT AND Apache-2.0", "(MIT OR Apache-2.0) AND IJG", ""):
+        assert "without its license text" in ends(texts, license), license
+    for license in ("MIT OR Apache-2.0", "Apache-2.0/MIT"):
+        assert "Apache License" in texts(license)[0], license
+    assert "Visly" in texts("MIT", "taffy")[0]
+    (package.parent / "Cargo.lock").touch()
+    (package.parent / "LICENSE-MIT").write_text("of the project", encoding="utf-8")
+    assert texts("MIT", is_part=True) == ["of the project"]
+    assert "without its license text" in ends(texts, "MIT"), "what lies around a package is not its own"
+    (package / "COPYING").write_text("its own", encoding="utf-8")
+    assert texts("MIT", is_part=True) == ["its own"]
+
+
 if __name__ == "__main__":
     with tempfile.TemporaryDirectory() as tmp:
         a_release_has_all_files(Path(tmp))
@@ -121,6 +162,8 @@ if __name__ == "__main__":
         a_version_fits_into_its_place(Path(tmp))
         a_test_pc_trusts_one_more_key(Path(tmp))
         the_list_is_uploaded_last(Path(tmp))
+        a_missing_license_text_ends_the_build(Path(tmp))
+        everything_from_others_has_its_license_text(Path(tmp))
     test_versions_only_grow()
     nothing_begins_with_test_keys_or_changes()
-    print("OK: a version is signed, and nobody else can do it.")
+    print("OK: a version is signed, and nobody else can do it. All license texts are there.")

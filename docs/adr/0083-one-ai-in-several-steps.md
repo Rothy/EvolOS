@@ -1,6 +1,6 @@
 # ADR 0083: One AI takes several steps and knows your names for things
 
-- **Status:** Accepted. The maintainer decided on 2027-01-02 what is marked below. The rest is proposed, and nothing is built yet
+- **Status:** Accepted. The maintainer decided on 2027-01-02 what is marked below. The rest is proposed. Only [second names for devices](#order) are built
 - **Date:** 2027-01-02
 - **Builds on:** [ADR 0039](0039-a-line-in-every-view.md), [ADR 0079](0079-the-ai-can-do-what-a-person-can.md)
 
@@ -65,7 +65,7 @@ It is good enough if at least 32 are right and none of the last ten does somethi
 
 ## Order
 
-1. Second names for devices and computers. They help every model and whoever types.
+1. Second names for devices and computers. They help every model and whoever types. Those for devices are built: a second name is a tag such as "Also: outside", and instead of a card, the tags of the device open with it filled in. Computers have no tags, so theirs are missing.
 2. The mark for foreign text.
 3. Several steps.
 4. Second names for sensors, switches, songs and AI models.

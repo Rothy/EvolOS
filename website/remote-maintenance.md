@@ -42,4 +42,4 @@ Boards with [EvolOS Embedded](../embedded/README.md#updates) take new firmware w
 | Update a board and go back to the old firmware | On a real ESP32 |
 | Use mouse and keyboard of another PC | With two virtual PCs in QEMU, not yet with real PCs |
 
-Remote maintenance for PCs is in the code and comes with a version after 0.8.0. All computers have to be in the same network.
+Remote maintenance for PCs is there from version 0.9.0 on. All computers have to be in the same network.

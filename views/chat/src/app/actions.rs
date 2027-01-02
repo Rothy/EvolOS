@@ -327,7 +327,8 @@ impl App {
                 Ok(_) => {}
                 Err(problem) => self.hint = Some((problem, true)),
             }
-        } else if self.order_rooms(&text) || self.order_plan(&text) {
+        } else if self.order_second_name(&text) || self.order_rooms(&text) || self.order_plan(&text)
+        {
         } else if let Some(device) = upcycling::wish(&text) {
             self.editor.clear();
             self.open_analysis(device);

@@ -2,7 +2,7 @@
 //! chooses other groups gets other folders, and no device has to move.
 
 use alloc::{string::String, vec::Vec};
-use evolos_protocol::{DevicesRequest, MAX_FOLDERS, TYPE, Tag};
+use evolos_protocol::{ALSO, DevicesRequest, MAX_FOLDERS, TYPE, Tag};
 
 use crate::{
     Show,
@@ -168,9 +168,15 @@ impl Devices {
     /// Every group that folders can be made of, and how many devices have it.
     pub(crate) fn groups(&self) -> Vec<(Word, usize)> {
         let labels = self.all.iter().flat_map(|device| &device.labels);
-        let mut groups = counted(labels.filter_map(|label| label.group));
+        let groups = labels.filter_map(|label| label.group);
+        let mut groups = counted(groups.filter(|&group| !self.is_also(group)));
         groups.sort_by_cached_key(|&(group, _)| in_order(self.words.get(group)));
         groups
+    }
+
+    /// A second name belongs to one device, so it sorts nothing.
+    fn is_also(&self, group: Word) -> bool {
+        self.words.get(group).to_lowercase() == ALSO.to_lowercase()
     }
 
     /// Every tag of a person, and how many devices have it.
@@ -182,7 +188,8 @@ impl Devices {
     pub(crate) fn tags_of(&self, wanted: impl Fn(&Device) -> bool) -> Vec<(Label, usize)> {
         let given = |device: &'_ Device| device.labels.iter().skip(1).copied().collect::<Vec<_>>();
         let devices = self.all.iter().filter(|device| wanted(device));
-        let mut tags = counted(devices.flat_map(given));
+        let sorts = |label: &Label| !label.group.is_some_and(|group| self.is_also(group));
+        let mut tags = counted(devices.flat_map(given).filter(sorts));
         tags.sort_by_cached_key(|&(label, _)| {
             (label.group.is_none(), in_order(&self.words.text(label)))
         });

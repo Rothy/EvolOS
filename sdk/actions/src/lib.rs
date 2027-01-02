@@ -9,6 +9,7 @@
 extern crate alloc;
 
 mod about;
+mod also;
 mod camera;
 mod computer;
 mod devices;
@@ -26,6 +27,7 @@ mod view;
 mod wish;
 
 pub use about::{about, about_briefly, about_orders, about_talking};
+pub use also::{Naming, naming};
 pub use camera::{CAMERA_ACTIONS, about_camera, names_camera, wanted_camera};
 pub use computer::RemoteComputer;
 pub use devices::{
@@ -33,7 +35,7 @@ pub use devices::{
 };
 pub use job::{JOBS, Job, JobId, job_wish};
 pub use more::{Subject, looked_up, may_look_up};
-pub use named::{Missed, Named, the_one};
+pub use named::{Missed, Named, is_same_name, the_one};
 pub use page::{PAGES, Page, PageId, page_wish};
 pub use pick::{PICKS, Pick, PickId, is_name_in};
 pub use plan::{

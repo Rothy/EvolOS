@@ -23,6 +23,12 @@ pub struct Named<T> {
     pub shown: String,
 }
 
+/// Whether a person means the same with both names. Spaces and large letters are no difference.
+pub fn is_same_name(one: &str, other: &str) -> bool {
+    let one = compact(one);
+    !one.is_empty() && one == compact(other)
+}
+
 /// The one with this name, or else the only one whose name has it inside.
 pub fn the_one<T>(
     all: impl Iterator<Item = Named<T>>,

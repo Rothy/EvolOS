@@ -34,9 +34,14 @@ pub fn info(key: PublicKey, name: &str) -> DeviceInfo {
 }
 
 fn add(app: &mut App, key: PublicKey, name: &str, functions: &[(&str, Harm)]) {
+    add_this(app, info(key, name), functions);
+}
+
+fn add_this(app: &mut App, info: DeviceInfo, functions: &[(&str, Harm)]) {
+    let key = info.key;
     app.device(DevicesEvent::Device(DeviceInfo {
         functions: functions.len() as u8,
-        ..info(key, name)
+        ..info
     }));
     for (index, (name, harm)) in functions.iter().enumerate() {
         app.device(DevicesEvent::Function {
@@ -515,4 +520,53 @@ fn who_removes_a_switch_does_not_lose_the_device() {
         exchange(&mut app, asked, call, End::Finished);
         assert!(answer(&app).contains(said), "{asked}: {}", answer(&app));
     }
+}
+
+/// The balcony is also "outside".
+fn outside() -> App {
+    let mut app = at_home();
+    let tags = evolos_protocol::read_tags("Also: outside").unwrap();
+    let info = DeviceInfo {
+        tags,
+        ..info(BALCONY, "Balcony")
+    };
+    add_this(&mut app, info, &[("fan", Harm::Harmless)]);
+    app.take_effects();
+    app
+}
+
+#[test]
+fn a_second_name_says_which_device() {
+    let mut app = outside();
+    app.editor.set("Turn on the fan outside");
+    app.act(Action::Send);
+    let sent = switched(&mut app);
+    assert_eq!(sent.len(), 1);
+    assert_eq!((sent[0].1, &*sent[0].2, sent[0].3), (BALCONY, "fan", true));
+    assert!(app.hint.as_ref().is_none_or(|hint| !hint.1));
+}
+
+#[test]
+fn a_sentence_opens_the_tags_with_the_second_name() {
+    let mut app = at_home();
+    app.editor.set("When I say downstairs, I mean the cellar");
+    app.act(Action::Send);
+    assert!(app.view == View::Devices);
+    assert!(app.editor.text().is_empty());
+    app.devices.act(Change::SaveTags);
+    let wishes = app.devices.take_effects();
+    let tags = evolos_protocol::read_tags("Also: downstairs").unwrap();
+    let device = CELLAR;
+    assert!(wishes.contains(&DevicesRequest::Tag { device, tags }));
+
+    // A name that is taken already stays in the line, so that somebody can change it.
+    let mut app = outside();
+    app.editor.set("When I say outside, I mean the cellar");
+    app.act(Action::Send);
+    let (hint, is_warning) = app.hint.clone().unwrap();
+    assert!(
+        is_warning && hint.contains("already means Balcony"),
+        "{hint}"
+    );
+    assert!(!app.editor.text().is_empty());
 }

@@ -8,7 +8,7 @@ use alloc::{
     vec::Vec,
 };
 use evolos_actions::{Call, DeviceFunction, FunctionName, about_devices, is_written_in};
-use evolos_devices_view::{Action as Change, Known, explain, keeps_wifi};
+use evolos_devices_view::{Action as Change, Known, explain, keep_named_devices, keeps_wifi};
 use evolos_protocol::{
     DeviceProblem, DevicesEvent, DevicesRequest, FROM_ANOTHER_PC, Harm, PluggedState,
 };
@@ -190,6 +190,26 @@ impl App {
         }
     }
 
+    /// "When I say outside, I mean the balcony" opens the tags of the balcony with the second
+    /// name in them. The person saves it.
+    pub(crate) fn order_second_name(&mut self, text: &str) -> bool {
+        let Some(naming) = evolos_actions::naming(text) else {
+            return false;
+        };
+        match self.devices.to_name(&naming) {
+            Some(Ok((steps, tags))) => {
+                self.editor.clear();
+                self.show(View::Devices);
+                self.press_on_devices(steps);
+                self.devices.propose_tags(&tags);
+                self.devices.opened_by_words();
+            }
+            Some(Err(problem)) => self.hint = Some((problem, true)),
+            None => return false,
+        }
+        true
+    }
+
     pub(crate) fn show_unit(&mut self) {
         self.show(View::Devices);
         self.devices.act(Change::Back);
@@ -202,6 +222,7 @@ impl App {
         let mut names: Vec<&str> = named.iter().map(|one| one.name).collect();
         names.dedup();
         names.extend(named.iter().map(|one| one.device_name));
+        names.extend(named.iter().filter_map(|one| one.second_name_in(text)));
         let on = evolos_actions::wanted_state(text, &names)?;
         let name = FunctionName::new(named.first()?.name)?;
         let function = DeviceFunction { device: None, name };
@@ -242,8 +263,8 @@ impl App {
         } else if !named.iter().all(|one| is_same(one.name, first)) {
             return Err("Please name only one thing at a time.".into());
         }
-        if named.len() > 1 && named.iter().any(|one| is_written_in(one.device_name, text)) {
-            named.retain(|one| is_written_in(one.device_name, text));
+        if named.len() > 1 {
+            keep_named_devices(&mut named, text);
         }
         let one = named[0];
         if named.len() > 1 {

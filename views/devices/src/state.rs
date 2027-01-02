@@ -2,7 +2,7 @@
 
 use alloc::{boxed::Box, collections::BTreeMap, format, string::String, vec::Vec};
 use core::time::Duration;
-use evolos_actions::{Layout, is_written_in};
+use evolos_actions::Layout;
 use evolos_device::{Function, Kind, PublicKey, Right};
 use evolos_elements::{
     editor::{Edit, Editor},
@@ -26,6 +26,7 @@ use crate::{
     desk::Desk,
     explain, firmware,
     folders::{Label, Word, Words},
+    second::named_among,
     setup::{Choose, Draft},
     visits::Visits,
     wifi::{self, Wifi},
@@ -264,6 +265,7 @@ pub(crate) struct Device {
 pub struct Known<'a> {
     pub device: PublicKey,
     pub device_name: &'a str,
+    pub(crate) tags: &'a [Tag],
     pub name: &'a str,
     pub said: &'a Said,
     pub(crate) function: &'a Function,
@@ -473,14 +475,10 @@ impl Devices {
         self.all.iter().flat_map(Device::known)
     }
 
-    /// The device whose name is in the text, if it is only one.
+    /// The device whose name is in the text, if it is only one. Its second names count if there
+    /// is no name.
     pub fn named_in(&self, text: &str) -> Option<PublicKey> {
-        let mut named = self.all.iter().map(|device| &device.info);
-        let mut named = named
-            .by_ref()
-            .filter(|info| is_written_in(&info.name, text));
-        let first = named.next()?;
-        named.next().is_none().then_some(first.key)
+        named_among(self.all.iter().map(|device| &device.info), text)
     }
 
     /// Returns whether the event answers a wish of this view.
@@ -746,6 +744,7 @@ impl Device {
         self.functions.iter().map(|one| Known {
             device: self.info.key,
             device_name: &self.info.name,
+            tags: &self.info.tags,
             name: &one.function.name,
             said: &one.said,
             function: &one.function,
@@ -1030,6 +1029,10 @@ impl Devices {
                 if let Some(tags) = self.read_tags()
                     && self.edits_tags
                 {
+                    if let Some(problem) = self.second_name_problem(key, &tags) {
+                        self.tags_problem = problem;
+                        return;
+                    }
                     self.edits_tags = false;
                     self.effects.push(DevicesRequest::Tag {
                         device: key,
@@ -1103,6 +1106,10 @@ impl Devices {
             return;
         };
         let mut tagged = Vec::new();
+        if more.iter().any(|tag| tag.second_name().is_some()) {
+            self.tags_problem = "A second name belongs on the page of one device.".into();
+            return;
+        }
         for device in self.found() {
             let mut tags = device.info.tags.clone();
             more.iter().for_each(|tag| add_tag(&mut tags, tag.clone()));

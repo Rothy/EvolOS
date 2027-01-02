@@ -2,11 +2,12 @@
 //! there already, and the person only has to agree.
 
 use alloc::{string::String, vec::Vec};
-use evolos_actions::{Named, is_written_in, the_one};
+use evolos_actions::{Named, the_one};
 
 use crate::{
     Action, Devices, WifiAct,
     called::the_connection,
+    second::named_among,
     setup::{Draft, Sort},
     state::{Device, Known, Question, is_output},
     wifi::Step,
@@ -72,9 +73,8 @@ impl Devices {
             }
             return;
         }
-        let mut named = others().filter(|one| is_written_in(&one.info.name, text));
-        if let (Some(device), None) = (named.next(), named.next()) {
-            self.act(Action::UseDevice(device.info.key));
+        if let Some(key) = named_among(others().map(|one| &one.info), text) {
+            self.act(Action::UseDevice(key));
         }
     }
 

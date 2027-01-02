@@ -17,6 +17,9 @@ pub const MAX_TAGS: usize = 8;
 pub const MAX_TAG: usize = 32;
 /// EvolOS fills this group itself.
 pub const TYPE: &str = "Type";
+/// A second name of the device, such as "Also: outside". It can have several. See
+/// docs/adr/0083-one-ai-in-several-steps.md
+pub const ALSO: &str = "Also";
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Tag {
@@ -49,9 +52,23 @@ impl Tag {
         self.group.as_deref().is_some_and(|own| is_same(own, group))
     }
 
+    /// The tag for a second name. `None` if it cannot be one.
+    pub fn also(name: &str) -> Option<Tag> {
+        let (group, value) = (Some(ALSO.into()), name.trim().into());
+        Some(Tag { group, value }).filter(Tag::is_valid)
+    }
+
+    /// The second name, if this tag is one.
+    pub fn second_name(&self) -> Option<&str> {
+        self.is_in(ALSO).then_some(&self.value)
+    }
+
     /// A device has one value of each group, so it is in one folder only.
     fn replaces(&self, other: &Tag) -> bool {
         match (&self.group, &other.group) {
+            (Some(one), Some(_)) if is_same(one, ALSO) => {
+                other.is_in(ALSO) && is_same(&self.value, &other.value)
+            }
             (Some(one), Some(other)) => is_same(one, other),
             (None, None) => is_same(&self.value, &other.value),
             _ => false,
@@ -120,6 +137,17 @@ mod tests {
     fn each_group_has_one_value() {
         let tags = read_tags("Place: Berlin, lab, PLACE: Köln, Lab, Room: lab").unwrap();
         assert_eq!(tags_text(&tags), "PLACE: Köln, Lab, Room: lab");
+    }
+
+    #[test]
+    fn a_device_can_have_several_second_names() {
+        let tags = read_tags("Also: outside, Room: Lab, also: draußen, ALSO: Outside").unwrap();
+        assert_eq!(tags_text(&tags), "ALSO: Outside, Room: Lab, also: draußen");
+        let names: Vec<&str> = tags.iter().filter_map(Tag::second_name).collect();
+        assert_eq!(names, ["Outside", "draußen"]);
+        assert_eq!(Tag::also(" outside ").unwrap().to_string(), "Also: outside");
+        assert_eq!(Tag::also("out: side"), None);
+        assert_eq!(Tag::also(" "), None);
     }
 
     #[test]

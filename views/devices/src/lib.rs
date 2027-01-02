@@ -35,6 +35,7 @@ mod plugged;
 mod proposed;
 mod question;
 mod reach;
+mod second;
 mod setup;
 mod state;
 #[cfg(test)]
@@ -56,6 +57,7 @@ mod words;
 
 pub use called::{Called, DeviceWish};
 pub use plugged::{READY_WITHOUT_LIST, not_paired};
+pub use second::keep_named_devices;
 pub use setup::{Choose, Sort, access};
 pub use state::{Action, Devices, Field, Known, Show};
 pub use unit::manager_name;

@@ -51,7 +51,10 @@ pub enum DeviceWish {
 pub(crate) fn the_connection<'a>(all: &[Known<'a>], text: &str) -> Result<Known<'a>, Missed> {
     let has = |name: &str| is_written_in(name, text);
     let mut both: Vec<_> = all.iter().filter(|one| has(one.name)).collect();
-    both.retain(|one| has(one.device_name));
+    both.retain(|one| one.is_at(text));
+    if both.iter().any(|one| has(one.device_name)) {
+        both.retain(|one| has(one.device_name));
+    }
     // "Garden light" does not mean "light".
     let longest = both.iter().map(|one| one.name.len()).max();
     both.retain(|one| Some(one.name.len()) == longest);
@@ -123,6 +126,16 @@ impl Devices {
 
     /// What this name means, and how a person sees it.
     pub fn called(&self, name: &str) -> Result<(Called, String), String> {
+        let second: Vec<_> = self.with_second_name(name).collect();
+        if let [info] = second[..]
+            && !self.shows_name(name)
+        {
+            return Ok((Called::Device(info.key), plain(&info.name)));
+        }
+        if second.len() > 1 && !self.shows_name(name) {
+            let names: Vec<String> = second.iter().map(|info| plain(&info.name)).collect();
+            return Err(format!("Several have this name: {}.", names.join(", ")));
+        }
         let devices = self.all.iter().map(|device| &device.info);
         let devices = devices.map(|info| (Called::Device(info.key), info.name.clone()));
         let others = self.unit().into_iter().flat_map(|unit| &unit.managers);

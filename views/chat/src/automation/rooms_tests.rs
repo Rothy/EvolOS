@@ -8,8 +8,8 @@ use super::{
 use crate::app::{View, tests::*};
 use evolos_automation_view::{Action as ThingChange, net::Step};
 use evolos_protocol::{
-    AutomationRequest, End, ModelEvent, ModelRequest, Net, NetDevice, RoomPart, RoomView, in_parts,
-    keys, owner,
+    AutomationRequest, DevicesState, End, ModelEvent, ModelRequest, Net, NetDevice, RoomPart,
+    RoomView, in_parts, keys, owner,
 };
 
 /// The rooms, with a lamp and a pump.
@@ -228,4 +228,24 @@ fn a_sentence_that_worked_gets_no_warning() {
     app.show(View::Chat);
     app.hint = None;
     assert!(app.status().1, "the chat needs it");
+}
+
+/// The line is there before the first device, so it takes what somebody writes.
+#[test]
+fn letters_go_into_the_line_without_any_device() {
+    let mut app = started();
+    app.automation_connected();
+    app.automation(AutomationEvent::Devices(DevicesState::Active));
+    for page in [Step::ToNet, Step::Now, Step::Things] {
+        app.show(View::Automation);
+        app.change_thing(ThingChange::Net(page));
+        app.view();
+        assert!(is_there(&mut app, "No devices yet"), "{page:?}");
+        press(&mut app, keys::A);
+        press(&mut app, keys::A);
+        assert_eq!(app.editor.text(), "aa", "{page:?}");
+        assert_eq!(app.focus, app.field());
+        app.editor.clear();
+        app.leave_focus();
+    }
 }

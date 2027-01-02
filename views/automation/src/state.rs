@@ -693,7 +693,7 @@ impl Automation {
     }
 
     /// Whether letters go to the search or to a name.
-    fn writes(&self) -> bool {
+    pub(crate) fn writes(&self) -> bool {
         let is_text = |action| matches!(action, Action::Search | Action::Group(GroupStep::Name));
         self.focus.is_some_and(is_text)
     }

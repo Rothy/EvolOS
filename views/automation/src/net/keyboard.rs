@@ -134,6 +134,10 @@ impl Automation {
     /// Whether nothing in the net takes the letters that somebody writes now, so
     /// that they mean the line of the chat.
     pub fn leaves_letters(&self) -> bool {
+        if self.is_empty() {
+            // There is no list yet, so there is no search either.
+            return !self.writes();
+        }
         self.is_net_shown() && !self.is_writing() && self.dial().is_none() && !self.can_search()
     }
 

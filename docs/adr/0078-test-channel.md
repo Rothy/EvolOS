@@ -1,6 +1,6 @@
 # ADR 0078: Real PCs for tests follow a channel of their own
 
-- **Status:** Proposed. The maintainer wants a test channel and real PCs before a machine for builds, and said so on 2026-12-30. How it works is a proposal
+- **Status:** Accepted by the maintainer on 2027-01-02. Nothing of it has run on a real PC yet
 - **Date:** 2026-12-31
 - **Builds on:** [ADR 0049](0049-updates.md), [ADR 0051](0051-units.md), [ADR 0073](0073-operate-another-evolos.md)
 

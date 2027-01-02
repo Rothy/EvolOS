@@ -1,6 +1,6 @@
 # ADR 0031: A device finds the parts on its bus by itself
 
-- **Status:** Proposed
+- **Status:** Accepted by the maintainer on 2027-01-02
 - **Date:** 2026-12-26
 
 ## Context

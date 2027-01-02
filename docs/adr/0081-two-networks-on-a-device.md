@@ -1,6 +1,6 @@
 # ADR 0081: A device keeps two Wi-Fi networks and goes back by itself
 
-- **Status:** Proposed. What the maintainer decided on 2026-12-30 and 2026-12-31 is marked, everything else is a proposal
+- **Status:** Accepted by the maintainer on 2027-01-02. What was decided on 2026-12-30 and 2026-12-31 is marked
 - **Date:** 2026-12-31
 
 ## Context
@@ -14,7 +14,7 @@ A device with EvolOS Embedded knew one Wi-Fi. That hurt in two cases:
 
 ## Decision
 
-Except for what is marked above, all of this is proposed.
+What is not marked above was accepted on 2027-01-02.
 
 ### Four messages
 

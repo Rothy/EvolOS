@@ -1,6 +1,6 @@
 # ADR 0052: An automation begins with what a person wants, not with a rule
 
-- **Status:** Proposed. The points marked with a date were decided by the maintainer. [ADR 0056](0056-automation-beside-devices.md) says where automations live. What is called a dashboard here is a [view](0058-views-on-devices.md)
+- **Status:** Accepted by the maintainer on 2027-01-02. The points marked with a date were decided before. [ADR 0056](0056-automation-beside-devices.md) says where automations live. What is called a dashboard here is a [view](0058-views-on-devices.md)
 - **Date:** 2026-12-27
 
 ## Context

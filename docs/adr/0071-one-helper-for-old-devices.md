@@ -1,6 +1,6 @@
 # ADR 0071: One helper measures and listens on old devices
 
-- **Status:** The helper and its place in the documentation were decided by the maintainer on 2026-12-29. How it works is proposed. The first two steps are built
+- **Status:** Accepted by the maintainer on 2027-01-02. The helper and its place in the documentation were decided on 2026-12-29. The first two steps are built
 - **Date:** 2026-12-29
 - **Builds on:** [ADR 0029](0029-evolos-embedded.md), [ADR 0068](0068-upcycling.md)
 

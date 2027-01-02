@@ -1,6 +1,6 @@
 # ADR 0051: Several EvolOS manage the same devices as a unit
 
-- **Status:** Proposed. The points marked with a date were decided by the maintainer.
+- **Status:** Accepted by the maintainer on 2027-01-02. The points marked with a date were decided before.
 - **Date:** 2026-12-27
 - **Changed on 2026-12-31:** a person can change devices at every managing PC, also at the same time as somebody else. This is [built, with limits](#what-is-built-of-this), and nobody has tried it on two real PCs yet.
 - **Changed on 2026-12-29:** several managers work at the same time, and computers can belong to a unit without managing it. This is decided. The first half is built, and [the second one is not](#every-manager-can-change-everything).

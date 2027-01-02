@@ -69,9 +69,11 @@ impl Home {
         let number = home.make_plan(&bell());
         let (asked, new, before) = home.asked_rule();
         assert_eq!((new.as_ref(), before), (Some(&rule(300)), None));
-        home.tell_rule(new);
         let note = home.tell(ControlEvent::Ruled { id: asked });
         assert_eq!(note, Some(Note::OnDevices(1)));
+        // What the device has now comes a moment after the answer.
+        assert_eq!(home.state_of(number), PlanState::OnDevice);
+        home.tell_rule_and_off(new);
         assert_eq!(home.state_of(number), PlanState::OnDevice);
         assert!(home.rules.is_empty());
         (home, number)
@@ -171,9 +173,9 @@ fn what_a_person_changes_or_removes_reaches_the_device() {
     home.save(true);
     let (asked, new, before) = home.asked_rule();
     assert_eq!((new, before), (None, Some(rule(60))));
-    home.tell_rule_and_off(None);
     let note = home.tell(ControlEvent::Ruled { id: asked });
     assert_eq!(note, Some(Note::OnDevices(0)));
+    home.tell_rule_and_off(None);
     assert!(home.rules.is_empty());
 }
 

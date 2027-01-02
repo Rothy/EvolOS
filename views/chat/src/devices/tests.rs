@@ -66,6 +66,10 @@ fn add_this(app: &mut App, info: DeviceInfo, functions: &[(&str, Harm)]) {
     }
 }
 
+pub fn add_lamp(app: &mut App) {
+    add(app, BALCONY, "Hall", &[("lamp", Harm::Harmless)]);
+}
+
 /// With a larger model on another computer.
 fn at_home() -> App {
     let mut app = started();

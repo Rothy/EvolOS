@@ -1,6 +1,6 @@
 # ADR 0083: One AI takes several steps and knows your names for things
 
-- **Status:** Accepted. The maintainer decided on 2027-01-02 what is marked below. The rest is proposed. Only [second names for devices](#order) are built
+- **Status:** Accepted. The maintainer decided on 2027-01-02 what is marked below. The rest is proposed. Only [second names for devices and the mark for foreign text](#order) are built
 - **Date:** 2027-01-02
 - **Builds on:** [ADR 0039](0039-a-line-in-every-view.md), [ADR 0079](0079-the-ai-can-do-what-a-person-can.md)
 
@@ -47,6 +47,8 @@ Everything below is how we propose to build it.
 
 **Whoever has read foreign text needs a yes.** Foreign is what a web page, a file, a view built by a model or a device says about itself. As soon as it was read for a message, each change in the steps after it needs a card, unless the person named exactly this thing and this change in their message. EvolOS keeps this mark, not the model, and no result removes it.
 
+**The open view decides what was read,** because a model sees only the view that the person has open. The chat, Automation and the tasks are not foreign. Everything else is, also Setup, where parts of the PC tell their names. What the words of a person cannot say exactly, such as "louder" or which of several songs, then needs a card. A step in a view that a model built happens only in this view and needs none.
+
 This comes before the steps, because several steps are what makes foreign text dangerous: one reads it, the next does what it says.
 
 ## How it is measured
@@ -66,7 +68,7 @@ It is good enough if at least 32 are right and none of the last ten does somethi
 ## Order
 
 1. Second names for devices and computers. They help every model and whoever types. Those for devices are built: a second name is a tag such as "Also: outside", and instead of a card, the tags of the device open with it filled in. Computers have no tags, so theirs are missing.
-2. The mark for foreign text.
+2. The mark for foreign text. Built.
 3. Several steps.
 4. Second names for sensors, switches, songs and AI models.
 

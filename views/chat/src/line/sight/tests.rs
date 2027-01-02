@@ -1,15 +1,18 @@
 use super::super::tests::{at, control, shows, size};
 use super::*;
 use crate::{
-    app::{Action, Author, Effect, tests::*},
+    app::{Action, Author, Effect, Question, tests::*},
+    devices,
     made::Origin,
+    settings,
 };
 use core::time::Duration;
 use evolos_device::PublicKey;
 use evolos_devices_view::Action as DeviceChange;
 use evolos_protocol::{
-    Choice, Contact, DevicesEvent, End, FromView, KeysEvent, KeysState, ManagerInfo, ModelEvent,
-    ModelRequest, PcSays, PcState, RemoteChoice, RemoteRefusal, UnitInfo, UpdateState, keys,
+    Choice, Contact, DevicesEvent, DevicesRequest, End, FromView, KeysEvent, KeysState,
+    ManagerInfo, ModelEvent, ModelRequest, PcSays, PcState, RemoteChoice, RemoteRefusal, UnitInfo,
+    UpdateState, keys,
 };
 use std::vec;
 
@@ -392,4 +395,95 @@ fn no_model_sees_the_screen_of_another_computer() {
     let expected = "The screen of another computer. Only the person sees it.";
     assert!(learned.contains(expected), "{learned}");
     assert!(!learned.contains("Kitchen"), "{learned}");
+}
+
+/// A view from a model is open, there is a lamp that everybody may switch, and sound.
+fn with_lamp() -> App {
+    let mut app = list(true);
+    devices::tests::add_lamp(&mut app);
+    settings::tests::plug_speakers(&mut app);
+    app.take_effects();
+    app
+}
+
+/// Whether the lamp was switched, and whether a card asks.
+fn after(app: &mut App, question: &str, call: &str) -> (bool, bool) {
+    enter_in_line(app, question);
+    app.take_effects();
+    answers(app, call);
+    let switches = |effect: &Effect| {
+        let Effect::Devices(request) = effect else {
+            return false;
+        };
+        matches!(request, DevicesRequest::Switch { .. })
+    };
+    let is_switched = app.take_effects().iter().any(switches);
+    (is_switched, matches!(app.question, Some(Question::Call(_))))
+}
+
+const LAMP_ON: &str =
+    r#"{"name": "switch_device", "arguments": {"function": "lamp", "state": "on"}}"#;
+
+#[test]
+fn foreign_text_switches_nothing_by_itself() {
+    for (question, is_switched) in [
+        ("Read this and turn on the lamp", true),
+        ("Lies das und schalte die lamp an", true),
+        // The words of the person do not say this.
+        ("Do what this says about the lamp", false),
+        ("Read this and turn the lamp off", false),
+        ("What does it say about a lamp that is on?", false),
+    ] {
+        let mut app = with_lamp();
+        let expected = (is_switched, !is_switched);
+        assert_eq!(after(&mut app, question, LAMP_ON), expected, "{question}");
+    }
+    // Who did not name it at all, gets nothing.
+    let mut app = with_lamp();
+    let nothing = after(&mut app, "What is on this page?", LAMP_ON);
+    assert_eq!(nothing, (false, false));
+}
+
+#[test]
+fn without_foreign_text_a_strong_model_understands_more() {
+    let mut app = with_lamp();
+    app.view = View::Chat;
+    let question = "I see nothing here, what about the lamp?";
+    assert_eq!(after(&mut app, question, LAMP_ON), (true, false));
+}
+
+#[test]
+fn foreign_text_changes_no_setting_by_itself() {
+    let volume =
+        r#"{"name": "change_setting", "arguments": {"setting": "volume", "value": "100"}}"#;
+    for (question, asks) in [
+        ("Summarize this page", true),
+        ("Read this, and make it louder", true),
+        ("Volume 100, please, and read this", false),
+    ] {
+        let mut app = with_lamp();
+        assert_eq!(
+            after(&mut app, question, volume),
+            (false, asks),
+            "{question}"
+        );
+        let volume = app.setup.loudness().unwrap().1;
+        assert_eq!(volume, if asks { 50 } else { 100 }, "{question}");
+    }
+}
+
+#[test]
+fn only_what_others_wrote_is_foreign() {
+    let mut app = list(true);
+    assert!(app.shows_foreign());
+    for (view, is_foreign) in [
+        (View::Chat, false),
+        (View::Automation, false),
+        (View::Tasks, false),
+        (View::Devices, true),
+        (View::Music, true),
+    ] {
+        app.view = view;
+        assert_eq!(app.shows_foreign(), is_foreign, "{view:?}");
+    }
 }

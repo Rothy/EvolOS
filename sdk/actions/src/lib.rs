@@ -31,7 +31,8 @@ pub use also::{Naming, naming};
 pub use camera::{CAMERA_ACTIONS, about_camera, names_camera, wanted_camera};
 pub use computer::RemoteComputer;
 pub use devices::{
-    DEVICE_ACTIONS, DeviceFunction, FunctionName, about_devices, is_written_in, wanted_state,
+    DEVICE_ACTIONS, DeviceFunction, FunctionName, about_devices, is_written_in, says_state,
+    wanted_state,
 };
 pub use job::{JOBS, Job, JobId, job_wish};
 pub use more::{Subject, looked_up, may_look_up};

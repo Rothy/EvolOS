@@ -131,6 +131,14 @@ pub fn is_written_in(name: &str, text: &str) -> bool {
     place_in(&words(text), name).is_some()
 }
 
+/// Whether somebody wrote this state.
+pub fn says_state(on: bool, text: &str) -> bool {
+    let value = if on { "on" } else { "off" };
+    let state = STATES.iter().find(|one| one.value == value);
+    let words = words(text);
+    state.is_some_and(|one| words.iter().any(|word| one.words.contains(&word.as_str())))
+}
+
 /// Whether the text says nothing but to switch what has these names, and to
 /// which state. Everything else is for a model.
 pub fn wanted_state(text: &str, names: &[&str]) -> Option<bool> {
@@ -161,6 +169,14 @@ pub fn wanted_state(text: &str, names: &[&str]) -> Option<bool> {
 mod tests {
     use super::*;
     use crate::{ACTIONS, Answer, Call, may_be_call, read};
+
+    #[test]
+    fn a_state_has_to_be_written() {
+        assert!(says_state(true, "Turn it ON, please"));
+        assert!(says_state(false, "Schalte das aus"));
+        assert!(!says_state(false, "Turn it on"));
+        assert!(!says_state(true, "Do what it says"));
+    }
 
     #[test]
     fn only_plain_orders_need_no_model() {

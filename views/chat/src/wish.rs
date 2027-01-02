@@ -138,6 +138,20 @@ pub fn is_named(call: Call, question: &str) -> bool {
     }
 }
 
+/// The same if the model has read foreign text for this question. Such a text can say what to
+/// do, so the words of the user have to say exactly this. What they cannot say that
+/// clearly needs a card.
+pub fn is_ordered(call: Call, question: &str) -> bool {
+    let orders = actions::tree::may_be_order(question) && !actions::tree::is_question(question);
+    orders
+        && match call {
+            // Which one that is, only the words of the user decide.
+            Call::SwitchDevice(_, on) => actions::says_state(on, question),
+            Call::Set(id, change) => change.is_exactly_in(id, question),
+            _ => is_named(call, question),
+        }
+}
+
 /// What the chat shows instead of a call. A question if it still needs a yes.
 pub fn sentence(call: Call, is_named: bool) -> String {
     match call {

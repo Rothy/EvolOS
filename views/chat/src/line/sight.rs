@@ -110,6 +110,14 @@ impl App {
         sight
     }
 
+    /// Whether a model sees text there that neither the user nor EvolOS wrote: pages, views
+    /// that a model built, names of files, and what devices say about themselves. See
+    /// docs/adr/0083-one-ai-in-several-steps.md
+    pub(crate) fn shows_foreign(&self) -> bool {
+        let is_own = matches!(self.view, View::Chat | View::Automation | View::Tasks);
+        self.has_line() && !is_own && !matches!(self.view, View::Made(Origin::Remote(_)))
+    }
+
     /// What a model can do in the open view. Small ones only read it.
     pub(super) fn powers(&self) -> Option<String> {
         let is_far = self.setup.models.writer.is_some();

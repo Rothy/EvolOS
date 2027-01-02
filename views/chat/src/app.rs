@@ -388,6 +388,8 @@ pub struct App {
     history_open: bool,
     /// What the user asked last. Decides what the answer may cause.
     pub(crate) asked: String,
+    /// The model read something for it that neither the user nor EvolOS wrote.
+    has_read_foreign: bool,
     /// What the model does not know yet: the last order and what came of it.
     pub(crate) did: Option<String>,
     /// The song or the model that the next step is about, see `things`.
@@ -524,6 +526,7 @@ impl App {
             restored: false,
             history_open: false,
             asked: String::new(),
+            has_read_foreign: false,
             did: None,
             named: None,
             steps: None,

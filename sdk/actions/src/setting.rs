@@ -169,6 +169,16 @@ impl Change {
 
     /// Whether the user wrote this and not only something about the setting. Models make
     /// numbers up.
+    /// The same, and the text also says to what. "Louder" leaves that to whoever answers.
+    pub fn is_exactly_in(self, id: SettingId, text: &str) -> bool {
+        let says_what = match self {
+            Change::To(Value::On(on)) => crate::says_state(on, text),
+            Change::To(_) => true,
+            Change::More | Change::Less | Change::Flip => false,
+        };
+        says_what && self.is_written_in(id, text)
+    }
+
     pub fn is_written_in(self, id: SettingId, text: &str) -> bool {
         let words = words(text);
         let is_number = |percent: u8| words.iter().any(|word| number(word) == Some(percent));
@@ -416,6 +426,10 @@ mod tests {
     #[test]
     fn a_number_counts_only_if_the_user_wrote_it() {
         let is_written = |change: Change, text| change.is_written_in(SettingId::Volume, text);
+        let is_exact = |change: Change, text| change.is_exactly_in(SettingId::Volume, text);
+        assert!(is_exact(Change::To(Value::Percent(30)), "volume 30"));
+        assert!(!is_exact(Change::To(Value::Percent(100)), "volume 30"));
+        assert!(!is_exact(Change::More, "make the volume louder"));
         assert!(is_written(volume(30), "Set the volume to 30%"));
         assert!(!is_written(volume(40), "Set the volume to 30"));
         assert!(!is_written(volume(30), "Give me 30 ideas"));

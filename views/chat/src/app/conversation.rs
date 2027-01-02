@@ -219,30 +219,7 @@ impl App {
             return self.rooms_of_model(&written);
         }
         let is_named = match &call {
-            // The small model is wrong too often to switch something by itself.
-            // "At 10 pm" does not mean now.
-            Ok(Call::SwitchDevice(function, _)) => {
-                self.setup.models.writer.is_some()
-                    && self.is_harmless(function)
-                    && !self.asked_for_later()
-            }
-            // What it chose can be taken back.
-            Ok(call @ (Call::Set(..) | Call::Undo | Call::Do(_))) => {
-                let is_strong = self.setup.models.writer.is_some();
-                (is_strong || wish::is_named(*call, &self.asked))
-                    && call.consent() != Consent::Always
-                    && !self.asked_for_later()
-            }
-            // Who wrote the name means exactly this one.
-            Ok(call @ Call::Choose(_)) => {
-                let is_strong = self.setup.models.writer.is_some();
-                let name = name.as_deref().unwrap_or_default();
-                let is_written = is_name_in(name, &self.asked);
-                (is_strong || is_written)
-                    && call.consent() != Consent::Always
-                    && !is_later_without(name, &self.asked)
-            }
-            Ok(call) => wish::is_named(*call, &self.asked),
+            Ok(call) => self.goes_at_once(*call, name.as_deref().unwrap_or_default()),
             Err(_) => false,
         };
         let call = call.and_then(|call| self.with_value(call));
@@ -261,6 +238,36 @@ impl App {
             self.answers_order = Some((place, self.asked.clone()));
             self.request(call, is_named);
             self.model_wants = true;
+        }
+    }
+
+    /// Whether the last message is clear enough for this call of a model, so that it needs no
+    /// card. What always needs one gets it anyway.
+    fn goes_at_once(&self, call: Call, name: &str) -> bool {
+        let is_strong = self.setup.models.writer.is_some();
+        // Whoever wrote that text must not be the one who wants it.
+        if self.has_read_foreign && !wish::is_ordered(call, &self.asked) {
+            return false;
+        }
+        match call {
+            // The small model is wrong too often to switch something by itself.
+            // "At 10 pm" does not mean now.
+            Call::SwitchDevice(function, _) => {
+                is_strong && self.is_harmless(&function) && !self.asked_for_later()
+            }
+            // What it chose can be taken back.
+            Call::Set(..) | Call::Undo | Call::Do(_) => {
+                (is_strong || wish::is_named(call, &self.asked))
+                    && call.consent() != Consent::Always
+                    && !self.asked_for_later()
+            }
+            // Who wrote the name means exactly this one.
+            Call::Choose(_) => {
+                (is_strong || is_name_in(name, &self.asked))
+                    && call.consent() != Consent::Always
+                    && !is_later_without(name, &self.asked)
+            }
+            _ => wish::is_named(call, &self.asked),
         }
     }
 
@@ -409,6 +416,7 @@ impl App {
                 before += &wish::about_views(&names);
             }
         }
+        self.has_read_foreign = self.shows_foreign();
         // It has names from devices and answers from views.
         before = without_frame(&before) + &self.look_at_view(in_words);
         if !in_words {

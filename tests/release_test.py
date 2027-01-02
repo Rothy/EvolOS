@@ -122,6 +122,11 @@ def everything_from_others_has_its_license_text(folder: Path) -> None:
     names = {one.name for one in found}
     assert {"smoltcp", "uefi", "esp-hal", "symphonia", "blitz-dom", "stylo", "boa_engine", "std"} <= names, names
     assert not {name for name in names if name.startswith("evolos-")}, "our own is under our license"
+    assert not [one for one in found if ".git/" in one.source], "nobody can open such an address"
+    stylo = next(one for one in found if one.name == "stylo")
+    assert "Mozilla Public License" in stylo.texts()[0], "it has only the text of somebody else in a folder below"
+    own = licenses.read(ROOT / "LICENSE")
+    assert not [one.name for one in found if own in one.texts()], "our license is not the one of others"
     assert licenses.place(folder) == [licenses.FILE]
     text = (folder / licenses.FILE).read_text(encoding="utf-8")
     words = " ".join(text.split())
@@ -147,12 +152,16 @@ def a_missing_license_text_ends_the_build(folder: Path) -> None:
     for license in ("MIT OR Apache-2.0", "Apache-2.0/MIT"):
         assert "Apache License" in texts(license)[0], license
     assert "Visly" in texts("MIT", "taffy")[0]
+    (package / "vendored").mkdir()
+    (package / "vendored" / "LICENSE").write_text("of a part", encoding="utf-8")
+    assert "without its license text" in ends(texts, "MIT"), "the text of a part is not the one of the package"
+    assert ["Apache License" in text for text in texts("Apache-2.0")] == [True, False]
     (package.parent / "Cargo.lock").touch()
     (package.parent / "LICENSE-MIT").write_text("of the project", encoding="utf-8")
-    assert texts("MIT", is_part=True) == ["of the project"]
+    assert texts("MIT", is_part=True) == ["of the project", "of a part"]
     assert "without its license text" in ends(texts, "MIT"), "what lies around a package is not its own"
     (package / "COPYING").write_text("its own", encoding="utf-8")
-    assert texts("MIT", is_part=True) == ["its own"]
+    assert texts("MIT", is_part=True) == ["its own", "of a part"]
 
 
 if __name__ == "__main__":

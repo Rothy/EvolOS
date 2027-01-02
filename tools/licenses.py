@@ -62,7 +62,7 @@ class Package:
     is_part: bool = False
 
     def texts(self) -> list[str]:
-        files = texts_in(self.folder)
+        files = texts_beside(self.folder)
         if not files and self.is_part:
             files = next(filter(None, map(texts_beside, above(self.folder))), [])
         own = PACKAGES / f"{self.name}.txt"
@@ -75,7 +75,8 @@ class Package:
                 f"{self.name} {self.version} ({self.license}) comes without its license text. "
                 f"Take it from {self.source} and save it as LICENSES/packages/{self.name}.txt."
             )
-        return [read(file) for file in files]
+        # A text further below is only for a part that somebody else made.
+        return [read(file) for file in files + texts_below(self.folder)]
 
 
 def general(license: str) -> list[str]:
@@ -104,11 +105,12 @@ def texts_beside(folder: Path) -> list[Path]:
     return sorted(file for file in folder.iterdir() if is_text(file.name) and file.is_file())
 
 
-def texts_in(folder: Path) -> list[Path]:
+def texts_below(folder: Path) -> list[Path]:
     found = []
     for place, folders, _ in os.walk(folder):
         folders[:] = sorted(name for name in folders if name not in (".git", "target", "tests", "benches", "examples"))
-        found += texts_beside(Path(place))
+        if Path(place) != folder:
+            found += texts_beside(Path(place))
     return found
 
 
@@ -153,6 +155,11 @@ def tree(*arguments: str, cwd: Path = ROOT, more: dict[str, str] | None = None) 
     return {found for line in done.stdout.splitlines() if line and (found := package(line))}
 
 
+def at_commit(repository: str, commit: str) -> str:
+    """Where a person can read it. GitHub does not know this address with the ending for Git."""
+    return f"{repository.removesuffix('.git')}/tree/{commit}"
+
+
 def package(line: str) -> Package | None:
     words, license, source, _ = line.split("|")
     name, version, *rest = words.split(" ", 2)
@@ -163,12 +170,12 @@ def package(line: str) -> Package | None:
         folder = from_registry(name, version) or std_cell.library() / "vendor" / f"{name}-{version}"
     elif "#" in place:
         source, commit = re.sub(r"\?[^#]*", "", place).split("#")
-        source = f"{source}/tree/{commit}"
+        source = at_commit(source, commit)
         folder = from_git(name, commit)
     else:
         folder = Path(place)
         if folder.is_relative_to(blitz.BLITZ):
-            source = "{repository}/tree/{commit}".format(**blitz.setting()).replace(".git/", "/")
+            source = at_commit(blitz.setting()["repository"], blitz.setting()["commit"])
         elif folder == blitz.STYLO:
             source = f"https://crates.io/crates/{name}/{version}"
         elif folder.is_relative_to(ROOT):
@@ -179,7 +186,8 @@ def package(line: str) -> Package | None:
             source = f"https://github.com/rust-lang/rust/tree/{version}/library"
     if folder is None or not folder.exists():
         sys.exit(f"The source of {name} {version} is not on this PC, so its license is not known.")
-    return Package(name, version, license, source, folder, bool(place))
+    # Around Stylo is only our own repository.
+    return Package(name, version, license, source, folder, bool(place) and folder != blitz.STYLO)
 
 
 def packages() -> list[Package]:

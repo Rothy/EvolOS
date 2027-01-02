@@ -1497,6 +1497,8 @@ struct Made {
     refusals: Vec<(Silence, Refusal)>,
     /// They say that they do it, and do nothing.
     lies: bool,
+    /// They answer something that belongs to another question.
+    is_confused: bool,
 }
 
 impl Made {
@@ -1511,6 +1513,7 @@ impl Made {
             targets: Targets::new(),
             refusals: Vec::new(),
             lies: false,
+            is_confused: false,
         };
         for (at, device) in made.keys.into_iter().enumerate() {
             let (name, address) = (format!("Lamp {at}"), place(at));
@@ -1592,6 +1595,17 @@ impl Made {
         let refusal = self.refusals.iter().position(|(is_it, _)| is_it(request));
         if let Some(at) = refusal {
             return Reply::Refused(self.refusals.remove(at).1);
+        }
+        let is_about_neighbors = matches!(
+            request,
+            Request::Permit(_) | Request::Targets | Request::SetTarget(_)
+        );
+        if self.is_confused && is_about_neighbors {
+            return Reply::Status(evolos_device::Status {
+                desired: None,
+                reported: false,
+                stopped: None,
+            });
         }
         let does = !self.lies;
         match request {
@@ -1720,6 +1734,11 @@ fn a_device_that_lies_is_not_asked_for_ever() {
     made.introduce();
     let acts = Some(made.keys[ACTS]);
     assert_eq!(made.problem(), Some((acts, DeviceProblem::Nonsense)));
+    let mut made = Made::new();
+    made.is_confused = true;
+    made.introduce();
+    let problem = made.problem().map(|(_, problem)| problem);
+    assert_eq!(problem, Some(DeviceProblem::Nonsense));
     // It says that it still has what it should forget.
     let mut made = Made::new();
     made.introduce();

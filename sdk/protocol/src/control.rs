@@ -173,8 +173,6 @@ pub enum ControlRequest {
         rule: Option<OutputRule>,
         /// The one of the last [`ControlEvent::Rule`]. If the device has another one by
         /// now, nothing changes, and [`ControlProblem::Changed`] comes after the new one.
-        /// After [`ControlProblem::Unconfirmed`], another [`ControlEvent::Rule`] follows as
-        /// soon as the device was asked, also if nothing changed.
         instead_of: Option<OutputRule>,
     },
     /// Somebody switched this output, and since then its rule waits. Now the rule counts
@@ -260,9 +258,13 @@ pub enum ControlEvent {
     /// said that there is nothing. As long as none of these came, nobody knows it, also
     /// after [`ControlEvent::Complete`]. After a start, each output gets one before the
     /// first [`ControlEvent::Thing`] that says that its device is reached, unless a person
-    /// does not let EvolOS see what the device does. It comes again
-    /// with each change, and each time the [`ControlEvent::Thing`] that was read together
-    /// with it follows, also if that is as before.
+    /// does not let EvolOS see what the device does.
+    ///
+    /// It comes again with each change, and after each [`ControlEvent::Ruled`] and
+    /// [`ControlProblem::Unconfirmed`] for this output as soon as the device was asked, also
+    /// if nothing changed. So the last one always counts. Each time, the
+    /// [`ControlEvent::Thing`] that was read together with it follows, also if that is as
+    /// before.
     Rule {
         output: ThingId,
         rule: Option<OutputRule>,

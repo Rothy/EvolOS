@@ -37,7 +37,7 @@ impl Device {
         let can_switch = is_active && self.rights.control && self.changed.is_none();
         let things = self.known.iter().filter_map(|known| {
             let kind = thing_kind(&known.function.kind)?;
-            let last = known.last.filter(|_| knows_states);
+            let last = known.last.filter(|_| knows_states && !waits_for(known));
             Some(DeviceThing {
                 id: ThingId {
                     owner: self.owner,

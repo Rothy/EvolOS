@@ -7,7 +7,7 @@ use std::{
     time::Duration,
 };
 
-use evolos_device::{Access, Addresses, Function, Kind, NetworkProblem, Password, Request};
+use evolos_device::{Access, Addresses, Function, Kind, NetworkProblem, Password, Pull, Request};
 use evolos_fake_device::{FakeDevice, Place, THERMOMETER};
 
 use crate::now;
@@ -16,6 +16,9 @@ use crate::now;
 const JOINING: Duration = Duration::from_secs(3);
 /// What a freezer has, in thousandths of a degree.
 const COLD: i32 = -18_000;
+/// The pins of what is connected.
+const LIGHT: u8 = 8;
+const BUTTON: u8 = 9;
 
 /// The networks that a device finds, each with its password.
 pub type Around = Vec<(&'static str, &'static str)>;
@@ -57,7 +60,7 @@ fn bus() -> Function {
 fn light() -> Function {
     Function {
         name: "garden light".try_into().unwrap(),
-        pin: 8,
+        pin: LIGHT,
         kind: Kind::Output {
             active_low: false,
             safe: false,
@@ -95,6 +98,34 @@ impl Sensor {
 
     pub fn with_light(at: u8) -> Sensor {
         Sensor::new(at, &[light(), bus()])
+    }
+
+    /// A light that can be switched at the device too, with the firmware that does that alone.
+    pub fn with_button(at: u8) -> Sensor {
+        let button = Function {
+            name: "button".try_into().unwrap(),
+            pin: BUTTON,
+            kind: Kind::Input {
+                active_low: true,
+                pull: Pull::Up,
+            },
+        };
+        let sensor = Sensor::new(at, &[light(), button]);
+        sensor.device.board.set_firmware("0.10.1");
+        sensor.device.board.force(BUTTON, true);
+        sensor
+    }
+
+    /// Somebody holds the button for a moment.
+    pub fn press(&mut self, around: &Around) {
+        for high in [false, true] {
+            self.device.board.force(BUTTON, high);
+            self.go_on(Duration::from_millis(250), around);
+        }
+    }
+
+    pub fn is_lit(&self) -> bool {
+        self.device.board.pin(LIGHT) == Some(true)
     }
 
     /// The cable brings power.

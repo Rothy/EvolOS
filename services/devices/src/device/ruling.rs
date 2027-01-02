@@ -51,7 +51,8 @@ fn rule_of<'a>(rules: &'a Rules, output: &str) -> Option<&'a Rule> {
 impl Device {
     /// What Automation gets. `None` as long as nobody knows it.
     pub fn does(&self, output: &str) -> Option<&Does> {
-        self.find(output).ok()?.does.as_ref()
+        let known = self.find(output).ok().filter(|_| self.rights.observe)?;
+        known.does.as_ref()
     }
 
     /// Whether the rules come before the states of its outputs.
@@ -108,7 +109,12 @@ impl Device {
         let when = match &rule.when {
             RuleWhen::Repeat { on, off } => When::Repeat { on: *on, off: *off },
             RuleWhen::Pressed { input, time } if input.owner == self.owner => {
-                let input = &self.find(&input.name)?.function;
+                let wanted = &input.name;
+                let input = &self.find(wanted)?.function;
+                // Automation would not know its own rule again by another name.
+                if input.name.as_str() != wanted {
+                    return Err(DeviceProblem::UnknownFunction);
+                }
                 if !matches!(input.kind, Kind::Input { .. }) {
                     return Err(DeviceProblem::Refused(Refusal::NotAnInput));
                 }
@@ -118,7 +124,8 @@ impl Device {
                 }
             }
             RuleWhen::Measured { sensor, on, off } if sensor.owner == self.owner => {
-                let place = self.sensor_at(&sensor.name);
+                // Right after a start, nobody has looked for the parts yet.
+                let place = sensing::place(&sensor.name);
                 let (address, what) = place.ok_or(DeviceProblem::UnknownFunction)?;
                 let Ok(what) = what.try_into() else {
                     return unfit();
@@ -183,10 +190,12 @@ impl Device {
 
     pub(super) fn can_resume(&self, output: &str) -> Result<(), DeviceProblem> {
         let known = self.ruled_output(output)?;
-        let Some(rule) = self.rule(output).flatten() else {
-            return Err(DeviceProblem::Refused(Refusal::NoRule));
-        };
-        self.can_carry_out(rule)?;
+        match self.rule(output) {
+            Some(Some(rule)) => self.can_carry_out(rule)?,
+            Some(None) => return Err(DeviceProblem::Refused(Refusal::NoRule)),
+            // The device is asked for it first.
+            None => {}
+        }
         is_harmless(known)
     }
 
@@ -216,14 +225,16 @@ impl Device {
             {
                 Request::Status(output.as_str().try_into().unwrap_or_default())
             }
+            Wish::Resume(output) if self.rule(output).is_none() => Request::Rules,
             _ => request(wish),
         }
     }
 
     /// Every output was asked once, so Automation may hear that it is reached. Before that, it
-    /// would not know what the device does by itself.
-    pub(super) fn was_asked(&mut self, wish: &Wish, outcome: &mut Outcome) {
-        if let Wish::Read(name) = wish
+    /// would not know what the device does by itself. A question of the chat does not count,
+    /// because it can come before the one for the rules.
+    pub(super) fn was_asked(&mut self, job: &Job, outcome: &mut Outcome) {
+        if let (None, Wish::Read(name)) = (job.id, &job.wish)
             && let Some(known) = self.find_mut(name)
         {
             outcome.is_changed |= !core::mem::replace(&mut known.was_asked, true);
@@ -291,6 +302,14 @@ impl Device {
                     true => outcome.fail(job.id, DeviceProblem::Nonsense),
                 }
             }
+            // That was only the question before it.
+            (Wish::Resume(output), Reply::Rules(rules)) if self.rule(&output).is_none() => {
+                self.rules = Some(rules);
+                if job.id.is_some() {
+                    let wish = Wish::Resume(output);
+                    self.send_next(Job { wish, ..job }, now, outcome);
+                }
+            }
             (Wish::KeepRule(change), Reply::Rules(rules)) => {
                 let has = rule_of(&rules, &change.output).map(|rule| self.said(rule));
                 self.rules = Some(rules);
@@ -304,6 +323,8 @@ impl Device {
                 } else if has == wanted {
                     return outcome.answer(job.id, Answer::Ruled);
                 } else {
+                    // Until the output is read again, what it did before does not count.
+                    self.forget_rule(&change.output);
                     Wish::SetRule(change)
                 };
                 self.send_next(Job { wish, ..job }, now, outcome);
@@ -348,12 +369,37 @@ impl Device {
 
     /// Nobody knows whether the device did it. It counts again what the device says next.
     pub(super) fn doubt(&mut self, wish: &Wish) {
-        let output = match wish {
-            Wish::SetRule(change) => change.output.as_str(),
-            Wish::Resume(output) => output,
-            _ => return,
+        let is_switch = matches!(wish, Wish::Switch { .. });
+        if is_switch || wish.is_about_rules() {
+            self.forget_rule(wish.output().unwrap_or_default());
+        }
+        if !is_switch && wish.is_about_rules() {
+            self.rules = None;
+        }
+    }
+
+    /// What a person switches overtakes the wishes of Automation. One about the rule of the
+    /// same output would take it back after that, so Automation has to decide anew.
+    pub(super) fn comes_first(&mut self, asker: Asker, wish: &Wish, outcome: &mut Outcome) {
+        let (Asker::Chat(_), Wish::Switch { function, .. }) = (asker, wish) else {
+            return;
         };
-        self.rules = None;
+        let mut is_sent = self.sent.is_some();
+        self.jobs.retain(|job| {
+            let output = match &job.wish {
+                Wish::KeepRule(change) => change.output.as_str(),
+                Wish::Resume(output) => output,
+                _ => "",
+            };
+            let stays = core::mem::take(&mut is_sent) || !is_same(output, function);
+            if !stays {
+                outcome.answer(job.id, Answer::OtherRule);
+            }
+            stays
+        });
+    }
+
+    fn forget_rule(&mut self, output: &str) {
         if let Some(known) = self.find_mut(output) {
             known.does = None;
         }

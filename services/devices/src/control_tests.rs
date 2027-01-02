@@ -299,10 +299,16 @@ fn automation_gets_what_a_person_accepted() {
         may_switch: false,
         ..light.clone()
     };
+    let nothing_by_itself = ControlEvent::Rule {
+        output: light.id.clone(),
+        rule: None,
+        waits: false,
+    };
     assert_eq!(
         events,
         [
             home.named(0),
+            nothing_by_itself,
             ControlEvent::Thing(light),
             ControlEvent::Thing(window),
             home.has_bus(0, true)
@@ -848,8 +854,9 @@ fn a_new_automation_gets_everything_once() {
         let events = hear(&mut home.center);
         assert_eq!(events[0], begin()[1]);
         assert_eq!((things(&events).len(), named(&events).len()), (3, 3));
-        assert_eq!(events.len(), 8);
-        assert_eq!(events[7], ControlEvent::Complete);
+        // And for each light, what its device does by itself.
+        assert_eq!(events.len(), 11);
+        assert_eq!(events[10], ControlEvent::Complete);
     }
     home.lose_control();
     assert_eq!(hear(&mut home.center), []);
@@ -934,6 +941,7 @@ fn an_answer_does_not_wait_for_all_things() {
             ControlEvent::Device(device) => {
                 assert_eq!(device.owner, home.light(3).owner);
             }
+            ControlEvent::Rule { output, .. } => assert_eq!(output, home.light(3)),
             ControlEvent::Active(true) | ControlEvent::State { .. } => {}
             other => break other,
         }

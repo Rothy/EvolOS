@@ -177,6 +177,26 @@ mod tests {
         check(&ToLeader::Confirms { stream }, &[&[6, 5]]);
         check(&ToLeader::AtOnce { stream }, &[&[7, 5]]);
         check(&ToLeader::Names { stream }, &[&[8, 5]]);
+        check(&ToLeader::Rules { stream }, &[&[9, 5]]);
+        let blinks = OutputRule {
+            runs: true,
+            when: RuleWhen::Repeat { on: 300, off: 5 },
+            longest: None,
+        };
+        let keep = ToLeader::KeepRule {
+            stream,
+            id: 6,
+            output: lamp(),
+            rules: Box::new([Some(blinks), None]),
+        };
+        let rules: &[u8] = &[1, 1, 2, 0xAC, 2, 5, 0, 0];
+        check(&keep, &[&[10, 5, 6], &[7; 16], b"\x04lamp", rules]);
+        let resume = ToLeader::Resume {
+            stream,
+            id: 6,
+            output: lamp(),
+        };
+        check(&resume, &[&[11, 5, 6], &[7; 16], b"\x04lamp"]);
     }
 
     #[test]
@@ -333,6 +353,7 @@ mod tests {
         for (at, problem) in (0..).zip(problems) {
             check(&kept(Err(problem)), &[&[4, 5, 0xAC, 2, 1, at]]);
         }
+        check(&FromLeader::Rules { stream: 5 }, &[&[5, 5]]);
         let ask = |question| FromLeader::Question {
             stream: 5,
             question,
@@ -371,6 +392,9 @@ mod tests {
             ControlProblem::Busy,
             ControlProblem::Passive,
             ControlProblem::Refused,
+            ControlProblem::Changed,
+            ControlProblem::TooOld,
+            ControlProblem::Full,
         ];
         for (at, problem) in (0..).zip(all) {
             check(&problem, &[&[at]]);
@@ -451,6 +475,30 @@ mod tests {
             data: vec![u8::MAX; PART],
             last: true,
         };
+        let rule = Some(OutputRule {
+            runs: true,
+            when: RuleWhen::Measured {
+                sensor: thing.clone(),
+                on: i32::MIN,
+                off: i32::MAX,
+            },
+            longest: Some(u32::MAX),
+        });
+        let ruled = FromLeader::Event {
+            stream,
+            sent: Duration::MAX,
+            event: ControlEvent::Rule {
+                output: thing.clone(),
+                rule: rule.clone(),
+                waits: true,
+            },
+        };
+        let keep = ToLeader::KeepRule {
+            stream,
+            id: u32::MAX,
+            output: thing.clone(),
+            rules: Box::new([rule.clone(), rule]),
+        };
         let wish = ToLeader::Wish {
             stream,
             id: u32::MAX,
@@ -470,9 +518,11 @@ mod tests {
             postcard::to_allocvec(&question),
             postcard::to_allocvec(&state),
             postcard::to_allocvec(&wish),
+            postcard::to_allocvec(&ruled),
+            postcard::to_allocvec(&keep),
         ];
         let lengths = lengths.map(|message| message.unwrap().len());
-        assert_eq!(lengths, [13, 306, 184, 600, 111, 709, 53]);
+        assert_eq!(lengths, [13, 306, 184, 600, 111, 709, 53, 124, 172]);
         assert!(lengths.iter().all(|length| *length <= MOST_MESSAGE));
     }
 
@@ -489,7 +539,7 @@ mod tests {
         // To the active manager: one state, what was taken of the events, and the
         // wishes with the answer of a person.
         let state = Follower::MOST_STATE.div_ceil(PART) * sent(709);
-        let others = (usize::from(ON_WAY) + 2 * MAX_WISHES) * sent(53);
+        let others = (usize::from(ON_WAY) + 2 * MAX_WISHES) * sent(172);
         assert!(state + others < MOST_WAITING / 2);
         // The same line carries what people at other managers see and want, see `desk`.
         let shown = usize::from(desk::ON_WAY) * sent(MOST_MESSAGE);

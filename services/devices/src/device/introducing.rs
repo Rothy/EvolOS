@@ -224,7 +224,7 @@ impl Device {
 
     pub(super) fn fail(&mut self, job: &Job, problem: DeviceProblem, outcome: &mut Outcome) {
         if self.has_line {
-            self.was_asked(&job.wish, outcome);
+            self.was_asked(job, outcome);
         }
         if problem == DeviceProblem::Unconfirmed {
             self.doubt(&job.wish);

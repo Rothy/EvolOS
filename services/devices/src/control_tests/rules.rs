@@ -18,6 +18,16 @@ fn always(when: RuleWhen) -> OutputRule {
     }
 }
 
+/// What it heard of rules after this answer, which is the only one.
+#[track_caller]
+fn rules_after(events: &[ControlEvent], answer: &ControlEvent) -> Vec<(Option<OutputRule>, bool)> {
+    assert_eq!(answers(events), [answer.clone()]);
+    let end = events.iter().position(|event| event == answer);
+    let (before, after) = events.split_at(end.expect("the answer"));
+    assert_eq!(rules(before), [], "the answer comes first");
+    rules(after)
+}
+
 /// What it heard of rules: the rule, and whether it waits.
 fn rules(events: &[ControlEvent]) -> Vec<(Option<OutputRule>, bool)> {
     let rules = events.iter().filter_map(|event| match event {
@@ -171,8 +181,8 @@ fn a_button_works_without_evolos_and_a_person_comes_first() {
 
     home.resume(2);
     let events = hear(&mut home.center);
-    assert_eq!(rules(&events), [(Some(rule), false)]);
-    assert_eq!(events.last(), Some(&ControlEvent::Ruled { id: 2 }));
+    let ruled = ControlEvent::Ruled { id: 2 };
+    assert_eq!(rules_after(&events, &ruled), [(Some(rule), false)]);
     home.run(SECOND);
     assert!(!home.is_on(0), "what was before is over");
     home.press();
@@ -185,21 +195,21 @@ fn a_new_rule_comes_with_the_state_that_was_read_with_it() {
     let rule = home.bright();
     home.rule(1, Some(&rule), None);
     let events = hear(&mut home.center);
-    assert_eq!(events[0], ControlEvent::Ruled { id: 1 });
+    let ruled = ControlEvent::Ruled { id: 1 };
+    assert_eq!(rules_after(&events, &ruled), [(Some(rule.clone()), false)]);
     let at = events
         .iter()
         .position(|event| matches!(event, ControlEvent::Rule { .. }));
     let next = &events[at.expect("the new rule") + 1];
     assert!(is_reached(next), "{next:?}");
-    assert_eq!(rules(&events), [(Some(rule.clone()), false)]);
     home.seconds(60);
     assert_eq!(rules(&hear(&mut home.center)), [], "nothing is new");
 
     // The other way round, and a second time.
     home.rule(2, None, Some(&rule));
     let events = hear(&mut home.center);
-    assert_eq!(events[0], ControlEvent::Ruled { id: 2 });
-    assert_eq!(rules(&events), [(None, false)]);
+    let ruled = ControlEvent::Ruled { id: 2 };
+    assert_eq!(rules_after(&events, &ruled), [(None, false)]);
     home.rule(3, None, None);
     assert_eq!(home.hear_answers(), [ControlEvent::Ruled { id: 3 }]);
     assert_eq!(home.rules_on_device(), 0);
@@ -268,10 +278,26 @@ fn only_what_a_device_does_as_evolos_would_gets_there() {
         input: home.light(0),
         time: 3000,
     });
-    let unknown = always(RuleWhen::Measured {
-        sensor: home.part(0, "23:smoke"),
-        on: 2,
-        off: 1,
+    let no_sensor = [
+        "light",
+        "23:",
+        ":light",
+        "023:light",
+        "+3:light",
+        "23:a\nb",
+        "G1:light",
+    ];
+    let no_sensor = no_sensor.map(|name| {
+        always(RuleWhen::Measured {
+            sensor: home.part(0, name),
+            on: 2,
+            off: 1,
+        })
+    });
+    // For a device, both are the same. Automation would not know its own rule again.
+    let in_other_case = always(RuleWhen::Pressed {
+        input: home.part(0, "Button"),
+        time: 3000,
     });
     let same = always(RuleWhen::Measured {
         sensor: home.part(0, "23:light"),
@@ -283,7 +309,10 @@ fn only_what_a_device_does_as_evolos_would_gets_there() {
     home.refuses(&always(RuleWhen::Other), ControlProblem::Refused);
     home.refuses(&home.pressed(0), ControlProblem::Refused);
     home.refuses(&same, ControlProblem::Refused);
-    home.refuses(&unknown, ControlProblem::Unknown);
+    home.refuses(&in_other_case, ControlProblem::Unknown);
+    for rule in &no_sensor {
+        home.refuses(rule, ControlProblem::Unknown);
+    }
     let good = home.pressed(3);
     home.resume(8);
     assert_eq!(home.hear_answers(), [failed(8, ControlProblem::Refused)]);
@@ -397,22 +426,240 @@ fn after_a_doubt_the_rule_comes_once_more_and_never_before_the_answer() {
     assert_eq!(home.hear_answers(), []);
     home.seconds(30);
     let events = hear(&mut home.center);
-    let is_end = |event: &ControlEvent| *event == failed(1, ControlProblem::Unconfirmed);
-    let end = events.iter().position(is_end).expect("an end");
-    assert_eq!(rules(&events[..end]), []);
-    assert_eq!(rules(&events[end..]), [(Some(rule.clone()), false)]);
+    let end = failed(1, ControlProblem::Unconfirmed);
+    assert_eq!(rules_after(&events, &end), [(Some(rule.clone()), false)]);
 
-    // Here, the device already had that rule, and it still comes again.
-    home.switch(0, false);
-    hear(&mut home.center);
+    // Here, the device says the same as before, and it still comes again.
     home.things[0].device.is_silent = |request| matches!(request, Request::Resume(_));
     home.resume(2);
     home.seconds(30);
     let events = hear(&mut home.center);
-    let is_end = |event: &ControlEvent| *event == failed(2, ControlProblem::Unconfirmed);
-    let end = events.iter().position(is_end).expect("an end");
-    assert_eq!(rules(&events[..end]), []);
-    assert_eq!(rules(&events[end..]), [(Some(rule), false)]);
+    let end = failed(2, ControlProblem::Unconfirmed);
+    assert_eq!(rules_after(&events, &end), [(Some(rule.clone()), false)]);
+
+    // The same after a switch that the device never got.
+    home.things[0].device.is_silent = |request| matches!(request, Request::Switch { .. });
+    home.wish(3, home.light(0), true);
+    let name = LIGHT.try_into().unwrap();
+    home.things[0].device.over_cable(Request::Resume(name));
+    home.seconds(30);
+    let events = hear(&mut home.center);
+    let end = failed(3, ControlProblem::Unconfirmed);
+    assert_eq!(rules_after(&events, &end), [(Some(rule), false)]);
+}
+
+/// Otherwise the rule would wait, and Automation would try it again only after an hour.
+#[test]
+fn a_rule_goes_on_before_the_device_has_said_which_one_it_has() {
+    let mut home = Home::with_rules(1);
+    let rule = home.pressed(3);
+    home.has_rule(&rule);
+    for on in [true, false] {
+        home.switch(0, on);
+    }
+    // The connection breaks, and the device goes on.
+    home.pull_out(0);
+    hear(&mut home.center);
+    home.resume(2);
+    assert_eq!(home.hear_answers(), []);
+    home.things[0].is_on = true;
+    home.seconds(60);
+    assert_eq!(home.hear_answers(), [ControlEvent::Ruled { id: 2 }]);
+    home.press();
+    assert!(home.is_on(0));
+
+    // After a doubt, nobody knows the rules of this device either.
+    home.things[0].device.is_silent = |request| matches!(request, Request::Resume(_));
+    home.resume(3);
+    while home.hear_answers().is_empty() {
+        home.seconds(1);
+    }
+    home.things[0].device.is_silent = |_| false;
+    home.resume(4);
+    home.seconds(60);
+    assert_eq!(home.hear_answers(), [ControlEvent::Ruled { id: 4 }]);
+
+    // It has none any more.
+    home.rule(5, None, Some(&rule));
+    home.pull_out(0);
+    hear(&mut home.center);
+    home.resume(6);
+    home.things[0].is_on = true;
+    home.seconds(60);
+    assert_eq!(home.hear_answers(), [failed(6, ControlProblem::Refused)]);
+}
+
+#[test]
+fn whoever_switches_after_the_rule_went_on_comes_first() {
+    let mut home = Home::with_rules(1);
+    let rule = home.pressed(3);
+    home.has_rule(&rule);
+    home.switch(0, false);
+    hear(&mut home.center);
+    // Automation does not read at this moment.
+    home.resume(2);
+    home.switch(0, true);
+    let events = hear(&mut home.center);
+    let ruled = ControlEvent::Ruled { id: 2 };
+    assert_eq!(rules_after(&events, &ruled), [(Some(rule), true)]);
+}
+
+/// The answer for another output of the same device waits before it, and what comes before
+/// that one must not be the last word.
+#[test]
+fn the_rule_comes_after_its_answer_whatever_else_the_device_says() {
+    let mut home = Home::with_rules(1);
+    let functions = [output(LIGHT, PIN), output("other", 5), input(BUTTON), bus()];
+    let functions = functions.to_vec();
+    let described = Functions::from_slice(&functions).unwrap();
+    (home.things[0].device).over_cable(Request::Describe(described));
+    home.seconds(15);
+    let device = home.key(0);
+    home.chat(DevicesRequest::Accept { device, functions });
+    home.chat(DevicesRequest::Say {
+        device,
+        function: "other".into(),
+        said: Said {
+            about: "a lamp".into(),
+            harm: Harm::Harmless,
+        },
+    });
+    home.seconds(1);
+    hear(&mut home.center);
+    let rule = home.pressed(3);
+    home.has_rule(&rule);
+    home.switch(0, false);
+    hear(&mut home.center);
+
+    home.wish(2, home.part(0, "other"), true);
+    home.resume(3);
+    home.switch(0, true);
+    let events = hear(&mut home.center);
+    let ruled = ControlEvent::Ruled { id: 3 };
+    let switched = ControlEvent::Switched { id: 2, on: true };
+    assert_eq!(answers(&events), [switched, ruled.clone()]);
+    let end = events.iter().position(|event| *event == ruled).unwrap();
+    assert_eq!(rules(&events[end..]), [(Some(rule), true)]);
+}
+
+/// Automation asked while the lamp was off. Otherwise it would go off again at once.
+#[test]
+fn a_lamp_that_a_person_turns_on_stays_on_whatever_waits() {
+    for is_new in [false, true] {
+        let mut home = Home::with_rules(1);
+        let (rule, new) = (home.pressed(3), home.pressed(5));
+        home.has_rule(&rule);
+        home.switch(0, false);
+        home.pull_out(0);
+        hear(&mut home.center);
+        match is_new {
+            true => home.rule(2, Some(&new), Some(&rule)),
+            false => home.resume(2),
+        }
+        home.switch(0, true);
+        assert_eq!(home.hear_answers(), [failed(2, ControlProblem::Changed)]);
+        home.things[0].is_on = true;
+        home.seconds(60);
+        assert!(home.is_on(0));
+        assert_eq!(
+            rules(&hear(&mut home.center)).last(),
+            Some(&(Some(rule), true))
+        );
+    }
+}
+
+/// The rule from before is no news for an Automation that starts just now.
+#[test]
+fn what_a_device_did_before_a_change_is_not_told() {
+    let mut home = Home::with_rules(1);
+    let rule = home.pressed(3);
+    home.things[0].device.is_silent = |request| matches!(request, Request::Status(_));
+    home.rule(1, Some(&rule), None);
+    assert_eq!(home.hear_answers(), [ControlEvent::Ruled { id: 1 }]);
+    home.lose_control();
+    home.connect_control();
+    assert_eq!(rules(&hear(&mut home.center)), [], "it was not read yet");
+    home.things[0].device.is_silent = |_| false;
+    home.seconds(60);
+    let events = hear(&mut home.center);
+    assert_eq!(rules(&events), [(Some(rule.clone()), false)]);
+
+    // Without the right to observe, nobody says what it does.
+    let rights = Rights {
+        observe: false,
+        ..Rights::ALL
+    };
+    home.allow(0, rights);
+    home.lose_control();
+    home.connect_control();
+    assert_eq!(rules(&hear(&mut home.center)), []);
+    home.rule(2, None, Some(&rule));
+    assert_eq!(home.hear_answers(), [ControlEvent::Ruled { id: 2 }]);
+    home.lose_control();
+    home.connect_control();
+    home.seconds(60);
+    assert_eq!(rules(&hear(&mut home.center)), []);
+    home.allow(0, Rights::ALL);
+    home.seconds(1);
+    assert_eq!(rules(&hear(&mut home.center)), [(None, false)]);
+}
+
+/// After a start, the rules are known before the sensors.
+#[test]
+fn a_limit_can_change_before_the_sensor_was_found() {
+    let mut home = Home::with_rules(1);
+    let rule = home.bright();
+    home.has_rule(&rule);
+    home.lose_control();
+    home.things[0].device.board.unplug(LIGHT_SENSOR);
+    home.start_again();
+    home.connect_control();
+    home.seconds(1);
+    let events = hear(&mut home.center);
+    assert_eq!(rules(&events), [(Some(rule.clone()), false)]);
+    let mut new = rule.clone();
+    new.when = RuleWhen::Measured {
+        sensor: home.part(0, "23:light"),
+        on: 200_001,
+        off: 197_000,
+    };
+    home.rule(2, Some(&new), Some(&rule));
+    let events = hear(&mut home.center);
+    let ruled = ControlEvent::Ruled { id: 2 };
+    assert_eq!(rules_after(&events, &ruled), [(Some(new), false)]);
+}
+
+/// Its question leaves before the one for the rules.
+#[test]
+fn the_chat_reads_an_output_and_automation_still_hears_of_its_rule_first() {
+    let mut home = Home::with_rules(1);
+    let rule = home.pressed(3);
+    home.has_rule(&rule);
+    home.lose_control();
+    home.pull_out(0);
+    home.start_again();
+    home.connect_control();
+    home.things[0].delay = Duration::from_millis(600);
+    home.chat(DevicesRequest::Read {
+        id: 1,
+        device: home.key(0),
+        function: LIGHT.into(),
+    });
+    home.things[0].is_on = true;
+    let mut has_read = false;
+    for _ in 0..60 {
+        home.seconds(1);
+        let events = hear(&mut home.center);
+        let is_told = |event: &ControlEvent| matches!(event, ControlEvent::Thing(thing) if thing.id.name == LIGHT && (thing.is_reached || thing.on.is_some()));
+        has_read |= home.outcome().is_some();
+        if !rules(&events).is_empty() {
+            assert_eq!(rules(&events), [(Some(rule), false)]);
+            assert!(has_read, "the chat came first");
+            return;
+        }
+        assert!(!events.iter().any(is_told), "{events:?}");
+    }
+    panic!("no word about the rule");
 }
 
 /// Only the question before it was on its way, so nothing can have changed.
@@ -431,10 +678,10 @@ fn a_rule_that_never_left_does_not_come_later() {
     home.seconds(60);
     assert_eq!(home.rules_on_device(), 0);
 
-    // Automation is gone while the device says what it has.
-    home.things[0].delay = Duration::from_millis(200);
+    // Automation is gone while the device says what it has. Before that, it says its functions.
+    home.things[0].delay = Duration::from_millis(600);
     home.rule(2, Some(&rule), None);
-    home.seconds(0);
+    home.seconds(1);
     home.lose_control();
     home.seconds(60);
     assert_eq!(home.rules_on_device(), 0);
@@ -488,21 +735,12 @@ fn rules_without_sense_harm_nobody() {
             rule(LIGHT, odd),
             rule(LIGHT, nowhere),
         ];
-        matches!(
-            request,
-            Request::Rules | Request::SetRule(_) | Request::Status(_)
-        )
-        .then(|| evolos_device::Reply::Rules(rules.into_iter().collect()))
+        matches!(request, Request::Rules | Request::SetRule(_))
+            .then(|| evolos_device::Reply::Rules(rules.into_iter().collect()))
     };
     home.seconds(30);
     let heard = rules(&hear(&mut home.center));
-    assert!(
-        heard
-            .iter()
-            .flat_map(|(rule, _)| rule)
-            .all(|rule| rule.when == RuleWhen::Other),
-        "{heard:?}"
-    );
+    assert_eq!(heard, [(Some(always(RuleWhen::Other)), false)]);
     let rule = home.pressed(3);
     home.rule(1, Some(&rule), Some(&always(RuleWhen::Other)));
     home.seconds(30);

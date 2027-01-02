@@ -460,13 +460,14 @@ fn what_was_wanted_comes_back_and_switches_nothing() {
     assert!(!apart.is_on(0));
     apart.restart(0);
     apart.pass(20);
-    let first: Vec<_> = apart.minds[0].heard.iter().take(6).cloned().collect();
+    let first: Vec<_> = apart.minds[0].heard.iter().take(7).cloned().collect();
     assert_eq!(first[0], ControlEvent::Active(true));
     for part in &first[1..4] {
         assert!(matches!(part, ControlEvent::State { .. }), "{part:?}");
     }
     assert!(matches!(first[4], ControlEvent::Device(_)));
-    assert!(matches!(first[5], ControlEvent::Thing(_)));
+    assert!(matches!(first[5], ControlEvent::Rule { rule: None, .. }));
+    assert!(matches!(first[6], ControlEvent::Thing(_)));
     assert_eq!(apart.minds[0].state, Some(state));
     assert!(!apart.is_on(0));
     assert_eq!(apart.notes(0), ["automation: runs here"]);
@@ -1202,8 +1203,9 @@ fn thousands_of_things_arrive_without_any_other_reason_to_wake() {
         .filter(|event| matches!(event, ControlEvent::Thing(_)));
     assert_eq!(things.count(), MAX_DEVICES * MAX_FUNCTIONS);
     assert_eq!(heard.last(), Some(&ControlEvent::Complete));
-    // The first ones come with the word that each state gets an answer.
-    assert!(most <= usize::from(ON_WAY) + 1);
+    // The first ones come with two words: each state gets an answer, and devices can get
+    // rules.
+    assert!(most <= usize::from(ON_WAY) + 2);
     assert!(trips < 300, "{trips}");
 }
 

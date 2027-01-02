@@ -290,13 +290,6 @@ impl Device {
         self.sensing.sensors.iter().any(|one| one.name == name)
     }
 
-    /// The part that measures it, and what.
-    pub(super) fn sensor_at(&self, name: &str) -> Option<(u8, &str)> {
-        let mut all = self.sensing.sensors.iter();
-        let sensor = all.find(|one| one.name == name)?;
-        Some((sensor.address, &sensor.what))
-    }
-
     /// Another list takes the place of the one with `old`. Sensors are not in it, and
     /// they are not gone because of that.
     pub fn take_sensors(&mut self, old: &mut Device) {
@@ -321,6 +314,13 @@ impl Device {
 /// Its name in a [`ThingId`].
 pub(super) fn name(address: u8, what: &str) -> String {
     alloc::format!("{address:02X}:{what}")
+}
+
+/// The part that measures what has this [`name`], and what it measures.
+pub(super) fn place(sensor: &str) -> Option<(u8, &str)> {
+    let (address, what) = sensor.split_once(':')?;
+    let address = u8::from_str_radix(address, 16).ok()?;
+    (is_name(what) && name(address, what) == sensor).then_some((address, what))
 }
 
 /// Also "°/s", "µT" and "%".

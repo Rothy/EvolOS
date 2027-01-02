@@ -60,6 +60,16 @@ struct Asked {
     basis: Basis,
 }
 
+/// What goes with an answer.
+enum Order {
+    Alone,
+    /// The new state of this device is sent before.
+    After(PublicKey),
+    /// The word of this device about the rule of the output follows, also if it is as
+    /// before.
+    Before(PublicKey, ThingId),
+}
+
 #[derive(Default)]
 pub struct Control {
     is_another: bool,
@@ -87,8 +97,7 @@ pub struct Control {
     wishes: Vec<Open>,
     /// What devices answered to wishes.
     results: Vec<(u32, Result<Answer, DeviceProblem>)>,
-    /// With the device if its new state is sent before.
-    answers: VecDeque<(Option<PublicKey>, ControlEvent)>,
+    answers: VecDeque<(Order, ControlEvent)>,
     count: u32,
 }
 
@@ -223,12 +232,18 @@ impl Control {
             if let Some(event) = self.ready.pop_front() {
                 return Some(event);
             }
-            let first = self.answers.front().map(|(device, _)| *device);
-            if let Some(device) = first {
-                match device.filter(|device| self.stale.remove(&device.0)) {
-                    Some(device) => self.compare(device, devices, is_active),
-                    None => return self.answers.pop_front().map(|(_, answer)| answer),
+            if let Some((Order::After(device), _)) = self.answers.front()
+                && self.stale.remove(&device.0)
+            {
+                let device = *device;
+                self.compare(device, devices, is_active);
+            } else if let Some((order, answer)) = self.answers.pop_front() {
+                // Not sooner, because an answer before this one can send it too.
+                if let Order::Before(device, output) = order {
+                    self.rules.forget(&output);
+                    self.stale.insert(device.0);
                 }
+                return Some(answer);
             } else if let Some(key) = self.stale.pop_first() {
                 self.compare(PublicKey(key), devices, is_active);
             } else if !self.without_sensors
@@ -363,7 +378,7 @@ impl Control {
 
     pub fn refuse(&mut self, id: u32, problem: ControlProblem) {
         let failed = ControlEvent::Failed { id, problem };
-        self.answers.push_back((None, failed));
+        self.answers.push_back((Order::Alone, failed));
     }
 
     /// What a person said. An answer that is too late belongs to no question.
@@ -397,7 +412,7 @@ impl Control {
         for (number, result) in core::mem::take(&mut self.results) {
             match result {
                 Ok(Answer::Is(on)) => self.end(number, |id| ControlEvent::Switched { id, on }),
-                Ok(Answer::Ruled) => self.end(number, |id| ControlEvent::Ruled { id }),
+                Ok(Answer::Ruled) => self.end_rule(number, |id| ControlEvent::Ruled { id }),
                 Ok(Answer::OtherRule) => self.fail(number, ControlProblem::Changed),
                 // Nobody is asked whether a device may do harm by itself.
                 Err(DeviceProblem::Consent) if self.is_about_rule(number) => {
@@ -458,7 +473,7 @@ impl Control {
                 let until = now + PATIENCE;
                 wish.asked = Some(Asked { until, basis });
                 let waiting = ControlEvent::Waiting { id: wish.id };
-                self.answers.push_back((Some(wish.device), waiting));
+                self.answers.push_back((Order::After(wish.device), waiting));
                 let question = self.question()?;
                 Some(Output::Chat(DevicesEvent::Question(Some(question))))
             }
@@ -488,20 +503,21 @@ impl Control {
     }
 
     fn fail(&mut self, number: u32, problem: ControlProblem) {
-        if problem == ControlProblem::Unconfirmed && self.is_about_rule(number) {
-            return self.doubt(number);
+        let failed = |id| ControlEvent::Failed { id, problem };
+        match problem {
+            ControlProblem::Unconfirmed => self.end_rule(number, failed),
+            _ => self.end(number, failed),
         }
-        self.end(number, |id| ControlEvent::Failed { id, problem });
     }
 
-    /// Nobody knows which rule the output has. Automation forgets it with this answer, so
-    /// the next word about it comes after that, also if it is the same as before.
-    fn doubt(&mut self, number: u32) {
+    /// With this answer, Automation believes something about the rule of the output.
+    /// Somebody can have switched it since then, and after a doubt, also about a switch,
+    /// nobody knows whether the rule waits. So the word of the device has to come after it.
+    fn end_rule(&mut self, number: u32, answer: impl FnOnce(u32) -> ControlEvent) {
         if let Some(at) = self.wishes.iter().position(|wish| wish.number == number) {
             let wish = self.wishes.remove(at);
-            self.rules.forget(&wish.thing);
-            self.stale.insert(wish.device.0);
-            self.refuse(wish.id, ControlProblem::Unconfirmed);
+            let order = Order::Before(wish.device, wish.thing);
+            self.answers.push_back((order, answer(wish.id)));
         }
     }
 
@@ -510,7 +526,8 @@ impl Control {
         let mut wishes = self.wishes.iter();
         if let Some(at) = wishes.position(|wish| wish.number == number) {
             let wish = self.wishes.remove(at);
-            self.answers.push_back((Some(wish.device), answer(wish.id)));
+            let order = Order::After(wish.device);
+            self.answers.push_back((order, answer(wish.id)));
         }
     }
 

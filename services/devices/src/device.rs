@@ -667,6 +667,7 @@ impl Device {
             wish.forget();
             outcome.fail(id, DeviceProblem::Busy);
         } else {
+            self.comes_first(asker, &wish, &mut outcome);
             self.add(id, wish, now);
             self.go_on(&mut outcome, now);
         }
@@ -1080,7 +1081,7 @@ impl Device {
             return self.answered_move(&reply, outcome);
         }
         self.knows_firmware |= job.wish == Wish::About;
-        self.was_asked(&job.wish, outcome);
+        self.was_asked(&job, outcome);
         if matches!(reply, Reply::Refused(Refusal::NotLeading { .. })) && job.id.is_some() {
             // Somebody else took over since the last question.
             self.claims = self.lead.is_some();
@@ -1090,7 +1091,8 @@ impl Device {
         if job.id.is_none() && self.check(&job.wish) == is_missing {
             return;
         }
-        if job.wish.is_about_rules() || matches!(reply, Reply::Status(_)) {
+        let is_status = matches!((&job.wish, &reply), (Wish::Read(_), Reply::Status(_)));
+        if job.wish.is_about_rules() || is_status {
             return self.ruled(job, reply, now, outcome);
         }
         match (job.wish, reply) {

@@ -107,6 +107,7 @@ fn an_older_evolos_with_the_devices_is_asked_for_no_rule() {
         event,
     };
     alone.send(&event(ControlEvent::Active(true)));
+    alone.apart.settle();
     let said = |alone: &mut Alone, id| {
         alone.apart.rule(1, id, Some(blinks()));
         let said = alone.go_on();

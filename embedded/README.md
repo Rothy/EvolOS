@@ -169,7 +169,8 @@ The first one lets a light blink. The second one switches it on for 30 seconds w
 - **An output has one rule.** A new one replaces it, so two rules never work against each other. A device keeps up to eight.
 - **If the value is missing, the output goes to its safe state,** for example because somebody pulled out the sensor.
 - **`longest` holds for everybody,** also for a person who switches the output, and also while the rule is stopped. It ends when the output is switched back.
-- **A person comes before the rule.** After `switch`, the rule waits until `resume`, or until the device starts again.
+- **Each press begins the time anew.** `longest` limits how long that can go on. An input that stays on counts once. Firmware before 0.10.1 lets the first time run out.
+- **A person comes before the rule.** After `switch`, the rule waits until `resume`, or until the device starts again. A light that you turned off then stays off until the next press.
 - `state` says what is desired, by whom, what the pin really does, and why both differ.
 - `rule light stop` keeps a rule without running it, `start` runs it again, `remove` deletes it.
 - A rule goes when its output or input gets another description. So it never switches something new that has an old name.

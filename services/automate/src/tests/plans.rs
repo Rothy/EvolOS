@@ -1,5 +1,7 @@
 //! Plans, from what a person says until something is switched, and after a restart.
 
+mod on_devices;
+
 use evolos_protocol::{
     DeviceSensor, EVERY_DAY, Group, MAX_PLANS, Member, Plan, PlanDoes, PlanStart, PlanState, Side,
     Target, Tells, in_parts,

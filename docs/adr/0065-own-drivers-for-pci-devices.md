@@ -1,6 +1,6 @@
 # ADR 0065: A person can have a driver built for a PCI device, if VT-d limits the device
 
-- **Status:** Proposed. The maintainer asked for drivers for PCI devices on 2026-12-28
+- **Status:** Accepted by the maintainer on 2027-01-02
 - **Date:** 2026-12-29
 - **Changed by:** [ADR 0069](0069-drivers-for-pci-without-vt-d.md). VT-d is no longer a condition, and more kinds of devices are offered. With [ADR 0075](0075-listed-drivers-for-pci.md), the signed list has drivers for PCI too
 - **Builds on:** [ADR 0037](0037-drivers-that-stay.md), [ADR 0060](0060-devices-reach-only-their-memory.md), [ADR 0062](0062-reviewer-for-drivers.md), [ADR 0064](0064-several-lines-at-once.md)

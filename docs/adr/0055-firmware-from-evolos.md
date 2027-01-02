@@ -1,6 +1,6 @@
 # ADR 0055: EvolOS installs new firmware on devices, never, on request or by itself
 
-- **Status:** Proposed. The choice for each device was decided by the maintainer.
+- **Status:** Accepted by the maintainer on 2027-01-02. The choice for each device was decided before.
 - **Date:** 2026-12-27
 
 ## Context

@@ -7,6 +7,7 @@ mod kept;
 mod moving;
 mod names;
 mod old;
+mod rules;
 mod sensors;
 mod shown;
 mod sleeping;
@@ -23,7 +24,7 @@ use evolos_fake_device::random;
 use evolos_protocol::{
     ControlEvent, ControlProblem, ControlRequest, DeviceSensor, DeviceThing, DevicesEvent,
     DevicesRequest, Harm, MAX_DEVICES, MAX_TEXT, MAX_WISHES, NetDevice, NotKept, OLDEST_STATE_FORM,
-    Question, STATE_FORM, Said, Saving, ThingId,
+    OutputRule, Question, STATE_FORM, Said, Saving, ThingId,
 };
 use evolos_unit::{Follower, Part, Unit};
 
@@ -74,6 +75,10 @@ struct Mind {
     /// The owners with a bus.
     buses: BTreeSet<[u8; 16]>,
     devices: BTreeMap<[u8; 16], NetDevice>,
+    /// What each output does by itself, and whether that waits.
+    rules: BTreeMap<ThingId, (Option<OutputRule>, bool)>,
+    /// The output with a new rule, whose state has to come next.
+    ruled: Option<ThingId>,
     parts: Vec<u8>,
     state: Option<Vec<u8>>,
     /// Wishes without an end.
@@ -90,11 +95,15 @@ struct Mind {
 impl Mind {
     fn hear(&mut self, event: ControlEvent) {
         self.heard.push(event.clone());
+        if let Some(ruled) = self.ruled.take() {
+            assert!(matches!(&event, ControlEvent::Thing(thing) if thing.id == ruled));
+        }
         match event {
             ControlEvent::Active(is_active) => {
                 self.active = Some(is_active);
                 if !is_active {
                     self.state = None;
+                    self.rules.clear();
                 }
             }
             ControlEvent::Thing(thing) => {
@@ -102,6 +111,7 @@ impl Mind {
             }
             ControlEvent::Gone(thing) => {
                 self.things.remove(&thing);
+                self.rules.remove(&thing);
             }
             ControlEvent::Sensor(sensor) => {
                 self.sensors.insert(sensor.id.clone(), sensor);
@@ -139,6 +149,17 @@ impl Mind {
             ControlEvent::DeviceGone(owner) => {
                 assert!(self.devices.remove(&owner).is_some(), "nobody named it");
             }
+            ControlEvent::Rule {
+                output,
+                rule,
+                waits,
+            } => {
+                self.ruled = Some(output.clone());
+                self.rules.insert(output, (rule, waits));
+            }
+            ControlEvent::Ruled { id } => {
+                assert!(self.open.remove(&id), "{id} has two ends");
+            }
             ControlEvent::Away => {
                 assert!(self.parts.is_empty(), "half a state");
                 self.active = None;
@@ -147,6 +168,7 @@ impl Mind {
                 self.sensors.clear();
                 self.buses.clear();
                 self.devices.clear();
+                self.rules.clear();
                 for id in core::mem::take(&mut self.open) {
                     self.ends.push((id, Err(ControlProblem::Unconfirmed)));
                 }
@@ -438,13 +460,14 @@ fn what_was_wanted_comes_back_and_switches_nothing() {
     assert!(!apart.is_on(0));
     apart.restart(0);
     apart.pass(20);
-    let first: Vec<_> = apart.minds[0].heard.iter().take(6).cloned().collect();
+    let first: Vec<_> = apart.minds[0].heard.iter().take(7).cloned().collect();
     assert_eq!(first[0], ControlEvent::Active(true));
     for part in &first[1..4] {
         assert!(matches!(part, ControlEvent::State { .. }), "{part:?}");
     }
     assert!(matches!(first[4], ControlEvent::Device(_)));
-    assert!(matches!(first[5], ControlEvent::Thing(_)));
+    assert!(matches!(first[5], ControlEvent::Rule { rule: None, .. }));
+    assert!(matches!(first[6], ControlEvent::Thing(_)));
     assert_eq!(apart.minds[0].state, Some(state));
     assert!(!apart.is_on(0));
     assert_eq!(apart.notes(0), ["automation: runs here"]);
@@ -1180,8 +1203,9 @@ fn thousands_of_things_arrive_without_any_other_reason_to_wake() {
         .filter(|event| matches!(event, ControlEvent::Thing(_)));
     assert_eq!(things.count(), MAX_DEVICES * MAX_FUNCTIONS);
     assert_eq!(heard.last(), Some(&ControlEvent::Complete));
-    // The first ones come with the word that each state gets an answer.
-    assert!(most <= usize::from(ON_WAY) + 1);
+    // The first ones come with two words: each state gets an answer, and devices can get
+    // rules.
+    assert!(most <= usize::from(ON_WAY) + 2);
     assert!(trips < 300, "{trips}");
 }
 

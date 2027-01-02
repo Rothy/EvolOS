@@ -263,7 +263,11 @@ impl Automation {
         }
         let is_tried = self.nets.is_tried(number);
         let try_it = button(Step::Try, words::TRY, Look::Outlined);
-        buttons.push(may(try_it, !is_tried));
+        // Only the device knows the value there, and it does this already.
+        let is_left_alone = self.nets.plan(number).is_some_and(|known| {
+            known.state == PlanState::OnDevice && known.plan.does == PlanDoes::While
+        });
+        buttons.push(may(try_it, !is_tried && !is_left_alone));
         let runs = self.nets.plan(number).is_some_and(|known| known.plan.runs);
         let label = if runs { words::STOP } else { words::RUN };
         let run = button(Step::Runs(!runs), label, Look::Outlined);

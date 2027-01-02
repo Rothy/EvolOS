@@ -16,7 +16,7 @@ use sha2::{Digest, Sha256};
 
 use crate::{
     device::{
-        Device, Outcome, Wish, are_tags, is_name, is_same,
+        Answer, Device, Outcome, Wish, are_tags, is_name, is_same,
         leading::{Lead, short_name},
     },
     introducing::{Introducing, not_introduced},
@@ -87,7 +87,7 @@ pub enum Output {
     /// What became of a wish of Automation.
     Control {
         number: u32,
-        result: Result<bool, DeviceProblem>,
+        result: Result<Answer, DeviceProblem>,
     },
     /// Its sensors have something new for Automation.
     Measured(PublicKey),

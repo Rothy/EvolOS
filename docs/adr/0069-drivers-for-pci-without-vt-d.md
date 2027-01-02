@@ -1,6 +1,6 @@
 # ADR 0069: A driver for almost every PCI device, and VT-d is only a hint
 
-- **Status:** Accepted for the hint instead of the condition, decided by the maintainer on 2026-12-29. Proposed for the list of what is not offered
+- **Status:** Accepted by the maintainer on 2027-01-02. The hint instead of the condition was decided on 2026-12-29
 - **Date:** 2026-12-29
 - **Changes:** [ADR 0065](0065-own-drivers-for-pci-devices.md), sections "Only with VT-d" and "Which devices are offered"
 - **Builds on:** [ADR 0060](0060-devices-reach-only-their-memory.md)

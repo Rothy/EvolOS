@@ -81,13 +81,33 @@ How it works inside:
 A rule on a device is the goal, because it works without EvolOS. Not everything fits there: a time of day needs a clock, and "all lights off" needs several devices. Since 2026-12-30, `automate` can carry out an automation itself.
 
 - **It switches only what a person called harmless.** Everything else asks a person each time, and nobody answers at three in the morning. Such an output cannot be chosen, and the view says why.
-- **It works only while EvolOS runs,** and says so where a person saves it.
+- **It works only while EvolOS runs,** unless it [moves to its device](#automations-on-their-device), and says so where a person saves it.
 - **What a contact starts can take a minute.** Device management reads a contact every ten seconds with up to six devices, and less often with more. A short press can be missed. So a light switch belongs on the device, see [ADR 0050](0050-devices-talk-directly.md).
 - **It does not fight with people.** Whatever somebody switches in between stays until the next start. An automation that lasts as long as its start does switches off only what an automation has switched on.
 - **It catches up on nothing.** If EvolOS was off at 22:00, nothing happens when it starts at 23:00. Only an output that was on for a limited time goes off. A contact that was not reached for ten minutes or longer starts nothing when it comes back. What lasts as long as its start does is the exception: after a restart, it goes on if its start is so now.
 - **A time of day is the one of the place.** What summer time leaves out happens right after the jump, and what comes twice happens once.
 
-Once device management can [keep a rule on a device](#who-does-what), an automation that fits moves there. The sentence stays the same.
+### Automations on their device
+
+**An automation that fits moves to its device by itself, and the sentence stays the same.** Nobody chooses where it runs. The view only says that the device does it, also while EvolOS is off.
+
+Automation decides what moves, and device management brings it to the device and says what the device has ([#47](https://github.com/Rothy/EvolOS/issues/47)). Both sides agreed on this on 2026-12-31. The maintainer has not decided about it.
+
+- **What fits:** an output stays on for a time after an input went on, or it is on while a value is beyond a limit. The start and the output are on the same device. If they were on two, one could fail while the other one goes on. The device uses the same limits as EvolOS does.
+- **What stays in EvolOS:** times of day, "between 22:00 and 6:00", groups, and a contact that goes off, such as many doors that open. The rules of a device cannot say these. An output with more than one automation stays too, because a device would let only one of them have it.
+- **It moves while the output is off** and its value is on the right side of the limit, because a device begins each new rule with the output off. So no lamp goes dark by surprise. Until then, EvolOS does it.
+- **Only one of them does it.** EvolOS leaves an automation alone from the moment it asks the device to keep it. If the device refuses it or loses it, EvolOS carries it out again. As long as nobody knows what a device has, EvolOS does nothing for an automation that it gave to that device before. If the input goes on while EvolOS asks and the device then says no, nobody does it that one time.
+- **It never replaces a rule that somebody else made,** for example over the cable. With each change, it says which rule it believes to be there, and the device keeps what it has if that is wrong.
+- **What a person stops, removes or calls harmful ends on the device too.** If the device is not reached, or a person has the output on, that happens later. The same is true while nobody knows whether it is on. Until then, and also if the device refuses, the automation says that the device goes on as before. One that was removed cannot say so any more, and EvolOS only tries again.
+- **A person who switches the output wins,** also over a request of Automation that has not left yet. The rule waits then. The device says that it waits, whoever switched the output and wherever. EvolOS lets the rule go on once the output is as the rule wants it, and what its input started before is over. So a button works again after the lamp was switched off, and a fan that somebody switched off in the heat stays off until it has cooled down.
+- **An automation with an input needs firmware 0.10.1.** Since then, the time begins anew when the input goes on again, as it does in EvolOS. Before, a light with a motion sensor would go off too early. And what an input started is over as soon as somebody switches the output, or a lamp that a person has just turned off would go on again. With older firmware, such an automation stays in EvolOS. It also comes back to EvolOS if somebody installs an older one. One with a value needs 0.5.0.
+- **The device is asked right before each change.** If it has another rule than Automation believes, nothing changes, and Automation hears which one it is. If an answer gets lost, nobody guesses: the device is asked again. After each answer, EvolOS says what the device does now, so that a person who switched the output in the meantime still wins.
+- **What a device does and how its output is come from one answer.** So Automation never takes an old state for the work of a new rule. It hears of the rule before it hears that the device is reached.
+- **After a restart of the device, its rule decides,** also if a [neighbor](0050-devices-talk-directly.md) had switched the output before.
+- **Some outputs get no rule:** one that can do harm, because nobody would be asked, and one that is on when it is safe, because its rule would begin by switching it on. Taking a rule away is always possible.
+- **If Automation runs on another EvolOS,** the one with the devices passes this on. An older one answers "too old", and the automation stays in EvolOS.
+- **It needs the right to develop,** like all rules on a device. With less, the automation stays in EvolOS.
+- **What is saved** has form 6 as soon as a device has a rule from here, and stays as it was before that.
 
 ### Desired and reported, for everything
 
@@ -158,11 +178,11 @@ The [net](0057-the-net-of-automations.md) shows all of it, and [views](0058-view
 
 ## What is built
 
-Step 1 on 2026-12-28, step 2 on 2026-12-29, [groups](#groups) on 2026-12-30, and [automations in EvolOS itself](#automations-in-evolos-itself) on 2026-12-31.
+Step 1 on 2026-12-28, step 2 on 2026-12-29, [groups](#groups) on 2026-12-30, [automations in EvolOS itself](#automations-in-evolos-itself) on 2026-12-31, and [automations on their device](#automations-on-their-device) on 2027-01-02.
 
 **One list of things.** The cell [`automate`](../../services/automate/src/lib.rs) keeps it, and `show my things` opens it as a [view](../../views/automation/src/lib.rs), sorted by room. It has every output and every contact of a paired device whose functions a person accepted, with the name, the device, the room, and the desired and the reported state. A person can switch an output there. What was not measured is shown as not known.
 
-**The cell has no rights and four channels:** to the chat, the tasks, the clock and device management. The last one is `Service::Control`, with the messages in [`control.rs`](../../sdk/protocol/src/control.rs). Automation can wish one thing there: switch an output. It can also hand over a state to keep, and gets an answer to each one. Device management takes it only if its first byte names a version that this EvolOS reads, and reads nothing else of it. No message contains a key, an address or a password. A device has a number there that does not lead back to its key.
+**The cell has no rights and four channels:** to the chat, the tasks, the clock and device management. The last one is `Service::Control`, with the messages in [`control.rs`](../../sdk/protocol/src/control.rs). Automation can wish three things there: switch an output, [keep a rule on a device](#automations-on-their-device), and let such a rule go on. It can also hand over a state to keep, and gets an answer to each one. Device management takes it only if its first byte names a version that this EvolOS reads, and reads nothing else of it. No message contains a key, an address or a password. A device has a number there that does not lead back to its key.
 
 **It also gets what sensors measure,** for the [cards](0052-automation.md#what-is-built) and for automations that begin with a value. Each value of a part on the bus of a device is one sensor, with the time when it was measured. Firmware before 0.5.0 cannot say that time. Device management reads them every 30 seconds, less often if a device is slow or there are more devices than connections, and more often while the page of the device is open. Each time, it first compares the description of the device. Whoever needs the connection for another device comes first. It needs the right "observe" and a description that a person accepted. A sensor stays while its part or its device is away, and is gone if the device is removed or a person accepts a description without the bus. A device can have 32 of them. If a person accepts it anew, those that it does not measure any more make room for others. After a start of EvolOS or a change of the active manager, a sensor is known once its device was read. Automation hears before that which devices have a bus. If a device has none, its sensors ended while Automation was away.
 
@@ -211,8 +231,8 @@ Step 1 on 2026-12-28, step 2 on 2026-12-29, [groups](#groups) on 2026-12-30, and
 ### What is left out
 
 - Everything in the steps 3 to 6. All accepted outputs and contacts are on the list, nobody chooses. Of the measured values, only temperatures have [cards](0052-automation.md#what-is-built).
-- Two of the three operations: keeping a rule on a device, and letting a device use another one. A person does the second one on the [page of a device](0050-devices-talk-directly.md#how-evolos-introduces-them), without Automation.
-- **Ending a wish.** If the device has a rule for an output, switching it here stops the rule until the device starts again. The view says so.
+- One of the three operations: letting a device use another one. A person does the second one on the [page of a device](0050-devices-talk-directly.md#how-evolos-introduces-them), without Automation.
+- **Ending a wish.** If somebody else gave the device a rule for an output, switching it here stops the rule until the device starts again. The view says so.
 - **Orders and actions of the AI.** An order in the chat, such as "Turn on the garden light", still goes directly to device management and not through Automation. It works on every manager of a unit, as long as [the active one answers](0051-units.md#what-is-built-of-this). The AI has no action for things, and none for moving Automation.
 
 ### What a taken over Automation could do
@@ -230,7 +250,8 @@ It could also give false notes to keep, one record every ten seconds and six mor
 - In QEMU, a person switches the light of a fake device from the list, after a no and a yes, and again after Automation was ended.
 - In QEMU, on 2026-12-30, a person makes a group of the light and the window of a fake device, and says when EvolOS should tell them. The window stays open, the alert comes, and it goes once the window is closed. One yes switches the group. After Automation was ended, the group is still watched. A minute has three seconds there. The scene is `tests/qemu/boot_test.py "watches the window"`.
 - On 2026-12-28, EvolOS in QEMU switched an output of a real board from the list, after a yes on the card. An agent watched this with the tool for the cable.
-- **Not tested:** a real PC, two real PCs with Automation on the other one, a slow network between them, a real device with an output that somebody called harmless, and a real window contact.
+- An automation that moves to its device was tested in the memory of a PC, with the real `automate`, the real `devices` and the code of a real device. A button turns the lamp on while EvolOS is off, and a person who turns it off is right until the next press. Answers get lost, connections break, and a device lies about its rules.
+- **Not tested:** an automation on a real device, a real PC, two real PCs with Automation on the other one, a slow network between them, a real device with an output that somebody called harmless, and a real window contact.
 
 ## Alternatives
 

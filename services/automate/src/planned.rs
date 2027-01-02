@@ -85,10 +85,10 @@ impl Planned {
         !self.views.is_empty() || self.last_view > 0
     }
 
-    /// The parts in their order. Views are only there if [`Planned::has_views`] says so.
-    pub fn write(&self) -> Vec<u8> {
+    /// The parts in their order.
+    pub fn write(&self, with_views: bool) -> Vec<u8> {
         let mut data = postcard::to_allocvec(self).expect("it can always be written");
-        if self.has_views() {
+        if with_views {
             let views = postcard::to_allocvec(&(&self.views, self.last_view));
             data.extend(views.expect("it can always be written"));
         }

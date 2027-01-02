@@ -3,6 +3,7 @@
 pub mod introducing;
 pub mod leading;
 pub mod moving;
+pub mod ruling;
 pub mod sensing;
 pub mod things;
 pub mod updating;
@@ -14,7 +15,7 @@ use core::{
 };
 use evolos_device::{
     About, Function, Functions, Kind, Link, MAX_NAME, Managers, Name, NetworkStatus, PICTURE_PART,
-    Permit, Picture, PublicKey, Refusal, Reply, Request, Right, Rights, Target, Values,
+    Permit, Picture, PublicKey, Refusal, Reply, Request, Right, Rights, Rules, Target, Values,
 };
 use evolos_protocol::{
     DeviceDetails, DeviceInfo, DeviceKind, DeviceProblem, DeviceSetup, DevicesEvent, FIRST_RIGHTS,
@@ -28,6 +29,7 @@ use crate::{
 };
 use introducing::Asking;
 use leading::Lead;
+use ruling::{Change, Does};
 use sensing::Sensing;
 use updating::{Image, Sending, part, patience};
 
@@ -90,6 +92,15 @@ pub enum Wish {
     RemoveTarget(Name),
     /// A person agreed that it goes to another Wi-Fi together with others.
     Move(moving::Login),
+    /// What it does by itself with its outputs.
+    Rules,
+    /// Looks at the rule of an output first, and then goes on as one of the next two.
+    KeepRule(Box<Change>),
+    SetRule(Box<Change>),
+    /// The output has another rule than Automation believed.
+    ReadOther(String),
+    /// The rule of this output counts again.
+    Resume(String),
 }
 
 impl Wish {
@@ -124,6 +135,9 @@ impl Wish {
                 | Wish::SetTarget(_)
                 | Wish::RemoveTarget(_)
                 | Wish::Move(_)
+                | Wish::Rules
+                | Wish::SetRule(_)
+                | Wish::ReadOther(_)
         )
     }
 }
@@ -203,6 +217,10 @@ struct Known {
     /// The same with the time, but kept until the next visit. Only for
     /// Automation, which says how old it is.
     last: Option<(bool, Duration)>,
+    /// From the same moment as `last`, and kept until the device says it anew.
+    does: Option<Does>,
+    /// See [`Device::was_asked`].
+    was_asked: bool,
 }
 
 impl Known {
@@ -270,15 +288,28 @@ pub struct Device {
     sent_firmware: Option<Result<(), DeviceProblem>>,
     asking: Asking,
     sensing: Sensing,
+    /// As the device said it on this line.
+    rules: Option<Rules>,
     pub wifi: moving::Wifi,
+}
+
+/// What a device answered to a wish of Automation.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Answer {
+    /// Measured at the output.
+    Is(bool),
+    /// The output has the rule that was wanted, or its rule counts again.
+    Ruled,
+    /// It has another one than Automation believed, and nothing changed.
+    OtherRule,
 }
 
 /// What came out of a step.
 #[derive(Default)]
 pub struct Outcome {
     pub events: Vec<DevicesEvent>,
-    /// What became of wishes of Automation: what was measured, or why not.
-    pub control: Vec<(u32, Result<bool, DeviceProblem>)>,
+    /// What became of wishes of Automation.
+    pub control: Vec<(u32, Result<Answer, DeviceProblem>)>,
     pub send: Option<(u16, Request)>,
     /// The line has to end, because the device goes to another Wi-Fi.
     pub hangs_up: bool,
@@ -306,8 +337,14 @@ impl Outcome {
     fn measured(&mut self, id: Option<Asker>, on: bool) {
         match id {
             Some(Asker::Chat(id)) => self.events.push(DevicesEvent::State { id, on }),
-            Some(Asker::Control(number)) => self.control.push((number, Ok(on))),
+            Some(Asker::Control(_)) => self.answer(id, Answer::Is(on)),
             None => {}
+        }
+    }
+
+    fn answer(&mut self, id: Option<Asker>, answer: Answer) {
+        if let Some(Asker::Control(number)) = id {
+            self.control.push((number, Ok(answer)));
         }
     }
 }
@@ -356,6 +393,7 @@ impl Device {
             sent_firmware: None,
             asking: Asking::default(),
             sensing: Sensing::default(),
+            rules: None,
             wifi: moving::Wifi::default(),
         };
         for &address in addresses.iter().rev() {
@@ -505,6 +543,7 @@ impl Device {
         (self.is_connected, self.has_line) = (true, true);
         self.is_refused = false;
         self.knows_firmware = false;
+        self.rules = None;
         self.asking.connected();
         self.claims = self.lead.is_some();
         self.reached_at(address);
@@ -628,6 +667,7 @@ impl Device {
             wish.forget();
             outcome.fail(id, DeviceProblem::Busy);
         } else {
+            self.comes_first(asker, &wish, &mut outcome);
             self.add(id, wish, now);
             self.go_on(&mut outcome, now);
         }
@@ -827,6 +867,14 @@ impl Device {
             }
             Wish::Switch { .. } => needs(Right::Control)?,
             Wish::Describe(_) => needs(Right::Develop)?,
+            Wish::Rules => return needs(Right::Observe),
+            Wish::ReadOther(_) => {}
+            Wish::KeepRule(change) | Wish::SetRule(change) => {
+                if change.is_new() {
+                    needs(Right::Develop)?;
+                }
+            }
+            Wish::Resume(_) => needs(Right::Control)?,
         }
         if self.changed.is_some() {
             return Err(DeviceProblem::Changed);
@@ -846,6 +894,8 @@ impl Device {
                     .ok_or(DeviceProblem::Consent)
             }
             Wish::Permit(permit) => self.output(&permit.function).map(|_| ()),
+            Wish::KeepRule(change) | Wish::SetRule(change) => self.can_change(change),
+            Wish::Resume(output) => self.can_resume(output),
             _ => Ok(()),
         }
     }
@@ -889,7 +939,7 @@ impl Device {
             let request = match &job.wish {
                 Wish::Move(_) => self.request_move(),
                 _ if is_look => Some(Request::Functions),
-                wish => Some(request(wish)),
+                wish => Some(self.request(wish)),
             };
             let Some(request) = request else {
                 // It went out before.
@@ -999,7 +1049,7 @@ impl Device {
             self.read_all(now);
             return self.compared(now);
         }
-        let request = request(&job.wish);
+        let request = self.request(&job.wish);
         self.jobs.push_front(job);
         self.send(request, false, outcome);
     }
@@ -1007,6 +1057,9 @@ impl Device {
     fn read_all(&mut self, now: Duration) {
         if !self.rights.observe || self.changed.is_some() {
             return;
+        }
+        if self.asks_rules() {
+            self.add(None, Wish::Rules, now);
         }
         // A bus is neither on nor off.
         let is_bus = |known: &&Known| matches!(known.function.kind, Kind::Bus { .. });
@@ -1028,6 +1081,7 @@ impl Device {
             return self.answered_move(&reply, outcome);
         }
         self.knows_firmware |= job.wish == Wish::About;
+        self.was_asked(&job, outcome);
         if matches!(reply, Reply::Refused(Refusal::NotLeading { .. })) && job.id.is_some() {
             // Somebody else took over since the last question.
             self.claims = self.lead.is_some();
@@ -1037,6 +1091,10 @@ impl Device {
         if job.id.is_none() && self.check(&job.wish) == is_missing {
             return;
         }
+        let is_status = matches!((&job.wish, &reply), (Wish::Read(_), Reply::Status(_)));
+        if job.wish.is_about_rules() || is_status {
+            return self.ruled(job, reply, now, outcome);
+        }
         match (job.wish, reply) {
             (Wish::About, Reply::About(about)) => {
                 self.chip = printable(&about.chip);
@@ -1045,8 +1103,11 @@ impl Device {
                 self.is_news();
                 outcome.is_changed = true;
             }
-            (Wish::Read(function) | Wish::Switch { function, .. }, Reply::State { on }) => {
-                self.set_state(&function, Some((on, now)), outcome);
+            (wish @ (Wish::Read(_) | Wish::Switch { .. }), Reply::State { on }) => {
+                let function = wish.output().unwrap_or_default();
+                self.set_state(function, Some((on, now)), outcome);
+                // Whoever switches an output by hand comes before its rule.
+                self.read(function, matches!(wish, Wish::Switch { .. }), outcome);
                 outcome.measured(job.id, on);
             }
             (Wish::Describe(functions), Reply::Described(cautions)) => {
@@ -1223,8 +1284,8 @@ impl Device {
     }
 
     fn forget_state(&mut self, wish: &Wish, outcome: &mut Outcome) {
-        if let Wish::Read(function) | Wish::Switch { function, .. } = wish {
-            self.set_state(function, None, outcome);
+        if let Some(output) = wish.output() {
+            self.set_state(output, None, outcome);
         }
     }
 
@@ -1319,12 +1380,15 @@ impl Device {
             .map(|function| {
                 let same = before.iter().position(|old| old.function == *function);
                 let same = same.map(|index| before.swap_remove(index));
+                let was_asked = same.as_ref().is_some_and(|old| old.was_asked);
                 let said = same.map(|old| old.said).unwrap_or_default();
                 Known {
                     function: function.clone(),
                     said,
                     on: None,
                     last: None,
+                    does: None,
+                    was_asked,
                 }
             })
             .collect();
@@ -1361,6 +1425,8 @@ fn given_up(wish: &Wish, has_left: bool) -> DeviceProblem {
         | Wish::SetTarget(_)
         | Wish::RemoveTarget(_)
         | Wish::Move(_)
+        | Wish::SetRule(_)
+        | Wish::Resume(_)
             if has_left =>
         {
             DeviceProblem::Unconfirmed
@@ -1405,6 +1471,12 @@ fn request(wish: &Wish) -> Request {
         Wish::Targets => Request::Targets,
         Wish::SetTarget(target) => Request::SetTarget((**target).clone()),
         Wish::RemoveTarget(name) => Request::RemoveTarget(name.clone()),
+        Wish::Rules | Wish::KeepRule(_) => Request::Rules,
+        Wish::SetRule(change) => ruling::set_rule(change),
+        Wish::ReadOther(name) => Request::Read {
+            name: name.as_str().try_into().unwrap_or_default(),
+        },
+        Wish::Resume(name) => Request::Resume(name.as_str().try_into().unwrap_or_default()),
     }
 }
 

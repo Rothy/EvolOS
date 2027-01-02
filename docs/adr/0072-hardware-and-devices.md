@@ -1,6 +1,6 @@
 # ADR 0072: Hardware is in Setup, Devices are those with a name
 
-- **Status:** Proposed. The maintainer asked for it on 2026-12-29 and has not reviewed how it is built
+- **Status:** Accepted by the maintainer on 2027-01-02
 - **Date:** 2026-12-29
 - **Builds on:** [ADR 0037](0037-drivers-that-stay.md), [ADR 0038](0038-shared-drivers.md), [ADR 0054](0054-drivers-from-a-signed-list.md), [ADR 0063](0063-cameras.md)
 

@@ -20,6 +20,7 @@ use crate::{
     chores::Chores,
     kept::{Kept, of_owner},
     memory::{Memory, Saved, Wanted},
+    placing::Placing,
     planned::Planned,
     running::Running,
     watching::Watching,
@@ -44,6 +45,7 @@ pub struct Automation {
     memory: Memory,
     watching: Watching,
     running: Running,
+    placing: Placing,
     /// The time zone that a person chose, or empty.
     zone: String,
     /// It can go in another way with a plan than the chat knows.
@@ -107,6 +109,7 @@ impl Automation {
             self.failed(wish, ControlProblem::Unreachable, now);
         }
         self.running.disconnected(now);
+        self.placing.disconnected();
         // Not before that, because a passive one takes no notes.
         self.is_active = None;
         self.is_complete = false;
@@ -230,6 +233,7 @@ impl Automation {
             self.watching.deadline(),
             self.watching.groups.deadline(),
             self.running.deadline(),
+            self.placing.deadline(self.looked_at_plans),
         ];
         times.into_iter().flatten().min()
     }
@@ -247,6 +251,7 @@ impl Automation {
                     self.save_again = None;
                     self.watching.end_role();
                     self.running.end_role(now);
+                    self.placing.end_role();
                     self.forget_wanted(now);
                 } else if core::mem::take(&mut self.was_passive) {
                     self.watching.groups.windows.begin(now);
@@ -274,6 +279,24 @@ impl Automation {
                 let (asked, thing) = (wish.asked, wish.thing.clone());
                 self.answer(asked, thing, |id| AutomationEvent::Waiting { id });
                 Some(Note::Waiting)
+            }
+            ControlEvent::Ruled { id } => {
+                let is_new = self.placing.is_moving();
+                self.placing.answered(id, Ok(()), now);
+                is_new.then(|| Note::OnDevices(self.placing.places().len()))
+            }
+            ControlEvent::Failed { id, problem }
+                if self.placing.answered(id, Err(problem), now) =>
+            {
+                Some(Note::NotOnDevice(problem))
+            }
+            ControlEvent::Rule {
+                output,
+                rule,
+                waits,
+            } => {
+                self.placing.told(output, rule, waits);
+                None
             }
             ControlEvent::Switched { id, on } => {
                 let wish = self.wishes.end(id)?;
@@ -544,6 +567,7 @@ impl Automation {
         let own = Saved {
             notes: own.chain(wanted(self.things.iter())).collect(),
             planned: self.with_running(self.watching.nets.known()),
+            places: self.placing.places().clone(),
             ..self.watching.known_said()
         };
         // Usually, it comes before all things are named. After a time without the
@@ -565,6 +589,7 @@ impl Automation {
         let groups = &mut self.watching.groups;
         groups.remember(saved.groups, saved.last_group);
         self.remember_planned(saved.planned, now);
+        self.placing.remember(saved.places);
         self.watching.check_waiting(&last);
         let mut notes = saved.notes;
         for (id, kept) in &mut self.things {
@@ -608,6 +633,7 @@ impl Automation {
         }
         let mut all = Saved {
             notes: wanted(self.things.iter()).collect(),
+            places: self.placing.places().clone(),
             ..self.watching.all_said()
         };
         all.planned = self.with_running(core::mem::take(&mut all.planned));
@@ -618,6 +644,7 @@ impl Automation {
 
     fn learn(&mut self, told: DeviceThing, now: Duration) -> Option<Note> {
         let id = told.id.clone();
+        self.placing.measured(&id);
         if !self.has_room(&id) {
             let is_first = !self.has_ignored;
             self.has_ignored = true;
@@ -648,6 +675,9 @@ impl Automation {
         let Some(kept) = self.things.get_mut(&id) else {
             let mut kept = Kept::new(told);
             kept.remember(waiting);
+            if self.placing.does_itself(&id) {
+                kept.follow_rule();
+            }
             let is_elsewhere = !self.wishes.is_open(&id) && kept.compare(now);
             self.things.insert(id.clone(), kept);
             if is_elsewhere {
@@ -660,6 +690,9 @@ impl Automation {
         kept.learn(told);
         if waiting.is_some() {
             kept.remember(waiting);
+        }
+        if self.placing.does_itself(&id) {
+            kept.follow_rule();
         }
         let is_elsewhere = !self.wishes.is_open(&id) && kept.compare(now);
         if kept.wanted() != wanted {
@@ -702,6 +735,7 @@ impl Automation {
         self.memory.changed();
         self.changed.remove(id);
         self.running.forget_contact(id);
+        self.placing.gone(id);
         self.watching.nets.devices.is_unchecked = true;
         self.watching.groups.forget(id);
         self.watching.groups.members_changed();

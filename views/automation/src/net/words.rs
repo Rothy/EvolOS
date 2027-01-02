@@ -695,8 +695,11 @@ pub(super) struct Clock {
 /// In red below something, so short. `None` if there is nothing to say.
 pub(super) fn state(state: &State, clock: &Clock) -> Option<String> {
     Some(match state {
-        State::Works | State::Plan(PlanState::Ready | PlanState::Running) => return None,
+        State::Works | State::Plan(PlanState::Ready | PlanState::Running | PlanState::OnDevice) => {
+            return None;
+        }
         State::Plan(PlanState::Stopped) => "stopped".into(),
+        State::Plan(PlanState::NotTaken) => "its device has not changed yet".into(),
         State::Plan(PlanState::NoTime) => "the time is not known".into(),
         State::Plan(PlanState::StartGone | PlanState::TargetGone) | State::Gone => {
             "does not exist any more".into()
@@ -726,6 +729,10 @@ pub(super) fn why_not(state: PlanState) -> Option<&'static str> {
     Some(match state {
         PlanState::Ready => return None,
         PlanState::Running => "EvolOS has turned this on, and turns it off again.",
+        PlanState::OnDevice => "The device does this by itself, also while EvolOS is off.",
+        PlanState::NotTaken => {
+            "The device has not taken this change yet. Until then, it goes on as before."
+        }
         PlanState::Stopped => "It is stopped. Select \"Let it run\", and it works again.",
         PlanState::NoTime => {
             "EvolOS does not know what time it is. Connect it to the internet, and choose your \

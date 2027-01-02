@@ -1,6 +1,6 @@
 # ADR 0046: Desired and reported state, and rules on the device
 
-- **Status:** Proposed
+- **Status:** Accepted by the maintainer on 2027-01-02
 - **Date:** 2026-12-27
 
 ## Context

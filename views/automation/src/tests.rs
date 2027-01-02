@@ -521,7 +521,8 @@ fn the_view_says_what_a_switch_does_to_a_rule() {
     let mut view = with([thing("lamp", None, Some(false))]);
     assert!(says(
         &mut view,
-        "stops that rule until the device starts again"
+        "If another tool gave a device a rule for an output, switching it here stops that rule \
+         until the device starts again."
     ));
     assert!(says(
         &mut view,

@@ -83,6 +83,15 @@ What is missing in this step:
 - **A store with a version for each part.** Parts could come out on their own. But the messages between cells change often, and nobody could test all the mixes.
 - **A second signed list for the parts,** like the one for drivers. It would only repeat what the list of the version says. Parts from other publishers will need one.
 
+## Devices and units
+
+The maintainer decided on 2027-01-02:
+
+- **Removing Devices on a PC of a unit:** the question says what it means, and the list goes to another manager first. Nobody can remove Devices from another computer.
+- **Joining without Devices:** "Join" is reachable in the base and brings the part along.
+
+Neither is built yet.
+
 ## Consequences
 
 - EvolOS starts with less memory in use, a shorter menu and fewer programs that somebody could attack.
@@ -93,8 +102,6 @@ What is missing in this step:
 ## Open
 
 - How the boot loader gets the choice from step 3 on. It is among the [settings](0015-save-on-the-stick.md), which `storage` reads long after the start, and a new EvolOS has none.
-- **What happens if a PC of a unit removes Devices?** It may keep the list for all, and whoever operates it from afar locks everybody out. Proposal: the question says so, the list goes to another manager first, and nobody can remove Devices from another computer. The maintainer decides.
-- **How does a new stick join a unit without Devices?** Joining is meant to be the only hurdle for operating other computers. Proposal: "Join" is reachable in the base and brings the part along. The maintainer decides.
 - How a new file gets into the place of the version that runs. [Until now](0049-updates.md), only the other place is ever written.
 - Parts from other publishers, and deleting the data of a removed part.
 - Views as programs of their own.

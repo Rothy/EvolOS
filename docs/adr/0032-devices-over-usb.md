@@ -1,6 +1,6 @@
 # ADR 0032: EvolOS looks at what is plugged in over USB
 
-- **Status:** Proposed. [ADR 0053](0053-get-to-know-a-device.md) extends it to devices that are no microcontrollers
+- **Status:** Accepted by the maintainer on 2027-01-02. [ADR 0053](0053-get-to-know-a-device.md) extends it to devices that are no microcontrollers
 - **Date:** 2026-12-26
 
 ## Context

@@ -14,6 +14,7 @@ use serde::{Deserialize, Serialize};
 use crate::{
     answers::Answers,
     control::Control,
+    device::Answer,
     devices::{Devices, Output},
     guest::Guest,
     host::{Host, Visit},
@@ -363,6 +364,24 @@ impl Automation {
                 Some(Place::Through(leader)) => self.host.wish(id, thing, on, leader),
                 _ => self.control.wish(id, thing, on, devices, now).into(),
             },
+            ControlRequest::KeepRule {
+                id,
+                output,
+                rule,
+                instead_of,
+            } => {
+                let rules = [rule, instead_of];
+                match self.place {
+                    Some(Place::Through(leader)) => self.host.keep_rule(id, output, rules, leader),
+                    _ => (self.control)
+                        .keep_rule(id, output, rules, devices, now)
+                        .into(),
+                }
+            }
+            ControlRequest::Resume { id, output } => match self.place {
+                Some(Place::Through(leader)) => self.host.resume(id, output, leader),
+                _ => self.control.resume(id, output, devices, now).into(),
+            },
         }
     }
 
@@ -447,7 +466,7 @@ impl Automation {
     }
 
     /// What a device answered to a wish.
-    pub fn answered(&mut self, number: u32, result: Result<bool, DeviceProblem>) {
+    pub fn answered(&mut self, number: u32, result: Result<Answer, DeviceProblem>) {
         if Control::is_of_another(number) {
             self.guest.answered(number, result);
         } else {

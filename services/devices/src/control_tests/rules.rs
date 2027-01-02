@@ -21,7 +21,7 @@ fn always(when: RuleWhen) -> OutputRule {
 /// What it heard of rules after this answer, which is the only one.
 #[track_caller]
 fn rules_after(events: &[ControlEvent], answer: &ControlEvent) -> Vec<(Option<OutputRule>, bool)> {
-    assert_eq!(answers(events), [answer.clone()]);
+    assert_eq!(answers(events), std::slice::from_ref(answer));
     let end = events.iter().position(|event| event == answer);
     let (before, after) = events.split_at(end.expect("the answer"));
     assert_eq!(rules(before), [], "the answer comes first");
@@ -465,6 +465,7 @@ fn a_rule_goes_on_before_the_device_has_said_which_one_it_has() {
     home.things[0].is_on = true;
     home.seconds(60);
     assert_eq!(home.hear_answers(), [ControlEvent::Ruled { id: 2 }]);
+    home.run(SECOND);
     home.press();
     assert!(home.is_on(0));
 
@@ -509,7 +510,12 @@ fn whoever_switches_after_the_rule_went_on_comes_first() {
 #[test]
 fn the_rule_comes_after_its_answer_whatever_else_the_device_says() {
     let mut home = Home::with_rules(1);
-    let functions = [output(LIGHT, PIN), output("other", 5), input(BUTTON), bus()];
+    let functions = [
+        output(LIGHT, PIN),
+        output("other", 10),
+        input(BUTTON),
+        bus(),
+    ];
     let functions = functions.to_vec();
     let described = Functions::from_slice(&functions).unwrap();
     (home.things[0].device).over_cable(Request::Describe(described));
@@ -561,10 +567,15 @@ fn a_lamp_that_a_person_turns_on_stays_on_whatever_waits() {
         home.things[0].is_on = true;
         home.seconds(60);
         assert!(home.is_on(0));
-        assert_eq!(
-            rules(&hear(&mut home.center)).last(),
-            Some(&(Some(rule), true))
-        );
+        let said = rules(&hear(&mut home.center));
+        assert!(said.iter().all(|one| *one == (Some(rule.clone()), true)));
+        // Automation tries again once the lamp is off, and then it works.
+        home.switch(0, false);
+        match is_new {
+            true => home.rule(3, Some(&new), Some(&rule)),
+            false => home.resume(3),
+        }
+        assert_eq!(home.hear_answers(), [ControlEvent::Ruled { id: 3 }]);
     }
 }
 

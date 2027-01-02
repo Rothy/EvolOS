@@ -455,7 +455,18 @@ fn what_automation_keeps_reaches_the_stick_and_comes_back() {
     });
     assert_eq!(again, state);
     assert!(matches!(next, Some(ControlEvent::Device(_))));
-    assert!(matches!(heard.next(), Some(ControlEvent::Thing(_))));
+    // What the device does by itself comes right before how its light is.
+    let Some(ControlEvent::Rule {
+        output,
+        rule,
+        waits,
+    }) = heard.next()
+    else {
+        panic!("{:?}", machine.heard);
+    };
+    assert_eq!((rule, waits), (&None, &false));
+    let thing = heard.next();
+    assert!(matches!(thing, Some(ControlEvent::Thing(thing)) if thing.id == *output));
     assert!(!machine.is_on(), "nothing is switched");
     machine.pass(20);
     assert_eq!(machine.kept, [], "nothing is new");

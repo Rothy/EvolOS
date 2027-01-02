@@ -12,6 +12,8 @@ Unless a file or folder says otherwise, the GPL applies.
 
 ## Work of others
 
+All texts come with each version, in the file `LICENSES.TXT` on the stick and in the release. [`licenses.py`](tools/licenses.py) collects them from this repository and from every package that is in a program. If a text is missing, the build ends.
+
 | Part | License |
 |---|---|
 | [`vendor/nightrun/`](vendor/nightrun): engine for language models from [NightRun](https://github.com/hardrave/NIGHTRUN) | [MIT](vendor/nightrun/LICENSE) |
@@ -28,9 +30,9 @@ Unless a file or folder says otherwise, the GPL applies.
 | [`embedded/espressif/bootloader/`](embedded/espressif/bootloader): the bootloaders of ESP-IDF, built by Espressif | [Apache-2.0](LICENSES/Apache-2.0.txt) |
 | [`CODE_OF_CONDUCT.md`](CODE_OF_CONDUCT.md), adapted from the [Contributor Covenant](https://www.contributor-covenant.org/version/3/0/) | [CC-BY-SA-4.0](https://creativecommons.org/licenses/by-sa/4.0/) |
 | Engine for web pages [Blitz](https://github.com/DioxusLabs/blitz), fetched for the build, not in the repository | MIT or Apache-2.0 |
-| [Stylo](https://github.com/servo/stylo) for the styles of web pages, fetched for the build and [changed in four lines](tools/blitz.py), not in the repository | [MPL-2.0](https://www.mozilla.org/MPL/2.0/) |
-| [Symphonia](https://github.com/pdeljanov/Symphonia), which decodes music, fetched for the build and unchanged, not in the repository | [MPL-2.0](https://www.mozilla.org/MPL/2.0/) |
-| Rust packages named in [`Cargo.lock`](Cargo.lock), not in the repository | See each package |
+| [Stylo](https://github.com/servo/stylo) for the styles of web pages, fetched for the build and [changed in four lines](tools/blitz.py), not in the repository | [MPL-2.0](LICENSES/MPL-2.0.txt) |
+| [Symphonia](https://github.com/pdeljanov/Symphonia), which decodes music, fetched for the build and unchanged, not in the repository | [MPL-2.0](LICENSES/MPL-2.0.txt) |
+| Rust packages named in [`Cargo.lock`](Cargo.lock) and [that of the page](views/page/Cargo.lock), not in the repository | See `LICENSES.TXT` |
 | Wi-Fi for EvolOS Embedded: closed libraries of Espressif inside [`esp-wifi-sys`](https://github.com/esp-rs/esp-wifi-sys) and `esp-phy`, fetched for the build, not in the repository. They are in the firmware `ESP32C3.EFW` that EvolOS brings along, with the license as `ESP.TXT`. Espressif names it for its files of [Wi-Fi](https://github.com/espressif/esp32-wifi-lib) and [radio](https://github.com/espressif/esp-phy-lib) | [Apache-2.0](LICENSES/Apache-2.0.txt), without source code |
 | Language model [Qwen3-1.7B](https://huggingface.co/Qwen/Qwen3-1.7B), [converted by Unsloth](https://huggingface.co/unsloth/Qwen3-1.7B-GGUF), not in the repository | Apache-2.0 |
 

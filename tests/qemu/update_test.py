@@ -667,7 +667,7 @@ def run(*parts: str) -> None:
         sys.exit("No scene has such a name.")
     with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
         files = Path(tmp) / "stick"
-        build_system(files, None, versions.for_test(), has_embedded=False)
+        build_system(files, None, versions.for_test(), is_complete=False)
         for name, scene in scenes:
             folder = Path(tmp) / "scene"
             shutil.rmtree(folder, ignore_errors=True)

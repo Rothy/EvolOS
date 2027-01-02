@@ -118,7 +118,7 @@ fn a_light_blinks_also_after_a_restart_and_can_be_changed() {
 }
 
 #[test]
-fn a_button_switches_for_a_time_that_nobody_can_extend() {
+fn a_button_switches_for_a_time_that_begins_anew_with_each_press() {
     let (board, mut node) = device();
     set(&mut node, rule(pressed(3000), None));
     assert_eq!(changes(&board, &mut node, 1000), []);
@@ -127,7 +127,9 @@ fn a_button_switches_for_a_time_that_nobody_can_extend() {
     press(&board, false);
     assert_eq!(changes(&board, &mut node, 1000), []);
     press(&board, true);
-    assert_eq!(changes(&board, &mut node, 9000), [(1000, false)]);
+    // Two seconds are over, and now all three count again. Holding it does not
+    // make them longer.
+    assert_eq!(changes(&board, &mut node, 9000), [(3000, false)]);
     // The contacts bounce when it is let go.
     press(&board, false);
     assert_eq!(changes(&board, &mut node, 20), []);
@@ -139,6 +141,73 @@ fn a_button_switches_for_a_time_that_nobody_can_extend() {
     assert_eq!(changes(&board, &mut node, 100), [(0, true)]);
     // It is still held after a restart.
     assert_eq!(changes(&board, &mut board.restart(), 5000), []);
+}
+
+#[test]
+fn contacts_that_bounce_do_not_make_the_time_longer() {
+    let (board, mut node) = device();
+    set(&mut node, rule(pressed(3000), None));
+    changes(&board, &mut node, 100);
+    press(&board, true);
+    assert_eq!(changes(&board, &mut node, 2000), [(0, true)]);
+    press(&board, false);
+    assert_eq!(changes(&board, &mut node, 20), []);
+    press(&board, true);
+    assert_eq!(changes(&board, &mut node, 5000), [(980, false)]);
+}
+
+#[test]
+fn pressing_again_and_again_does_not_get_past_the_longest_time() {
+    let (board, mut node) = device();
+    set(&mut node, rule(pressed(3000), Some(5000)));
+    changes(&board, &mut node, 100);
+    let mut all = Vec::new();
+    for round in 0..8 {
+        press(&board, true);
+        let new = changes(&board, &mut node, 500);
+        press(&board, false);
+        let later = changes(&board, &mut node, 500);
+        all.extend(new.into_iter().map(|(at, on)| (round * 1000 + at, on)));
+        all.extend(
+            later
+                .into_iter()
+                .map(|(at, on)| (round * 1000 + 500 + at, on)),
+        );
+    }
+    assert_eq!(all, [(0, true), (5000, false)]);
+    // Only after a rest does it work again.
+    assert_eq!(changes(&board, &mut node, 3000), []);
+    press(&board, true);
+    assert_eq!(changes(&board, &mut node, 1000), [(0, true)]);
+}
+
+#[test]
+fn a_light_that_a_person_turned_off_stays_off_when_its_rule_goes_on() {
+    let (board, mut node) = device();
+    set(&mut node, rule(pressed(3000), None));
+    changes(&board, &mut node, 100);
+    press(&board, true);
+    assert_eq!(changes(&board, &mut node, 1000), [(0, true)]);
+    switch(&mut node, "light", false);
+    let resume = Request::Resume(name("light"));
+    assert!(matches!(ask(&mut node, resume.clone()), Reply::Status(_)));
+    assert_eq!(status(&mut node), (false, By::Rule, false, None));
+    assert_eq!(changes(&board, &mut node, 5000), []);
+    // Also what was pressed while the person decided does not count.
+    switch(&mut node, "light", false);
+    press(&board, false);
+    changes(&board, &mut node, 100);
+    press(&board, true);
+    changes(&board, &mut node, 100);
+    ask(&mut node, resume.clone());
+    assert_eq!(changes(&board, &mut node, 1000), []);
+    press(&board, false);
+    changes(&board, &mut node, 100);
+    press(&board, true);
+    assert_eq!(changes(&board, &mut node, 1000), [(0, true)]);
+    // Nobody switched it, so there is nothing to give back.
+    ask(&mut node, resume);
+    assert_eq!(changes(&board, &mut node, 5000), [(2000, false)]);
 }
 
 #[test]

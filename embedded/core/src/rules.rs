@@ -36,7 +36,7 @@ pub struct Output {
     pub driven: bool,
     /// Since when something else than the safe state is desired.
     away: Option<u64>,
-    /// When the rule began, or the input was pressed.
+    /// When the rule began, or the input was pressed last.
     began: Option<u64>,
     /// Since when the input is off. A button that is held during the start does
     /// not count.
@@ -76,7 +76,9 @@ impl Output {
                 Some(since % (u64::from(on) + u64::from(off)) < u64::from(on))
             }
             When::Pressed { time, .. } => {
-                if self.began.is_some_and(|at| now - at >= time.into()) {
+                // What began before somebody switched the output is over, so it
+                // does not come back with `Resume`.
+                if self.is_held() || self.began.is_some_and(|at| now - at >= time.into()) {
                     self.began = None;
                 }
                 if !input {
@@ -84,7 +86,7 @@ impl Output {
                 } else if self.quiet.take().is_some_and(|since| now - since >= QUIET)
                     && !self.is_held()
                 {
-                    self.began.get_or_insert(now);
+                    self.began = Some(now);
                 }
                 Some(self.began.is_some())
             }

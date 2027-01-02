@@ -13,11 +13,11 @@ The maintainer decided on 2026-12-27 that automations in EvolOS always work with
 
 **Every output has a desired and a reported state.** The desired one says who wants it: nobody yet, somebody who switched it, or its rule. The reported one is measured at the pin, and only the device can say it. If the device does not do what is desired, it says why.
 
-**Rules are data, and the device runs them.** There are three kinds: again and again, for a time after an input goes on, and between two limits of a measured value. They need neither EvolOS nor a network nor a new firmware.
+**Rules are data, and the device runs them.** There are three kinds: again and again, for a time after an input goes on, and between two limits of a measured value. They need neither EvolOS nor a network nor a new firmware. Since firmware 0.10.1, the time after an input begins anew when the input goes on again, as in [EvolOS](0052-automation.md). Before, it could not be made longer. Whoever needs a fixed end sets the longest time.
 
 **An output has at most one rule.** So rules cannot contradict each other, and nobody has to find out whether they do.
 
-**The order is fixed.** The longest time of an output always wins, then whoever switched it, then the rule. Nothing sent from outside can make the longest time longer, except changing the rule, which needs the right to develop.
+**The order is fixed.** The longest time of an output always wins, then whoever switched it, then the rule. What an input started before somebody switched the output is over. Nothing sent from outside can make the longest time longer, except changing the rule, which needs the right to develop.
 
 **Without a value, the output is safe.** A sensor that is gone or measures nothing new for ten seconds has no value.
 

@@ -74,7 +74,10 @@ fn a_device_gets_its_rule_from_another_evolos() {
 }
 
 fn is_about_rules(event: &ControlEvent) -> bool {
-    matches!(event, ControlEvent::Rule { .. } | ControlEvent::Ruled { .. })
+    matches!(
+        event,
+        ControlEvent::Rule { .. } | ControlEvent::Ruled { .. }
+    )
 }
 
 /// It could not read them, and then nothing would be on its way any more.

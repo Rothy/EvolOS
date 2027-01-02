@@ -220,13 +220,11 @@ fn each_output_says_its_rule_before_it_looks_reached() {
         }
         for number in 0..2 {
             let light = home.light(number);
-            let is_it = |event: &ControlEvent| {
-                matches!(event, ControlEvent::Rule { output, rule: None, .. } if *output == light)
-            };
+            let is_it = |event: &ControlEvent| matches!(event, ControlEvent::Rule { output, rule: None, .. } if *output == light);
             let said = events.iter().position(is_it).expect("a word about it");
-            let reached = events.iter().position(
-                |event| is_reached(event) && matches!(event, ControlEvent::Thing(it) if it.id == light),
-            );
+            let reached = events.iter().position(|event| {
+                is_reached(event) && matches!(event, ControlEvent::Thing(it) if it.id == light)
+            });
             assert_eq!(reached, Some(said + 1), "{firmware}: {events:?}");
         }
     }

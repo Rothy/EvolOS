@@ -4,12 +4,11 @@
 //! The device is asked for its rules before its outputs are read. An output with a rule
 //! then says in one answer how it is and whether its rule waits.
 
-use alloc::{boxed::Box, format, string::String};
-use evolos_device::{By, Kind, Name, Refusal, Right, Rule, Rules, Status, When};
+use alloc::{boxed::Box, string::String};
+use evolos_device::{By, Kind, Name, Refusal, Rule, Rules, Status, When};
 use evolos_protocol::{OutputRule, RuleWhen, ThingId};
 
 use super::*;
-use crate::updating::number;
 
 /// The first firmware with rules.
 const HAS_RULES: [u32; 3] = [0, 5, 0];

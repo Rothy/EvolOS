@@ -259,7 +259,8 @@ pub enum ControlEvent {
     /// What the device says that it does with this output by itself. `None` means that it
     /// said that there is nothing. As long as none of these came, nobody knows it, also
     /// after [`ControlEvent::Complete`]. After a start, each output gets one before the
-    /// first [`ControlEvent::Thing`] that says that its device is reached. It comes again
+    /// first [`ControlEvent::Thing`] that says that its device is reached, unless a person
+    /// does not let EvolOS see what the device does. It comes again
     /// with each change, and each time the [`ControlEvent::Thing`] that was read together
     /// with it follows, also if that is as before.
     Rule {

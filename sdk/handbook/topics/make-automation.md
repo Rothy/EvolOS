@@ -4,4 +4,4 @@
 >
 > Covers: make_automation, change_automation, remove_automation
 
-Write what should happen, such as "turn the lamp off in 10 minutes", "turn the lamp on at sunset" or "when the door opens, turn the light on for 5 minutes". Or select **New automation** in the net and tap the parts of the sentence. It counts once you select **Save**. It starts by a time, the sun, a contact or a value, and switches what you called harmless. What happens only once goes by itself afterwards. EvolOS has to be running. A contact can take a minute, so it is not for light switches.
+Write what should happen, such as "turn the lamp off in 10 minutes", "turn the lamp on at sunset" or "when the door opens, turn the light on for 5 minutes". Or select **New automation** in the net and tap the parts of the sentence. It counts once you select **Save**. It starts by a time, the sun, a contact or a value, and switches what you called harmless. What happens only once goes by itself afterwards. EvolOS has to be running, unless the net says that the device does it by itself.

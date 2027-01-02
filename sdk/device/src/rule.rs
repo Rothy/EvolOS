@@ -29,8 +29,9 @@ pub struct Rule {
 pub enum When {
     /// On and off again and again, for example to blink.
     Repeat { on: u32, off: u32 },
-    /// On for this time when the input goes on. Until it is over, the input
-    /// changes nothing, so nobody can make it longer.
+    /// On for this time when the input goes on. If it goes off and on again
+    /// before, the time begins anew. Only [`Rule::longest`] limits that.
+    /// Firmware before 0.10.1 lets the first time run out.
     Pressed { input: Name, time: u32 },
     /// A value of a part on the bus, in thousandths. If `on` is the higher one,
     /// the output is on from there up, otherwise from there down. Between both

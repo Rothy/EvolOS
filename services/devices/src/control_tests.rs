@@ -1,6 +1,7 @@
 //! Device management against an Automation that is slow, broken or taken over,
 //! with the code of real devices at the other end.
 
+mod rules;
 mod sensors;
 
 use std::{collections::BTreeMap, time::Duration};
@@ -79,6 +80,7 @@ fn answers(events: &[ControlEvent]) -> Vec<ControlEvent> {
             event,
             ControlEvent::Waiting { .. }
                 | ControlEvent::Switched { .. }
+                | ControlEvent::Ruled { .. }
                 | ControlEvent::Failed { .. }
         )
     };

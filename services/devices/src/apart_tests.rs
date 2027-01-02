@@ -7,6 +7,7 @@ mod kept;
 mod moving;
 mod names;
 mod old;
+mod rules;
 mod sensors;
 mod shown;
 mod sleeping;
@@ -23,7 +24,7 @@ use evolos_fake_device::random;
 use evolos_protocol::{
     ControlEvent, ControlProblem, ControlRequest, DeviceSensor, DeviceThing, DevicesEvent,
     DevicesRequest, Harm, MAX_DEVICES, MAX_TEXT, MAX_WISHES, NetDevice, NotKept, OLDEST_STATE_FORM,
-    Question, STATE_FORM, Said, Saving, ThingId,
+    OutputRule, Question, STATE_FORM, Said, Saving, ThingId,
 };
 use evolos_unit::{Follower, Part, Unit};
 
@@ -74,6 +75,10 @@ struct Mind {
     /// The owners with a bus.
     buses: BTreeSet<[u8; 16]>,
     devices: BTreeMap<[u8; 16], NetDevice>,
+    /// What each output does by itself, and whether that waits.
+    rules: BTreeMap<ThingId, (Option<OutputRule>, bool)>,
+    /// The output with a new rule, whose state has to come next.
+    ruled: Option<ThingId>,
     parts: Vec<u8>,
     state: Option<Vec<u8>>,
     /// Wishes without an end.
@@ -90,11 +95,15 @@ struct Mind {
 impl Mind {
     fn hear(&mut self, event: ControlEvent) {
         self.heard.push(event.clone());
+        if let Some(ruled) = self.ruled.take() {
+            assert!(matches!(&event, ControlEvent::Thing(thing) if thing.id == ruled));
+        }
         match event {
             ControlEvent::Active(is_active) => {
                 self.active = Some(is_active);
                 if !is_active {
                     self.state = None;
+                    self.rules.clear();
                 }
             }
             ControlEvent::Thing(thing) => {
@@ -102,6 +111,7 @@ impl Mind {
             }
             ControlEvent::Gone(thing) => {
                 self.things.remove(&thing);
+                self.rules.remove(&thing);
             }
             ControlEvent::Sensor(sensor) => {
                 self.sensors.insert(sensor.id.clone(), sensor);
@@ -139,8 +149,16 @@ impl Mind {
             ControlEvent::DeviceGone(owner) => {
                 assert!(self.devices.remove(&owner).is_some(), "nobody named it");
             }
-            ControlEvent::Rule { .. } | ControlEvent::Ruled { .. } => {
-                panic!("device management says nothing about rules yet");
+            ControlEvent::Rule {
+                output,
+                rule,
+                waits,
+            } => {
+                self.ruled = Some(output.clone());
+                self.rules.insert(output, (rule, waits));
+            }
+            ControlEvent::Ruled { id } => {
+                assert!(self.open.remove(&id), "{id} has two ends");
             }
             ControlEvent::Away => {
                 assert!(self.parts.is_empty(), "half a state");
@@ -150,6 +168,7 @@ impl Mind {
                 self.sensors.clear();
                 self.buses.clear();
                 self.devices.clear();
+                self.rules.clear();
                 for id in core::mem::take(&mut self.open) {
                     self.ends.push((id, Err(ControlProblem::Unconfirmed)));
                 }

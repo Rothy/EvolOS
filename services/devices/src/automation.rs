@@ -5,7 +5,7 @@ use alloc::{collections::VecDeque, vec::Vec};
 use core::time::Duration;
 use evolos_device::PublicKey;
 use evolos_protocol::{
-    ControlEvent, ControlProblem, ControlRequest, DeviceProblem, DevicesEvent, MAX_TEXT, NotKept,
+    ControlEvent, ControlRequest, DeviceProblem, DevicesEvent, MAX_TEXT, NotKept,
     OLDEST_STATE_FORM, Question, STATE_FORM,
 };
 use evolos_unit::{MOST_MESSAGE, Part, Seat};
@@ -14,6 +14,7 @@ use serde::{Deserialize, Serialize};
 use crate::{
     answers::Answers,
     control::Control,
+    device::Answer,
     devices::{Devices, Output},
     guest::Guest,
     host::{Host, Visit},
@@ -363,15 +364,24 @@ impl Automation {
                 Some(Place::Through(leader)) => self.host.wish(id, thing, on, leader),
                 _ => self.control.wish(id, thing, on, devices, now).into(),
             },
-            // Device management cannot do this yet, see issue #47.
-            ControlRequest::KeepRule { id, .. } | ControlRequest::Resume { id, .. } => {
-                let problem = ControlProblem::TooOld;
+            ControlRequest::KeepRule {
+                id,
+                output,
+                rule,
+                instead_of,
+            } => {
+                let rules = [rule, instead_of];
                 match self.place {
-                    Some(Place::Through(_)) => self.host.refuse(id, problem),
-                    _ => self.control.refuse(id, problem),
+                    Some(Place::Through(leader)) => self.host.keep_rule(id, output, rules, leader),
+                    _ => (self.control)
+                        .keep_rule(id, output, rules, devices, now)
+                        .into(),
                 }
-                Results::default()
             }
+            ControlRequest::Resume { id, output } => match self.place {
+                Some(Place::Through(leader)) => self.host.resume(id, output, leader),
+                _ => self.control.resume(id, output, devices, now).into(),
+            },
         }
     }
 
@@ -456,7 +466,7 @@ impl Automation {
     }
 
     /// What a device answered to a wish.
-    pub fn answered(&mut self, number: u32, result: Result<bool, DeviceProblem>) {
+    pub fn answered(&mut self, number: u32, result: Result<Answer, DeviceProblem>) {
         if Control::is_of_another(number) {
             self.guest.answered(number, result);
         } else {

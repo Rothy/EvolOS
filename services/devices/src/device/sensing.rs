@@ -176,7 +176,7 @@ impl Device {
         wishes
     }
 
-    fn is_since(&self, first: [u32; 3]) -> bool {
+    pub(super) fn is_since(&self, first: [u32; 3]) -> bool {
         number(&self.firmware).is_some_and(|version| version >= first)
     }
 
@@ -239,7 +239,7 @@ impl Device {
             let known = all.position(|one| one.address == address && *one.what == *value.what);
             let new = Sensor {
                 address,
-                name: alloc::format!("{address:02X}:{}", value.what),
+                name: name(address, &value.what),
                 what: value.what.as_str().into(),
                 unit: value.unit.chars().filter(is_in_unit).collect(),
                 part: part.clone(),
@@ -290,6 +290,13 @@ impl Device {
         self.sensing.sensors.iter().any(|one| one.name == name)
     }
 
+    /// The part that measures it, and what.
+    pub(super) fn sensor_at(&self, name: &str) -> Option<(u8, &str)> {
+        let mut all = self.sensing.sensors.iter();
+        let sensor = all.find(|one| one.name == name)?;
+        Some((sensor.address, &sensor.what))
+    }
+
     /// Another list takes the place of the one with `old`. Sensors are not in it, and
     /// they are not gone because of that.
     pub fn take_sensors(&mut self, old: &mut Device) {
@@ -309,6 +316,11 @@ impl Device {
         let sensors = self.sensing.sensors.iter_mut();
         sensors.for_each(|one| one.can_go = true);
     }
+}
+
+/// Its name in a [`ThingId`].
+pub(super) fn name(address: u8, what: &str) -> String {
+    alloc::format!("{address:02X}:{what}")
 }
 
 /// Also "°/s", "µT" and "%".

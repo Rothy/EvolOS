@@ -9,6 +9,7 @@
 //! numbers of their wishes say whose they are.
 
 mod names;
+mod rules;
 mod sensors;
 
 use alloc::{
@@ -16,20 +17,21 @@ use alloc::{
     vec::Vec,
 };
 use core::time::Duration;
-use evolos_device::PublicKey;
+use evolos_device::{PublicKey, Refusal};
 use evolos_protocol::{
-    ControlEvent, ControlProblem, DeviceProblem, DeviceThing, DevicesEvent, MAX_WISHES, Question,
-    ThingId,
+    ControlEvent, ControlProblem, DeviceProblem, DeviceThing, DevicesEvent, MAX_WISHES, OutputRule,
+    Question, ThingId,
 };
 
 use crate::{
     device::{
-        Asker, Wish,
+        Answer, Asker, Device, Outcome, Wish,
         things::{Basis, owner},
     },
     devices::{Devices, Output},
 };
 use names::Names;
+use rules::Rules;
 use sensors::Sensors;
 
 /// How long a question waits for a person.
@@ -46,7 +48,8 @@ struct Open {
     id: u32,
     device: PublicKey,
     thing: ThingId,
-    on: bool,
+    /// `None` if it is about the rule of this output.
+    on: Option<bool>,
     /// `None` while the device has to do it.
     asked: Option<Asked>,
 }
@@ -78,10 +81,13 @@ pub struct Control {
     names: Names,
     /// The same for the names of devices.
     pub without_names: bool,
+    rules: Rules,
+    /// The same for what devices do by themselves.
+    pub without_rules: bool,
     wishes: Vec<Open>,
     /// What devices answered to wishes.
-    results: Vec<(u32, Result<bool, DeviceProblem>)>,
-    /// With the device, because its new state is sent before.
+    results: Vec<(u32, Result<Answer, DeviceProblem>)>,
+    /// With the device if its new state is sent before.
     answers: VecDeque<(Option<PublicKey>, ControlEvent)>,
     count: u32,
 }
@@ -178,8 +184,10 @@ impl Control {
             DevicesEvent::Removed(key) => {
                 self.stale.remove(&key.0);
                 let gone = self.told.remove(&owner(key)).unwrap_or_default();
-                let gone = gone.into_iter().map(|thing| ControlEvent::Gone(thing.id));
-                self.ready.extend(gone);
+                for thing in gone {
+                    self.rules.forget(&thing.id);
+                    self.ready.push_back(ControlEvent::Gone(thing.id));
+                }
                 self.ready.extend(self.sensors.removed(*key));
                 self.ready.extend(self.names.removed(owner(key)));
             }
@@ -195,7 +203,7 @@ impl Control {
     }
 
     /// Kept until [`Control::settle`].
-    pub fn answered(&mut self, number: u32, result: Result<bool, DeviceProblem>) {
+    pub fn answered(&mut self, number: u32, result: Result<Answer, DeviceProblem>) {
         self.results.push((number, result));
     }
 
@@ -207,6 +215,8 @@ impl Control {
             self.is_active = Some(is_active);
             self.stale = devices.keys().map(|key| key.0).collect();
             self.sensors.all_changed(devices);
+            // Whoever hears that it is not active forgets them.
+            self.rules = Rules::default();
             return Some(ControlEvent::Active(is_active));
         }
         loop {
@@ -243,13 +253,22 @@ impl Control {
         let new = device.things(is_active);
         let old = self.told.insert(device.owner, new.clone());
         let old = old.unwrap_or_default();
-        let gone = old
-            .iter()
-            .filter(|old| new.iter().all(|new| new.id != old.id));
-        let gone = gone.map(|old| ControlEvent::Gone(old.id.clone()));
-        self.ready.extend(gone);
-        let changed = new.into_iter().filter(|new| !old.contains(new));
-        self.ready.extend(changed.map(ControlEvent::Thing));
+        for old in &old {
+            if new.iter().all(|new| new.id != old.id) {
+                self.rules.forget(&old.id);
+                self.ready.push_back(ControlEvent::Gone(old.id.clone()));
+            }
+        }
+        for new in new {
+            let knows_rules = is_active && !self.without_rules;
+            let rule = knows_rules.then(|| self.rules.told(device, &new.id));
+            let rule = rule.flatten();
+            // Both are from the same moment, so the state comes again with its rule.
+            if rule.is_some() || !old.contains(&new) {
+                self.ready.extend(rule);
+                self.ready.push_back(ControlEvent::Thing(new));
+            }
+        }
     }
 
     pub fn wish(
@@ -260,6 +279,61 @@ impl Control {
         devices: &mut Devices,
         now: Duration,
     ) -> Vec<Output> {
+        match self.open(id, thing, Some(on), devices) {
+            Some(wish) => switch(wish, on, false, devices, now),
+            None => Vec::new(),
+        }
+    }
+
+    /// The device shall do this by itself, or nothing any more.
+    pub fn keep_rule(
+        &mut self,
+        id: u32,
+        output: ThingId,
+        [rule, instead_of]: [Option<OutputRule>; 2],
+        devices: &mut Devices,
+        now: Duration,
+    ) -> Vec<Output> {
+        self.rule(id, output, devices, |device, asker, output| {
+            device.keep_rule(asker, output, rule, instead_of, now)
+        })
+    }
+
+    /// The rule of this output counts again.
+    pub fn resume(
+        &mut self,
+        id: u32,
+        output: ThingId,
+        devices: &mut Devices,
+        now: Duration,
+    ) -> Vec<Output> {
+        self.rule(id, output, devices, |device, asker, output| {
+            device.ask(asker, Wish::Resume(output.into()), now)
+        })
+    }
+
+    fn rule(
+        &mut self,
+        id: u32,
+        output: ThingId,
+        devices: &mut Devices,
+        ask: impl FnOnce(&mut Device, Asker, &str) -> Outcome,
+    ) -> Vec<Output> {
+        let Some(wish) = self.open(id, output, None, devices) else {
+            return Vec::new();
+        };
+        let asker = Asker::Control(wish.number);
+        devices.with(wish.device, |device| ask(device, asker, &wish.thing.name))
+    }
+
+    /// `None` if it has its answer already.
+    fn open(
+        &mut self,
+        id: u32,
+        thing: ThingId,
+        on: Option<bool>,
+        devices: &Devices,
+    ) -> Option<&Open> {
         let mut all = devices.all.iter();
         let device = all.find(|one| one.owner == thing.owner && one.has_thing(&thing.name));
         let device = match device {
@@ -272,21 +346,19 @@ impl Control {
             Ok(device) => device,
             Err(problem) => {
                 self.refuse(id, problem);
-                return Vec::new();
+                return None;
             }
         };
         self.count = self.count.wrapping_add(1) & !ANOTHER;
-        let wish = Open {
+        self.wishes.push(Open {
             number: self.count | if self.is_another { ANOTHER } else { 0 },
             id,
             device,
             thing,
             on,
             asked: None,
-        };
-        let outputs = switch(&wish, false, devices, now);
-        self.wishes.push(wish);
-        outputs
+        });
+        self.wishes.last()
     }
 
     pub fn refuse(&mut self, id: u32, problem: ControlProblem) {
@@ -311,10 +383,9 @@ impl Control {
         };
         wish.asked = None;
         outputs.push(Output::Chat(DevicesEvent::Question(None)));
-        if agreed {
-            outputs.extend(switch(wish, true, devices, now));
-        } else {
-            self.fail(number, ControlProblem::Declined);
+        match wish.on.filter(|_| agreed) {
+            Some(on) => outputs.extend(switch(wish, on, true, devices, now)),
+            None => self.fail(number, ControlProblem::Declined),
         }
         outputs
     }
@@ -325,7 +396,13 @@ impl Control {
         let mut outputs = Vec::new();
         for (number, result) in core::mem::take(&mut self.results) {
             match result {
-                Ok(on) => self.end(number, |id| ControlEvent::Switched { id, on }),
+                Ok(Answer::Is(on)) => self.end(number, |id| ControlEvent::Switched { id, on }),
+                Ok(Answer::Ruled) => self.end(number, |id| ControlEvent::Ruled { id }),
+                Ok(Answer::OtherRule) => self.fail(number, ControlProblem::Changed),
+                // Nobody is asked whether a device may do harm by itself.
+                Err(DeviceProblem::Consent) if self.is_about_rule(number) => {
+                    self.fail(number, ControlProblem::NotAllowed);
+                }
                 Err(DeviceProblem::Consent) => {
                     outputs.extend(self.ask(number, devices, now));
                 }
@@ -401,12 +478,31 @@ impl Control {
             thing: wish.thing.clone(),
             device: wish.device,
             function: wish.thing.name.clone(),
-            on: wish.on,
+            on: wish.on?,
         })
     }
 
+    fn is_about_rule(&self, number: u32) -> bool {
+        let mut wishes = self.wishes.iter();
+        wishes.any(|wish| wish.number == number && wish.on.is_none())
+    }
+
     fn fail(&mut self, number: u32, problem: ControlProblem) {
+        if problem == ControlProblem::Unconfirmed && self.is_about_rule(number) {
+            return self.doubt(number);
+        }
         self.end(number, |id| ControlEvent::Failed { id, problem });
+    }
+
+    /// Nobody knows which rule the output has. Automation forgets it with this answer, so
+    /// the next word about it comes after that, also if it is the same as before.
+    fn doubt(&mut self, number: u32) {
+        if let Some(at) = self.wishes.iter().position(|wish| wish.number == number) {
+            let wish = self.wishes.remove(at);
+            self.rules.forget(&wish.thing);
+            self.stale.insert(wish.device.0);
+            self.refuse(wish.id, ControlProblem::Unconfirmed);
+        }
     }
 
     /// A wish of an earlier Automation has no answer.
@@ -429,10 +525,16 @@ impl Control {
 }
 
 /// The device checks the rules now and again right before it gets the message.
-fn switch(wish: &Open, agreed: bool, devices: &mut Devices, now: Duration) -> Vec<Output> {
+fn switch(
+    wish: &Open,
+    on: bool,
+    agreed: bool,
+    devices: &mut Devices,
+    now: Duration,
+) -> Vec<Output> {
     let what = Wish::Switch {
         function: wish.thing.name.clone(),
-        on: wish.on,
+        on,
         agreed,
     };
     let asker = Asker::Control(wish.number);
@@ -456,6 +558,8 @@ fn reason(problem: &DeviceProblem) -> ControlProblem {
         DeviceProblem::Unconfirmed => ControlProblem::Unconfirmed,
         DeviceProblem::Busy => ControlProblem::Busy,
         DeviceProblem::Passive => ControlProblem::Passive,
+        DeviceProblem::OldFirmware => ControlProblem::TooOld,
+        DeviceProblem::Refused(Refusal::TooManyRules) => ControlProblem::Full,
         // The others are about setup and firmware.
         _ => ControlProblem::Refused,
     }

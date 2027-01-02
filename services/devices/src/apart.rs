@@ -5,9 +5,9 @@
 //! encrypted and only a member of the unit can have sent it. The two can have different
 //! versions, so everything here keeps its form, and new ones stand at the end.
 
-use alloc::vec::Vec;
+use alloc::{boxed::Box, vec::Vec};
 use core::time::Duration;
-use evolos_protocol::{ControlEvent, NotKept, Question, ThingId};
+use evolos_protocol::{ControlEvent, NotKept, OutputRule, Question, ThingId};
 use serde::{Deserialize, Serialize};
 
 /// More events are not on their way at once, so a slow network piles up nothing.
@@ -60,6 +60,23 @@ pub enum ToLeader {
     /// [`ToLeader::Sensors`]: this EvolOS knows [`ControlEvent::Device`] and
     /// [`ControlEvent::DeviceGone`].
     Names { stream: u32 },
+    /// Comes before the [`ToLeader::Begin`] with the same number as well: this EvolOS
+    /// knows the word with the same name from the other side, [`ControlEvent::Rule`] and
+    /// [`ControlEvent::Ruled`].
+    Rules { stream: u32 },
+    /// As [`evolos_protocol::ControlRequest::KeepRule`], with the new rule and the one
+    /// before. This and the next one only to whoever said [`FromLeader::Rules`].
+    KeepRule {
+        stream: u32,
+        id: u32,
+        output: ThingId,
+        rules: Box<[Option<OutputRule>; 2]>,
+    },
+    Resume {
+        stream: u32,
+        id: u32,
+        output: ThingId,
+    },
 }
 
 /// From the active manager to the EvolOS that runs Automation.
@@ -89,6 +106,8 @@ pub enum FromLeader {
         states: u32,
         result: Result<(), NotKept>,
     },
+    /// An answer to whoever said [`ToLeader::Rules`]: devices can get rules from there.
+    Rules { stream: u32 },
 }
 
 #[cfg(test)]

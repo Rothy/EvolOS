@@ -5,7 +5,7 @@ use evolos_device::{Function, Kind, Rights};
 pub use evolos_protocol::owner;
 use evolos_protocol::{DeviceProblem, DeviceThing, Said, Tag, ThingId, ThingKind};
 
-use super::{Asker, Device, Wish};
+use super::{Asker, Device, Known, Wish};
 use crate::desk::{NOBODY, is_of_another};
 
 /// A person sorts by this group of tags.
@@ -28,6 +28,12 @@ impl Device {
         // If the functions are others now, nobody reads these any more.
         let knows_states =
             is_active && self.is_connected && self.rights.observe && self.changed.is_none();
+        // It can have a rule of which Automation has to hear first.
+        let may_read = self.rights.observe && self.changed.is_none();
+        let waits_for = |known: &Known| {
+            let is_output = matches!(known.function.kind, Kind::Output { .. });
+            is_output && may_read && !known.was_asked
+        };
         let can_switch = is_active && self.rights.control && self.changed.is_none();
         let things = self.known.iter().filter_map(|known| {
             let kind = thing_kind(&known.function.kind)?;
@@ -44,7 +50,7 @@ impl Device {
                 room: room.clone(),
                 on: last.map(|(on, _)| on),
                 measured: last.map(|(_, at)| at).filter(|_| known.on.is_none()),
-                is_reached: is_active && self.is_connected,
+                is_reached: is_active && self.is_connected && !waits_for(known),
                 may_switch: can_switch && kind == ThingKind::Output,
             })
         });

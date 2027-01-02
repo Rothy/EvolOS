@@ -70,8 +70,8 @@ pub(crate) struct Draft {
     pub passphrase: Editor,
     /// The device could take another connection when the dialog opened. What a person wrote
     /// about it stays also if the device goes away.
-    wires: bool,
-    sort: Sort,
+    pub wires: bool,
+    pub sort: Sort,
     active_low: bool,
     safe: bool,
     pull: Pull,
@@ -301,6 +301,12 @@ impl Devices {
         // Whoever clicks needs no place for the keyboard.
         let uses_keyboard = self.focus.take().is_some();
         self.focus = self.opener.filter(|_| is_open && uses_keyboard);
+    }
+
+    /// A sentence or the AI opened the dialog, and nobody was on a button. After it, the Tab
+    /// key begins anew.
+    pub fn opened_by_words(&mut self) {
+        self.opener = None;
     }
 
     fn save_name(&mut self) -> Result<(), String> {

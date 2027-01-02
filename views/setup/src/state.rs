@@ -94,6 +94,7 @@ pub struct Setup {
     pub consents: Consents,
     pub(crate) updates: Updates,
     pub(crate) sound: Sound,
+    pub(crate) kiosk: crate::kiosk::Kiosk,
     pub(crate) parts: Parts,
     pub(crate) before: Option<Before>,
     /// The user was done with Setup, now or before an earlier start.
@@ -173,6 +174,7 @@ impl Default for Setup {
             consents: Consents::default(),
             updates: Updates::default(),
             sound: Sound::default(),
+            kiosk: crate::kiosk::Kiosk::default(),
             parts: Parts::default(),
             before: None,
             is_finished: false,
@@ -419,6 +421,8 @@ impl Setup {
             Some(Setting::Share(part, consent)) => self.consents.set(part, consent),
             Some(Setting::Updates(mode)) => self.set_update_mode(mode, false),
             Some(Setting::Sound(loudness)) => self.restore_loudness(loudness),
+            Some(Setting::Kiosk(view)) => self.restore_kiosk(view),
+            Some(Setting::HiddenViews(views)) => self.restore_hidden_views(views),
             Some(Setting::Part(part, is_here)) => self.parts.restore(part, is_here),
             Some(Setting::DriverList(number)) => self.updates.driver_list = number,
             None => {}

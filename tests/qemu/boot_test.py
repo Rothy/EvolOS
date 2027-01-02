@@ -23,6 +23,8 @@ from automation import replace_automation, use_automation, with_intruder  # noqa
 from build import CELLS as ALL_CELLS  # noqa: E402
 from build import build_system  # noqa: E402
 from chain_model import write_gguf  # noqa: E402
+from choose import MusicNetwork, choose_by_name, name_a_device  # noqa: E402
+from choose import call as choose_call  # noqa: E402
 from devices import NEW_FIRMWARE, install_firmware, pair_over_usb, start_paired, switch_light, use_device  # noqa: E402
 from failed import FAILED, report  # noqa: E402
 from fake_camera import FakeCamera  # noqa: E402
@@ -45,6 +47,7 @@ from no_screen import NO_SCREEN, without_screen  # noqa: E402
 from old_devices import NEW_BOARD, make_helper  # noqa: E402
 from page_login import sign_in, sign_in_again  # noqa: E402
 from page_script import allow_scripts, find_scripts  # noqa: E402
+from on_device import leave_it_to_device  # noqa: E402
 from plans import carry_out  # noqa: E402
 from sensors import shorten_minutes, watch_freezer  # noqa: E402
 from introduction import introduce_devices  # noqa: E402
@@ -232,6 +235,11 @@ class Picture:
     def shows_setup(self) -> bool:
         """The open section is as high as the screen."""
         return self.color(self.width // 2, 3) == RAISED
+
+    def shows_question_above_view(self) -> bool:
+        """Its box is bright, and the section behind it is dark."""
+        inside = (self.width - QUESTION[0]) // 2 + 10
+        return not self.shows_setup() and self.color(inside, (self.height - STRIP) // 2) == RAISED
 
     def shows_chat(self) -> bool:
         """At the start the screen is empty until EvolOS knows whether there are keys,
@@ -673,10 +681,13 @@ def open_ready_made(guest: Guest, person: Person) -> None:
     assert person.look().answer_lines() >= len(TASKS)
 
 
-def choose_strong_model(guest: Guest, person: Person, server: ModelServer) -> None:
+def choose_strong_model(guest: Guest, person: Person, server: ModelServer, is_new: bool = True) -> None:
     guest.expect("model ready", BOOT_TIMEOUT)
     guest.expect("[network] Online", BOOT_TIMEOUT)
-    person.finish_setup()
+    if is_new:
+        person.finish_setup()
+    else:
+        person.wait_for_chat()
     before = person.look()
     log = len(guest.output)
     person.ask("find models")
@@ -1014,6 +1025,16 @@ def use_own_driver(guest: Guest, person: Person, network: FakeNetwork) -> None:
     log = guest.expect("[driver 1] The slot is empty.", BOOT_TIMEOUT)
     guest.expect("[network] Online", BOOT_TIMEOUT)
     person.wait_for_chat()
+    # The model can only name the device. Setup asks, and the person says no.
+    server = network.server
+    server.first = [choose_call("remove_driver", "ccid")]
+    person.ask("I do not need the one for the cards any more")
+    person.wait("the question of Setup", Picture.shows_question_above_view)
+    person.look()
+    guest.key("ret")
+    person.close_setup()
+    assert "saved a view" not in guest.output, "the driver stays"
+
     person.ask("show hardware")
     person.wait("EvolOS Setup", Picture.shows_setup)
     person.look()
@@ -1942,6 +1963,18 @@ SCENES = [
         lambda: FakeNetwork(server=ModelServer(REMOTE_LIST)),
     ),
     (
+        "plays a song and removes a model whose names a stronger model says, the last only after a yes",
+        choose_by_name,
+        {"answer": LIST},
+        lambda: MusicNetwork(REMOTE_LIST),
+    ),
+    (
+        "opens and renames a device whose name a stronger model says, and removes it only after a yes",
+        name_a_device,
+        {"answer": LIST},
+        lambda: FakeNetwork(server=ModelServer(REMOTE_LIST), device=FakeDevice()),
+    ),
+    (
         "answers a question about the open view, uses it and changes it",
         ask_in_view,
         {"answer": LIST},
@@ -2042,6 +2075,12 @@ SCENES = [
     (
         "carries out what a person wrote, at a time and when a window opens",
         carry_out,
+        None,
+        lambda: FakeNetwork(device=FakeDevice(parts="window")),
+    ),
+    (
+        "leaves an automation to its device, which goes on while EvolOS is off",
+        leave_it_to_device,
         None,
         lambda: FakeNetwork(device=FakeDevice(parts="window")),
     ),
@@ -2257,14 +2296,14 @@ def play(name: str, scene: Callable, guest: Guest, folder: Path, *more: object) 
         guest.stop()
 
 
-# Every other scene, because those that take long are next to each other.
-HALVES = ("1/2", "2/2")
+# Every third scene, because those that take long are next to each other.
+THIRDS = ("1/3", "2/3", "3/3")
 
 
 def run(*parts: str) -> None:
-    """Plays all scenes, or those with one of these parts in their name. `1/2` and `2/2` play one half of all."""
-    if len(parts) == 1 and parts[0] in HALVES:
-        scenes = SCENES[HALVES.index(parts[0]) :: len(HALVES)]
+    """Plays all scenes, or those with one of these parts in their name. `1/3` to `3/3` play one third of all."""
+    if len(parts) == 1 and parts[0] in THIRDS:
+        scenes = SCENES[THIRDS.index(parts[0]) :: len(THIRDS)]
     else:
         scenes = [scene for scene in SCENES if not parts or any(part in scene[0] for part in parts)]
     if not scenes:

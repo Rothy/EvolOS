@@ -3,7 +3,7 @@
 
 use alloc::{format, string::String, vec::Vec};
 
-use crate::{Consent, has_one_of, ordered, says, words};
+use crate::{Consent, Subject, has_one_of, ordered, says, words};
 
 pub const DO: &str = "do";
 
@@ -23,6 +23,33 @@ pub enum JobId {
     StopModel,
     OnlyThisPc,
     NewChat,
+    ShowUnit,
+    FindUnits,
+    TakeOver,
+    AutomationHere,
+    LeaveUnit,
+    EndUnit,
+    StopDriver,
+    GoOnDriver,
+    DriverAgain,
+    StopAnalysis,
+    GoOnAnalysis,
+    MakeHelper,
+    OtherHelper,
+    ForgetAnalysis,
+    LookForModels,
+    PairUsb,
+    LookAtUsb,
+    ShowDevicesWifi,
+    ChangeDevicesWifi,
+    GroupWifi,
+    RemoveDevicesWifi,
+    MoveDevices,
+    StopMoving,
+    TagDevices,
+    StopPairing,
+    OpenAgain,
+    CrashChat,
 }
 
 #[derive(Debug)]
@@ -30,6 +57,8 @@ pub struct Job {
     pub id: JobId,
     /// In a call.
     pub name: &'static str,
+    /// Where a model looks it up. Without one, it knows it from the start.
+    pub subject: Option<Subject>,
     /// For a model.
     pub description: &'static str,
     pub consent: Consent,
@@ -51,10 +80,39 @@ const UPDATE: &[&str] = &[
     "neueste",
 ];
 
-pub static JOBS: [Job; 14] = [
+const UNIT: &[&str] = &[
+    "unit",
+    "units",
+    "einheit",
+    "device",
+    "gerät",
+    "geräte",
+    "automation",
+];
+
+const DRIVER: &[&str] = &["driver", "treiber", "workshop", "werkstatt"];
+
+const OLD: &[&str] = &[
+    "upcycling",
+    "device",
+    "gerät",
+    "analysis",
+    "analyse",
+    "photos",
+    "fotos",
+    "helper",
+    "helfer",
+];
+
+const GROUPS: &[&str] = &[
+    "device", "gerät", "group", "gruppe", "sensor", "lamp", "light", "licht", "wifi", "wi", "wlan",
+];
+
+pub static JOBS: [Job; 41] = [
     Job {
         id: JobId::PlayMusic,
         name: "play_music",
+        subject: None,
         description: "goes on with the paused song",
         consent: Consent::ForOthers,
         phrases: &[
@@ -68,6 +126,7 @@ pub static JOBS: [Job; 14] = [
     Job {
         id: JobId::PauseMusic,
         name: "pause_music",
+        subject: None,
         description: "stops the song until it goes on",
         consent: Consent::ForOthers,
         phrases: &[
@@ -95,6 +154,7 @@ pub static JOBS: [Job; 14] = [
     Job {
         id: JobId::NextSong,
         name: "next_song",
+        subject: None,
         description: "plays the next song",
         consent: Consent::ForOthers,
         phrases: &[
@@ -109,6 +169,7 @@ pub static JOBS: [Job; 14] = [
     Job {
         id: JobId::PreviousSong,
         name: "previous_song",
+        subject: None,
         description: "plays the song before",
         consent: Consent::ForOthers,
         phrases: &[
@@ -122,6 +183,7 @@ pub static JOBS: [Job; 14] = [
     Job {
         id: JobId::TestSound,
         name: "test_sound",
+        subject: None,
         description: "plays a short melody to test the speakers",
         consent: Consent::ForOthers,
         phrases: &[
@@ -147,6 +209,7 @@ pub static JOBS: [Job; 14] = [
     Job {
         id: JobId::CheckClock,
         name: "check_clock",
+        subject: None,
         description: "gets the right time from the internet",
         consent: Consent::Never,
         phrases: &[
@@ -161,6 +224,7 @@ pub static JOBS: [Job; 14] = [
     Job {
         id: JobId::FindUpdate,
         name: "find_update",
+        subject: None,
         description: "looks for a new version of EvolOS",
         consent: Consent::ForOthers,
         phrases: &[
@@ -178,6 +242,7 @@ pub static JOBS: [Job; 14] = [
     Job {
         id: JobId::InstallUpdate,
         name: "install_update",
+        subject: None,
         description: "installs the new version of EvolOS",
         consent: Consent::Always,
         phrases: &[
@@ -197,6 +262,7 @@ pub static JOBS: [Job; 14] = [
     Job {
         id: JobId::StopUpdate,
         name: "stop_update",
+        subject: None,
         description: "stops loading the new version of EvolOS",
         consent: Consent::ForOthers,
         phrases: &[
@@ -210,15 +276,13 @@ pub static JOBS: [Job; 14] = [
     Job {
         id: JobId::LeaveWifi,
         name: "leave_wifi",
+        subject: None,
         description: "disconnects from the Wi-Fi",
         consent: Consent::Always,
         phrases: &[
             "leave wifi",
-            "leave wi fi",
             "disconnect wifi",
-            "disconnect wi fi",
             "disconnect from wifi",
-            "disconnect from wi fi",
             "trenne wlan",
             "wlan trennen",
             "verlasse wlan",
@@ -228,6 +292,7 @@ pub static JOBS: [Job; 14] = [
     Job {
         id: JobId::GetModel,
         name: "get_model",
+        subject: Some(Subject::Models),
         description: "downloads the AI model that fits this computer best, after the user agreed",
         // Its page asks and says how much has to be loaded.
         consent: Consent::Never,
@@ -243,6 +308,7 @@ pub static JOBS: [Job; 14] = [
     Job {
         id: JobId::StopModel,
         name: "stop_model",
+        subject: Some(Subject::Models),
         description: "stops the download of an AI model",
         consent: Consent::ForOthers,
         phrases: &[
@@ -256,6 +322,7 @@ pub static JOBS: [Job; 14] = [
     Job {
         id: JobId::OnlyThisPc,
         name: "only_this_computer",
+        subject: Some(Subject::Models),
         description: "lets only the AI model on this computer answer, no other one",
         consent: Consent::ForOthers,
         phrases: &["use only pc", "use only computer", "nur dieser pc"],
@@ -264,7 +331,8 @@ pub static JOBS: [Job; 14] = [
     Job {
         id: JobId::NewChat,
         name: "new_chat",
-        description: "forgets this conversation and starts a new one, after the user agreed",
+        subject: None,
+        description: "starts a new conversation, after the user agreed",
         // It asks by itself if there is something to forget.
         consent: Consent::Never,
         phrases: &[
@@ -275,6 +343,309 @@ pub static JOBS: [Job; 14] = [
             "neues gespräch",
         ],
         words: &["chat", "conversation", "gespräch", "unterhaltung"],
+    },
+    Job {
+        id: JobId::ShowUnit,
+        name: "show_unit",
+        subject: Some(Subject::Unit),
+        description: "shows the unit of this computer, or starts one",
+        // Its page asks.
+        consent: Consent::Never,
+        phrases: &[
+            "unit",
+            "start unit",
+            "start new unit",
+            "einheit",
+            "starte einheit",
+            "gründe einheit",
+            "einheit gründen",
+        ],
+        words: UNIT,
+    },
+    Job {
+        id: JobId::FindUnits,
+        name: "find_units",
+        subject: Some(Subject::Unit),
+        description: "looks for units that this computer can join",
+        consent: Consent::Never,
+        phrases: &[
+            "join unit",
+            "find units",
+            "einheit beitreten",
+            "suche einheiten",
+        ],
+        words: UNIT,
+    },
+    Job {
+        id: JobId::TakeOver,
+        name: "take_over_devices",
+        subject: Some(Subject::Unit),
+        description: "lets this computer keep the list of the devices, after the user agreed",
+        consent: Consent::Never,
+        phrases: &[
+            "take over devices",
+            "take over unit",
+            "übernimm geräte",
+            "geräte übernehmen",
+        ],
+        words: UNIT,
+    },
+    Job {
+        id: JobId::AutomationHere,
+        name: "run_automation_here",
+        subject: Some(Subject::Unit),
+        description: "brings Automation back from another computer to this one",
+        consent: Consent::ForOthers,
+        phrases: &["run automation here", "automation hier"],
+        words: UNIT,
+    },
+    Job {
+        id: JobId::LeaveUnit,
+        name: "leave_unit",
+        subject: Some(Subject::Unit),
+        description: "takes this computer out of the unit",
+        consent: Consent::Always,
+        phrases: &["leave unit", "verlasse einheit", "einheit verlassen"],
+        words: UNIT,
+    },
+    Job {
+        id: JobId::EndUnit,
+        name: "end_unit",
+        subject: Some(Subject::Unit),
+        description: "ends the unit for all its computers",
+        consent: Consent::Always,
+        phrases: &["end unit", "beende einheit", "einheit beenden"],
+        words: UNIT,
+    },
+    Job {
+        id: JobId::StopDriver,
+        name: "stop_building_driver",
+        subject: Some(Subject::Drivers),
+        description: "stops building the driver that the workshop works on",
+        consent: Consent::ForOthers,
+        phrases: &[
+            "stop building driver",
+            "treiberbau stoppen",
+            "stoppe treiberbau",
+        ],
+        words: DRIVER,
+    },
+    Job {
+        id: JobId::GoOnDriver,
+        name: "continue_driver",
+        subject: Some(Subject::Drivers),
+        description: "goes on with the driver that the workshop works on",
+        consent: Consent::Always,
+        phrases: &[
+            "continue driver",
+            "continue building driver",
+            "treiber weiterbauen",
+        ],
+        words: DRIVER,
+    },
+    Job {
+        id: JobId::DriverAgain,
+        name: "start_driver_over",
+        subject: Some(Subject::Drivers),
+        description: "begins to build the driver in the workshop again from the start",
+        consent: Consent::Always,
+        phrases: &["start driver over", "treiber neu bauen"],
+        words: DRIVER,
+    },
+    Job {
+        id: JobId::StopAnalysis,
+        name: "stop_upcycling",
+        subject: Some(Subject::OldDevice),
+        description: "stops the AI that looks at the old device",
+        consent: Consent::ForOthers,
+        phrases: &[
+            "stop upcycling",
+            "stop analysis",
+            "analyse stoppen",
+            "stoppe analyse",
+        ],
+        words: OLD,
+    },
+    Job {
+        id: JobId::GoOnAnalysis,
+        name: "continue_upcycling",
+        subject: Some(Subject::OldDevice),
+        description: "goes on with the old device: tries again, or looks for new photos",
+        // No driver starts by this, so what somebody just asked for needs no card. The AI in the
+        // cloud works again, as it does for each question.
+        consent: Consent::ForOthers,
+        phrases: &[
+            "continue upcycling",
+            "continue analysis",
+            "look for new photos",
+            "analyse fortsetzen",
+            "suche neue fotos",
+        ],
+        words: OLD,
+    },
+    Job {
+        id: JobId::MakeHelper,
+        name: "make_helper",
+        subject: Some(Subject::OldDevice),
+        description: "makes the board at USB the helper that measures, or updates it",
+        consent: Consent::Always,
+        phrases: &["make helper", "update helper", "helfer einrichten"],
+        words: OLD,
+    },
+    Job {
+        id: JobId::OtherHelper,
+        name: "use_other_helper",
+        subject: Some(Subject::OldDevice),
+        description: "uses the other helper",
+        consent: Consent::ForOthers,
+        phrases: &["use other helper", "anderen helfer nutzen"],
+        words: OLD,
+    },
+    Job {
+        id: JobId::ForgetAnalysis,
+        name: "forget_old_device",
+        subject: Some(Subject::OldDevice),
+        description: "forgets the old device, so that another one can begin",
+        consent: Consent::Always,
+        phrases: &["forget old device", "altes gerät vergessen"],
+        words: OLD,
+    },
+    Job {
+        id: JobId::LookForModels,
+        name: "look_for_cloud_models",
+        subject: Some(Subject::Models),
+        description: "asks Microsoft Foundry again which AI models the user has there",
+        consent: Consent::ForOthers,
+        phrases: &[
+            "look for cloud models",
+            "look for foundry models",
+            "suche cloud modelle",
+        ],
+        words: &["model", "models", "modell", "cloud", "foundry"],
+    },
+    Job {
+        id: JobId::PairUsb,
+        name: "pair_usb_device",
+        subject: Some(Subject::DeviceParts),
+        description: "pairs the device at USB, after the user agreed",
+        consent: Consent::Never,
+        phrases: &["pair device", "pair usb device", "gerät koppeln"],
+        words: &["device", "gerät", "usb"],
+    },
+    Job {
+        id: JobId::LookAtUsb,
+        name: "look_at_usb_device",
+        subject: Some(Subject::DeviceParts),
+        description: "finds out what the device at USB is, which can restart it",
+        consent: Consent::Always,
+        phrases: &[
+            "look at usb device",
+            "find out usb device",
+            "usb gerät erkennen",
+        ],
+        words: &["device", "gerät", "usb"],
+    },
+    // The view of the devices asks before anything moves.
+    Job {
+        id: JobId::ShowDevicesWifi,
+        name: "show_devices_wifi",
+        subject: Some(Subject::DeviceGroups),
+        description: "shows which Wi-Fi the devices use",
+        consent: Consent::Never,
+        phrases: &["wifi of devices", "devices wifi", "wlan geräte"],
+        words: GROUPS,
+    },
+    Job {
+        id: JobId::ChangeDevicesWifi,
+        name: "change_devices_wifi",
+        subject: Some(Subject::DeviceGroups),
+        description: "opens the choice of another Wi-Fi for all devices",
+        consent: Consent::Never,
+        phrases: &[
+            "change wifi of devices",
+            "change wifi for devices",
+            "anderes wlan für geräte",
+        ],
+        words: GROUPS,
+    },
+    Job {
+        id: JobId::GroupWifi,
+        name: "set_group_wifi",
+        subject: Some(Subject::DeviceGroups),
+        description: "opens the choice of a group of devices that gets its own Wi-Fi",
+        consent: Consent::Never,
+        phrases: &[
+            "another wifi for group",
+            "change wifi of group",
+            "anderes wlan für gruppe",
+        ],
+        words: GROUPS,
+    },
+    Job {
+        id: JobId::RemoveDevicesWifi,
+        name: "remove_devices_wifi",
+        subject: Some(Subject::DeviceGroups),
+        description: "asks whether devices should no longer have a chosen Wi-Fi",
+        consent: Consent::Never,
+        phrases: &["remove wifi of devices", "remove wifi of group"],
+        words: GROUPS,
+    },
+    Job {
+        id: JobId::MoveDevices,
+        name: "move_devices",
+        subject: Some(Subject::DeviceGroups),
+        description: "asks whether the devices that are not in their Wi-Fi should move there",
+        consent: Consent::Never,
+        phrases: &["move devices", "geräte umziehen"],
+        words: GROUPS,
+    },
+    Job {
+        id: JobId::StopMoving,
+        name: "stop_moving_devices",
+        subject: Some(Subject::DeviceGroups),
+        description: "moves no other device to the new Wi-Fi",
+        consent: Consent::ForOthers,
+        phrases: &["stop moving devices", "umzug geräte stoppen"],
+        words: GROUPS,
+    },
+    Job {
+        id: JobId::TagDevices,
+        name: "tag_devices",
+        subject: Some(Subject::DeviceGroups),
+        description: "opens the dialog that gives all devices in the list a tag",
+        consent: Consent::Never,
+        phrases: &["tag devices", "geräte taggen"],
+        words: GROUPS,
+    },
+    Job {
+        id: JobId::StopPairing,
+        name: "stop_pairing",
+        subject: Some(Subject::DeviceParts),
+        description: "ends the pairing that runs now",
+        consent: Consent::ForOthers,
+        phrases: &["stop pairing", "cancel pairing", "koppeln abbrechen"],
+        words: &["pair", "pairing", "koppeln", "kopplung", "device", "gerät"],
+    },
+    Job {
+        id: JobId::OpenAgain,
+        name: "open_again",
+        subject: Some(Subject::Cells),
+        description: "opens the view on the screen again that stopped or did not open",
+        consent: Consent::ForOthers,
+        // "Open again" would leave only "again", which can mean everything.
+        phrases: &["view again", "connect again", "ansicht erneut"],
+        words: &[
+            "again", "erneut", "nochmal", "wieder", "view", "ansicht", "restart",
+        ],
+    },
+    Job {
+        id: JobId::CrashChat,
+        name: "crash_chat",
+        subject: Some(Subject::Cells),
+        description: "crashes the chat on purpose, to show that EvolOS keeps running",
+        consent: Consent::Always,
+        phrases: &["crash chat", "chat abstürzen lassen"],
+        words: &["crash", "abstürz", "absturz"],
     },
 ];
 
@@ -290,15 +661,18 @@ impl JobId {
     }
 }
 
-/// For the enumeration of a tool.
-pub(crate) fn names() -> String {
-    let names = JOBS.iter().map(|one| format!("\"{}\"", one.name));
+pub(crate) fn about(subject: Option<Subject>) -> impl Iterator<Item = &'static Job> {
+    JOBS.iter().filter(move |one| one.subject == subject)
+}
+
+/// For the enumeration of a tool, of one subject or of none.
+pub(crate) fn names(subject: Option<Subject>) -> String {
+    let names = about(subject).map(|one| format!("\"{}\"", one.name));
     names.collect::<Vec<_>>().join(", ")
 }
 
-pub(crate) fn descriptions() -> String {
-    let all = JOBS.iter();
-    let all = all.map(|one| format!("{}: {}", one.name, one.description));
+pub(crate) fn descriptions(subject: Option<Subject>) -> String {
+    let all = about(subject).map(|one| format!("{}: {}", one.name, one.description));
     all.collect::<Vec<_>>().join(". ")
 }
 

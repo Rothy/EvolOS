@@ -94,7 +94,9 @@ impl Automation {
         } else {
             self.draw_list(&mut scene, whole);
         }
-        draw_close(&mut scene, whole);
+        if !self.net.own.is_kiosk {
+            draw_close(&mut scene, whole);
+        }
         let Drawn { items, hits, stops } = scene.finish();
         (self.hits, self.stops) = (hits, stops);
         items

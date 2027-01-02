@@ -119,7 +119,6 @@ impl Analysis {
     /// shows what is there.
     pub fn open(&mut self, device: &str) {
         self.leave_page();
-        self.usb.open();
         self.wish = cut(device.trim()).into();
     }
 

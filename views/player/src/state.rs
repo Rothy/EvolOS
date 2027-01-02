@@ -1,6 +1,6 @@
 //! What the view knows and what a person does in it, without drawing it.
 
-use alloc::{string::String, vec::Vec};
+use alloc::{format, string::String, vec::Vec};
 use core::mem::{replace, take};
 use evolos_actions::Layout;
 use evolos_elements::{
@@ -8,6 +8,7 @@ use evolos_elements::{
     field::Limits,
     flow::{Scroll, Stop, is_at_end, next_stop},
     font::Fonts,
+    names::same_letters,
     paint::Rect,
     scene::hit_at,
 };
@@ -19,7 +20,7 @@ use evolos_setup::keyboard;
 
 use crate::{
     shown::{found, is_same, sort, title},
-    wish::Wish,
+    wish::{Wish, wish},
 };
 
 /// Letters in the search.
@@ -427,6 +428,47 @@ impl Player {
             Wish::Skip(by) => self.jump(self.position().saturating_add_signed(by)),
         }
         Ok(())
+    }
+
+    /// Where this time is in the open music, in milliseconds.
+    pub fn time_called(&self, name: &str) -> Result<u64, &'static str> {
+        if self.open.is_none() {
+            return Err("Open some music first.");
+        }
+        let to = match wish(&format!("jump to {name}"), true) {
+            Some(Wish::Jump(to)) => to,
+            _ => return Err("Say the time as minutes and seconds, such as 1:30."),
+        };
+        match self.length() {
+            None => Err("EvolOS cannot jump in this music."),
+            Some(length) if to > length => Err("This music is shorter."),
+            Some(_) => Ok(to),
+        }
+    }
+
+    /// Whether the list of the music is here. The first time, it has to be looked for.
+    pub fn knows_files(&self) -> bool {
+        self.is_wanted && !self.is_searching
+    }
+
+    /// The number and the title of the music with this name, or else with these words.
+    pub fn called(&self, name: &str) -> Option<(u32, String)> {
+        if name.trim().is_empty() {
+            return None;
+        }
+        let fits = |file: &&OwnFile| same_letters(title(file), name.trim()).is_eq();
+        let exact = self.files.iter().find(fits);
+        let file = exact.or_else(|| self.files.get(*found(&self.files, name).first()?))?;
+        Some((file.number, title(file).into()))
+    }
+
+    /// Plays the music with this number. False if it is gone.
+    pub fn play(&mut self, number: u32) -> bool {
+        let place = self.files.iter().position(|file| file.number == number);
+        if let Some(place) = place {
+            self.open(place);
+        }
+        place.is_some()
     }
 
     /// Whether some music has all these words in its name.

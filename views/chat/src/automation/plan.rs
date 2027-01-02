@@ -32,6 +32,12 @@ const NOT_SAVED: &str = "What is open here is not saved yet, so Cancel is enough
 const SELECT: &str = "Select the automation that you mean, then say it again.";
 /// In the empty line below the net.
 const SAY: &str = "Say what should happen, or ask why";
+/// Below the line in Automation, where most sentences need no model.
+pub(crate) const WITHOUT_MODEL: &str =
+    "Simple sentences work here. For everything else, EvolOS needs a model.";
+/// The words stay so that the person can change them.
+pub(crate) const NOT_SIMPLE: &str =
+    "Without a model, EvolOS does not understand this sentence. Say it more simply.";
 /// In the empty conversation above it.
 pub(crate) const SAY_MORE: &str = "Say what should happen by itself, such as \"Turn the hall light \
     off at 22:00\". Or ask why something is on.";
@@ -312,16 +318,17 @@ impl App {
         if is_here {
             self.asked_by_automation.talk.meant = self.automation.meant();
         }
+        let is_far = self.setup.models.writer.is_some();
+        let rooms = self.rooms_facts(if is_far { MUCH } else { LITTLE });
         let is_meant = is_here || talk.asks || may_be_plan(question);
         if !is_meant || !self.has_things() {
-            return String::new();
+            return rooms;
         }
-        let is_far = self.setup.models.writer.is_some();
         let net = self
             .automation
             .about_net(if is_far { MUCH } else { LITTLE });
-        let mut text = String::new();
-        if !is_here {
+        let mut text = rooms;
+        if !is_here && !self.are_rooms_open() {
             text += &framed("There is a view with my automations.", &net);
         }
         // A small model reads slowly, and "Why is this on?" needs no action.
@@ -337,7 +344,12 @@ impl App {
         let name = self.automation.selected_name();
         let name = name.filter(|_| self.is_net_open());
         let about = name.map(|name| say_about(&one_line(&name)));
-        about.into_iter().chain([SAY.into()])
+        let say = if self.are_rooms_open() {
+            super::rooms::SAY
+        } else {
+            SAY
+        };
+        about.into_iter().chain([say.into()])
     }
 
     pub(crate) fn forget_plan_talk(&mut self) {

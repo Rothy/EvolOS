@@ -9,8 +9,9 @@ mod dialogs;
 mod flow;
 #[cfg(test)]
 mod flow_tests;
+mod jobs;
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;
 #[cfg(test)]
 mod truth_tests;
 mod view;
@@ -216,7 +217,7 @@ impl Device {
     }
 
     /// Computers do not get their Wi-Fi from here.
-    fn has_rule(&self) -> bool {
+    pub(crate) fn has_rule(&self) -> bool {
         self.info.kind == DeviceKind::Embedded
     }
 
@@ -442,7 +443,7 @@ impl Devices {
     pub(crate) fn about_wifi(&self, act: Act) -> u64 {
         let text = |label: Label| self.words.text(label);
         match act {
-            Act::Choose(place) => key_of(&self.choices().get(place)),
+            Act::Choose(place) => key_of(&self.wifi_choices().get(place)),
             Act::Group(label) => key_of(&text(label)),
             Act::Change(label) | Act::Move(label) | Act::Retype(label) => {
                 let row = self.row_of(label);

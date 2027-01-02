@@ -6,7 +6,8 @@ use core::time::Duration;
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    ControlProblem, Harm, KnownPlan, MAX_DEVICES, NetDevice, Plan, Sensor, ThingId, ThingKind, Use,
+    ControlProblem, Harm, KnownPlan, MAX_DEVICES, NetDevice, Plan, RoomView, Sensor, ThingId,
+    ThingKind, Use,
 };
 
 /// Whoever receives more ignores them.
@@ -83,6 +84,17 @@ pub enum AutomationRequest {
     /// The IANA name of the time zone that a person chose, such as `Europe/Berlin`. Sent
     /// first on each channel and after every change. Automation remembers it.
     Zone(String),
+    /// A person wants to keep this view of the rooms, or changed the one with this number.
+    /// The answer is as for `Choose`.
+    SaveView {
+        id: u32,
+        number: Option<u32>,
+        view: RoomView,
+    },
+    RemoveView {
+        id: u32,
+        number: u32,
+    },
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -142,6 +154,14 @@ pub enum AutomationEvent {
     /// Sent for each device at the beginning, and after every change.
     NetDevice(NetDevice),
     NetDeviceGone([u8; 16]),
+    /// Sent for each view at the beginning, and after every change. Its net is there
+    /// before. Automation gives the number, and no other view gets it.
+    View {
+        number: u32,
+        view: RoomView,
+    },
+    /// Comes before `NetGone`, if it went with its net.
+    ViewGone(u32),
 }
 
 /// Whether the things of device management can be used.

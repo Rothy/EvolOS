@@ -8,27 +8,34 @@ buttons!(Action {
     Reach::Inside => Run(_), Device(_);
     Reach::Picture => Send, Stop, Cancel, Starter(_), Latest, ClosePanel, SelectCell(_), Write,
         Nothing, BackToChat, OpenChange, ToggleLine, ToggleFull, AnswerInstead, OpenChat,
-        ShowOffer(_), ShowPart(..), BackToOffers, ToggleRealSize;
+        ShowOffer(_), ShowPart(..), BackToOffers, ToggleRealSize, PreviousPage;
     Reach::Action("shut_down") => Power;
     Reach::Action("check_network") => CheckNetwork;
-    Reach::Action("make_tool") => Build;
+    Reach::Action("make_tool") => Build, TryAgain;
+    Reach::Action("choose") => EndCell(_);
     Reach::Action("change_view") => RepairView;
-    Reach::Action("open_view") => OpenView(_), OpenKept(_);
+    Reach::Action("open_view") => OpenView(_), OpenKept(_), OpenRooms(_);
     Reach::Action("show_devices") => OpenDevices;
-    // They answer an open question, give something away, or give a page more rights.
+    // They answer an open question, say that the person saw something, give something away, or
+    // decide what a page or another computer may do.
     Reach::Person => ForgetChat, Agree, ShareView(_), ChooseOffer(_), ChoosePart(..), Share,
-        AskForFiles, ToggleScripts, ToggleCookies;
-    Reach::Action("open_page") => Open(_), OpenModels, OpenKeys, OpenAutomation, OpenThings,
+        AskForFiles, ToggleScripts, ToggleCookies, FollowMove, SeeAlert, AskHere, AllowNothing;
+    Reach::Action("open_page") => Open(_), OpenModels, OpenKeys, OpenAutomation, OpenNow, OpenThings,
         OpenTasks, OpenMusic, OpenUpcycling, ShowViews, ToggleCells;
     Reach::Job(JobId::NewChat) => NewChat;
-    Reach::Missing => EndCell(_), Crash, TryAgain, BuildAnyway, ShowAlert, SeeAlert, OpenAgain,
-        FollowMove, PreviousPage, AskHere, AllowNothing;
+    Reach::Job(JobId::CrashChat) => Crash;
+    Reach::Job(JobId::OpenAgain) => OpenAgain;
+    Reach::Missing => BuildAnyway, ShowAlert;
 });
 
 buttons!(Act {
     Reach::Picture => Type, Write(_), Keeper;
-    Reach::Person => Unlock;
-    Reach::Missing => OtherWifi, Choose(_), Group(_), Stop, Show, Save, Rules;
+    // While the card asks, nobody can write to the chat, and it waits for an answer.
+    Reach::Person => Unlock, OtherWifi, Choose(_), Group(_);
+    Reach::Action("choose") => Show;
+    Reach::Action("open_page") => Save;
+    Reach::Job(JobId::ShowDevicesWifi) => Rules;
+    Reach::Job(JobId::StopPairing) => Stop;
 });
 
 // The AI starts after this page.
@@ -73,7 +80,7 @@ mod tests {
     /// AI cannot reach needs a good reason, see ADR 0079.
     /// The last one that was added installs and removes a part of EvolOS. The AI gets it with
     /// step 2 of ADR 0080.
-    const MISSING: usize = 126;
+    const MISSING: usize = 37;
 
     #[test]
     fn the_ai_loses_no_ability() {

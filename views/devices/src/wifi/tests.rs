@@ -22,7 +22,7 @@ use crate::{
 
 const SIZE: (i32, i32) = (1366, 4000);
 
-pub(super) fn key(number: usize) -> PublicKey {
+pub(crate) fn key(number: usize) -> PublicKey {
     let mut key = [7; 32];
     key[..8].copy_from_slice(&number.to_be_bytes());
     PublicKey(key)
@@ -76,7 +76,7 @@ pub(super) fn is_in(view: &mut Devices, number: usize, has: &str, state: MoveSta
     }));
 }
 
-pub(super) fn rules(view: &mut Devices, all: &[(&str, &str)]) {
+pub(crate) fn rules(view: &mut Devices, all: &[(&str, &str)]) {
     let rule = |(place, network): &(&str, &str)| WifiRule {
         place: (!place.is_empty()).then(|| tag(place)),
         network: WifiName(String::from(*network)),
@@ -102,7 +102,7 @@ pub(super) fn label(view: &mut Devices, text: &str) -> Label {
 }
 
 /// Two in "Home", one in its old Wi-Fi, and one in the garage with a Wi-Fi of its own.
-pub(super) fn house() -> Devices {
+pub(crate) fn house() -> Devices {
     let mut view = Devices::default();
     add(&mut view, 1, "Desk lamp", &["Room: Study"], "Home");
     add(&mut view, 2, "Hall light", &[], "Home");

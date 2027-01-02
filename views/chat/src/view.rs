@@ -1,7 +1,7 @@
 //! Arranges the elements of the chat.
 
 mod alert;
-mod cells;
+pub(crate) mod cells;
 mod question;
 
 use alloc::{
@@ -76,6 +76,9 @@ impl App {
             items.extend(self.draw_bar(&mut fonts));
             self.fonts = fonts;
             return items;
+        }
+        if self.is_kiosk() {
+            return self.draw_kiosk();
         }
         if !self.only_looks() {
             for open in &mut self.open {
@@ -160,6 +163,10 @@ impl App {
             View::Automation => {
                 self.automation.set_paired(self.paired());
                 self.automation.set_runs(self.runs());
+                if let Some(view) = self.automation.view_on_screens() {
+                    let (shown, has_passphrase) = (self.setup.shown(view), self.has_passphrase());
+                    self.automation.set_own_screen(shown, has_passphrase);
+                }
                 self.automation.view(fonts, size)
             }
             View::Tasks => {

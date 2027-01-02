@@ -280,6 +280,27 @@ fn a_crash_ends_only_the_view() {
     assert!(matches!(told(&effects, 0)[0], ToView::Open { .. }));
 }
 
+/// Somebody writes it in the line below the view.
+#[test]
+fn a_sentence_opens_a_view_again_that_stopped() {
+    let mut app = with_page();
+    caused(&mut app);
+    click(&mut app, Action::Write);
+    enter(&mut app, "open the view again");
+    let hint = app.hint.as_ref().map(|hint| hint.0.as_str());
+    assert_eq!(hint, Some("No view on the screen has stopped."));
+    assert_eq!(opened(&caused(&mut app)), [0; 0]);
+
+    app.view_lost(0);
+    caused(&mut app);
+    assert!(is_shown(&mut app, Action::OpenAgain));
+    click(&mut app, Action::Write);
+    enter(&mut app, "open the view again");
+    assert_eq!(opened(&caused(&mut app)), [0]);
+    assert!(!is_shown(&mut app, Action::OpenAgain));
+    assert!(app.messages.is_empty(), "no model hears of it");
+}
+
 #[test]
 fn a_connection_that_breaks_can_be_tried_again() {
     let mut app = connected();

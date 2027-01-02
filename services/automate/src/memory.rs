@@ -1,5 +1,5 @@
-//! What was wanted last from each thing, what each sensor is for, the groups, the nets and
-//! their plans. Device management saves it and gives it back after a restart or on another EvolOS. It is
+//! What was wanted last from each thing, what each sensor is for, the groups, the nets with
+//! their plans, and the views. Device management saves it and gives it back after a restart or on another EvolOS. It is
 //! only compared and switches nothing.
 
 use alloc::{
@@ -25,7 +25,8 @@ use crate::{
 const FORM: u8 = STATE_FORM;
 /// What a state does not have is left out as before there was any, so an older EvolOS
 /// beside this one can read it too.
-const FORM_WITHOUT_PLACES: u8 = 4;
+const FORM_WITHOUT_PLACES: u8 = 5;
+const FORM_WITHOUT_VIEWS: u8 = 4;
 const FORM_WITHOUT_NETS: u8 = 3;
 const FORM_WITHOUT_GROUPS: u8 = 2;
 const FORM_WITHOUT_PURPOSES: u8 = 1;
@@ -350,10 +351,10 @@ fn write(saved: &Saved) -> Vec<u8> {
     // Rules on devices come only from plans.
     let has_places = has_nets && !saved.places.is_empty();
     let written = if has_nets {
-        let form = if has_places {
-            FORM
-        } else {
-            FORM_WITHOUT_PLACES
+        let form = match (has_places, saved.planned.has_views()) {
+            (true, _) => FORM,
+            (false, true) => FORM_WITHOUT_PLACES,
+            (false, false) => FORM_WITHOUT_VIEWS,
         };
         postcard::to_allocvec(&(form, &saved.notes, purposes))
     } else if saved.has_groups() {
@@ -366,8 +367,7 @@ fn write(saved: &Saved) -> Vec<u8> {
     let mut data = written.expect("it can always be written");
     data.extend(write_groups(saved));
     if has_nets {
-        let written = postcard::to_allocvec(&saved.planned);
-        data.extend(written.expect("it can always be written"));
+        data.extend(saved.planned.write(has_places || saved.planned.has_views()));
     }
     if has_places {
         let written = postcard::to_allocvec(&saved.places);
@@ -402,11 +402,13 @@ fn read(data: &[u8]) -> Result<Saved, Unreadable> {
         _ => read_all::<Purpose>(rest, MOST_PURPOSES)?,
     };
     let (groups, last_group, rest) = match *form {
-        FORM_WITHOUT_NETS | FORM_WITHOUT_PLACES | FORM => read_groups(rest)?,
+        FORM_WITHOUT_NETS | FORM_WITHOUT_VIEWS | FORM_WITHOUT_PLACES | FORM => read_groups(rest)?,
         _ => (Numbered::new(), 0, rest),
     };
     let (planned, rest) = match *form {
-        FORM_WITHOUT_PLACES | FORM => planned::read(rest)?,
+        FORM_WITHOUT_VIEWS | FORM_WITHOUT_PLACES | FORM => {
+            planned::read(rest, *form >= FORM_WITHOUT_PLACES)?
+        }
         _ => (Planned::default(), rest),
     };
     let (places, rest) = match *form {
@@ -583,7 +585,7 @@ mod tests {
 
             with.planned.last_plan = 1;
             let data = write(&with);
-            assert_eq!(data[0], FORM_WITHOUT_PLACES);
+            assert_eq!(data[0], FORM_WITHOUT_VIEWS);
             assert_eq!(read(&data), Ok(with.clone()));
             assert!(memory.keep(with, false));
         }
@@ -608,9 +610,11 @@ mod tests {
         let mut saved = Saved::default();
         saved.planned.last_plan = 9;
         let mut data = write(&saved);
-        assert_eq!(data[0], FORM_WITHOUT_PLACES);
+        assert_eq!(data[0], FORM_WITHOUT_VIEWS);
         saved.places.insert(thing("lamp"), vec![placed(9)]);
-        data[0] = 5;
+        data[0] = FORM;
+        // No views, and no number of one.
+        data.extend([0, 0]);
         data.push(1);
         data.extend([0xFF; 16]);
         data.extend(b"\x04lamp\x01\x09\x01\x00");
@@ -621,6 +625,26 @@ mod tests {
         for end in data.len() - 10..data.len() {
             assert_eq!(read(&data[..end]), Err(Unreadable::Damaged));
         }
+    }
+
+    /// Both are parts that an older EvolOS does not know, one after the other.
+    #[test]
+    fn views_and_rules_on_devices_are_kept_together() {
+        let mut saved = Saved::default();
+        let view = evolos_protocol::RoomView {
+            name: "Hall".into(),
+            net: 1,
+            ..Default::default()
+        };
+        saved.planned.put_view(3, Some(view));
+        saved.planned.last_view = 3;
+        let data = write(&saved);
+        assert_eq!(data[0], FORM_WITHOUT_PLACES);
+        assert_eq!(read(&data), Ok(saved.clone()));
+        saved.places.insert(thing("lamp"), vec![placed(9)]);
+        let data = write(&saved);
+        assert_eq!(data[0], FORM);
+        assert_eq!(read(&data), Ok(saved));
     }
 
     #[test]

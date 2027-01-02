@@ -64,6 +64,7 @@ impl App {
                 self.key_or_pointer(event);
             }
             _ if self.unlocking(event) => {}
+            WindowEvent::Wheel(_) if self.in_kiosk(event) => {}
             WindowEvent::Surface { width, height } => {
                 self.resize((width as i32, height as i32));
                 self.card_is_hidden();
@@ -101,7 +102,7 @@ impl App {
 
     fn key_or_pointer(&mut self, event: WindowEvent) {
         let (was_down, had_focus) = (self.button, self.focus_mark());
-        if !self.is_for_bar(event) && !self.unlocking(event) {
+        if !self.is_for_bar(event) && !self.unlocking(event) && !self.in_kiosk(event) {
             match event {
                 WindowEvent::Key(key) => self.key(key),
                 WindowEvent::Pointer { x, y, pressed } => {
@@ -478,6 +479,7 @@ pub(super) fn is_in_menu(action: Action) -> bool {
     matches!(
         action,
         Action::OpenKept(_)
+            | Action::OpenRooms(_)
             | Action::OpenChat
             | Action::OpenDevices
             | Action::OpenAutomation

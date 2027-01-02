@@ -57,12 +57,12 @@ impl Default for Wifi {
 }
 
 impl Wifi {
-    fn has_card(&self) -> bool {
+    pub(crate) fn has_card(&self) -> bool {
         !matches!(self.state, WifiState::NoCard | WifiState::Broken(_))
     }
 
     /// In the order of [`Action::ChooseWifi`].
-    fn shown(&self) -> impl Iterator<Item = &WifiNetwork> {
+    pub(crate) fn shown(&self) -> impl Iterator<Item = &WifiNetwork> {
         let is_gone = |one: &&WifiNetwork| self.networks.iter().all(|it| it.name != one.name);
         let gone = self.chosen.as_ref().filter(is_gone);
         self.networks.iter().chain(gone)
@@ -82,11 +82,11 @@ impl Wifi {
         [self.chosen.as_ref().map(|it| it.name.as_str()), in_use]
     }
 
-    fn place(&self, name: &str) -> Option<usize> {
+    pub(crate) fn place(&self, name: &str) -> Option<usize> {
         self.shown().position(|it| it.name == name)
     }
 
-    fn is_chosen(&self, name: &str) -> bool {
+    pub(crate) fn is_chosen(&self, name: &str) -> bool {
         self.chosen.as_ref().is_some_and(|it| it.name == name)
     }
 
@@ -110,7 +110,7 @@ impl Wifi {
         has_one && (!network.known || self.is_refused(&network.name))
     }
 
-    fn is_joined(&self, name: &str) -> bool {
+    pub(crate) fn is_joined(&self, name: &str) -> bool {
         matches!(&self.state, WifiState::Joined { name: joined, .. } if joined == name)
     }
 

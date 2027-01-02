@@ -102,7 +102,7 @@ The side of Automation is built. Device management answers each of these request
 - **A person who switches the output wins.** The rule waits then. The device says that it waits, whoever switched the output and wherever. EvolOS lets the rule go on once the output is as the rule wants it, and what its input started before is over. So a button works again after the lamp was switched off, and a fan that somebody switched off in the heat stays off until it has cooled down.
 - **Two things have to change on the devices first.** When the input goes on again, the time has to begin anew, as it does in EvolOS. Today, a device lets it run out, so a light with a motion sensor would go off too early. And when a rule goes on, the device has to forget what the input started before, or a lamp that a person has just turned off goes on again. A device that cannot do both gets no rule with an input.
 - **It needs the right to develop,** like all rules on a device. With less, the automation stays in EvolOS.
-- **What is saved** has form 5 as soon as a device has a rule from here, and stays as it was before that.
+- **What is saved** has form 6 as soon as a device has a rule from here, and stays as it was before that.
 
 ### Desired and reported, for everything
 

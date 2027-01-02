@@ -1,11 +1,11 @@
-//! Keeps the nets, their plans and the devices as Automation tells them, and what a person
+//! Keeps the nets, their plans, the kept views and the devices as Automation tells them, and what a person
 //! wants to have saved, see docs/adr/0057-the-net-of-automations.md
 
 use alloc::{collections::BTreeMap, string::String, vec::Vec};
 use core::time::Duration;
 use evolos_protocol::{
-    AutomationRequest, FIRST_NET, KnownPlan, LastRun, MAX_DEVICES, MAX_NETS, MAX_PLANS, Net,
-    NetDevice, Parts, Plan, Tag, in_parts,
+    AutomationRequest, FIRST_NET, KnownPlan, LastRun, MAX_DEVICES, MAX_NETS, MAX_PLANS,
+    MAX_ROOM_VIEWS, Net, NetDevice, Parts, Plan, RoomView, Tag, in_parts,
 };
 
 use crate::words::plain;
@@ -24,6 +24,8 @@ pub(crate) enum About {
     Gone(u32),
     /// The net that the person makes, changes or removes now.
     Net,
+    /// The same for a view of the rooms.
+    View,
 }
 
 /// Something that a person wants and that is not saved yet.
@@ -44,6 +46,7 @@ struct Trial {
 pub(crate) struct Nets {
     all: BTreeMap<u32, Net>,
     plans: BTreeMap<u32, KnownPlan>,
+    views: BTreeMap<u32, RoomView>,
     devices: BTreeMap<[u8; 16], NetDevice>,
     parts: Parts,
     /// The one that is shown. Its number stays over a restart of the cell.
@@ -155,6 +158,7 @@ impl Nets {
     pub fn remove(&mut self, number: u32) {
         self.all.remove(&number);
         self.plans.retain(|_, known| known.plan.net != number);
+        self.views.retain(|_, view| view.net != number);
         self.open.take_if(|open| *open == number);
     }
 
@@ -187,6 +191,30 @@ impl Nets {
         self.changes.retain(|change| !is_it(&change.about));
         self.not_saved.take_if(|one| is_it(one));
         self.trial.take_if(|trial| trial.number == number);
+    }
+
+    /// The views of all nets.
+    pub fn views(&self) -> impl Iterator<Item = (u32, &RoomView)> {
+        self.views.iter().map(|(number, view)| (*number, view))
+    }
+
+    pub fn view(&self, number: u32) -> Option<&RoomView> {
+        self.views.get(&number)
+    }
+
+    pub fn learn_view(&mut self, number: u32, view: RoomView) {
+        let is_known = self.views.contains_key(&number);
+        let is_good = view.is_good() && self.all.contains_key(&view.net);
+        if !is_good || !is_known && self.views.len() >= MAX_ROOM_VIEWS {
+            self.has_ignored = true;
+            self.views.remove(&number);
+            return;
+        }
+        self.views.insert(number, view);
+    }
+
+    pub fn remove_view(&mut self, number: u32) {
+        self.views.remove(&number);
     }
 
     pub fn learn_device(&mut self, device: NetDevice) {
@@ -296,6 +324,11 @@ impl Nets {
     /// The person has seen it, or does something else.
     pub fn forget_failure(&mut self, about: About) {
         self.changes.retain(|change| change.about != about);
+        self.forget_not_saved(about);
+    }
+
+    /// The same, but what is on its way still gets its answer.
+    pub fn forget_not_saved(&mut self, about: About) {
         self.not_saved.take_if(|one| *one == about);
     }
 

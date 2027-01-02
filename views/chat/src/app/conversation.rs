@@ -8,13 +8,17 @@ use crate::{
     devices::Ordered,
     line::without_frame,
     made::Built,
+    things::{self, is_later_without},
     wish::{self, sentence},
 };
 use alloc::{
     format,
     string::{String, ToString},
+    vec::Vec,
 };
-use evolos_actions::{Answer, Call, Consent, may_be_call, view_name};
+use evolos_actions::{
+    Answer, Call, Consent, argument_name, argument_proposal, is_name_in, may_be_call,
+};
 use evolos_protocol::{End, ModelEvent, ModelRequest, Speed, parts};
 
 impl App {
@@ -197,8 +201,11 @@ impl App {
         let call = call.filter(|_| !self.in_words && has_room);
         let call = call.ok_or_else(|| wish::UNUSABLE.into());
         let call = call.and_then(|call| self.with_device(call, &self.asked));
+        let name = argument_name(&written);
+        let call = call.and_then(|call| self.with_name(call, name.as_deref()));
+        self.proposal = argument_proposal(&written);
         if call == Ok(Call::OpenView) {
-            return self.open_called(&view_name(&written).unwrap_or_default());
+            return self.open_called(&name.unwrap_or_default());
         }
         if let Ok(call @ (Call::UseView | Call::ChangeView)) = call {
             return self.act_in_view(call, &written);
@@ -207,6 +214,9 @@ impl App {
             call
         {
             return self.plan_of_model(call, &written);
+        }
+        if call == Ok(Call::ChangeRooms) {
+            return self.rooms_of_model(&written);
         }
         let is_named = match &call {
             // The small model is wrong too often to switch something by itself.
@@ -223,6 +233,15 @@ impl App {
                     && call.consent() != Consent::Always
                     && !self.asked_for_later()
             }
+            // Who wrote the name means exactly this one.
+            Ok(call @ Call::Choose(_)) => {
+                let is_strong = self.setup.models.writer.is_some();
+                let name = name.as_deref().unwrap_or_default();
+                let is_written = is_name_in(name, &self.asked);
+                (is_strong || is_written)
+                    && call.consent() != Consent::Always
+                    && !is_later_without(name, &self.asked)
+            }
             Ok(call) => wish::is_named(*call, &self.asked),
             Err(_) => false,
         };
@@ -231,7 +250,11 @@ impl App {
             Ok(call) => self.told(*call, is_named),
             Err(problem) => problem.clone(),
         };
-        self.did = call.is_ok().then(|| wish::did(&self.asked, &text));
+        let heard = match &call {
+            Ok(Call::Choose(_)) => things::heard(is_named),
+            _ => text.as_str(),
+        };
+        self.did = call.is_ok().then(|| wish::did(&self.asked, heard));
         let place = self.messages.len() - 1;
         self.messages[place].text = text;
         if let Ok(call) = call {
@@ -243,15 +266,14 @@ impl App {
 
     /// Opens the view that a model named.
     fn open_called(&mut self, name: &str) {
-        let view = self.kept.called(name);
-        let name = view.and_then(|id| self.kept.get(id));
-        let text = name.map(|view| format!("Here is {}.", view.name));
+        let view = self.view_called(name);
+        let text = view.as_ref().map(|(_, name)| format!("Here is {name}."));
         self.did = text.as_ref().map(|text| wish::did(&self.asked, text));
         if let Some(message) = self.messages.last_mut() {
             message.text = text.unwrap_or(wish::NO_VIEW.into());
         }
-        if let Some(view) = view {
-            self.open_kept(view);
+        if let Some((view, _)) = view {
+            self.act(view);
         }
     }
 
@@ -380,7 +402,9 @@ impl App {
         }
         if !in_words {
             let wall = self.setup.clock.on_the_wall();
-            let names = self.kept.names_for(&text, wall);
+            let rooms = self.rooms_in_menu();
+            let rooms: Vec<&str> = rooms.iter().map(|(_, name)| &name[..]).collect();
+            let names = self.kept.names_for(&text, &rooms, wall);
             if !names.is_empty() {
                 before += &wish::about_views(&names);
             }

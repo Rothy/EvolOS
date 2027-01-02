@@ -67,6 +67,12 @@ Later on the same day, EvolOS had more actions, and list and tree worked togethe
 - **The seconds are rough,** because the PC built other things at the same time.
 - **The tree took questions for orders** in another test with 89 texts, many of them about the network. Only 78 were right, and 90 % are needed. Now a question whose facts EvolOS already knows skips the tree, and the time zone changes only if the text is about a clock or a zone. That gave 84, with 5 wrong calls and none that needs a card every time. The 60 sentences were not measured again after this change.
 
+**A strong model looks things up only if it is told when.** With Mistral Medium on 2027-01-01 and a few sentences, "Connect to the Wi-Fi Harbour" only opened the page of the network, because the lookup was for "what no other function does". Of four sentences with a name, one led to the lookup. Now the text says to call it first when the user names something. Then three of four did, and "the page of the balcony light" still opens the list of devices. Four other sentences were right. Three of these eight had led to the new text, so this is a first sign and no measurement. The text was shortened once more after that. In a second try on 2027-01-01, six sentences about other subjects, among them stopping the download of a model and leaving the unit, led to the right function in four cases, and a question got an answer in words. "I want to rename the balcony light" only got an explanation, until the list of subjects said "rename". After that, it and a similar sentence opened the dialog. A third try showed how much these few words matter: with "stop" instead of "stop loading" for AI models, "Stop loading the model" stopped the update of EvolOS. With the old words, it was right again.
+
+**What only a few people need is looked up as well.** The jobs of a unit of computers, such as leaving or ending it, have no name that somebody chose, but every question would pay for their descriptions. So they are a subject of their own. A person who writes them needs no model.
+
+**A call can say what the dialog should have.** Who asks to call the balcony light "Terrace" does not want to type it again. So a strong model gives the new name, the tags, the pin, the output of another device, the group or the Wi-Fi with its call. It stands in the dialog, and a person agrees or changes it. If it does not fit, the dialog opens as if nobody had said it. Whether a switch can do harm, only a person says. This needs no further request, so it comes before steps in which the model sees each result. In a try with Mistral Medium on 2027-01-01, three sentences with such a text brought it along, and one without left it out.
+
 The measurement can be repeated: [`tree_tests.rs`](../../services/model/src/engine/tree_tests.rs). Most messages are no orders and end after the first check.
 
 ## Alternatives
@@ -80,8 +86,8 @@ The measurement can be repeated: [`tree_tests.rs`](../../services/model/src/engi
 
 1. Every button names its way. The sound becomes the first setting with one value for Setup, the music, a sentence and the AI.
 2. Measure the tree with the small model, and build it in. Done, see above.
-3. Pages, music, updates and leaving the Wi-Fi. Done. Then one view after the other, until nothing is missing.
-4. Several steps for strong models.
+3. Pages, music, updates and leaving the Wi-Fi. Done. Then one view after the other, until nothing is missing. What has a name, such as a song or an AI model, is chosen with one action for all of them, and the view that lists it finds the right one. So far only strong models know this action.
+4. The search for strong models. Done for everything that is chosen by its name: the model reads only subjects such as music or drivers, and asks for the functions of one. This takes a second request, but keeps each other question short. Then several steps, where the model sees the result of each one.
 5. Devices, drivers, views somebody built and programs outside bring their own.
 
 ## Consequences

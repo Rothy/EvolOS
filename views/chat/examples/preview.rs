@@ -12,13 +12,14 @@ use evolos_protocol::{
     DeviceInfo, DeviceKind, DevicesEvent, DevicesState, DiskContent, DiskInfo, End, ForDevices,
     FromManager, FunctionInfo, Harm, InnerDisk, InstallEvent, KeepProblem, Keeping, Key,
     KeyFileFault, KeysEvent, KeysState, LibraryEvent, LibraryProblem, Limit, ListProblem,
-    MixerState, ModelEvent, ModelList, ModelOffer, ModelState, ModelsEvent, NetworkCard,
+    MixerState, ModelEvent, ModelList, ModelOffer, ModelState, ModelsEvent, Net, NetworkCard,
     NetworkStage, NetworkState, Offers, OwnFile, OwnFilesEvent, Paper, PcOrder, PciRange,
-    PlayerProblem, PlayerState, Playing, Question, RemoteModel, RemoteQuestion, RemoteWish, Safety,
-    Said, Saving, Sensor, Server, SettingsEvent, SharingEvent, SharingProblem, Side, SignIn, Speed,
-    Step, SystemPart, Tag, Thing, ThingId, ThingKind, TimeEvent, TimeSource, UpdateProblem,
-    UpdateState, UsbDevice, UsbEndpoint, UsbKind, Use, Watched, WifiEvent, WifiNetwork,
-    WifiProblem, WifiState, WindowEvent, WorkshopEvent, WorkshopState, keys,
+    PlayerProblem, PlayerState, Playing, Question, RemoteModel, RemoteQuestion, RemoteWish,
+    RoomPart, RoomView, Safety, Said, Saving, Sensor, Server, SettingsEvent, SharingEvent,
+    SharingProblem, Shown, Side, SignIn, Speed, Step, SystemPart, Tag, Thing, ThingId, ThingKind,
+    TimeEvent, TimeSource, UpdateProblem, UpdateState, UsbDevice, UsbEndpoint, UsbKind, Use,
+    Watched, WifiEvent, WifiNetwork, WifiProblem, WifiState, WindowEvent, WorkshopEvent,
+    WorkshopState, in_parts, keys,
 };
 use evolos_setup::{Action as Change, Section};
 use evolos_workshop_view::Action as WorkshopChange;
@@ -932,6 +933,54 @@ fn parts(all: &mut Pictures) {
     all.forget();
 }
 
+/// Two views of the rooms, one of them without a name.
+fn keep_rooms(all: &mut Pictures) {
+    let app = &mut all.app;
+    app.automation_connected();
+    app.automation(AutomationEvent::Devices(DevicesState::Active));
+    for (data, last) in in_parts(&(1_u32, Net::default())) {
+        app.automation(AutomationEvent::Net { data, last });
+    }
+    for (number, part, name) in [(1, RoomPart::Lamps, "Hall"), (2, RoomPart::Windows, "")] {
+        let view = RoomView {
+            net: 1,
+            only: [part].into(),
+            name: name.into(),
+            ..RoomView::default()
+        };
+        app.automation(AutomationEvent::View { number, view });
+    }
+}
+
+/// The ways out of kiosk mode.
+fn kiosk(all: &mut Pictures) {
+    let escape = |all: &mut Pictures| {
+        all.app.window(WindowEvent::Key(Key {
+            usage: keys::ESCAPE,
+            ..Key::default()
+        }));
+    };
+    for (state, name) in [
+        (KeysState::NoFile, "kiosk-end"),
+        (KeysState::Open, "kiosk-end-passphrase"),
+    ] {
+        all.app.setup.keys(KeysEvent::State(state));
+        all.app.setup.show_view(1, Shown::Forced);
+        all.save("kiosk", USUAL);
+        for _ in 0..3 {
+            escape(all);
+        }
+        for size in [USUAL, SMALL] {
+            all.save(&format!("{name}-{}", size.0), size);
+        }
+        escape(all);
+        all.app.setup.show_view(1, Shown::Automatic);
+    }
+    all.app.setup.keys(KeysEvent::State(KeysState::Unknown));
+    all.app.act(Action::BackToChat);
+    all.app.act(Action::ShowViews);
+}
+
 fn menus(all: &mut Pictures) {
     all.app.act(Action::ShowViews);
     all.save("menus-few", USUAL);
@@ -956,6 +1005,10 @@ fn menus(all: &mut Pictures) {
     all.enter("Weather");
     all.app.act(Action::ShowViews);
     all.save("menus-view", USUAL);
+    keep_rooms(all);
+    all.save("menus-rooms", USUAL);
+    kiosk(all);
+    all.app.automation_lost();
     all.app.act(Action::OpenDevices);
     all.save("menus-devices", USUAL);
     all.app.act(Action::BackToChat);
@@ -979,6 +1032,28 @@ fn chat(all: &mut Pictures) {
     all.answer(r#"{"name": "restart"}"#);
     all.save("actions", USUAL);
     all.app.act(Action::Cancel);
+    for (number, name, what) in [
+        (100, String::from("Rain on the roof"), "usual"),
+        (101, "A very long evening in the garden ".repeat(7), "long"),
+    ] {
+        all.app.own_files(OwnFilesEvent::Begin);
+        all.app.own_files(OwnFilesEvent::File(OwnFile {
+            number,
+            folder: "Evening".into(),
+            name: format!("{name}.mp3"),
+            bytes: 4_000_000,
+        }));
+        all.app.own_files(OwnFilesEvent::End { is_all: true });
+        all.enter("Something calm");
+        let arguments = format!(r#"{{"what": "play_song", "name": "{}"}}"#, name.trim());
+        all.answer(&format!(
+            r#"{{"name": "choose", "arguments": {arguments}}}"#
+        ));
+        for size in [USUAL, SMALL] {
+            all.save(&format!("song-question-{what}-{}", size.0), size);
+        }
+        all.app.act(Action::Cancel);
+    }
     all.enter("what time is it");
     all.save("time", OLD);
     all.app.act(Action::ToggleCells);

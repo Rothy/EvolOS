@@ -17,8 +17,9 @@ from embedded import CHIPS, cargo as firmware, has_compiler  # noqa: E402
 HOST = ("actions", "cell", "handbook", "protocol", "random", "release", "saved", "search", "zones", "setup", "kernel", "api", "elements", "views", "script", "view-parts", "system-parts", "driver-files", "made", "catalog", "device", "devices-view", "automation-view", "tasks-view", "player-view", "workshop-view", "analysis-view", "secure", "unit", "embedded", "parts", "recognize", "cable", "fake-device", "ti", "devices-cell", "arriving-cells", "session-cells", INTERPRETER, "remote-sdk", *CAMERA, *REMOTE, *CELLS)
 VENDORED = ("nr-tensor", "nr-token", "nr-model")
 BOOT = "qemu/boot_test.py"
-# What GitHub runs at the same time, with the scenes of the boot test.
-PARTS = {"boot-1": ["1/2"], "boot-2": ["2/2"], "boot": []}
+# What GitHub runs at the same time. First the parts of the boot test with their scenes.
+BOOT_PARTS = {"boot-1": ["1/3"], "boot-2": ["2/3"], "boot-3": ["3/3"], "boot": []}
+PARTS = (*BOOT_PARTS, "code", "scripts")
 SCRIPTS = ("turn_test.py", "website_test.py", "upcycling_test.py", "connector2_test.py", "blitz_test.py", "shared_test.py", "release_test.py", "drivers_test.py", "fat32/files_test.py", "qemu/probe_test.py", BOOT, "qemu/update_test.py")
 
 
@@ -38,13 +39,14 @@ def clippy(target: str, *arguments: str) -> None:
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--model", action="store_true", help="also test the real model, which takes about an hour")
-    parser.add_argument("--part", choices=(*PARTS, "rest"), help="only the boot test or one half of it, or everything else")
+    parser.add_argument("--part", choices=PARTS, help="only the boot test or a third of it, the code, or the other scripts")
     arguments = parser.parse_args()
-    if arguments.part not in PARTS:
+    if arguments.part in (None, "code"):
         check_code(arguments.model)
     for script in SCRIPTS:
-        if arguments.part is None or (arguments.part in PARTS) == (script == BOOT):
-            scenes = PARTS.get(arguments.part, []) if script == BOOT else []
+        parts = BOOT_PARTS if script == BOOT else ("scripts",)
+        if arguments.part is None or arguments.part in parts:
+            scenes = BOOT_PARTS.get(arguments.part, []) if script == BOOT else []
             subprocess.run([sys.executable, str(ROOT / "tests" / script), *scenes], check=True)
 
 

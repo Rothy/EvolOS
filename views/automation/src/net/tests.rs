@@ -2,9 +2,12 @@
 
 mod drafting;
 mod keyboard;
+mod kiosk;
 mod nets;
+mod now;
 mod proposing;
 mod shown;
+mod sights;
 mod telling;
 mod telling_you;
 

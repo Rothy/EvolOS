@@ -3,7 +3,7 @@
 use alloc::vec::Vec;
 use core::{mem::take, time::Duration};
 use evolos_elements::flow::{Scroll, Stop};
-use evolos_protocol::{AutomationRequest, PlanStart};
+use evolos_protocol::{AutomationRequest, PlanStart, Shown};
 use evolos_setup::key_of;
 use evolos_zones::Zone;
 
@@ -12,6 +12,8 @@ use super::{
     draft::{Draft, DraftStep},
     kind::Kind,
     model::{End, Key, Model, Source},
+    now::Sight,
+    screens::{Own, step_of},
     words::{self, Clock},
 };
 use crate::{
@@ -27,6 +29,19 @@ pub enum Step {
     /// The same page, for whoever has read that something there needs them.
     Notice,
     ToNet,
+    /// The rooms, and how it is there now.
+    Now,
+    /// Shows the kept view of the rooms with this number, or everything.
+    Show(Option<u32>),
+    /// Keeps the view of the rooms, or keeps it no longer.
+    Keep,
+    Drop,
+    /// The page that says where the kept view is shown.
+    Screens,
+    /// What this EvolOS should do with it. The program around the view carries it out.
+    Assign(Shown),
+    /// Says first what kiosk mode means.
+    AskForKiosk,
     /// Shows the net with this number.
     Net(u32),
     NewNet,
@@ -59,6 +74,10 @@ pub(crate) enum Page {
     Things,
     /// A net that a person makes or changes.
     Devices,
+    /// How it is now, room by room.
+    Now,
+    /// Where a kept view of the rooms is shown.
+    Screens,
 }
 
 /// The columns of the net.
@@ -87,6 +106,9 @@ pub(crate) struct NetView {
     pub(super) columns: [Scroll; COLUMNS],
     pub(super) foot: Scroll,
     pub(super) list: Scroll,
+    pub(super) now: Scroll,
+    pub(super) sight: Sight,
+    pub(crate) own: Own,
     /// The height of the bar with the sentence in the last picture.
     pub(super) foot_height: i32,
     pub(super) is_small: bool,
@@ -114,6 +136,7 @@ impl NetView {
     /// Whoever opens the view again begins with the net. What they have not saved stays.
     pub fn close(&mut self) {
         self.page = Page::Net;
+        self.sight = Sight::default();
         self.foot_height = 0;
         self.look_away();
     }
@@ -134,6 +157,9 @@ impl NetView {
     fn scrolls(&mut self) -> Vec<&mut Scroll> {
         if self.page == Page::Devices {
             return self.edit.iter_mut().map(|edit| &mut edit.scroll).collect();
+        }
+        if self.page == Page::Now {
+            return Vec::from([&mut self.now]);
         }
         let choices = self.draft.iter_mut().map(|draft| &mut draft.scroll);
         let mut all: Vec<&mut Scroll> = choices.collect();
@@ -197,7 +223,7 @@ impl NetView {
     }
 
     /// The same for a room.
-    fn shows_place(&self) -> bool {
+    pub(super) fn shows_place(&self) -> bool {
         let place = self.place.as_ref();
         place.is_some_and(|place| self.model.place(place).is_some())
     }
@@ -209,7 +235,7 @@ impl NetView {
 
     fn begin_columns(&mut self) {
         self.columns = Default::default();
-        self.list = Scroll::default();
+        (self.list, self.now) = (Scroll::default(), Scroll::default());
     }
 }
 
@@ -284,6 +310,7 @@ impl Automation {
 
     pub(crate) fn refresh_net(&mut self) {
         if take(&mut self.net.is_stale) {
+            self.check_sight();
             self.net.model = self.make_model();
         }
     }
@@ -353,12 +380,52 @@ impl Automation {
                 self.hover = None;
                 Step::ToNet
             }
+            Step::Now => {
+                // "What is on" means everything, also for somebody who is there already.
+                if self.net.page == Page::Now {
+                    self.show_view(None);
+                }
+                self.net.page = Page::Now;
+                (self.net.starts, self.net.place, self.net.effects) = (None, None, None);
+                self.filtered();
+                self.put_choice_aside();
+                self.hover = None;
+                Step::ToNet
+            }
+            Step::Show(number) => self.show_view(number),
+            Step::Keep => {
+                self.keep(None);
+                return;
+            }
+            Step::Drop => {
+                self.drop_view();
+                return;
+            }
+            Step::Screens => {
+                if self.net.sight.of.is_none() && self.net.sight.sent.is_none() {
+                    return;
+                }
+                self.net.page = Page::Screens;
+                self.net.own.is_asked = false;
+                self.hover = None;
+                Step::Show(self.net.sight.of)
+            }
+            Step::AskForKiosk => {
+                self.net.own.is_asked = true;
+                Step::Assign(Shown::Forced)
+            }
+            Step::Assign(shown) => {
+                self.net.own.is_asked = false;
+                step_of(shown)
+            }
             Step::ToNet => {
+                let was_now = self.net.page == Page::Now;
+                self.net.sight.came = None;
                 self.net.page = Page::Net;
                 self.net.changed();
                 self.put_choice_aside();
                 self.hover = None;
-                Step::Things
+                if was_now { Step::Now } else { Step::Things }
             }
             Step::Net(number) => {
                 if self.nets.get(number).is_none() {
@@ -463,7 +530,7 @@ impl Automation {
         }
     }
 
-    fn filtered(&mut self) {
+    pub(super) fn filtered(&mut self) {
         self.net.forget_selection();
         self.net.begin_columns();
         self.net.changed();
@@ -543,7 +610,20 @@ impl Automation {
         if self.net.page == Page::Devices {
             return self.edit_step(EditStep::Cancel);
         }
-        let open = self.draft().map(|draft| draft.open);
+        if self.net.page == Page::Screens {
+            self.net.page = Page::Now;
+            return self.go(has_focus.then_some(Action::Net(Step::Screens)));
+        }
+        if self.net.page == Page::Now && !self.net.shows_place() {
+            let is_changed = self.is_sight_changed();
+            return self.step(if is_changed {
+                Step::Show(self.net.sight.came)
+            } else {
+                Step::ToNet
+            });
+        }
+        let draft = self.draft().filter(|_| self.net.page == Page::Net);
+        let open = draft.map(|draft| draft.open);
         let next = match open {
             Some(Some(part)) => return self.draft_step(DraftStep::Open(part)),
             // Only "Cancel" gives up what the person has made.
@@ -596,7 +676,8 @@ impl Automation {
             // It is still there when the person comes back.
             return draft.open.is_some() || !self.has_unsaved();
         }
-        net.page == Page::Devices
+        matches!(net.page, Page::Devices | Page::Screens)
+            || net.page == Page::Now && !self.is_as_it_came()
             || net.asked.is_some()
             || net.shows_source()
             || net.shows_selected()
@@ -621,6 +702,12 @@ impl Automation {
                 key_of(&(net.selected == Some(id), is_place))
             }
             Step::Net(number) => key_of(&name(number)),
+            Step::Show(_)
+            | Step::Keep
+            | Step::Drop
+            | Step::Screens
+            | Step::Assign(_)
+            | Step::AskForKiosk => self.about_view_step(step),
             Step::Devices | Step::New => key_of(&self.nets.open().map(|(_, net)| &net.name)),
             Step::Pick(source) => {
                 let path = net.model.path(source);
@@ -638,6 +725,7 @@ impl Automation {
             Step::Things
             | Step::Notice
             | Step::ToNet
+            | Step::Now
             | Step::NewNet
             | Step::Starts(_)
             | Step::Everywhere
@@ -677,6 +765,9 @@ impl Automation {
         if self.net.page == Page::Devices {
             let edit = self.net.edit.as_ref()?;
             return Some(key_of(&("net", edit.number(), edit.is_asked)));
+        }
+        if self.net.page == Page::Now {
+            return None;
         }
         if let Some(draft) = self.draft() {
             return Some(key_of(&("plan", draft.net, draft.number())));

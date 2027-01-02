@@ -76,6 +76,11 @@ impl Analysis {
         items
     }
 
+    /// Whether the page has this button now.
+    pub(crate) fn offers(&self, action: Action) -> bool {
+        self.buttons().iter().any(|one| one.action == Some(action))
+    }
+
     fn buttons(&self) -> Vec<Button<'static, Action>> {
         let strong = |action, label| Button::new(Some(action), label, Look::Strong);
         let other = |action, label| Button::new(Some(action), label, Look::Outlined);

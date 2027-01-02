@@ -132,9 +132,17 @@ impl App {
     }
 
     fn draw_views(&self, scene: &mut Scene, at: At) -> i32 {
+        let rooms = self.rooms_in_menu();
         let views = self.kept.sorted(self.setup.clock.on_the_wall());
-        let has_none = views.is_empty();
-        let own = views.into_iter().map(entry);
+        let has_none = views.is_empty() && rooms.is_empty();
+        let rooms = rooms.iter().map(|(number, name)| Entry {
+            action: Action::OpenRooms(*number),
+            name,
+            // As a room with light in it.
+            color: AMBER,
+            picture: Picture::Letters(initials(name)),
+        });
+        let own = rooms.chain(views.into_iter().map(entry));
         let entries: Vec<Entry> = self.installed(FIRST).into_iter().chain(own).collect();
         let mut flow = Flow::new(at);
         flow.add(|at| {

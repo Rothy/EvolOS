@@ -5,7 +5,7 @@ use crate::{
     speech::Dialect,
 };
 use alloc::{format, string::String, vec::Vec};
-use evolos_actions::about;
+use evolos_actions::{Subject, about};
 use evolos_view_parts::Parts;
 use evolos_views::{INSTRUCTIONS, Offers, about_open_view};
 
@@ -43,6 +43,8 @@ pub struct Question<'a> {
     pub messages: &'a [Message],
     /// `None` if it is not about a view.
     pub attempt: Option<&'a Attempt>,
+    /// What the model looked up before its answer.
+    pub looked_up: &'a [Subject],
     pub offers: Option<&'a Offers>,
 }
 
@@ -77,6 +79,15 @@ impl Question<'_> {
         };
         said.push(("system", system));
         said.reverse();
+
+        let looked_up = self.looked_up.iter().filter(|_| self.attempt.is_none());
+        let looked_up: Vec<_> = looked_up
+            .map(|subject| (subject.call(), subject.functions()))
+            .collect();
+        for (call, functions) in &looked_up {
+            said.push(("assistant", call));
+            said.push(("user", functions));
+        }
 
         let correction;
         let mut schema = None;

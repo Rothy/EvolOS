@@ -40,7 +40,7 @@ pub(crate) fn agreed_to(call: Call) -> String {
 impl App {
     /// Puts the value into a change, so that a person agrees to exactly that. Says why, if
     /// it cannot be done.
-    pub(crate) fn with_value(&self, call: Call) -> Result<Call, String> {
+    pub(crate) fn with_value(&mut self, call: Call) -> Result<Call, String> {
         match call {
             Call::Set(id, change) => {
                 let value = self.setup.after(id, change)?;
@@ -51,7 +51,12 @@ impl App {
             Call::Do(JobId::PlayMusic) if !self.has_part_for(Action::OpenMusic) => {
                 Ok(Call::OpenPage(PageId::Music))
             }
-            Call::Do(id) => self.can_do(id).map(Call::Do),
+            Call::Do(id) => {
+                // Their pages can be closed, and then they do not know the models of now.
+                self.name_strong_model();
+                self.name_model_with_eyes();
+                self.can_do(id).map(Call::Do)
+            }
             _ => Ok(call),
         }
     }

@@ -7,6 +7,7 @@ use std::vec;
 
 use super::*;
 use crate::{app::tests::*, share::tests::shows};
+use evolos_actions::{Call, PickId};
 
 /// Plays the first of two songs behind the chat.
 pub(crate) fn play_music(app: &mut App) {
@@ -109,6 +110,27 @@ fn music_goes_on_behind_the_chat_and_follows_sentences() {
     let open = Effect::OwnFiles(OwnFilesRequest::Open(2));
     assert!(app.take_effects().contains(&open));
     assert_eq!(app.view, View::Chat, "nobody asked for the list");
+}
+
+/// A model names the time, and the card of a person shows it in one form.
+#[test]
+fn a_model_jumps_only_to_a_time_in_the_song() {
+    let mut app = playing();
+    let jump = Call::Choose(PickId::JumpTo);
+    for (name, shown, at) in [("1:30", "1:30", 90_000), ("2 minutes", "2:00", 120_000)] {
+        app.with_name(jump, Some(name)).unwrap();
+        assert!(app.told_of(PickId::JumpTo, false).contains(shown));
+        app.choose(PickId::JumpTo);
+        let jumped = Effect::Player(PlayerRequest::Jump(at));
+        assert_eq!(app.take_effects(), [jumped], "{name}");
+    }
+    for (name, part) in [("the chorus", "such as 1:30"), ("9:00", "shorter")] {
+        let why = app.with_name(jump, Some(name)).unwrap_err();
+        assert!(why.contains(part), "{why}");
+    }
+    let mut app = with_music();
+    let why = app.with_name(jump, Some("1:30")).unwrap_err();
+    assert!(why.contains("Open some music"), "{why}");
 }
 
 #[test]

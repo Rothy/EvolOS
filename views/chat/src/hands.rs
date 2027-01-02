@@ -11,7 +11,7 @@ mod tests;
 
 use alloc::{collections::VecDeque, vec::Vec};
 use core::mem::take;
-use evolos_actions::{Call, JobId, Layout};
+use evolos_actions::{Call, JobId, Layout, PickId};
 use evolos_devices_view::Action as DeviceAction;
 use evolos_protocol::{Hand, Key, Missed, What, WindowEvent, WindowRequest, keys};
 use evolos_setup::{LOSES_NETWORK, Mark};
@@ -161,7 +161,10 @@ impl App {
             Question::Call(Call::SetAddress(_)) => (false, false, true),
             _ => (false, false, false),
         };
-        let leaves = question == Question::Call(Call::Do(JobId::LeaveWifi));
+        let leaves = matches!(
+            question,
+            Question::Call(Call::Do(JobId::LeaveWifi) | Call::Choose(PickId::JoinWifi))
+        );
         let all = [
             (shuts_down, STAYS_OFF),
             (restarts && !self.comes_back(), STAYS_AWAY),

@@ -103,7 +103,8 @@ pub fn has_room(models: &[RemoteModel], name: &str) -> bool {
 /// The program asks the cell `keys`. Only a person may cause this.
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub enum KeysRequest {
-    /// Opens the file with this passphrase. Takes some seconds.
+    /// Opens the file with this passphrase. Takes some seconds. If it is open already, this
+    /// only says whether the passphrase is right.
     Open(String),
     /// Asks the projects again which models they have.
     Look,
@@ -148,6 +149,8 @@ pub enum KeysEvent {
     Models(Vec<RemoteModel>),
     /// The passphrase does not open the file.
     WrongPassphrase,
+    /// The passphrase of the last [`KeysRequest::Open`] is right.
+    Proven,
     /// The provider answered a question with this status of HTTP.
     Answered { cloud: Cloud, status: u16 },
     /// Sent with every state.

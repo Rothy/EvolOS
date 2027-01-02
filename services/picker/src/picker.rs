@@ -21,6 +21,7 @@ use alloc::{
     vec::Vec,
 };
 use core::{mem, net::SocketAddrV4, time::Duration};
+use evolos_actions::{Subject, may_look_up};
 use evolos_protocol::{
     CloudEvent, CloudRequest, ConnectionEvent, ConnectionRequest, End, Format, MAX_CHOSEN,
     MAX_POST, MAX_POST_WITH_PHOTO, MAX_TEXT, ModelEvent, ModelRequest, ModelsEvent, ModelsRequest,
@@ -35,6 +36,8 @@ pub const LONGEST_ANSWER: usize = 32 << 10;
 pub const LONGEST_VIEW: usize = 16 << 10;
 /// The same in parts. The checker allows less, but a model can correct that.
 pub const LONGEST_PARTS: usize = 96 << 10;
+/// A call that only looks something up is much shorter.
+const LONGEST_LOOKUP: usize = 1 << 10;
 /// The model on this PC reads slowly, so it gets less of what it missed.
 const LONGEST_RECAP: usize = 3000;
 const LONGEST_RECAP_MESSAGE: usize = 1000;
@@ -100,6 +103,8 @@ struct Turn {
     in_words: bool,
     /// The ready-made views for this wish.
     offers: Option<Offers>,
+    /// What a model looked up before it answers.
+    looked_up: Vec<Subject>,
     /// Who else could answer, the best one first.
     others: VecDeque<RemoteModel>,
     /// The model on this PC answers if there is none.
@@ -127,6 +132,10 @@ struct Remote {
     began: Option<Duration>,
     pieces: u32,
     attempt: Option<Attempt>,
+    /// The start of an answer that may only look something up. Nobody has seen it yet.
+    held: String,
+    /// The user reads it from now on.
+    is_read: bool,
     /// The description so far. If it is one JSON object, the chat only gets it
     /// if it is valid.
     view: String,
@@ -508,6 +517,7 @@ impl Picker {
             is_view,
             in_words: mem::take(&mut self.wants_words),
             offers: Offers::read(&mem::take(&mut self.form)).filter(|_| is_view),
+            looked_up: Vec::new(),
             others: self.chosen.iter().cloned().collect(),
             remote: None,
             draft: None,
@@ -596,6 +606,7 @@ impl Picker {
             open: &turn.open,
             messages: &self.messages,
             attempt: attempt.as_ref(),
+            looked_up: &turn.looked_up,
             offers,
         };
         let mut json = match &turn.alone {
@@ -647,6 +658,8 @@ impl Picker {
             began: None,
             pieces: 0,
             attempt,
+            held: String::new(),
+            is_read: false,
             view: String::new(),
             has_thought: false,
         });
@@ -1057,6 +1070,9 @@ impl Picker {
                         return self.add_to_view(&text);
                     }
                 }
+                let Some(text) = self.hold(text) else {
+                    return;
+                };
                 if !self.write(&text) {
                     self.finish_remote(End::TooLong);
                 }
@@ -1072,14 +1088,40 @@ impl Picker {
                 let attempt = self.remote().map(|remote| &remote.attempt);
                 if matches!(attempt, Some(Some(_))) {
                     self.finish_view(is_cut);
-                } else if is_cut {
-                    self.finish_remote(End::TooLong);
+                } else if !is_cut && self.looks_up() {
+                    // The answer follows.
                 } else {
-                    self.finish_remote(End::Finished);
+                    let held = self.remote_mut().map(|remote| mem::take(&mut remote.held));
+                    let fits = held.is_none_or(|held| self.write(&held));
+                    self.finish_remote(match is_cut || !fits {
+                        true => End::TooLong,
+                        false => End::Finished,
+                    });
                 }
             }
             Piece::Failed => self.fail(true),
         }
+    }
+
+    /// Keeps the start of an answer until it is clear that somebody has to read it, and
+    /// returns what they can read now.
+    fn hold(&mut self, text: String) -> Option<String> {
+        let is_alone = self.turn.as_ref().is_some_and(|turn| turn.alone.is_some());
+        let Some(remote) = self.remote_mut().filter(|_| !is_alone) else {
+            return Some(text);
+        };
+        if remote.is_read {
+            return Some(text);
+        }
+        remote.held.push_str(&text);
+        // Spaces alone say nothing yet.
+        if remote.held.len() <= LONGEST_LOOKUP
+            && (remote.held.trim().is_empty() || may_look_up(&remote.held))
+        {
+            return None;
+        }
+        remote.is_read = true;
+        Some(mem::take(&mut remote.held))
     }
 
     /// Returns whether everything fitted into the answer.
@@ -1144,7 +1186,7 @@ impl Picker {
                 refused,
             });
         }
-        let has_told = has_begun && remote.attempt.is_none();
+        let has_told = has_begun && remote.attempt.is_none() && remote.held.is_empty();
         let id = remote.id;
         let RemoteModel { server, name } = remote.model.clone();
         self.pauses.push(Pause {

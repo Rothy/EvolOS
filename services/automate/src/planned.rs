@@ -1,9 +1,11 @@
-//! What is saved of nets and plans, as a part of the whole state. Another EvolOS may have
+//! What is saved of nets, plans and views, as a part of the whole state. Another EvolOS may have
 //! written it, so nothing in it is believed.
 
-use alloc::{collections::BTreeMap, string::String};
+use alloc::{collections::BTreeMap, string::String, vec::Vec};
 use evolos_device::MAX_NAME;
-use evolos_protocol::{LONGEST, MAX_NETS, MAX_PLANS, MAX_THINGS, Net, Plan, ThingId};
+use evolos_protocol::{
+    LONGEST, MAX_NETS, MAX_PLANS, MAX_ROOM_VIEWS, MAX_THINGS, Net, Plan, RoomView, ThingId,
+};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 
 use crate::memory::{Unreadable, read_all};
@@ -16,6 +18,7 @@ pub const MAX_ZONE: usize = 64;
 /// By their numbers.
 pub type SavedNets = BTreeMap<u32, Net>;
 pub type SavedPlans = BTreeMap<u32, Plan>;
+pub type SavedViews = BTreeMap<u32, RoomView>;
 /// What plans have switched on and will switch off again.
 pub type Stills = BTreeMap<ThingId, Still>;
 
@@ -41,6 +44,12 @@ pub struct Planned {
     /// The IANA name of the time zone, or empty.
     pub zone: String,
     pub still: Stills,
+    /// Written after all the rest, and only if there ever was one: see [`Planned::write`].
+    #[serde(skip)]
+    pub views: SavedViews,
+    /// The last number that a view got.
+    #[serde(skip)]
+    pub last_view: u32,
 }
 
 impl Default for Planned {
@@ -52,6 +61,8 @@ impl Default for Planned {
             last_plan: 0,
             zone: String::new(),
             still: Stills::new(),
+            views: SavedViews::new(),
+            last_view: 0,
         }
     }
 }
@@ -66,17 +77,40 @@ impl Planned {
             && self.plans.is_empty()
             && self.still.is_empty()
             && self.nets == Planned::default().nets;
-        !is_default
+        !is_default || self.has_views()
     }
 
-    /// `None` ends it, and all its plans.
+    /// Also if none is left, because no number comes twice.
+    pub fn has_views(&self) -> bool {
+        !self.views.is_empty() || self.last_view > 0
+    }
+
+    /// The parts in their order.
+    pub fn write(&self, with_views: bool) -> Vec<u8> {
+        let mut data = postcard::to_allocvec(self).expect("it can always be written");
+        if with_views {
+            let views = postcard::to_allocvec(&(&self.views, self.last_view));
+            data.extend(views.expect("it can always be written"));
+        }
+        data
+    }
+
+    /// `None` ends it, and all its plans and views.
     pub fn put_net(&mut self, number: u32, net: Option<Net>) {
         match net {
             Some(net) => _ = self.nets.insert(number, net),
             None => {
                 self.nets.remove(&number);
                 self.plans.retain(|_, plan| plan.net != number);
+                self.views.retain(|_, view| view.net != number);
             }
+        }
+    }
+
+    pub fn put_view(&mut self, number: u32, view: Option<RoomView>) {
+        match view {
+            Some(view) => _ = self.views.insert(number, view),
+            None => _ = self.views.remove(&number),
         }
     }
 
@@ -88,7 +122,9 @@ impl Planned {
     }
 
     pub fn has_room(&self) -> bool {
-        self.nets.len() <= MAX_NETS && self.plans.len() <= MAX_PLANS
+        self.nets.len() <= MAX_NETS
+            && self.plans.len() <= MAX_PLANS
+            && self.views.len() <= MAX_ROOM_VIEWS
     }
 
     /// Bytes of what a person said, or would be asked to say again.
@@ -99,7 +135,13 @@ impl Planned {
     }
 
     pub fn bytes(&self) -> usize {
+        let views = self.has_views();
         bytes(self)
+            + if views {
+                bytes(&(&self.views, self.last_view))
+            } else {
+                0
+            }
     }
 
     /// Takes what is newer in `own` than in this one, which device management has. `kept`
@@ -146,6 +188,20 @@ impl Planned {
                 }
             }
         }
+        for (number, view) in own.views {
+            let theirs = state.views.get(&number);
+            let is_newer =
+                is_late || theirs.is_some_and(|one| kept.views.get(&number) == Some(one));
+            let has_net = self.nets.contains_key(&view.net);
+            if is_newer && has_net && theirs != Some(&view) {
+                let before = self.views.insert(number, view);
+                if !self.has_room() || !fits(self) {
+                    self.views.remove(&number);
+                    self.views.extend(before.map(|view| (number, view)));
+                }
+            }
+        }
+        self.last_view = self.last_view.max(own.last_view);
         self.last_net = self.last_net.max(own.last_net);
         self.last_plan = self.last_plan.max(own.last_plan);
         // A person here just said it, unless it is still the one from there.
@@ -165,15 +221,22 @@ pub fn bytes(what: &impl Serialize) -> usize {
     postcard::serialize_with_flavor(what, size).expect("it can always be written")
 }
 
-/// The parts in their order, and what follows after them.
-pub fn read(data: &[u8]) -> Result<(Planned, &[u8]), Unreadable> {
+/// What [`Planned::write`] wrote, and what follows after it.
+pub fn read(data: &[u8], has_views: bool) -> Result<(Planned, &[u8]), Unreadable> {
     let (nets, data) = read_all::<(u32, Net)>(data, MAX_NETS)?;
     let (last_net, data) = read_one(data)?;
     let (plans, data) = read_all::<(u32, Plan)>(data, MAX_PLANS)?;
     let (last_plan, data) = read_one(data)?;
     let (zone, data) = read_one::<String>(data)?;
     let (still, data) = read_all::<(ThingId, Still)>(data, MAX_THINGS)?;
-    let counts = (nets.len(), plans.len(), still.len());
+    let (views, last_view, data) = if has_views {
+        let (views, data) = read_all::<(u32, RoomView)>(data, MAX_ROOM_VIEWS)?;
+        let (last_view, data) = read_one(data)?;
+        (views, last_view, data)
+    } else {
+        (Vec::new(), 0, data)
+    };
+    let counts = [nets.len(), plans.len(), still.len(), views.len()];
     let planned = Planned {
         nets: nets.into_iter().collect(),
         last_net,
@@ -181,9 +244,17 @@ pub fn read(data: &[u8]) -> Result<(Planned, &[u8]), Unreadable> {
         last_plan,
         zone,
         still: still.into_iter().collect(),
+        views: views.into_iter().collect(),
+        last_view,
     };
     // None may come twice.
-    let is_whole = counts == (planned.nets.len(), planned.plans.len(), planned.still.len());
+    let whole = [
+        planned.nets.len(),
+        planned.plans.len(),
+        planned.still.len(),
+        planned.views.len(),
+    ];
+    let is_whole = counts == whole;
     match is_whole && is_good(&planned) {
         true => Ok((planned, data)),
         false => Err(Unreadable::Damaged),
@@ -196,6 +267,7 @@ fn is_good(planned: &Planned) -> bool {
     let mut all_nets = nets.iter();
     let mut plans = planned.plans.iter();
     let mut still = planned.still.iter();
+    let mut views = planned.views.iter();
     // A zone that only a newer version knows is no damage.
     !nets.is_empty()
         && planned.zone.len() <= MAX_ZONE
@@ -205,6 +277,11 @@ fn is_good(planned: &Planned) -> bool {
             (1..=planned.last_plan).contains(number)
                 && plan.check().is_ok()
                 && nets.contains_key(&plan.net)
+        })
+        && views.all(|(number, view)| {
+            (1..=planned.last_view).contains(number)
+                && view.is_good()
+                && nets.contains_key(&view.net)
         })
         && still.all(|(id, one)| id.name.len() <= MAX_NAME && one.lasts <= LONGEST)
 }

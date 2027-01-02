@@ -347,6 +347,8 @@ impl Automation {
                 self.net.asked.take_if(|asked| *asked == number);
                 self.net.changed();
             }
+            AutomationEvent::View { number, view } => self.follow_view(number, view),
+            AutomationEvent::ViewGone(number) => self.follow_gone_view(number),
             AutomationEvent::NetDevice(device) => {
                 self.nets.learn_device(device);
                 self.net.changed();
@@ -381,6 +383,7 @@ impl Automation {
         match self.nets.answered(id, is_saved) {
             Some(About::Draft) => self.draft_answered(is_saved),
             Some(About::Net) => self.net_answered(is_saved),
+            Some(About::View) => self.view_answered(),
             Some(About::Runs(_) | About::Gone(_)) | None => {}
         }
     }
@@ -690,7 +693,7 @@ impl Automation {
     }
 
     /// Whether letters go to the search or to a name.
-    fn writes(&self) -> bool {
+    pub(crate) fn writes(&self) -> bool {
         let is_text = |action| matches!(action, Action::Search | Action::Group(GroupStep::Name));
         self.focus.is_some_and(is_text)
     }

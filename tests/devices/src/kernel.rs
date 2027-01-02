@@ -3,7 +3,6 @@
 //! `tests/arriving` uses it too, for several cells at once.
 
 use std::{
-    alloc::{Layout, alloc_zeroed},
     cell::{Cell as Flag, RefCell},
     collections::{BTreeMap, VecDeque},
     panic::resume_unwind,
@@ -16,6 +15,9 @@ use crate::{MANAGER, api};
 
 type Message = (Vec<u8>, Option<Handle>);
 
+/// Where the real kernel lets memory begin.
+const PAGE: usize = 4096;
+
 #[derive(Default)]
 pub struct Kernel {
     pub now: Duration,
@@ -25,6 +27,9 @@ pub struct Kernel {
     count: u32,
     /// What waits for the owner of this end of a channel.
     queues: BTreeMap<u32, VecDeque<Message>>,
+    /// Of all cells, which cannot give any back. It goes with the last one that has this
+    /// kernel, and each cell has it until its thread has ended.
+    memory: Vec<Vec<u8>>,
 }
 
 /// What a cell says when it has nothing to do.
@@ -63,7 +68,7 @@ pub fn kernel<T>(step: impl FnOnce(&mut Kernel) -> T) -> T {
 enum Object {
     /// The numbers of both ends of a channel differ only in the last bit.
     Channel(u32),
-    /// Where it is. It stays until the end of all tests.
+    /// Where it is. It stays as long as the kernel.
     Memory(usize),
 }
 
@@ -90,11 +95,14 @@ impl Handle {
     }
 
     pub fn memory(bytes: u64) -> Result<Handle, api::Error> {
-        let layout = Layout::from_size_align(bytes as usize, 4096).expect("a size");
-        assert_ne!(layout.size(), 0);
-        // SAFETY: It has a size.
-        let start = unsafe { alloc_zeroed(layout) };
-        assert!(!start.is_null());
+        assert_ne!(bytes, 0);
+        // One page more, and no layout with the alignment of a page: for that one, Rust
+        // writes the zeros itself on Linux. Then all of it is really used, 64 MB for each
+        // start of the cell `keys`, and the tests need more than the computer has.
+        let mut room = vec![0; bytes as usize + PAGE];
+        let start = room.as_mut_ptr();
+        let start = start.wrapping_add(start.align_offset(PAGE));
+        kernel(|kernel| kernel.memory.push(room));
         Ok(Handle(Object::Memory(start.expose_provenance())))
     }
 

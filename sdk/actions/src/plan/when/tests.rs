@@ -57,6 +57,20 @@ fn it_reads_what_starts_something() {
             ON,
         ),
         (
+            "When the button is pressed, switch on the lamp for 30 seconds",
+            goes("button", true),
+            None,
+            "lamp",
+            PlanDoes::OnFor(30),
+        ),
+        (
+            "Wenn der Taster gedrückt wird, schalte die Lampe für 30 Sekunden ein",
+            goes("Taster", true),
+            None,
+            "Lampe",
+            PlanDoes::OnFor(30),
+        ),
+        (
             "When the light switch turns off turn the hall light off",
             goes("light switch", false),
             None,

@@ -1,6 +1,6 @@
 # ADR 0080: Parts come when somebody needs them
 
-- **Status:** Accepted. The maintainer decided on 2026-12-31 what a person sees and that the AI can do it too. How it works inside is a proposal. [Step 1 is built](#what-is-built) and not tried in QEMU yet
+- **Status:** Accepted. The maintainer decided on 2026-12-31 what a person sees and that the AI can do it too. How it works inside is a proposal. [Step 1 is built](#what-is-built) and works in QEMU, but nobody has tried it on a real PC yet
 - **Date:** 2026-12-31
 - **Builds on:** [ADR 0049](0049-updates.md), [ADR 0054](0054-drivers-from-a-signed-list.md), [ADR 0079](0079-the-ai-can-do-what-a-person-can.md)
 
@@ -73,7 +73,7 @@ The next parts need no other way for this. Each one adds its texts to the table.
 
 What is missing in this step:
 
-- The free memory and the number of running cells before and after are not measured yet.
+- The free memory with and without the player is not measured yet. In QEMU, 23 cells start on a new stick, and 24 on one that keeps the player.
 - "Play" with the name of a song goes to the model as long as the player is not installed, because nobody knows then which songs there are.
 - An EvolOS on whose stick nothing was ever saved counts as new after the update.
 

@@ -110,6 +110,19 @@ fn a_person_makes_a_net_with_a_tag() {
     assert!(says(&mut view, "Garden") && !says(&mut view, "Kitchen"));
 }
 
+/// One that has no room there lies on what is below.
+#[test]
+fn the_ways_to_the_other_pages_are_in_one_line() {
+    let mut view = with_devices();
+    view.view(&mut Fonts::new(), (1920, 1080));
+    let top = |step: Step| {
+        let hit = view.hits.iter().find(|hit| hit.1 == Action::Net(step));
+        hit.expect("the button").0.y
+    };
+    assert_eq!(top(Step::Now), top(Step::Things));
+    assert_eq!(top(Step::Now), top(Step::Devices));
+}
+
 #[test]
 fn the_same_page_changes_and_removes_a_net() {
     let mut view = with_devices();

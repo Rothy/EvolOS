@@ -70,7 +70,6 @@ In English: I do not want to do this with you here, EvolOS is to do it. The main
 
 ## Open
 
-- How EvolOS shows the helper in an analysis
 - Contacts with 1.8 V, which a wire for 3.3 V may not hear
 - Measuring with the ESP32, and installing on it from EvolOS
 - A helper in the network, so that the old device can be somewhere else

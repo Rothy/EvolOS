@@ -6,7 +6,7 @@ from __future__ import annotations
 import time
 from typing import TYPE_CHECKING
 
-from automation import allow_control, allow_setup, say_harmless
+from automation import allow_control, allow_setup, leave_things, say_harmless, show_things
 from build import ROOT
 from devices import start_paired
 from fake_device import LIGHT, FakeDevice
@@ -60,6 +60,7 @@ def move_to_device(guest: Guest, person: Person, device: FakeDevice, own: str) -
     # Whoever comes by again gets the whole minute again.
     device.move_window(is_open=True)
     assert device.light_is_on()
+    time.sleep(1)  # Anything shorter than 50 ms is only a contact that bounces.
     close_window(device)
     wait_until(began + MINUTE + 10)
     assert device.light_is_on(), "the time begins anew"
@@ -74,11 +75,29 @@ def move_to_device(guest: Guest, person: Person, device: FakeDevice, own: str) -
     guest.expect("[automate] things: 2, ready", BOOT_TIMEOUT)
     person.wait_for_chat()
     person.wait("a visit", lambda _: device.visits > visits)
-    log = len(guest.output)
-    close_window(device)
-    guest.expect("[automate] measured on", VISIT_TIMEOUT, log)
-    assert "[automate] plan 1 turns on" not in guest.output[log:], "only the device does it"
+    show_things(person)
+    see_what_device_does(guest, person, device)
+    leave_things(person)
     person.shut_down()
+
+
+def see_what_device_does(guest: Guest, person: Person, device: FakeDevice) -> None:
+    """The list of things is open. It follows the light, and EvolOS switches nothing."""
+    log = len(guest.output)
+    off = person.look()
+    close_window(device)
+    person.wait("that the window closed", lambda now: now != off)
+    closed = person.look()
+    device.move_window(is_open=True)
+    person.wait("that the window opened", lambda now: now != closed)
+    on = person.look()
+    guest.screenshot(ROOT / "target" / "on-device-again.png")
+    assert device.light_is_on(), "the minute is not over"
+    assert on != off, "the window is as before, so the list shows that the light is on"
+    person.wait("that the light is off", lambda now: now == off)
+    assert not device.light_is_on()
+    for word in ("[automate] plan ", "[automate] measured ", "[automate] not switched"):
+        assert word not in guest.output[log:], "only the device does it"
 
 
 def close_window(device: FakeDevice) -> None:

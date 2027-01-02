@@ -47,15 +47,20 @@ def replace_automation(stick: Path) -> None:
 
 
 def allow_control(
-    person: Person, device: FakeDevice, own: str, functions: tuple[str, ...] = ("parts", LIGHT)
+    person: Person,
+    device: FakeDevice,
+    own: str,
+    functions: tuple[str, ...] = ("parts", LIGHT),
+    may_setup: bool = False,
 ) -> None:
     """The device accepts this EvolOS, and a person accepts its functions."""
     person.wait_for_chat()
-    device.own(own, "observe,control")
+    device.own(own, "observe,control,develop" if may_setup else "observe,control")
     person.wait("a visit", lambda _: device.visits > 0)
     open_page(person, "balc")
     accept_functions(person)
-    for _ in ["All devices", "Tags", *functions, "Observe", "Control"]:
+    rights = ["Observe", "Control", "Change the setup"]
+    for _ in ["All devices", "Tags", *functions, *rights[: 2 + may_setup]]:
         person.press("tab")
     person.press("ret")
     close_page(person)

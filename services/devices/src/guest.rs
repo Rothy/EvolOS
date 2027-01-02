@@ -13,6 +13,7 @@ use crate::{
     apart::{FromLeader, ON_WAY, ToLeader},
     automation::Results,
     control::Control,
+    device::Answer,
     devices::{Devices, Output},
     keeper::{Keeper, Parts},
 };
@@ -25,6 +26,8 @@ pub struct Guest {
     knows_sensors: Option<(u32, u32)>,
     /// The same for the last [`ToLeader::Names`].
     knows_names: Option<(u32, u32)>,
+    /// The same for the last [`ToLeader::Rules`].
+    knows_rules: Option<(u32, u32)>,
     /// The same for the last [`ToLeader::Confirms`].
     knows_answers: Option<(u32, u32)>,
 }
@@ -47,6 +50,7 @@ struct Visit {
     is_new: bool,
     /// Only for whoever knows them.
     knows_answers: bool,
+    knows_rules: bool,
     /// To each whole state, and how many of them have left.
     answers: Answers,
     answered: u32,
@@ -59,6 +63,7 @@ impl Guest {
             visit: None,
             knows_sensors: None,
             knows_names: None,
+            knows_rules: None,
             knows_answers: None,
         }
     }
@@ -78,7 +83,7 @@ impl Guest {
         self.control.measured(device);
     }
 
-    pub fn answered(&mut self, number: u32, result: Result<bool, DeviceProblem>) {
+    pub fn answered(&mut self, number: u32, result: Result<Answer, DeviceProblem>) {
         self.control.answered(number, result);
     }
 
@@ -111,6 +116,10 @@ impl Guest {
             self.knows_names = Some((line, stream));
             return Vec::new();
         }
+        if let ToLeader::Rules { stream } = message {
+            self.knows_rules = Some((line, stream));
+            return Vec::new();
+        }
         if let ToLeader::Confirms { stream } = message {
             self.knows_answers = Some((line, stream));
             return Vec::new();
@@ -125,6 +134,8 @@ impl Guest {
                 self.control.without_sensors = !knows_sensors;
                 let knows_names = self.knows_names.take() == Some((line, stream));
                 self.control.without_names = !knows_names;
+                let knows_rules = self.knows_rules.take() == Some((line, stream));
+                self.control.without_rules = !knows_rules;
                 let knows_answers = self.knows_answers.take() == Some((line, stream));
                 self.visit = Some(Visit {
                     line,
@@ -136,6 +147,7 @@ impl Guest {
                     at_once: false,
                     is_new: true,
                     knows_answers,
+                    knows_rules,
                     answers: Answers::default(),
                     answered: 0,
                 });
@@ -154,6 +166,19 @@ impl Guest {
                 on,
             } if stream == visit.stream && !self.control.is_full() => {
                 self.control.wish(id, thing, on, devices, now)
+            }
+            ToLeader::KeepRule {
+                stream,
+                id,
+                output,
+                rules,
+            } if stream == visit.stream && !self.control.is_full() => {
+                self.control.keep_rule(id, output, *rules, devices, now)
+            }
+            ToLeader::Resume { stream, id, output }
+                if stream == visit.stream && !self.control.is_full() =>
+            {
+                self.control.resume(id, output, devices, now)
             }
             ToLeader::State { stream, data, last } if stream == visit.stream => {
                 let answers = &mut visit.answers;
@@ -204,8 +229,13 @@ impl Guest {
         let outputs = self.control.settle(devices, now);
         results.outputs.extend(without_questions(outputs));
         let stream = visit.stream;
-        if core::mem::take(&mut visit.is_new) && visit.knows_answers {
-            results.say(to, &FromLeader::Confirms { stream });
+        if core::mem::take(&mut visit.is_new) {
+            if visit.knows_answers {
+                results.say(to, &FromLeader::Confirms { stream });
+            }
+            if visit.knows_rules {
+                results.say(to, &FromLeader::Rules { stream });
+            }
         }
         if core::mem::take(&mut visit.has_state) {
             results.say(to, &FromLeader::Taken { stream });

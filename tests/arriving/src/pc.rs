@@ -88,7 +88,7 @@ pub struct Pc {
     cells: BTreeMap<&'static str, Running>,
     keys: Link<KeysRequest, KeysEvent>,
     wifi: Link<WifiRequest, WifiEvent>,
-    automation: Link<AutomationRequest, AutomationEvent>,
+    pub automation: Link<AutomationRequest, AutomationEvent>,
     key_file: Link<KeyFileEvent, KeyFileRequest>,
     list: Link<DeviceListEvent, DeviceListRequest>,
     pub usb: Link<SerialEvent, SerialRequest>,

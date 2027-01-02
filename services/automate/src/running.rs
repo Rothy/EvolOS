@@ -24,6 +24,8 @@ use holds::Hold;
 use jobs::{Job, Kind};
 use starts::{Contact, Known, Value};
 
+pub use starts::margin;
+
 /// A value or a contact that nobody could measure for so long says nothing about now. In a
 /// large home, a value comes only every four to five minutes, so one may be missing.
 pub const OLD: Duration = Duration::from_secs(10 * MINUTE as u64);
@@ -98,6 +100,8 @@ pub struct Running {
     last_number: u32,
     /// Plans with a contact or a value that just got that way.
     begun: BTreeSet<u32>,
+    /// Their devices carry them out, so nothing starts them here.
+    elsewhere: BTreeSet<u32>,
     started: Option<u64>,
     zone: Option<&'static Zone>,
     /// The last minute that plans were started for.
@@ -238,6 +242,16 @@ impl Running {
         }
     }
 
+    /// These plans are carried out by their devices from now on, and all others here.
+    pub fn leave_to_devices(&mut self, plans: BTreeSet<u32>) {
+        for number in self.elsewhere.symmetric_difference(&plans) {
+            if let Some(one) = self.plans.get_mut(number) {
+                one.hold.begin_anew();
+            }
+        }
+        self.elsewhere = plans;
+    }
+
     pub fn set_zone(&mut self, zone: Option<&'static Zone>) {
         self.change_place(|running| running.zone = zone);
     }
@@ -346,14 +360,17 @@ impl Running {
             let Some(one) = self.plans.get(&number) else {
                 continue;
             };
-            let can_start = one.plan.runs && world.has_start(&one.plan);
+            let is_here = !self.elsewhere.contains(&number);
+            let can_start = is_here && one.plan.runs && world.has_start(&one.plan);
             let is_moment = can_start && one.plan.does != PlanDoes::While;
             if is_moment && self.is_its_time(number, now) == Some(true) {
                 self.start(number, now, world);
             }
         }
         let holds = |one: &One| one.plan.does == PlanDoes::While;
-        let holding = self.plans.iter().filter(|(_, one)| holds(one));
+        let is_here = |number: &u32| !self.elsewhere.contains(number);
+        let holding = self.plans.iter();
+        let holding = holding.filter(|(number, one)| holds(one) && is_here(number));
         let holding: Vec<u32> = holding.map(|(number, _)| *number).collect();
         let mut times = Vec::new();
         for number in holding {

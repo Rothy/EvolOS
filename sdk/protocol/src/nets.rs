@@ -295,6 +295,10 @@ pub enum PlanState {
     /// Its single time is over, and as far as Automation knows it did not start then. One
     /// that tells something can still do so.
     Missed,
+    /// The device does it by itself, also while EvolOS is off.
+    OnDevice,
+    /// The device still does what was said before the last change.
+    NotTaken,
 }
 
 /// What became of a plan when it started last.

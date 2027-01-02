@@ -66,6 +66,9 @@ pub(crate) const fn explain(problem: ControlProblem) -> &'static str {
              there."
         }
         ControlProblem::Refused => "The device refused this, or its answer made no sense.",
+        ControlProblem::Changed => "The device does something else by itself since a moment ago.",
+        ControlProblem::TooOld => "The device needs a newer EvolOS for this.",
+        ControlProblem::Full => "The device has no room for more automations.",
     }
 }
 

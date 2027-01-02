@@ -2,11 +2,12 @@
 //! both say, and shows the questions of the other one:
 //! docs/adr/0056-automation-beside-devices.md
 
-use alloc::{collections::VecDeque, vec::Vec};
+use alloc::{boxed::Box, collections::VecDeque, vec::Vec};
 use core::time::Duration;
 use evolos_device::{MAX_NAME, PublicKey};
 use evolos_protocol::{
-    ControlEvent, ControlProblem, DevicesEvent, MAX_WISHES, NotKept, Question, ThingId,
+    ControlEvent, ControlProblem, DevicesEvent, MAX_WISHES, NotKept, OutputRule, Question,
+    RuleWhen, ThingId,
 };
 use evolos_unit::PART;
 
@@ -30,6 +31,8 @@ pub struct Host {
     is_state_on_way: bool,
     /// The other one says what becomes of each state.
     confirms: bool,
+    /// Devices can get rules over the other one.
+    knows_rules: bool,
     /// Whole states of this visit.
     sent: u32,
     /// The numbers of the wishes without an answer.
@@ -75,6 +78,7 @@ impl Host {
             results.say(to, &ToLeader::Sensors { stream });
             results.say(to, &ToLeader::Confirms { stream });
             results.say(to, &ToLeader::Names { stream });
+            results.say(to, &ToLeader::Rules { stream });
             let begin = ToLeader::Begin {
                 number: visit.number,
                 stream,
@@ -126,28 +130,68 @@ impl Host {
         }
     }
 
+    /// It never leaves this EvolOS.
+    pub fn refuse(&mut self, id: u32, problem: ControlProblem) {
+        let failed = ControlEvent::Failed { id, problem };
+        self.events.push_back((false, failed));
+    }
+
     pub fn wish(&mut self, id: u32, thing: ThingId, on: bool, to: PublicKey) -> Results {
-        let mut results = Results::default();
-        let problem = if !self.is_served {
-            Some(ControlProblem::Unreachable)
-        } else if thing.name.len() > MAX_NAME {
-            Some(ControlProblem::Unknown)
-        } else {
-            None
-        };
-        if let Some(problem) = problem {
-            let failed = ControlEvent::Failed { id, problem };
-            self.events.push_back((false, failed));
-            return results;
-        }
-        self.open.push(id);
+        let has_names = is_short(&thing);
         let wish = ToLeader::Wish {
             stream: self.stream,
             id,
             thing,
             on,
         };
-        results.say(to, &wish);
+        self.send(id, &wish, has_names, to)
+    }
+
+    /// With the new rule and the one before.
+    pub fn keep_rule(
+        &mut self,
+        id: u32,
+        output: ThingId,
+        rules: [Option<OutputRule>; 2],
+        to: PublicKey,
+    ) -> Results {
+        let mut starts = rules.iter().flatten().filter_map(start);
+        let has_names = is_short(&output) && starts.all(is_short);
+        let wish = ToLeader::KeepRule {
+            stream: self.stream,
+            id,
+            output,
+            rules: Box::new(rules),
+        };
+        self.send_rule(id, &wish, has_names, to)
+    }
+
+    pub fn resume(&mut self, id: u32, output: ThingId, to: PublicKey) -> Results {
+        let has_names = is_short(&output);
+        let stream = self.stream;
+        let wish = ToLeader::Resume { stream, id, output };
+        self.send_rule(id, &wish, has_names, to)
+    }
+
+    fn send_rule(&mut self, id: u32, wish: &ToLeader, has_names: bool, to: PublicKey) -> Results {
+        if self.is_served && !self.knows_rules {
+            self.refuse(id, ControlProblem::TooOld);
+            return Results::default();
+        }
+        self.send(id, wish, has_names, to)
+    }
+
+    /// With `has_names`, all things in it have names that a device can have.
+    fn send(&mut self, id: u32, wish: &ToLeader, has_names: bool, to: PublicKey) -> Results {
+        let mut results = Results::default();
+        if !self.is_served {
+            self.refuse(id, ControlProblem::Unreachable);
+        } else if !has_names {
+            self.refuse(id, ControlProblem::Unknown);
+        } else {
+            self.open.push(id);
+            results.say(to, wish);
+        }
         results
     }
 
@@ -207,6 +251,10 @@ impl Host {
                 self.confirms = true;
                 Vec::new()
             }
+            FromLeader::Rules { stream } if stream == self.stream => {
+                self.knows_rules = true;
+                Vec::new()
+            }
             FromLeader::Kept {
                 stream,
                 states,
@@ -251,11 +299,16 @@ impl Host {
             | ControlEvent::Bus { .. }
             | ControlEvent::Device(_)
             | ControlEvent::DeviceGone(_)
+            | ControlEvent::Rule { .. }
             | ControlEvent::Complete => event,
             ControlEvent::Waiting { id } if self.open.contains(&id) => event,
             ControlEvent::Switched { id, on } => {
                 self.close(id)?;
                 ControlEvent::Switched { id, on }
+            }
+            ControlEvent::Ruled { id } => {
+                self.close(id)?;
+                ControlEvent::Ruled { id }
             }
             ControlEvent::Failed { id, problem } => {
                 self.close(id)?;
@@ -304,6 +357,18 @@ impl Host {
     /// The other one waits for a word about what was taken.
     pub fn deadline(&self) -> Option<Duration> {
         (self.taken > 0).then_some(Duration::ZERO)
+    }
+}
+
+fn is_short(thing: &ThingId) -> bool {
+    thing.name.len() <= MAX_NAME
+}
+
+fn start(rule: &OutputRule) -> Option<&ThingId> {
+    match &rule.when {
+        RuleWhen::Pressed { input, .. } => Some(input),
+        RuleWhen::Measured { sensor, .. } => Some(sensor),
+        RuleWhen::Repeat { .. } | RuleWhen::Other => None,
     }
 }
 

@@ -42,6 +42,9 @@ pub enum Note {
     PlanCannot(u32),
     /// It has something to tell the person.
     PlanTells(u32),
+    /// A device has a new rule, or one less. How many rules devices have from here.
+    OnDevices(usize),
+    NotOnDevice(ControlProblem),
     /// In how many groups something is open, silent or gone, and a person wants to
     /// hear of it.
     GroupsNeed(usize),
@@ -86,6 +89,8 @@ impl fmt::Display for Note {
             Note::PlanSwitches(plan, false, count) => write!(f, "plan {plan} turns off: {count}"),
             Note::PlanCannot(plan) => write!(f, "plan {plan} may switch nothing"),
             Note::PlanTells(plan) => write!(f, "plan {plan} tells the person"),
+            Note::OnDevices(count) => write!(f, "plans that devices carry out: {count}"),
+            Note::NotOnDevice(problem) => write!(f, "the device did not take a plan: {problem:?}"),
             Note::GroupsNeed(count) => write!(f, "groups that need a person: {count}"),
             Note::Needs(count) => write!(f, "sensors that need a person: {count}"),
             Note::CannotRemember => f.write_str("cannot read what was wanted"),

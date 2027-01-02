@@ -28,14 +28,22 @@ pub(super) enum Known {
     Never,
 }
 
+/// In thousandths. So far has a value to go back before it is not beyond its limit any more.
+pub fn margin(limit: i32) -> u32 {
+    (limit.unsigned_abs() / 50).max(200)
+}
+
 impl One {
     /// Takes the newest value. True if it just went beyond the limit.
     pub(super) fn compare(&mut self, value: i32) -> bool {
-        let PlanStart::Value { side, at, .. } = &self.plan.start else {
+        let PlanStart::Value {
+            side, at: limit, ..
+        } = &self.plan.start
+        else {
             return false;
         };
-        let (value, at) = (i64::from(value), i64::from(*at));
-        let margin = (at.abs() / 50).max(200);
+        let (value, at) = (i64::from(value), i64::from(*limit));
+        let margin = i64::from(margin(*limit));
         let (is_beyond, is_back) = match side {
             Side::Above => (value > at, value <= at - margin),
             Side::Below => (value < at, value >= at + margin),

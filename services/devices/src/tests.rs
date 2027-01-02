@@ -699,7 +699,7 @@ fn a_removed_device_is_forgotten() {
             // The connection ends after the device forgot its Wi-Fi.
             Output::Leave {
                 device: KEY,
-                number: 6
+                number: 7
             }
         ]
     );

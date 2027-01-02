@@ -74,14 +74,18 @@ impl Wishes {
         });
     }
 
-    /// The next one that can leave, with its job if a plan wants it.
-    pub fn next(&mut self) -> Option<(ControlRequest, Option<u32>)> {
+    /// Whether device management takes one more. `others` is what it has besides these.
+    pub fn can_send(&self, others: usize) -> bool {
         let sent = self.all.iter().filter(|wish| wish.number.is_some());
-        if sent.count() >= MAX_WISHES {
-            return None;
-        }
+        sent.count() + others < MAX_WISHES
+    }
+
+    /// The next one that can leave, with its job if a plan wants it. Only after
+    /// [`Wishes::can_send`].
+    pub fn next(&mut self) -> Option<(ControlRequest, Option<u32>)> {
         let wish = self.all.iter_mut().find(|wish| wish.number.is_none())?;
-        self.last_number = self.last_number.wrapping_add(1);
+        // The other half belongs to the rules on devices.
+        self.last_number = self.last_number.wrapping_add(1) & (u32::MAX >> 1);
         wish.number = Some(self.last_number);
         let request = ControlRequest::Switch {
             id: self.last_number,

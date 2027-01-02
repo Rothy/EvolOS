@@ -17,6 +17,7 @@ mod lasting;
 mod memory;
 mod nets;
 mod note;
+mod placing;
 mod planned;
 mod proof;
 mod purpose;

@@ -74,12 +74,16 @@ class FakeDevice(FakeServer):
     def live_in(self, home: tuple[str, str], *others: tuple[str, str], version: str = "0.9.1") -> None:
         """It is in the first of these, and the others are around it as well. Each one is a
         name and a password."""
-        assert self._do(f"runs {version}") == "done"
+        self.have_firmware(version)
         for place, wifi in enumerate((home, *others)):
             word = "also" if place else "network"
             assert self._do(f"{word} {' '.join(wifi)} {self.address}") == "done"
         assert self._do(f"join {' '.join(home)}") == "done"
         assert self.login() == " ".join(home)
+
+    def have_firmware(self, version: str) -> None:
+        """It has had this one from the start."""
+        assert self._do(f"runs {version}") == "done"
 
     def turn(self) -> int:
         """Another number after each change of its Wi-Fi, also after one that failed."""

@@ -223,6 +223,12 @@ impl Device {
     }
 
     pub(super) fn fail(&mut self, job: &Job, problem: DeviceProblem, outcome: &mut Outcome) {
+        if self.has_line {
+            self.was_asked(job, outcome);
+        }
+        if problem == DeviceProblem::Unconfirmed {
+            self.doubt(&job.wish);
+        }
         if job.wish.is_about_neighbors() {
             self.asking.heard = Some(Err(problem));
         } else if let Wish::Move(_) = job.wish {

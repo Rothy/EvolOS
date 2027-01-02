@@ -41,7 +41,7 @@ fn a_view_counts_once_it_is_saved_and_is_there_after_a_restart() {
         assert_eq!(home.kept.pop().unwrap()[0], 1);
         assert_eq!(home.save_view(1, None, &lamps()), None);
         let state = home.kept_once();
-        assert_eq!(state[0], STATE_FORM);
+        assert_eq!(state[0], FORM_WITHOUT_PLACES);
         assert!(home.answers().is_empty() && home.views.is_empty());
         assert_eq!(home.save(true), Some(Note::Views(1)));
         assert_eq!(home.answers(), [(1, true)]);

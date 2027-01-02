@@ -169,16 +169,6 @@ impl Change {
 
     /// Whether the user wrote this and not only something about the setting. Models make
     /// numbers up.
-    /// The same, and the text also says to what. "Louder" leaves that to whoever answers.
-    pub fn is_exactly_in(self, id: SettingId, text: &str) -> bool {
-        let says_what = match self {
-            Change::To(Value::On(on)) => crate::says_state(on, text),
-            Change::To(_) => true,
-            Change::More | Change::Less | Change::Flip => false,
-        };
-        says_what && self.is_written_in(id, text)
-    }
-
     pub fn is_written_in(self, id: SettingId, text: &str) -> bool {
         let words = words(text);
         let is_number = |percent: u8| words.iter().any(|word| number(word) == Some(percent));
@@ -199,6 +189,16 @@ impl Change {
                 Change::To(Value::Choice(place)) => is_named(place),
                 Change::To(Value::On(_)) | Change::More | Change::Less | Change::Flip => true,
             }
+    }
+
+    /// The same, and the text also says to what. "Louder" leaves that to whoever answers.
+    pub fn is_exactly_in(self, id: SettingId, text: &str) -> bool {
+        let says_what = match self {
+            Change::To(Value::On(on)) => crate::says_state(on, text),
+            Change::To(_) => true,
+            Change::More | Change::Less | Change::Flip => false,
+        };
+        says_what && self.is_written_in(id, text)
     }
 }
 

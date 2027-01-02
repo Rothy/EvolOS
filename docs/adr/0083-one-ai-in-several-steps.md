@@ -49,6 +49,11 @@ Everything below is how we propose to build it.
 
 **The open view decides what was read,** because a model sees only the view that the person has open. The chat, Automation and the tasks are not foreign. Everything else is, also Setup, where parts of the PC tell their names. What the words of a person cannot say exactly, such as "louder" or which of several songs, then needs a card. A step in a view that a model built happens only in this view and needs none.
 
+**Two limits remain:**
+
+- In the chat, a model gets the names of outputs and sensors, of views and of rooms. They do not count as foreign, because a person has accepted or kept each of them.
+- The mark ends with the message, but the answer stays in the conversation. So a text can come back through what the model wrote about it. The person has read that answer before they write the next message, and what can do harm needs a card anyway.
+
 This comes before the steps, because several steps are what makes foreign text dangerous: one reads it, the next does what it says.
 
 ## How it is measured

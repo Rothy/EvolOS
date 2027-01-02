@@ -1,6 +1,6 @@
 # ADR 0073: The managers of a unit operate all its computers
 
-- **Status:** What the maintainer decided is marked. The way to it is proposed. State, orders, the screen, and mouse and keyboard are built and have passed their tests, also in QEMU. Nothing of it has run on real PCs
+- **Status:** Accepted by the maintainer on 2027-01-02. What was decided before is marked. State, orders, the screen, and mouse and keyboard are built and have passed their tests, also in QEMU. Nothing of it has run on real PCs
 - **Date:** 2026-12-29
 - **Builds on:** [ADR 0027](0027-device-management.md), [ADR 0051](0051-units.md)
 

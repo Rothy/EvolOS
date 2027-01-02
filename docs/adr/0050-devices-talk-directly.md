@@ -1,6 +1,6 @@
 # ADR 0050: Devices talk directly to each other
 
-- **Status:** Proposed. The points marked with a date were decided by the maintainer.
+- **Status:** Accepted by the maintainer on 2027-01-02. The points marked with a date were decided before.
 - **Date:** 2026-12-27
 
 ## Context

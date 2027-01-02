@@ -1,6 +1,6 @@
 # ADR 0068: Old devices are analyzed with photos, and the result is shared
 
-- **Status:** The points marked with "decided" were decided by the maintainer on 2026-12-28. The rest is proposed. The analysis mode is built
+- **Status:** Accepted by the maintainer on 2027-01-02. The points marked with "decided" were decided on 2026-12-28. The analysis mode is built
 - **Date:** 2026-12-28
 - **Builds on:** [ADR 0029](0029-evolos-embedded.md), [ADR 0053](0053-get-to-know-a-device.md), [ADR 0038](0038-shared-drivers.md)
 
@@ -27,7 +27,7 @@ A device is a PC inside more often than it looks: thin clients, mini PCs, media 
 
 > "reviewe was da am besten rein sollte, vielleicht aiuch noch mehr möglichkeiten, um diese Geräte mit evolOS bespielen zu können und füge es bitte ein"
 
-In English: review what fits best there, perhaps also more ways to put EvolOS onto these devices, and add it. The maintainer asked for this on 2026-12-31. The order below is proposed. It begins with what costs a person the least, and the AI takes the first one that is open:
+In English: review what fits best there, perhaps also more ways to put EvolOS onto these devices, and add it. The maintainer asked for this on 2026-12-31. The order below was accepted on 2027-01-02. It begins with what costs a person the least, and the AI takes the first one that is open:
 
 | | Way in | Needs |
 |---|---|---|

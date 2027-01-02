@@ -1,6 +1,6 @@
 # ADR 0027: One service manages the paired devices
 
-- **Status:** Proposed
+- **Status:** Accepted by the maintainer on 2027-01-02
 - **Date:** 2026-12-26
 
 ## Context

@@ -1,6 +1,6 @@
 # ADR 0067: A driver for a camera says only what is special about it
 
-- **Status:** Proposed. The maintainer asked for it on 2026-12-29 and has not reviewed how it is built
+- **Status:** Accepted by the maintainer on 2027-01-02
 - **Date:** 2026-12-29
 - **Builds on:** [ADR 0037](0037-drivers-that-stay.md), [ADR 0062](0062-reviewer-for-drivers.md), [ADR 0063](0063-cameras.md)
 

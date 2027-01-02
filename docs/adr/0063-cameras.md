@@ -1,6 +1,6 @@
 # ADR 0063: One driver for USB cameras, and a camera is on only while a person looks
 
-- **Status:** Proposed. The maintainer asked for it on 2026-12-29 and has not reviewed how it is built
+- **Status:** Accepted by the maintainer on 2027-01-02
 - **Date:** 2026-12-29
 - **Builds on:** [ADR 0033](0033-drivers-built-on-evolos.md), [ADR 0034](0034-views-that-stay.md), [ADR 0036](0036-web-pages-as-views.md), [ADR 0062](0062-reviewer-for-drivers.md)
 

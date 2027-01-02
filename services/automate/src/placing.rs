@@ -66,6 +66,9 @@ struct Known {
     /// What is measured can be from before this. It says that a lamp is off that somebody has
     /// just turned on.
     is_ahead: bool,
+    /// The firmware keeps the rule, but cannot make it count again. Somebody has installed an
+    /// older one.
+    is_too_old: bool,
 }
 
 struct Open {
@@ -221,6 +224,7 @@ impl Placing {
             rule,
             waits,
             is_ahead: true,
+            is_too_old: false,
         };
         self.known.insert(output, known);
     }
@@ -268,6 +272,7 @@ impl Placing {
                     rule: rule.clone(),
                     waits: false,
                     is_ahead: false,
+                    is_too_old: false,
                 };
                 self.known.insert(output.clone(), known);
                 None
@@ -276,6 +281,12 @@ impl Placing {
             (Err(ControlProblem::Unconfirmed), Ask::Keep(_)) => {
                 self.known.remove(&output);
                 Some(ControlProblem::Unconfirmed)
+            }
+            (Err(ControlProblem::TooOld), Ask::Resume) => {
+                if let Some(known) = self.known.get_mut(&output) {
+                    known.is_too_old = true;
+                }
+                Some(ControlProblem::TooOld)
             }
             (Err(problem), _) => Some(problem),
         };
@@ -421,10 +432,14 @@ impl Placing {
         if known.is_ahead || is.is_switching(output) {
             return None;
         }
-        // Each change turns the output off. If a person has it on, the rule waits, so there
-        // is time.
-        let can_change = !(known.waits && is.is_on(output) == Some(true));
+        // Each change turns the output off. If a person may have it on, the rule waits, so
+        // there is time. While the device is not reached, nobody knows it.
+        let can_change = !known.waits || is.is_on(output) == Some(false);
         match wanted {
+            // The rule would do nothing for ever. Without it, EvolOS carries out the automation.
+            Some(wanted) if known.rule.as_ref() == Some(&wanted.rule) && known.is_too_old => {
+                can_change.then_some(Ask::Keep(None))
+            }
             Some(wanted) if known.rule.as_ref() == Some(&wanted.rule) => {
                 let can_go_on = known.waits && is_as_wanted(&wanted.rule, output, is);
                 can_go_on.then_some(Ask::Resume)

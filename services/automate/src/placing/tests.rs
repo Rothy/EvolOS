@@ -326,6 +326,68 @@ fn a_button_works_again_once_the_lamp_is_off() {
     assert_eq!(home.ask(), None);
 }
 
+/// The connection breaks while a person has the lamp on. The change would reach the device as
+/// soon as it is back, and turn the lamp off.
+#[test]
+fn a_rule_that_waits_is_not_changed_while_nobody_knows_the_lamp() {
+    for new in [None, Some(button(60))] {
+        let mut home = Home::placed(&button(300));
+        home.placing.switched(&id("lamp"), false);
+        home.on.insert(id("lamp"), true);
+        home.plans = new.iter().map(|plan| (1, plan.clone())).collect();
+        assert_eq!(home.ask(), None, "a person wants light");
+        home.on.remove(&id("lamp"));
+        assert_eq!(home.ask(), None, "the device is not reached");
+        home.on.insert(id("lamp"), true);
+        assert_eq!(home.ask(), None, "it still is on");
+        home.on.insert(id("lamp"), false);
+        let (_, now, before) = home.keeps();
+        assert_eq!(now, new.as_ref().map(rule));
+        assert_eq!(before, Some(rule(&button(300))));
+    }
+}
+
+/// Somebody installed an older firmware. It keeps the rule, but cannot make it count again.
+#[test]
+fn a_rule_that_cannot_count_again_comes_back_to_evolos() {
+    let mut home = Home::placed(&button(300));
+    home.placing.switched(&id("lamp"), false);
+    let number = home.resumes();
+    home.answer(number, Err(ControlProblem::TooOld));
+    assert!(!home.runs_here(1), "the device still has it");
+
+    home.on.insert(id("lamp"), true);
+    assert_eq!(home.ask(), None, "a person wants light");
+    home.on.insert(id("lamp"), false);
+    let (number, now, before) = home.keeps();
+    assert_eq!((now, before), (None, Some(rule(&button(300)))));
+    home.answer(number, Ok(()));
+    assert!(home.runs_here(1));
+    assert!(home.placing.places().is_empty());
+
+    // It tries the same as with each device that is too old, and not again and again.
+    let (number, now, _) = home.keeps();
+    assert_eq!(now, Some(rule(&button(300))));
+    home.answer(number, Err(ControlProblem::TooOld));
+    assert!(home.runs_here(1));
+    assert_eq!(home.ask(), None);
+    assert_eq!(home.placing.deadline(NOW), Some(NOW + LATER));
+}
+
+/// With a new firmware, the device says its rule anew, and it can count again.
+#[test]
+fn a_rule_can_count_again_after_an_update() {
+    let mut home = Home::placed(&button(300));
+    home.placing.switched(&id("lamp"), false);
+    let number = home.resumes();
+    home.answer(number, Err(ControlProblem::TooOld));
+    home.placing.disconnected();
+    home.placing
+        .told(id("lamp"), Some(rule(&button(300))), true);
+    home.placing.measured(&id("lamp"));
+    home.resumes();
+}
+
 /// Otherwise a fan that somebody switched off in the heat would go on again at once.
 #[test]
 fn a_fan_waits_until_the_value_agrees_with_the_person() {

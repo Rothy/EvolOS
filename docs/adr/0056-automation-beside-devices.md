@@ -1,6 +1,6 @@
 # ADR 0056: Automation is a part of its own, beside device management
 
-- **Status:** Accepted by the maintainer on 2026-12-28. The [first two steps](#what-is-built) are built, the others are not. On 2026-12-29, the maintainer decided [who runs Automation](#active-and-passive-once-for-all) if there are several EvolOS
+- **Status:** Accepted by the maintainer on 2026-12-28. The first two steps, groups and a part of the third are [built](#what-is-built), the others are not. On 2026-12-29, the maintainer decided [who runs Automation](#active-and-passive-once-for-all) if there are several EvolOS
 - **Date:** 2026-12-28
 
 ## Context
@@ -169,8 +169,8 @@ An automation is made in the chat. The AI gets the things, groups and automation
 |---|---|---|---|
 | 1 | Automation as a part of its own, with one list of things | [#70](https://github.com/Rothy/EvolOS/issues/70) | Built, tested in QEMU, and tried with a real board |
 | 2 | One standard for active and passive | [#71](https://github.com/Rothy/EvolOS/issues/71) | Built, and [tested without real PCs](#how-far-it-is-tested) |
-| 3 | Taking in and removing: never, manually, automatically | [#73](https://github.com/Rothy/EvolOS/issues/73) | Not built |
-| 4 | Groups | [#74](https://github.com/Rothy/EvolOS/issues/74) | [Built](#what-we-chose-for-groups) on 2026-12-30, without automations that use them |
+| 3 | Taking in and removing: never, manually, automatically | [#73](https://github.com/Rothy/EvolOS/issues/73) | Partly built: our own devices come into a [net](0057-the-net-of-automations.md#several-nets) by hand, all of them by themselves, or those with a tag. Not built: the choice for removing, and other systems |
+| 4 | Groups | [#74](https://github.com/Rothy/EvolOS/issues/74) | [Built](#what-we-chose-for-groups) on 2026-12-30, and automations switch them since 2026-12-31 |
 | 5 | Find systems, and adapters from the community | [#72](https://github.com/Rothy/EvolOS/issues/72), [#46](https://github.com/Rothy/EvolOS/issues/46) | Not built |
 | 6 | Show the rules of others, and move them | [#49](https://github.com/Rothy/EvolOS/issues/49) | Not built |
 
@@ -184,7 +184,7 @@ Step 1 on 2026-12-28, step 2 on 2026-12-29, [groups](#groups) on 2026-12-30, [au
 
 **The cell has no rights and four channels:** to the chat, the tasks, the clock and device management. The last one is `Service::Control`, with the messages in [`control.rs`](../../sdk/protocol/src/control.rs). Automation can wish three things there: switch an output, [keep a rule on a device](#automations-on-their-device), and let such a rule go on. It can also hand over a state to keep, and gets an answer to each one. Device management takes it only if its first byte names a version that this EvolOS reads, and reads nothing else of it. No message contains a key, an address or a password. A device has a number there that does not lead back to its key.
 
-**It also gets what sensors measure,** and does not use it yet. Each value of a part on the bus of a device is one sensor, with the time when it was measured. Firmware before 0.5.0 cannot say that time. Device management reads them every 30 seconds, less often if a device is slow or there are more devices than connections, and more often while the page of the device is open. Each time, it first compares the description of the device. Whoever needs the connection for another device comes first. It needs the right "observe" and a description that a person accepted. A sensor stays while its part or its device is away, and is gone if the device is removed or a person accepts a description without the bus. A device can have 32 of them. If a person accepts it anew, those that it does not measure any more make room for others. After a start of EvolOS or a change of the active manager, a sensor is known once its device was read. Automation hears before that which devices have a bus. If a device has none, its sensors ended while Automation was away.
+**It also gets what sensors measure,** for the [cards](0052-automation.md#what-is-built) and for automations that begin with a value. Each value of a part on the bus of a device is one sensor, with the time when it was measured. Firmware before 0.5.0 cannot say that time. Device management reads them every 30 seconds, less often if a device is slow or there are more devices than connections, and more often while the page of the device is open. Each time, it first compares the description of the device. Whoever needs the connection for another device comes first. It needs the right "observe" and a description that a person accepted. A sensor stays while its part or its device is away, and is gone if the device is removed or a person accepts a description without the bus. A device can have 32 of them. If a person accepts it anew, those that it does not measure any more make room for others. After a start of EvolOS or a change of the active manager, a sensor is known once its device was read. Automation hears before that which devices have a bus. If a device has none, its sensors ended while Automation was away.
 
 **Device management asks the person itself.** An output that nobody called harmless waits until a person agreed. Device management sends the question to the chat, over its own channel, and believes only the answer from there. Automation learns that it has to wait, and cannot say that somebody agreed. The question ends after a minute, or as soon as something changes that the person looked at.
 
@@ -208,7 +208,7 @@ Step 1 on 2026-12-28, step 2 on 2026-12-29, [groups](#groups) on 2026-12-30, [au
 - **After a restart, a sensor is missed only with a proof.** Until its device was read, nobody says that all is well. If the device sends its other sensors for 15 minutes without this one, it is gone.
 - **One group has one alert at a time.** The order is: something is open, something does not exist any more, no device is reached, a contact is not reached. [Tasks](0059-monitoring-and-tasks.md) look at each cause.
 - **An older EvolOS cannot read groups.** The state has form 3 as soon as there was a group. An EvolOS from before then offers to start Automation over, and leaves the state as it is until a person agrees.
-- **Not built:** automations that use a group, and groups that the AI proposes.
+- **Not built:** groups that the AI proposes.
 
 ### Automation on another EvolOS
 

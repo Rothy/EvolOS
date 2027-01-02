@@ -84,16 +84,21 @@ impl Automation {
     }
 
     pub(super) fn draw_ways(&self, scene: &mut Scene, whole: Rect) {
-        let ways = Self::ways();
-        let own: i32 = ways.iter().map(|one| scene.width_of(one)).sum::<i32>() + BESIDE;
+        let own = Self::width_of_ways(scene);
         let x = whole.width - STRIP - own;
-        scene.buttons(At::new(x, EDGES, own), &ways);
+        scene.buttons(At::new(x, EDGES, own), &Self::ways());
+    }
+
+    /// In one line.
+    fn width_of_ways(scene: &mut Scene) -> i32 {
+        let ways = Self::ways();
+        let widths = ways.iter().map(|one| scene.width_of(one) + BESIDE);
+        widths.sum::<i32>() - BESIDE
     }
 
     /// The nets, and the way to a new one.
     fn draw_head(&self, scene: &mut Scene, at: At) -> i32 {
-        let ways: i32 = Self::ways().iter().map(|one| scene.width_of(one)).sum();
-        let room = at.width - ways - STRIP - 2 * BESIDE;
+        let room = at.width - Self::width_of_ways(scene) - STRIP - BESIDE;
         self.draw_nets(scene, At::new(at.x, at.y, room))
     }
 

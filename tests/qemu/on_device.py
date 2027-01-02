@@ -6,7 +6,7 @@ from __future__ import annotations
 import time
 from typing import TYPE_CHECKING
 
-from automation import allow_control, say_harmless
+from automation import allow_control, allow_setup, say_harmless
 from build import ROOT
 from devices import start_paired
 from fake_device import LIGHT, FakeDevice
@@ -35,9 +35,11 @@ def move_to_device(guest: Guest, person: Person, device: FakeDevice, own: str) -
     device.have_firmware(FIRMWARE)
     device.move_window(is_open=True)
     guest.expect("[automate] things: 0, ready", BOOT_TIMEOUT)
-    allow_control(person, device, own, ("parts", LIGHT, "window"), may_setup=True)
+    rights = "observe,control,develop"
+    allow_control(person, device, own, ("parts", LIGHT, "window"), rights)
     guest.expect("[automate] things: 2, ready", REPLY_TIMEOUT)
     say_harmless(person, ("parts", "window"))
+    allow_setup(person, ("parts", "window"))
 
     log = len(guest.output)
     propose(person, f"When the window closes, turn the {LIGHT} on for 1 minute")

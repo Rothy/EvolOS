@@ -51,16 +51,15 @@ def allow_control(
     device: FakeDevice,
     own: str,
     functions: tuple[str, ...] = ("parts", LIGHT),
-    may_setup: bool = False,
+    rights: str = "observe,control",
 ) -> None:
     """The device accepts this EvolOS, and a person accepts its functions."""
     person.wait_for_chat()
-    device.own(own, "observe,control,develop" if may_setup else "observe,control")
+    device.own(own, rights)
     person.wait("a visit", lambda _: device.visits > 0)
     open_page(person, "balc")
     accept_functions(person)
-    rights = ["Observe", "Control", "Change the setup"]
-    for _ in ["All devices", "Tags", *functions, *rights[: 2 + may_setup]]:
+    for _ in ["All devices", "Tags", *functions, "Observe", "Control"]:
         person.press("tab")
     person.press("ret")
     close_page(person)
@@ -166,6 +165,17 @@ def say_harmless(person: Person, before: tuple[str, ...] = ("parts",)) -> None:
     person.press("ret")  # Harmless
     person.look()
     for _ in ["Can do harm", "Cancel", "Save"]:
+        person.press("tab")
+    person.press("ret")
+    close_page(person)
+
+
+def allow_setup(person: Person, functions: tuple[str, ...]) -> None:
+    """After control. From here on, the page has more buttons."""
+    person.look()
+    open_page(person, "balc")
+    rights = ["Observe", "Control", "Change the setup"]
+    for _ in ["All devices", "Tags", *functions, "Turn on", LIGHT, *rights]:
         person.press("tab")
     person.press("ret")
     close_page(person)

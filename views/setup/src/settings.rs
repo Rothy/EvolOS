@@ -18,6 +18,10 @@ const SETUP: &str = "setup";
 const FINISHED: &str = "finished";
 const UPDATES: &str = "updates";
 const SOUND: &str = "sound";
+/// The view of the rooms that this EvolOS starts into, see [`crate::kiosk`].
+const KIOSK: &str = "kiosk";
+/// The ones that are not in the menu here.
+const HIDDEN_VIEWS: &str = "views.hidden";
 /// Behind the volume.
 const MUTED: &str = " muted";
 /// The number of the last list of drivers.
@@ -45,6 +49,8 @@ pub enum Setting {
     Updates(UpdateMode),
     DriverList(u32),
     Sound(Loudness),
+    Kiosk(u32),
+    HiddenViews(Vec<u32>),
     /// Whether this part of EvolOS is here.
     Part(SystemPart, bool),
 }
@@ -101,6 +107,15 @@ impl Settings {
     pub fn sound(&mut self, Loudness { volume, is_muted }: Loudness) -> Vec<Effect> {
         let muted = if is_muted { MUTED } else { "" };
         self.set(SOUND.into(), format!("{volume}{muted}"))
+    }
+
+    pub fn kiosk(&mut self, view: Option<u32>) -> Vec<Effect> {
+        let value = view.map_or(String::new(), |view| format!("{view}"));
+        self.set(KIOSK.into(), value)
+    }
+
+    pub fn hidden_views(&mut self, views: &[u32]) -> Vec<Effect> {
+        self.set(HIDDEN_VIEWS.into(), crate::kiosk::write(views))
     }
 
     pub fn driver_list(&mut self, number: u32) -> Vec<Effect> {
@@ -186,6 +201,8 @@ impl Settings {
                 (volume <= 100).then_some(Setting::Sound(Loudness { volume, is_muted }))
             }
             DRIVERS => value.parse().ok().map(Setting::DriverList),
+            KIOSK => value.parse().ok().map(Setting::Kiosk),
+            HIDDEN_VIEWS => crate::kiosk::read(value).map(Setting::HiddenViews),
             SETUP => (value == FINISHED).then_some(Setting::Finished),
             _ if name.starts_with(MODEL) => model(value).map(Setting::Model),
             _ => {
@@ -321,6 +338,10 @@ mod tests {
             saved.extend(lines(settings.sound(loudness)));
             expected.push(Setting::Sound(loudness));
         }
+        saved.extend(lines(settings.kiosk(Some(7))));
+        expected.push(Setting::Kiosk(7));
+        saved.extend(lines(settings.hidden_views(&[3, 12])));
+        expected.push(Setting::HiddenViews([3, 12].into()));
         for (about, _) in choices() {
             for is_here in [true, false] {
                 saved.extend(lines(settings.part(about.part, is_here)));

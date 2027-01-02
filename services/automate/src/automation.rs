@@ -579,6 +579,7 @@ impl Automation {
             planned: Planned {
                 last_net: saved.planned.last_net,
                 last_plan: saved.planned.last_plan,
+                last_view: saved.planned.last_view,
                 ..Planned::default()
             },
             ..Saved::default()

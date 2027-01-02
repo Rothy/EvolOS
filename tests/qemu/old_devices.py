@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import json
 import struct
+import time
 import zlib
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -45,6 +46,8 @@ AT_USB = ANALYSIS | {
     "said": "It has a socket for USB. Maybe it tells us more there.",
     "task": "Connect the small socket on the back to this PC with a USB cable.",
 }
+# After a start, the page waits for 6 seconds without news from the PC.
+SETTLES = 8
 # From the middle of the screen. The buttons of the page are at its bottom.
 PAGE = (380, 500)
 
@@ -112,6 +115,7 @@ def connect(guest: Guest, person: Person, _device) -> None:
     chat = person.look()
     person.ask("upcycle")
     person.wait("the old device", lambda now: now != chat)
+    wait_for_devices_of_pc(person)
     assert not has_button(person.look(), PAGE), "nothing has appeared yet"
     log = len(guest.output)
     guest.do("device_add usb-mouse,id=old")
@@ -128,6 +132,19 @@ def connect(guest: Guest, person: Person, _device) -> None:
     guest.key("esc")
     person.wait("the chat", lambda now: now != failed)
     person.shut_down()
+
+
+def wait_for_devices_of_pc(person: Person) -> None:
+    """The page asks for it, and changes when it is over. Nothing of the PC may appear
+    as new meanwhile, also if the person is faster than its devices."""
+    last, since = person.glance(), time.monotonic()
+    deadline = since + REPLY_TIMEOUT
+    while time.monotonic() - since < SETTLES:
+        assert time.monotonic() < deadline, "the page never rests"
+        now = person.glance()
+        assert not has_button(now, PAGE), "nothing has appeared yet"
+        if now != last:
+            last, since = now, time.monotonic()
 
 
 def press_first(person: Person) -> None:

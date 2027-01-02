@@ -148,7 +148,7 @@ fn text(update: &Update, stick: &Stick) -> (Tone, String) {
 }
 
 /// The version that a person can install now, and what the button says.
-fn offer(device: &Device) -> Option<String> {
+pub(crate) fn offer(device: &Device) -> Option<String> {
     let info = &device.info;
     if !info.is_connected || !info.rights.develop {
         return None;

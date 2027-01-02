@@ -68,7 +68,7 @@ pub fn is_shown(app: &mut App, action: Action) -> bool {
     app.hits.iter().any(|hit| hit.1 == action)
 }
 
-pub(super) fn cell(name: &str, talks_to: &str) -> CellInfo {
+pub(crate) fn cell(name: &str, talks_to: &str) -> CellInfo {
     CellInfo {
         name: name.into(),
         state: CellState::Running,
@@ -165,7 +165,7 @@ fn a_wish_for_wifi_opens_the_networks() {
     }
 }
 
-pub(super) fn is_open(app: &App, section: Section) -> bool {
+pub fn is_open(app: &App, section: Section) -> bool {
     app.view == View::Setup && app.setup.section() == section
 }
 

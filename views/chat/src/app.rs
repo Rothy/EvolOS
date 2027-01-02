@@ -18,7 +18,7 @@ use evolos_protocol::{
     ToManager, UsbDevice, ViewsRequest, WebRequest, WorkshopRequest,
 };
 
-use evolos_automation_view::{Action as ThingChange, Automation};
+use evolos_automation_view::{Action as ThingChange, Automation, net::Step};
 use evolos_devices_view::{Action as DeviceChange, Devices};
 use evolos_elements::{
     editor::Editor,
@@ -43,6 +43,7 @@ use crate::{
     hands::{Deed, Hands},
     hosted::{Order, Places},
     kept::Views,
+    kiosk::Kiosk,
     line::Line,
     listed::ListedDrivers,
     made::{Built, Open, Origin},
@@ -51,6 +52,7 @@ use crate::{
     share::Sharing,
     shelf::Shelf,
     shown::Shown,
+    things::Named,
     unlock::Unlock,
     upcycling::{Lookup, helper::Helpers},
     web::Web,
@@ -128,10 +130,14 @@ pub enum Action {
     AnswerInstead,
     /// Opens a view of the menu.
     OpenKept(u32),
+    /// Opens a view of the rooms, which Automation keeps.
+    OpenRooms(u32),
     /// What belongs to EvolOS is in the menu too.
     OpenChat,
     OpenDevices,
     OpenAutomation,
+    /// Opens the page of Automation that says how it is now, room by room.
+    OpenNow,
     /// Opens the page of Automation with all things, which is behind the net.
     OpenThings,
     /// Leads from an alert to its card.
@@ -346,6 +352,8 @@ pub struct App {
     pub(crate) orders: u32,
     /// The message that tells what became of the next order, with the question.
     pub(crate) answers_order: Option<(usize, String)>,
+    /// What a model wrote for the dialog that its call opens.
+    pub(crate) proposal: Option<String>,
     /// Setup had its chance to open by itself.
     was_welcomed: bool,
     /// All that was saved is here.
@@ -361,6 +369,7 @@ pub struct App {
     pub(crate) web: Web,
     pub(crate) kept: Views,
     pub(crate) shelf: Shelf,
+    pub(crate) kiosk: Kiosk,
     pub(crate) sharing: Sharing,
     pub(crate) line: Line,
     pub(crate) editor: Editor,
@@ -381,6 +390,8 @@ pub struct App {
     pub(crate) asked: String,
     /// What the model does not know yet: the last order and what came of it.
     pub(crate) did: Option<String>,
+    /// The song or the model that the next step is about, see `things`.
+    pub(crate) named: Option<Named>,
     /// What a model is doing in an open view.
     pub(crate) steps: Option<crate::line::Steps>,
     /// The user wants an answer to it and no tool.
@@ -487,6 +498,7 @@ impl App {
             ordered: Vec::new(),
             orders: 0,
             answers_order: None,
+            proposal: None,
             was_welcomed: false,
             has_settings: false,
             now: Duration::ZERO,
@@ -498,6 +510,7 @@ impl App {
             web: Web::default(),
             kept: Views::default(),
             shelf: Shelf::default(),
+            kiosk: Kiosk::default(),
             sharing: Sharing::default(),
             line: Line::default(),
             editor: Editor::new(MAX_LETTERS),
@@ -512,6 +525,7 @@ impl App {
             history_open: false,
             asked: String::new(),
             did: None,
+            named: None,
             steps: None,
             in_words: false,
             shown: None,
@@ -621,6 +635,7 @@ impl App {
     pub fn tick(&mut self, now: Duration) {
         self.now = now;
         self.follow_keys();
+        self.follow_kiosk();
         self.setup.clock.tick(now);
         self.devices.tick(now);
         self.devices.set_clock(self.setup.clock);
@@ -633,6 +648,7 @@ impl App {
         self.watch_click();
         self.check_newer();
         self.tick_views();
+        self.analysis.tick(now, self.view == View::Analysis);
         self.watch_screens();
     }
 
@@ -651,11 +667,13 @@ impl App {
             self.rest_of_building(),
             self.rest_of_newer(),
             self.unlock.rest(self.now),
+            self.rest_of_kiosk(),
             self.rest_of_restart(),
             self.rest_of_groups(),
             self.rest_of_screens(),
             self.rest_of_arrival(),
             is_list.then(|| self.devices.rest()).flatten(),
+            self.analysis.rest(self.now),
             of_devices,
         ];
         rests.into_iter().flatten().min()
@@ -685,6 +703,9 @@ impl App {
             let name = &cell.name;
             let text = "Open the cells at the top left to start it.";
             (format!("The {name} cell has failed. {text}"), true)
+        } else if matches!(self.model, Model::Unavailable(_)) && self.view == View::Automation {
+            // A warning beside a sentence that has just worked would look like a failure.
+            (crate::automation::WITHOUT_MODEL.into(), false)
         } else if let Model::Unavailable(reason) = &self.model {
             (format!("There is no model: {reason}."), true)
         } else if self.errand.is_asked {
@@ -1033,6 +1054,7 @@ impl App {
                 let request = DevicesRequest::StartAutomationOver;
                 self.effects.push(Effect::Devices(request));
             }
+            ThingChange::Net(Step::Assign(shown)) => self.assign_view(shown),
             ThingChange::Switch(number, _) => self.wants_thing_alone(number),
             ThingChange::SwitchGroup(group, on) => self.switch_group(group, on),
             ThingChange::Search

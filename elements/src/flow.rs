@@ -254,7 +254,7 @@ impl<A: Copy + PartialEq> Scene<'_, A> {
     }
 
     /// Shows how much is scrolled away.
-    pub(crate) fn thumb(&mut self, scroll: &Scroll) {
+    pub fn thumb(&mut self, scroll: &Scroll) {
         let area = scroll.area;
         if scroll.limit > 0 {
             let content = i64::from(scroll.limit) + i64::from(area.height);

@@ -1,6 +1,6 @@
 use super::*;
 use crate::{
-    app::{Action, tests::*},
+    app::{Action, Question, tests::*},
     share::tests::shows,
 };
 use evolos_elements::{paint::Shape, style::BUTTON};
@@ -8,7 +8,7 @@ use evolos_protocol::{
     AnalysisState, Cloud, FromManager, ModelEvent, RemoteModel, Server, ViewsEvent, ViewsRequest,
     WorkshopEvent, WorkshopRequest, keys,
 };
-use std::vec;
+use std::{time::Duration, vec};
 
 fn with_eyes() -> RemoteModel {
     RemoteModel {
@@ -17,7 +17,7 @@ fn with_eyes() -> RemoteModel {
     }
 }
 
-fn go_to(app: &mut App, step: AnalysisStep) {
+pub(crate) fn go_to(app: &mut App, step: AnalysisStep) {
     app.analysis(AnalysisEvent::State(AnalysisState {
         step,
         name: "Gateway".into(),
@@ -85,6 +85,27 @@ fn a_person_names_a_device_and_comes_back() {
     assert_eq!(app.view, View::Chat);
 }
 
+/// The chat knows it too, and nobody has to find the button.
+#[test]
+fn a_sentence_looks_for_new_photos_and_forgets_only_after_a_yes() {
+    let mut app = started();
+    app.setup.models.restore(with_eyes());
+    go_to(&mut app, AnalysisStep::Photo);
+    caused(&mut app);
+    enter(&mut app, "look for new photos");
+    assert_eq!(app.view, View::Analysis);
+    assert!(caused(&mut app).contains(&tell(AnalysisRequest::Look)));
+
+    app.show(View::Chat);
+    enter(&mut app, "forget the old device");
+    let Some(Question::Call(call)) = app.question else {
+        panic!("no card");
+    };
+    assert!(!caused(&mut app).contains(&tell(AnalysisRequest::Clear)));
+    click(&mut app, Action::Run(call));
+    assert!(caused(&mut app).contains(&tell(AnalysisRequest::Clear)));
+}
+
 #[test]
 fn what_a_person_writes_is_for_the_analysis() {
     let mut app = started();
@@ -147,6 +168,11 @@ fn what_a_person_connects_goes_to_the_analysis() {
     write(&mut app, "upcycle\n");
     go_to(&mut app, AnalysisStep::Usb);
     assert!(app.asks_for_usb());
+    // It is from before the PC started, so the devices of the PC come first.
+    app.tick(Duration::from_secs(10));
+    assert!(shows(&mut app, "One moment"));
+    assert_eq!(app.analysis.rest(app.now), Some(Duration::from_secs(6)));
+    app.tick(Duration::from_secs(16));
     assert!(shows(&mut app, "Nothing new yet"));
     hardware(&mut app, PLAYER);
     assert!(shows(&mut app, "Player") && !shows(&mut app, "Sound"));

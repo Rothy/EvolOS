@@ -23,6 +23,9 @@ REPLY_TIMEOUT = 60
 # A contact is read about every ten seconds here, and a visit can come in between.
 CONTACT_TIMEOUT = 90
 MINUTE = 60
+# Comes with each plan that somebody saved. SAVED says nothing about that: a light that
+# was switched is saved too, up to ten seconds later.
+COUNTED = "[automate] nets:"
 # Until the person has written the sentence and saved it.
 TIME_TO_WRITE = 100
 
@@ -40,7 +43,7 @@ def make_automations(guest: Guest, person: Person, device: FakeDevice, own: str)
     starts = next_minute(TIME_TO_WRITE)
     log = len(guest.output)
     propose(person, f"turn the {LIGHT} on for 1 minute at {clock(starts)}")
-    assert not device.light_is_on() and SAVED not in guest.output[log:], "nobody agreed yet"
+    assert not device.light_is_on() and COUNTED not in guest.output[log:], "nobody agreed yet"
     save(guest, person, 1)
     assert "chat gets a question" not in guest.output[log:]
     wait_until(starts - 5)
@@ -95,6 +98,9 @@ def make_automations(guest: Guest, person: Person, device: FakeDevice, own: str)
     person.look()
     person.guest.screenshot(ROOT / "target" / "plans-once-done.png")
     person.press("esc")
+    switch_off_what_is_on(guest, person)
+    assert not device.light_is_on()
+    keep_a_view(guest, person)
 
     # The sun sets where the clock is. Nobody waits for it here.
     chat = person.look()
@@ -106,6 +112,110 @@ def make_automations(guest: Guest, person: Person, device: FakeDevice, own: str)
     person.guest.screenshot(ROOT / "target" / "plans-sunset-saved.png")
     be_reminded(guest, person)
     person.shut_down()
+
+
+def switch_off_what_is_on(guest: Guest, person: Person) -> None:
+    """A sentence says how it is now, and the lamp is beside its room."""
+    see_how_it_is(person)
+    guest.screenshot(ROOT / "target" / "now-on.png")
+    for _ in ["Close", "Things", "Back to the net", LIGHT]:
+        person.press("shift-tab")
+    log = len(guest.output)
+    person.press("ret")
+    guest.expect("[automate] measured off", REPLY_TIMEOUT, log)
+    person.look()
+    guest.screenshot(ROOT / "target" / "now-off.png")
+    leave(person)
+
+
+def keep_a_view(guest: Guest, person: Person) -> None:
+    """Plain sentences change how it is shown, and it is still there after a restart."""
+    see_how_it_is(person)
+    log = len(guest.output)
+    everything = person.look()
+    person.ask("only the lamps, and larger")
+    person.wait("only the lamps", lambda now: now != everything)
+    person.look()
+    guest.screenshot(ROOT / "target" / "now-lamps.png")
+    assert "[automate] views" not in guest.output[log:], "nobody wants to keep it yet"
+    person.ask("keep this as Hall")
+    guest.expect("[automate] views: 1", REPLY_TIMEOUT, log)
+    person.look()
+    guest.screenshot(ROOT / "target" / "now-kept.png")
+    person.press("esc")  # Out of the line where the sentence was
+    person.press("esc")  # Back to everything
+    leave(person)
+
+    log = len(guest.output)
+    person.open_cells()
+    person.restart_cell("automate")
+    guest.expect("[automate] nets: 1, plans: 3", REPLY_TIMEOUT, log)
+    person.look()
+    guest.screenshot(ROOT / "target" / "now-menu.png")
+    guest.key("esc")
+    person.wait("the chat", lambda now: not now.shows_panel())
+    chat = person.look()
+    person.ask("show hall")
+    person.wait("the kept view", lambda now: now != chat)
+    person.look()
+    guest.screenshot(ROOT / "target" / "now-hall.png")
+    show_nothing_else(guest, person)
+    log = len(guest.output)
+    chat = person.look()
+    person.ask("show hall")
+    person.wait("the kept view", lambda now: now != chat)
+    person.look()
+    person.ask("remove this view")
+    guest.expect("[automate] views: 0", REPLY_TIMEOUT, log)
+    person.press("esc")  # Out of the line where the sentence was
+    person.press("esc")  # Back to everything
+    leave(person)
+
+
+def show_nothing_else(guest: Guest, person: Person) -> None:
+    """Kiosk mode starts only by a click, also holds after a power cut, and ends with a yes."""
+    before = person.look()
+    person.ask("kiosk mode")
+    person.wait("where it is shown", lambda now: now != before)
+    person.look()
+    guest.screenshot(ROOT / "target" / "kiosk-where.png")
+    log = len(guest.output)
+    for _ in ["Close", "Back to the view", "Kiosk mode"]:
+        person.press("shift-tab")
+    person.press("ret")
+    person.look()
+    guest.screenshot(ROOT / "target" / "kiosk-ask.png")
+    assert " settings" not in guest.output[log:], "the person still reads what it means"
+    person.press("ret")
+    guest.expect(" settings", REPLY_TIMEOUT, log)
+    person.look()
+    guest.screenshot(ROOT / "target" / "kiosk.png")
+
+    guest.cut_power(has_stick=True)
+    guest.expect("[automate] nets: 1, plans: 3", BOOT_TIMEOUT)
+    guest.expect("[automate] things: 2, ready", BOOT_TIMEOUT)
+    time.sleep(5)
+    alone = person.look()
+    guest.screenshot(ROOT / "target" / "kiosk-restarted.png")
+    for key in ("meta_l", "a", "slash", "esc"):
+        guest.key(key)
+    assert person.look() == alone, "no menu, no line and no way back"
+    time.sleep(3)
+    for _ in range(3):
+        guest.key("esc")
+    person.wait("the question at the way out", lambda now: now != alone)
+    person.look()
+    guest.screenshot(ROOT / "target" / "kiosk-end.png")
+    person.press("up")
+    guest.key("ret")
+    person.wait_for_chat()
+
+
+def see_how_it_is(person: Person) -> None:
+    chat = person.look()
+    person.ask("what is on")
+    person.wait("how it is now", lambda now: now != chat)
+    person.look()
 
 
 def be_reminded(guest: Guest, person: Person) -> None:
@@ -147,7 +257,7 @@ def follow_window(guest: Guest, person: Person) -> None:
     person.ask("show automation")
     person.wait("the net", lambda now: now != chat)
     person.look()
-    for _ in ["Close", "Devices in this net", "Things", "New automation"]:
+    for _ in ["Close", "Devices in this net", "Things", "Now", "New automation"]:
         person.press("shift-tab")
     person.press("ret")
     for _ in ["What it switches", "What it does", "A time", "A contact"]:
@@ -171,7 +281,7 @@ def save(guest: Guest, person: Person, count: int) -> None:
     # A key that was meant for something else saves nothing.
     guest.key("ret")
     time.sleep(2)
-    assert SAVED not in guest.output[log:], "nobody agreed yet"
+    assert COUNTED not in guest.output[log:], "nobody agreed yet"
     person.press("tab")
     person.press("ret")
     expect_saved(guest, person, count, log)

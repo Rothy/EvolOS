@@ -400,7 +400,7 @@ impl Setup {
     }
 
     /// Why a model cannot be loaded now.
-    fn why_not(&self, offer: &ModelOffer) -> Option<String> {
+    pub(crate) fn why_not(&self, offer: &ModelOffer) -> Option<String> {
         if !self.has_memory(offer) {
             let (needs, has) = (memory(offer.memory_mib), memory(self.computer.memory_mib));
             return Some(format!("It needs {needs} of memory. This PC has {has}."));

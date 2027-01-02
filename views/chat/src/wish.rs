@@ -10,6 +10,7 @@ use crate::{
     devices::{quoted, state},
     orders::texts_of,
     settings,
+    things::card_of,
 };
 
 /// What the chat shows if the answer was a call that cannot be used.
@@ -163,6 +164,7 @@ pub fn sentence(call: Call, is_named: bool) -> String {
         Call::MakeAutomation => "A proposal for an automation.".into(),
         Call::ChangeAutomation => "Another version of the automation.".into(),
         Call::RemoveAutomation => "Remove the automation?".into(),
+        Call::ChangeRooms => "Another view of the rooms.".into(),
         Call::ShowDevices => "Here are your devices.".into(),
         Call::ReadDevice(function) => format!("Measuring {}.", quoted(&function)),
         Call::SwitchDevice(function, on) if is_named => {
@@ -174,6 +176,7 @@ pub fn sentence(call: Call, is_named: bool) -> String {
         Call::Do(id) if is_named || id.job().consent == Consent::Never => texts_of(id).done.into(),
         Call::Do(id) => texts_of(id).question.into(),
         Call::Set(id, change) => settings::told(id, change, is_named),
+        Call::Choose(id) => card_of(id).0.into(),
         Call::Undo if is_named => "The last change is taken back.".into(),
         Call::Undo => "Take the last change back?".into(),
         Call::Restart => "Restart this PC?".into(),
@@ -186,9 +189,17 @@ pub(crate) mod tests {
     use super::*;
     use crate::app::tests::{enter, started};
     use crate::{
-        app::Effect, drivers::tests::plug, music::tests::play_music, settings::tests::plug_speakers,
+        app::Effect,
+        automation::apart_tests::{self, CELLAR, KITCHEN},
+        drivers::tests::plug,
+        music::tests::play_music,
+        settings::tests::plug_speakers,
     };
-    use evolos_protocol::{Address, NetworkStage, TimeEvent, TimeSource};
+    use evolos_actions::JobId;
+    use evolos_protocol::{
+        Address, AnalysisStep, DevicesEvent, DevicesRequest, NetworkStage, Plugged, PluggedState,
+        Step, TimeEvent, TimeSource,
+    };
     use evolos_setup::Section;
     use evolos_zones::named;
     use std::{fs, path::Path};
@@ -253,7 +264,8 @@ pub(crate) mod tests {
         let actions = actions::ACTIONS
             .iter()
             .chain(&actions::CAMERA_ACTIONS)
-            .chain(&actions::AUTOMATION_ACTIONS);
+            .chain(&actions::AUTOMATION_ACTIONS)
+            .chain(&actions::ROOMS_ACTIONS);
         let actions = actions.map(|action| action.name.into());
         let there: Vec<String> = sections.into_iter().chain(actions).collect();
         let covered: Vec<&str> = handbook::topics().flat_map(|one| one.covers()).collect();
@@ -316,6 +328,30 @@ pub(crate) mod tests {
                     // Somebody has to know which computer that is.
                     app.device(crate::afar::tests::unit());
                 }
+                let job = actions::job_wish(text);
+                if let Some(JobId::EndUnit | JobId::AutomationHere) = job {
+                    app.device(apart_tests::unit(CELLAR, CELLAR, KITCHEN));
+                } else if job == Some(JobId::LeaveUnit) {
+                    app.device(apart_tests::unit(KITCHEN, CELLAR, CELLAR));
+                }
+                if job == Some(JobId::GoOnDriver) {
+                    crate::workshop::tests::go_to(&mut app, Step::Stuck);
+                } else if job == Some(JobId::GoOnAnalysis) {
+                    crate::upcycling::tests::go_to(&mut app, AnalysisStep::Photo);
+                }
+                if let Some(JobId::PairUsb | JobId::LookAtUsb) = job {
+                    let lamp = PluggedState::Embedded {
+                        name: "Lamp".into(),
+                        chip: "ESP32-C3".into(),
+                        firmware: "0.10.0".into(),
+                        id: [1; 6],
+                    };
+                    for (port, state) in [(1, PluggedState::Waiting), (2, lamp)] {
+                        let name = "Board".into();
+                        app.device(DevicesEvent::Plugged(Plugged { port, name, state }));
+                    }
+                    app.take_effects();
+                }
                 if topic.name == "music" {
                     play_music(&mut app);
                 }
@@ -325,11 +361,14 @@ pub(crate) mod tests {
                 }
                 let loudness = app.setup.loudness();
                 enter(&mut app, text);
-                let is_about_music = app
-                    .take_effects()
-                    .iter()
-                    .any(|effect| matches!(effect, Effect::OwnFiles(_) | Effect::Player(_)));
-                let is_understood = if is_about_music {
+                let does_it = app.take_effects().iter().any(|effect| {
+                    let runs = DevicesRequest::RunAutomation(CELLAR);
+                    let looks = DevicesRequest::Look { port: 1 };
+                    matches!(effect, Effect::OwnFiles(_) | Effect::Player(_))
+                        || *effect == Effect::Devices(runs)
+                        || *effect == Effect::Devices(looks)
+                });
+                let is_understood = if does_it {
                     true
                 } else if actions::is_wish_for_view(text) {
                     !app.shelf.catalog().find(text).is_empty()

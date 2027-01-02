@@ -4,6 +4,7 @@
 
 extern crate alloc;
 
+mod called;
 pub mod clock;
 mod disks;
 mod drivers;
@@ -12,6 +13,7 @@ mod install;
 mod jobs;
 pub mod keyboard;
 mod keys;
+mod kiosk;
 mod library;
 pub mod map;
 mod marks;
@@ -31,6 +33,7 @@ mod values;
 mod view;
 mod wifi;
 
+pub use called::{DriverWish, ModelAt, ModelWish};
 pub use drivers::{DriverState, KeptDriver, Origin, listed::Search};
 pub use jobs::section_of;
 pub use marks::{Mark, Marked};

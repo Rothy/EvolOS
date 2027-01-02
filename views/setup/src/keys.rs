@@ -31,7 +31,8 @@ impl Keys {
         match *event {
             KeysEvent::State(state) => {
                 self.state = state;
-                self.is_wrong &= state == KeysState::Locked;
+                // Keys that are open already can be asked for their passphrase once more.
+                self.is_wrong &= state == KeysState::Locked || self.is_opening;
                 return core::mem::take(&mut self.is_opening);
             }
             // The last two are about devices.
@@ -39,6 +40,7 @@ impl Keys {
             KeysEvent::List(list) => self.list = list,
             KeysEvent::Keeping(keeping) => self.keeping = keeping,
             KeysEvent::WrongPassphrase => self.is_wrong = true,
+            KeysEvent::Proven => {}
             KeysEvent::Answered { cloud, status } => {
                 self.answers.retain(|answer| answer.0 != cloud);
                 self.answers.push((cloud, status));

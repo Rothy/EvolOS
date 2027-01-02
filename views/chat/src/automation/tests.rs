@@ -412,6 +412,27 @@ fn the_menu_and_words_open_the_list_and_escape_leads_back() {
     }
 }
 
+/// The quickest way to know whether everything is off, without a model.
+#[test]
+fn a_question_opens_the_page_with_how_it_is_now() {
+    for words in ["what is on", "What is on now?", "Was ist an?", "show rooms"] {
+        for view in [Action::OpenChat, Action::OpenThings] {
+            let mut app = at_home();
+            app.act(view);
+            app.view();
+            app.focus = app.field();
+            enter(&mut app, words);
+            assert_eq!(app.view, View::Automation, "{words}");
+            let all = texts(&mut app);
+            assert!(
+                all.iter().any(|one| one == "Back to the net"),
+                "{words}: {all:?}"
+            );
+            assert!(!all.iter().any(|one| one.contains("Search by")), "{words}");
+        }
+    }
+}
+
 /// From wherever the person writes them, also with the focus somewhere in the net.
 #[test]
 fn words_open_the_page_with_all_things() {

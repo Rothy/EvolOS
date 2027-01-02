@@ -27,10 +27,10 @@ use crate::{
 const SHORT: usize = 60;
 
 /// Something with all the names that it goes by.
-struct Candidate<T> {
-    names: Vec<String>,
-    room: Option<String>,
-    is: T,
+pub(super) struct Candidate<T> {
+    pub names: Vec<String>,
+    pub room: Option<String>,
+    pub is: T,
 }
 
 fn lower(text: &str) -> String {
@@ -41,7 +41,7 @@ fn lower(text: &str) -> String {
 const SHORTEST_PART: usize = 3;
 
 /// How well a name fits. The best way that fits at all counts.
-fn fits(name: &str, wanted: &str, way: usize) -> bool {
+pub(super) fn fits(name: &str, wanted: &str, way: usize) -> bool {
     match way {
         0 => name == wanted.trim(),
         1 => lower(name) == lower(wanted),
@@ -115,6 +115,14 @@ impl Automation {
             is: id.clone(),
         })
         .collect()
+    }
+
+    /// Everything in the net that is there by itself.
+    pub(super) fn all_named(&self) -> Vec<Candidate<evolos_protocol::ThingId>> {
+        let mut all = self.things_named(ThingKind::Output);
+        all.extend(self.things_named(ThingKind::Contact));
+        all.extend(self.values_named(""));
+        all
     }
 
     /// Only those with this unit, or all of them if it is empty.

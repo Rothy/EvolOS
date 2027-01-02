@@ -13,9 +13,13 @@ mod camera;
 mod computer;
 mod devices;
 mod job;
+mod more;
+mod named;
 mod page;
+mod pick;
 mod plan;
 mod reach;
+mod rooms;
 mod setting;
 pub mod tree;
 mod view;
@@ -28,12 +32,18 @@ pub use devices::{
     DEVICE_ACTIONS, DeviceFunction, FunctionName, about_devices, is_written_in, wanted_state,
 };
 pub use job::{JOBS, Job, JobId, job_wish};
+pub use more::{Subject, looked_up, may_look_up};
+pub use named::{Missed, Named, the_one};
 pub use page::{PAGES, Page, PageId, page_wish};
+pub use pick::{PICKS, Pick, PickId, is_name_in};
 pub use plan::{
     AUTOMATION_ACTIONS, NoWish, OneDay, PlanWish, StartWish, about_automation, asks_for_answer,
     is_about_plans, is_only_once, may_be_later, may_be_plan, names_state, plan_wish, wanted_plan,
 };
 pub use reach::{Buttons, Reach};
+pub use rooms::{
+    Keeps, ROOMS_ACTIONS, RoomsWish, about_rooms, room_kind, rooms_wish, wanted_rooms,
+};
 pub use setting::{
     Change, Range, SETTINGS, Setting, SettingId, SettingWish, Value as SettingValue, setting_wish,
 };
@@ -46,8 +56,11 @@ use core::net::Ipv4Addr;
 use evolos_protocol::{Address, Addressing};
 use evolos_zones::{Zone, named};
 use job::DO;
+use more::MORE_FUNCTIONS;
 use page::OPEN_PAGE;
+use pick::CHOOSE;
 use plan::{CHANGE_AUTOMATION, MAKE_AUTOMATION, REMOVE_AUTOMATION};
+use rooms::CHANGE_ROOMS;
 use serde::{Deserialize, Deserializer, de::Error};
 use serde_json::Value;
 use setting::{CHANGE_SETTING, UNDO};
@@ -90,7 +103,21 @@ pub enum Kind {
     Page,
     /// The name of one of the [`JOBS`].
     Job,
+    /// The name of one of the [`PICKS`].
+    Pick,
+    /// A [`Subject`].
+    Subject,
+    /// What the user said for the dialog that opens. Only some subjects have one.
+    Proposal,
 }
+
+const PROPOSAL: Parameter = Parameter {
+    name: "value",
+    // Each subject has its own, see `Subject::proposal`.
+    description: "",
+    kind: Kind::Proposal,
+    required: false,
+};
 
 #[derive(Debug, PartialEq, Eq)]
 pub struct Choice {
@@ -114,7 +141,7 @@ const LAYOUTS: &[Choice] = &[
 
 const OPEN_VIEW: &str = "open_view";
 
-pub static ACTIONS: [Action; 16] = [
+pub static ACTIONS: [Action; 17] = [
     Action {
         name: "set_keyboard",
         description: "Switches the keyboard layout of this computer, also if letters are mixed up \
@@ -167,7 +194,7 @@ pub static ACTIONS: [Action; 16] = [
     },
     Action {
         name: "check_network",
-        description: "Tests the connection of this computer to the network and the internet, also \
+        description: "Tests the connection to the network and the internet, also \
                       if it does not work",
         parameters: &[],
     },
@@ -226,12 +253,34 @@ pub static ACTIONS: [Action; 16] = [
     Action {
         name: DO,
         description: "Does one of these things on this computer",
-        parameters: &[Parameter {
-            name: "what",
-            description: "",
-            kind: Kind::Job,
-            required: true,
-        }],
+        parameters: &[
+            Parameter {
+                name: "what",
+                description: "",
+                kind: Kind::Job,
+                required: true,
+            },
+            PROPOSAL,
+        ],
+    },
+    Action {
+        name: CHOOSE,
+        description: "Does one of these with something that has a name",
+        parameters: &[
+            Parameter {
+                name: "what",
+                description: "",
+                kind: Kind::Pick,
+                required: true,
+            },
+            Parameter {
+                name: "name",
+                description: "Its name, as the user wrote it",
+                kind: Kind::Text,
+                required: true,
+            },
+            PROPOSAL,
+        ],
     },
     Action {
         name: CHANGE_SETTING,
@@ -271,21 +320,35 @@ pub static ACTIONS: [Action; 16] = [
 impl Action {
     /// In JSON, as a model reads it. The keys are in the order it learned.
     fn describe(&self) -> String {
-        let properties: Vec<String> = self.parameters.iter().map(Parameter::describe).collect();
+        self.describe_for(None)
+    }
+
+    /// Only with what belongs to this subject.
+    fn describe_for(&self, subject: Option<Subject>) -> String {
+        let proposal = subject.and_then(|subject| subject.proposal(self.name));
+        let properties = self.parameters.iter().filter_map(|one| match one.kind {
+            Kind::Proposal => Some(one.describe(subject, proposal?)),
+            _ => Some(one.describe(subject, one.description)),
+        });
+        let properties: Vec<String> = properties.collect();
         let required = self.parameters.iter().filter(|one| one.required);
         let required: Vec<String> = required.map(|one| format!("\"{}\"", one.name)).collect();
+        // Each question pays for it, and an empty list says nothing.
+        let required = match required.is_empty() {
+            true => String::new(),
+            false => format!(r#", "required": [{}]"#, required.join(", ")),
+        };
         format!(
-            r#"{{"type": "function", "function": {{"name": "{}", "description": "{}", "parameters": {{"type": "object", "properties": {{{}}}, "required": [{}]}}}}}}"#,
+            r#"{{"type": "function", "function": {{"name": "{}", "description": "{}", "parameters": {{"type": "object", "properties": {{{}}}{required}}}}}}}"#,
             self.name,
             self.description,
             properties.join(", "),
-            required.join(", "),
         )
     }
 }
 
 impl Parameter {
-    fn describe(&self) -> String {
+    fn describe(&self, subject: Option<Subject>, description: &str) -> String {
         let (kind, more) = match self.kind {
             Kind::Choice(choices) => {
                 let values = choices.iter().map(|one| format!("\"{}\"", one.value));
@@ -295,14 +358,18 @@ impl Parameter {
             Kind::Steps => ("array", format!(", {STEPS}")),
             Kind::Setting => ("string", format!(", \"enum\": [{}]", setting::names())),
             Kind::Page => ("string", format!(", \"enum\": [{}]", page::names())),
-            Kind::Job => ("string", format!(", \"enum\": [{}]", job::names())),
+            Kind::Job => ("string", format!(", \"enum\": [{}]", job::names(subject))),
+            Kind::Pick => ("string", format!(", \"enum\": [{}]", pick::names(subject))),
+            Kind::Subject => ("string", format!(", \"enum\": [{}]", more::names())),
             _ => ("string", String::new()),
         };
         let description = match self.kind {
             Kind::Setting => setting::descriptions(),
             Kind::Page => page::descriptions(),
-            Kind::Job => job::descriptions(),
-            _ => self.description.into(),
+            Kind::Job => job::descriptions(subject),
+            Kind::Pick => pick::descriptions(subject),
+            Kind::Subject => more::descriptions(),
+            _ => description.into(),
         };
         format!(
             r#""{}": {{"type": "{kind}", "description": "{description}"{more}}}"#,
@@ -384,6 +451,10 @@ fn ordered(text: &str) -> Vec<String> {
         "meinen", "meinem", "der", "die", "das", "den", "dem", "alle", "ein", "eine",
     ];
     let mut words = words(&text.replace('-', " "));
+    // "Wi-Fi" has one form in the phrases.
+    while let Some(at) = words.windows(2).position(|two| two == ["wi", "fi"]) {
+        words.splice(at..at + 2, ["wifi".into()]);
+    }
     // "Settings" alone means something.
     if words.len() > 1 {
         words.retain(|word| !SMALL.contains(&word.as_str()));
@@ -459,7 +530,7 @@ pub enum Call {
     ShowHardware,
     /// A view for what the user wrote.
     MakeTool,
-    /// The one that [`view_name`] finds in the answer.
+    /// The one that [`argument_name`] finds in the answer.
     OpenView,
     /// Does the steps that [`view_steps`] finds in the answer.
     UseView,
@@ -471,12 +542,16 @@ pub enum Call {
     ChangeAutomation,
     /// Asks whether the selected one shall go.
     RemoveAutomation,
+    /// Changes the open view of the rooms, see [`rooms_wish`].
+    ChangeRooms,
     ShowDevices,
     ReadDevice(DeviceFunction),
     SwitchDevice(DeviceFunction, bool),
     ShowCamera,
     OpenPage(PageId),
     Do(JobId),
+    /// With what [`argument_name`] finds in the answer.
+    Choose(PickId),
     Set(SettingId, Change),
     /// Takes the last change of a setting back.
     Undo,
@@ -512,12 +587,14 @@ impl Call {
             Call::MakeAutomation => MAKE_AUTOMATION,
             Call::ChangeAutomation => CHANGE_AUTOMATION,
             Call::RemoveAutomation => REMOVE_AUTOMATION,
+            Call::ChangeRooms => CHANGE_ROOMS,
             Call::ShowDevices => "show_devices",
             Call::ReadDevice(_) => "read_device",
             Call::SwitchDevice(..) => "switch_device",
             Call::ShowCamera => SHOW_CAMERA,
             Call::OpenPage(_) => OPEN_PAGE,
             Call::Do(_) => DO,
+            Call::Choose(_) => CHOOSE,
             Call::Set(..) => CHANGE_SETTING,
             Call::Undo => UNDO,
             Call::Restart => "restart",
@@ -541,6 +618,7 @@ impl Call {
             | Call::MakeAutomation
             | Call::ChangeAutomation
             | Call::RemoveAutomation
+            | Call::ChangeRooms
             | Call::ShowDevices
             | Call::ReadDevice(_) => Consent::Never,
             Call::SetKeyboard(_)
@@ -552,6 +630,7 @@ impl Call {
             | Call::Set(..)
             | Call::Undo => Consent::ForOthers,
             Call::Do(id) => id.job().consent,
+            Call::Choose(id) => id.pick().consent,
             Call::SetAddress(_) | Call::Restart | Call::ShutDown => Consent::Always,
         }
     }
@@ -584,10 +663,16 @@ pub fn read(answer: &str) -> Answer {
     }
 }
 
-/// What a model calls the view that it wants to open.
-pub fn view_name(answer: &str) -> Option<String> {
+/// The name in an answer: of the view that a model wants to open, or of what it chose.
+pub fn argument_name(answer: &str) -> Option<String> {
     let written = written(answer)??;
     written.argument("name").map(String::from)
+}
+
+/// What the dialog that opens should have in its field, if a model wrote it.
+pub fn argument_proposal(answer: &str) -> Option<String> {
+    let written = written(answer)??;
+    written.argument(PROPOSAL.name).map(String::from)
 }
 
 /// None if the answer is for reading, and nothing in it if it is broken.
@@ -616,7 +701,8 @@ pub fn is_action(name: &str) -> bool {
 fn all() -> impl Iterator<Item = &'static Action> {
     let more = DEVICE_ACTIONS.iter().chain(&CAMERA_ACTIONS);
     let more = more.chain(&VIEW_ACTIONS).chain(&AUTOMATION_ACTIONS);
-    ACTIONS.iter().chain(more)
+    let more = more.chain(&ROOMS_ACTIONS);
+    ACTIONS.iter().chain(more).chain([&MORE_FUNCTIONS])
 }
 
 /// JSON that somebody wanted to read does not name an action.
@@ -630,11 +716,25 @@ fn names_action(text: &str) -> bool {
 
 /// Whether an answer that is still being written looks like a call so far.
 pub fn may_be_call(start: &str) -> bool {
-    let (text, short) = (unwrapped(start), compact(start));
-    let fits = |whole: &str, text: &str| whole.starts_with(text) || text.starts_with(whole);
     let mut names = all().map(|action| action.name);
-    !text.is_empty()
-        && (fits(MARK, text) || names.any(|name| fits(&format!("{START}{name}\""), &short)))
+    !unwrapped(start).is_empty()
+        && (fits(MARK, unwrapped(start)) || names.any(|name| fits_name(start, name)))
+}
+
+/// Whether one of them is the start of the other.
+fn fits(whole: &str, text: &str) -> bool {
+    whole.starts_with(text) || text.starts_with(whole)
+}
+
+fn fits_name(start: &str, name: &str) -> bool {
+    fits(&format!("{START}{name}\""), &compact(start))
+}
+
+/// The same for a call of only this action.
+fn may_begin_with(start: &str, name: &str) -> bool {
+    let text = unwrapped(start);
+    let call = text.strip_prefix(MARK).unwrap_or(text);
+    !text.is_empty() && (MARK.starts_with(text) || fits_name(call, name))
 }
 
 /// The start of a text without spaces, long enough for every name.
@@ -684,7 +784,7 @@ impl Written {
         let is_known = |(name, value): (&String, &Value)| {
             let parameter = action.parameters.iter().find(|one| one.name == name);
             parameter.is_some_and(|one| {
-                let is_free = matches!(one.kind, Kind::Steps | Kind::Loose);
+                let is_free = matches!(one.kind, Kind::Steps | Kind::Loose | Kind::Proposal);
                 is_free || value.is_string() || value.is_null()
             })
         };
@@ -718,6 +818,7 @@ impl Written {
             MAKE_AUTOMATION => Some(Call::MakeAutomation),
             CHANGE_AUTOMATION => Some(Call::ChangeAutomation),
             REMOVE_AUTOMATION => Some(Call::RemoveAutomation),
+            CHANGE_ROOMS => Some(Call::ChangeRooms),
             "show_devices" => Some(Call::ShowDevices),
             "read_device" => self.function().map(Call::ReadDevice),
             "switch_device" => match self.argument("state")?.to_lowercase().as_str() {
@@ -728,6 +829,10 @@ impl Written {
             SHOW_CAMERA => Some(Call::ShowCamera),
             OPEN_PAGE => page::called(self.argument("page")?).map(Call::OpenPage),
             DO => job::called(self.argument("what")?).map(Call::Do),
+            CHOOSE => {
+                self.argument("name")?;
+                pick::called(self.argument("what")?).map(Call::Choose)
+            }
             CHANGE_SETTING => {
                 let (id, change) =
                     setting::called(self.argument("setting")?, self.arguments.get("value"))?;
@@ -827,6 +932,10 @@ mod tests {
                 Answer::Call(Call::Do(JobId::NextSong)),
             ),
             (
+                r#"{"what": "play_song", "name": "Blue in Green"}"#,
+                Answer::Call(Call::Choose(PickId::PlaySong)),
+            ),
+            (
                 r#"{"setting": "volume", "value": "louder"}"#,
                 Answer::Call(Call::Set(SettingId::Volume, Change::More)),
             ),
@@ -847,14 +956,45 @@ mod tests {
     fn a_view_needs_a_name() {
         let call = r#"{"name": "open_view", "arguments": {"name": "Amazon prices"}}"#;
         for answer in [call.into(), format!("{MARK}{call}{END_MARK}")] {
-            assert_eq!(view_name(&answer).as_deref(), Some("Amazon prices"));
+            assert_eq!(argument_name(&answer).as_deref(), Some("Amazon prices"));
         }
         for arguments in ["{}", r#"{"name": ""}"#, r#"{"name": null}"#] {
             let answer = format!(r#"{{"name": "open_view", "arguments": {arguments}}}"#);
             assert_eq!(read(&answer), Answer::Unusable, "{answer}");
-            assert_eq!(view_name(&answer), None);
+            assert_eq!(argument_name(&answer), None);
         }
-        assert_eq!(view_name("Amazon is a shop"), None);
+        assert_eq!(argument_name("Amazon is a shop"), None);
+    }
+
+    #[test]
+    fn a_model_says_what_a_dialog_should_have() {
+        for arguments in [
+            r#"{"what": "rename_device", "name": "lamp", "value": "Terrace"}"#,
+            r#"{"what": "rename_device", "name": "lamp"}"#,
+            // Nobody reads a list, but the dialog still opens.
+            r#"{"what": "rename_device", "name": "lamp", "value": ["Terrace"]}"#,
+        ] {
+            let answer = format!(r#"{{"name": "{CHOOSE}", "arguments": {arguments}}}"#);
+            assert_eq!(
+                read(&answer),
+                Answer::Call(Call::Choose(PickId::RenameDevice))
+            );
+            let is_text = arguments.contains(r#""Terrace"}"#);
+            let wanted = is_text.then_some("Terrace");
+            assert_eq!(argument_proposal(&answer).as_deref(), wanted);
+        }
+        // Once, where it is good for something.
+        let count = |text: &str| text.matches(r#""value": {"type""#).count();
+        for (subject, function) in [
+            (Subject::Devices, CHOOSE),
+            (Subject::DeviceParts, CHOOSE),
+            (Subject::DeviceGroups, DO),
+        ] {
+            let text = subject.functions();
+            assert!(text.contains(subject.proposal(function).unwrap()));
+            assert_eq!(count(&text), 1, "{subject:?}");
+        }
+        assert_eq!(count(&Subject::Music.functions()), 0);
     }
 
     #[test]
@@ -871,12 +1011,19 @@ mod tests {
             let schema = &text["parameters"];
             assert_eq!(schema["type"], "object");
             let properties = schema["properties"].as_object().unwrap();
-            assert_eq!(properties.len(), action.parameters.len());
-            let required = schema["required"].as_array().unwrap();
-            for parameter in action.parameters {
+            // Only the subjects that have something to fill in say it.
+            let parameters = action.parameters.iter();
+            let parameters = parameters.filter(|one| one.kind != Kind::Proposal);
+            assert_eq!(properties.len(), parameters.clone().count());
+            let required = schema["required"].as_array().cloned().unwrap_or_default();
+            for parameter in parameters {
                 let property = &properties[parameter.name];
                 assert_eq!(property["type"], "string");
-                if !matches!(parameter.kind, Kind::Setting | Kind::Page | Kind::Job) {
+                let is_list = matches!(
+                    parameter.kind,
+                    Kind::Setting | Kind::Page | Kind::Job | Kind::Pick
+                );
+                if !is_list {
                     assert_eq!(property["description"], parameter.description);
                 }
                 let is_required = required.contains(&parameter.name.into());

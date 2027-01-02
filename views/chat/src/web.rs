@@ -209,6 +209,13 @@ impl App {
         }
     }
 
+    /// Whether the view on the screen has this button.
+    pub(crate) fn can_open_again(&self) -> bool {
+        let open = self.open.last().filter(|_| self.view != View::Chat);
+        let button = open.and_then(Open::notice).and_then(|notice| notice.button);
+        button.is_some_and(|(action, _)| action == Action::OpenAgain)
+    }
+
     /// Loads what failed or changed, in a new cell if the last one is gone.
     pub(crate) fn open_again(&mut self) {
         if self.view == View::Made(Origin::Camera) {

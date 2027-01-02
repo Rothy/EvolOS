@@ -98,7 +98,7 @@ fn a_net_counts_once_it_is_saved_and_is_there_after_a_restart() {
         net.put([9; 16], true, &[]);
         assert_eq!(home.save_net(1, None, &net), None);
         let state = home.kept_once();
-        assert_eq!(state[0], 4, "an older EvolOS can read it");
+        assert_eq!(state[0], FORM_WITHOUT_VIEWS);
         assert!(home.answers().is_empty() && home.nets.len() == 1);
         assert_eq!(home.save(true), Some(Note::Nets(2, 0)));
         let told = |event: &AutomationEvent| matches!(event, AutomationEvent::Net { .. });

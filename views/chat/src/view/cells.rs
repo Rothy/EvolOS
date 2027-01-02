@@ -80,13 +80,7 @@ impl App {
             }
             y - at.y
         });
-        // Only a program that a person approves, an open view or a manager of the unit
-        // starts these.
-        let is_running = cell.state == CellState::Running;
-        let is_empty = (is_for_driver(cell) || is_camera(cell) || is_for_others(cell))
-            && cell.state == CellState::NotNeeded;
-        let is_empty = is_empty || cell.state == CellState::NotInstalled;
-        if is_empty || is_for_view(cell) && !is_running {
+        if !can_restart(cell) {
             return flow.height();
         }
         flow.add(|at| {
@@ -104,13 +98,23 @@ impl App {
     }
 }
 
+/// Whether the button is there. Only a program that a person approves, an open view or a
+/// manager of the unit starts the others.
+pub(crate) fn can_restart(cell: &CellInfo) -> bool {
+    let is_running = cell.state == CellState::Running;
+    let is_empty = (is_for_driver(cell) || is_camera(cell) || is_for_others(cell))
+        && cell.state == CellState::NotNeeded;
+    let is_empty = is_empty || cell.state == CellState::NotInstalled;
+    !is_empty && (is_running || !is_for_view(cell))
+}
+
 /// Its program comes from the person.
 fn is_for_driver(cell: &CellInfo) -> bool {
     cell.name == "trial" || DRIVER_CELLS.contains(&&*cell.name)
 }
 
 /// The chat gives it a view and starts it.
-fn is_for_view(cell: &CellInfo) -> bool {
+pub(crate) fn is_for_view(cell: &CellInfo) -> bool {
     VIEW_CELLS.contains(&&*cell.name)
 }
 

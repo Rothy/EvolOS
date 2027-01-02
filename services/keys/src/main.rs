@@ -292,6 +292,7 @@ fn note(event: &KeysEvent) {
     match event {
         KeysEvent::State(state) => log!("the keys are {state:?}"),
         KeysEvent::WrongPassphrase => log!("the passphrase is wrong"),
+        KeysEvent::Proven => log!("the passphrase is right"),
         KeysEvent::Answered { cloud, status } => log!("{cloud:?} answers with {status}"),
         KeysEvent::List(ModelList::None)
         | KeysEvent::Keeping(Keeping::Nothing)

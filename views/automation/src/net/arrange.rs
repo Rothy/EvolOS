@@ -25,7 +25,7 @@ pub(super) const TWO_LINES: i32 = 42;
 const LEAST: i32 = 22;
 const TIGHT: i32 = 26;
 /// Below a room is its name.
-const NAME: i32 = 24;
+pub(super) const NAME: i32 = 24;
 /// The sizes of a room, and that of many, which scroll.
 const ROOMS: (i32, i32) = (14, 34);
 const MANY_ROOMS: i32 = 24;

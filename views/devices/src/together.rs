@@ -56,6 +56,11 @@ impl Choice {
         self.ends.as_ref()
     }
 
+    #[cfg(test)]
+    pub fn function(&self) -> Option<&str> {
+        self.function.as_deref()
+    }
+
     /// The device whose outputs are shown.
     pub fn acts(&self) -> Option<PublicKey> {
         self.acts
@@ -297,6 +302,35 @@ impl Devices {
             owner == key && can_end(one.state)
         });
         all.map(|one| &one.introduction)
+    }
+
+    /// Why this device can use no output of another one now, although it can be set up. A
+    /// model may hear it, so it has no name.
+    pub(crate) fn can_use_another(&self, key: PublicKey) -> Result<(), String> {
+        let device = self.device(key).ok_or("This device is gone.")?;
+        match self.obstacle(device, Side::Asks, None) {
+            Some(obstacle) => Err(obstacle.advice("This device")),
+            None => Ok(()),
+        }
+    }
+
+    /// The only output of another device that this one uses, or the other way round. With
+    /// `lost`, only what a device does not have any more.
+    pub(crate) fn only_use(&self, key: PublicKey, lost: bool) -> Result<u32, String> {
+        let is_meant = |(_, info): &(&u32, &IntroductionInfo)| {
+            let one = &info.introduction;
+            let is_lost = info.state == IntroductionState::Lost;
+            (one.asks == key || one.acts == key) && can_end(info.state) && (is_lost || !lost)
+        };
+        let mut all = self.introductions.iter().filter(is_meant);
+        match (all.next(), all.next()) {
+            (Some((number, _)), None) => Ok(*number),
+            (None, _) if lost => Err("Nothing between this device and others is lost.".into()),
+            (None, _) => Err("This device works with no other one.".into()),
+            (Some(_), Some(_)) => {
+                Err("This device works with several others. Choose one on its page.".into())
+            }
+        }
     }
 
     fn obstacle(
@@ -597,7 +631,7 @@ impl Device {
     }
 
     /// Of an output with this name.
-    fn place_of(&self, name: &str) -> Option<usize> {
+    pub(crate) fn place_of(&self, name: &str) -> Option<usize> {
         let mut functions = self.functions.iter();
         functions.position(|one| is_output(&one.function) && one.function.name == name)
     }

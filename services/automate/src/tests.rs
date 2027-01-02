@@ -4,6 +4,7 @@ mod plans;
 mod remembering;
 mod running;
 mod sensing;
+mod viewing;
 
 use super::*;
 use core::time::Duration;
@@ -11,7 +12,7 @@ use evolos_device::MAX_NAME;
 use evolos_protocol::{
     AutomationEvent, AutomationRequest, ControlEvent, ControlProblem, ControlRequest, DeviceThing,
     DevicesState, Harm, KnownGroup, KnownPlan, MAX_SAID, MAX_TAG, MAX_TEXT, MAX_THINGS, MAX_WISHES,
-    Net, NetDevice, Parts, STATE_FORM, Sensor, Thing, ThingId, ThingKind,
+    Net, NetDevice, Parts, RoomView, STATE_FORM, Sensor, Thing, ThingId, ThingKind,
 };
 use std::{collections::BTreeMap, format, string::String, vec, vec::Vec};
 
@@ -34,6 +35,10 @@ fn quiet_and_busy(story: fn()) {
 }
 
 /// Automation between a chat and device management that both listen at once.
+/// What is saved as long as there are nets but no views.
+const FORM_WITHOUT_VIEWS: u8 = 4;
+const FORM_WITHOUT_PLACES: u8 = 5;
+
 struct Home {
     automation: Automation,
     time: Duration,
@@ -44,6 +49,7 @@ struct Home {
     groups: BTreeMap<u32, KnownGroup>,
     nets: BTreeMap<u32, Net>,
     plans: BTreeMap<u32, KnownPlan>,
+    views: BTreeMap<u32, RoomView>,
     devices: BTreeMap<[u8; 16], NetDevice>,
     /// The parts of the next one.
     arriving: Parts,
@@ -97,6 +103,7 @@ impl Home {
             groups: BTreeMap::new(),
             nets: BTreeMap::new(),
             plans: BTreeMap::new(),
+            views: BTreeMap::new(),
             devices: BTreeMap::new(),
             arriving: Parts::default(),
             heard: Vec::new(),
@@ -128,6 +135,7 @@ impl Home {
         self.groups.clear();
         self.nets.clear();
         self.plans.clear();
+        self.views.clear();
         self.devices.clear();
         self.arriving = Parts::default();
         self.go_on();
@@ -201,6 +209,8 @@ impl Home {
                         plans.all(|known| known.plan.net != *number),
                         "they go first"
                     );
+                    let mut views = self.views.values();
+                    assert!(views.all(|view| view.net != *number), "they go first");
                 }
                 AutomationEvent::Plan(known) => {
                     assert!(
@@ -212,6 +222,13 @@ impl Home {
                 }
                 AutomationEvent::PlanGone(number) => {
                     assert!(self.plans.remove(number).is_some(), "the chat knew it");
+                }
+                AutomationEvent::View { number, view } => {
+                    assert!(self.nets.contains_key(&view.net), "its net comes first");
+                    self.views.insert(*number, view.clone());
+                }
+                AutomationEvent::ViewGone(number) => {
+                    assert!(self.views.remove(number).is_some(), "the chat knew it");
                 }
                 AutomationEvent::NetDevice(device) => {
                     self.devices.insert(device.owner, device.clone());

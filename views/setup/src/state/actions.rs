@@ -49,6 +49,7 @@ impl Setup {
             | Call::MakeTool
             | Call::OpenView
             | Call::OpenPage(_)
+            | Call::Choose(_)
             | Call::ShowDevices
             | Call::ReadDevice(_)
             | Call::SwitchDevice(..)
@@ -59,6 +60,7 @@ impl Setup {
             | Call::MakeAutomation
             | Call::ChangeAutomation
             | Call::RemoveAutomation
+            | Call::ChangeRooms
             | Call::ShutDown => {}
         }
     }

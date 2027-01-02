@@ -1,6 +1,6 @@
 //! What the user or the model wants to happen.
 
-use super::{Action, App, Effect, Question, STARTERS, View};
+use super::{Action, App, Effect, Model, Question, STARTERS, View};
 use crate::{
     hands::Deed,
     made::Origin,
@@ -89,11 +89,20 @@ impl App {
                 if self.shown.is_none() {
                     self.act(Action::ToggleCells);
                 }
+                let rooms = self.rooms_in_menu().into_iter();
                 let views = self.kept.sorted(self.setup.clock.on_the_wall());
-                let first = views.first().map(|view| Action::OpenKept(view.id));
-                self.focus = first.or(Some(Action::OpenChat));
+                let views = views.iter().map(|view| Action::OpenKept(view.id));
+                let mut all = rooms
+                    .map(|(number, _)| Action::OpenRooms(number))
+                    .chain(views);
+                self.focus = all.next().or(Some(Action::OpenChat));
             }
             Action::OpenKept(id) => self.open_kept(id),
+            Action::OpenRooms(number) => {
+                self.show(View::Automation);
+                self.automation.leave_focus();
+                self.automation.open_room_view(number);
+            }
             Action::OpenChat if self.view == View::Chat => {
                 self.before_menu = None;
                 self.close_menu();
@@ -107,6 +116,11 @@ impl App {
                     self.automation.leave_focus();
                     self.change_thing(ThingChange::Net(Step::ToNet));
                 }
+            }
+            Action::OpenNow => {
+                self.show(View::Automation);
+                self.automation.leave_focus();
+                self.change_thing(ThingChange::Net(Step::Now));
             }
             Action::OpenThings => {
                 self.show(View::Automation);
@@ -230,6 +244,7 @@ impl App {
             | Call::Undo
             | Call::Do(_) => {}
             Call::OpenPage(page) => self.lead_to(page),
+            Call::Choose(id) => self.choose(id),
             Call::SetTimeZone(None) => self.open_zones(""),
             Call::SetAddress(_) | Call::CheckNetwork => self.open(Section::Network),
             Call::FindModels(_) => {
@@ -248,7 +263,8 @@ impl App {
             | Call::ChangeView
             | Call::MakeAutomation
             | Call::ChangeAutomation
-            | Call::RemoveAutomation => {}
+            | Call::RemoveAutomation
+            | Call::ChangeRooms => {}
             Call::ShowDevices => {
                 let asked = self.asked.clone();
                 self.show_devices(&asked);
@@ -274,6 +290,7 @@ impl App {
     }
 
     fn send(&mut self) {
+        self.proposal = None;
         let text = self.editor.text();
         if self.line.changes
             && let View::Made(of) = self.view
@@ -288,15 +305,6 @@ impl App {
                 self.editor.clear();
                 self.ask_view(text.trim().to_string(), None, false);
             }
-        } else if self.asks_for_unit(&text) {
-            self.editor.clear();
-            self.show_unit();
-        } else if self.asks_to_join(&text) {
-            self.editor.clear();
-            self.join_unit();
-        } else if self.asks_to_lead(&text) {
-            self.editor.clear();
-            self.lead_unit();
         } else if self.asks_to_update(&text) {
             // The page has the button, so nothing is installed by mistake.
             self.editor.clear();
@@ -319,22 +327,22 @@ impl App {
                 Ok(_) => {}
                 Err(problem) => self.hint = Some((problem, true)),
             }
-        } else if self.order_plan(&text) {
+        } else if self.order_rooms(&text) || self.order_plan(&text) {
         } else if let Some(device) = upcycling::wish(&text) {
             self.editor.clear();
             self.open_analysis(device);
         } else if let Some(view) = self.own_view(&text) {
             self.editor.clear();
-            self.open_kept(view);
+            self.act(view);
         } else if let Some(action) = command(&text) {
             self.editor.clear();
             self.act(action);
             if let Action::Run(call @ Call::SetKeyboard(_)) = action {
                 self.hint = Some((sentence(call, true), false));
             }
-        } else if let Some(view) = self.kept.named(&text) {
+        } else if let Some(view) = self.view_named(&text) {
             self.editor.clear();
-            self.open_kept(view);
+            self.act(view);
         } else if let Some(wish) = self.music_wish(&text) {
             self.editor.clear();
             self.follow_music(&wish);
@@ -384,9 +392,9 @@ impl App {
                     self.hint = Some((format!("{hint}{}", models::EXAMPLE), true));
                 }
             }
-        } else if let Some(view) = self.kept.meant(&text) {
+        } else if let Some(view) = self.view_meant(&text) {
             self.editor.clear();
-            self.open_kept(view);
+            self.act(view);
         } else if self.tells_analysis(&text) {
             self.editor.clear();
         } else if self.is_analysis_busy() && !self.editor.is_blank() {
@@ -413,13 +421,21 @@ impl App {
             let hint = "EvolOS sends your message as soon as the model is ready.";
             self.hint = Some((hint.into(), false));
         }
+        let is_without = matches!(self.model, Model::Unavailable(_));
+        if !self.editor.is_blank()
+            && self.hint.is_none()
+            && is_without
+            && self.view == View::Automation
+        {
+            self.hint = Some((crate::automation::NOT_SIMPLE.into(), true));
+        }
     }
 
     /// Many people build a view with the name "Tasks" or "My things". Theirs comes first,
     /// and the menu still leads to those of EvolOS.
-    fn own_view(&self, text: &str) -> Option<u32> {
+    fn own_view(&self, text: &str) -> Option<Action> {
         let is_meant = matches!(command(text), Some(Action::OpenTasks | Action::OpenThings));
-        is_meant.then(|| self.kept.named(text)).flatten()
+        is_meant.then(|| self.view_named(text)).flatten()
     }
 }
 

@@ -2,7 +2,7 @@
 
 use super::tests::*;
 use super::*;
-use crate::app::{View, tests::*};
+use crate::app::{Action, Question, View, tests::*};
 use evolos_automation_view::Action as ThingChange;
 use evolos_devices_view::Action as DeviceChange;
 use evolos_protocol::{
@@ -10,12 +10,12 @@ use evolos_protocol::{
 };
 use std::time::Duration;
 
-const CELLAR: PublicKey = PublicKey([1; 32]);
-const KITCHEN: PublicKey = PublicKey([2; 32]);
+pub(crate) const CELLAR: PublicKey = PublicKey([1; 32]);
+pub(crate) const KITCHEN: PublicKey = PublicKey([2; 32]);
 const APART: &str = "Automation runs on another EvolOS";
 
 /// The cellar started the unit, so it has no name of its own.
-fn unit(me: PublicKey, active: PublicKey, runs: PublicKey) -> DevicesEvent {
+pub(crate) fn unit(me: PublicKey, active: PublicKey, runs: PublicKey) -> DevicesEvent {
     let managers = [(CELLAR, ""), (KITCHEN, "Kitchen")].map(|(key, name)| ManagerInfo {
         key,
         name: name.into(),
@@ -54,6 +54,61 @@ fn the_active_manager_takes_automation_back() {
     app.change_thing(ThingChange::RunHere);
     let run = DevicesRequest::RunAutomation(CELLAR);
     assert_eq!(app.take_effects(), [Effect::Devices(run)]);
+}
+
+/// The user says it, and the same happens as with the buttons.
+#[test]
+fn a_sentence_takes_automation_back_and_ends_the_unit_after_a_yes() {
+    let mut app = at_home();
+    app.device(unit(CELLAR, CELLAR, KITCHEN));
+    app.take_effects();
+    app.show(View::Chat);
+    enter(&mut app, "Run Automation here");
+    let run = Effect::Devices(DevicesRequest::RunAutomation(CELLAR));
+    assert!(app.take_effects().contains(&run));
+
+    for (me, text, wrong, sent) in [
+        (
+            CELLAR,
+            "End the unit",
+            "Leave the unit",
+            DevicesRequest::EndUnit,
+        ),
+        (
+            KITCHEN,
+            "Leave the unit",
+            "End the unit",
+            DevicesRequest::LeaveUnit,
+        ),
+    ] {
+        let sent = Effect::Devices(sent);
+        let mut app = at_home();
+        app.device(unit(me, CELLAR, CELLAR));
+        app.take_effects();
+        app.show(View::Chat);
+        enter(&mut app, wrong);
+        assert_eq!(app.question, None, "{wrong}");
+        assert!(app.status().0.contains("leave it"), "{:?}", app.status());
+
+        enter(&mut app, text);
+        let Some(Question::Call(call)) = app.question else {
+            panic!("no card for {text}");
+        };
+        assert!(!app.take_effects().contains(&sent), "nobody agreed yet");
+        click(&mut app, Action::Run(call));
+        assert!(app.take_effects().contains(&sent), "{text}");
+    }
+}
+
+/// It keeps the list already, so no question comes, and nobody may say that one does.
+#[test]
+fn who_keeps_the_list_cannot_take_it_over() {
+    let mut app = at_home();
+    app.device(unit(CELLAR, CELLAR, CELLAR));
+    app.show(View::Chat);
+    enter(&mut app, "Take over the devices");
+    assert_eq!(app.view, View::Devices);
+    assert!(app.status().0.contains("already"), "{:?}", app.status());
 }
 
 #[test]

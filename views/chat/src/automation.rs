@@ -5,7 +5,7 @@
 #[cfg(test)]
 pub(crate) mod alert_tests;
 #[cfg(test)]
-mod apart_tests;
+pub(crate) mod apart_tests;
 #[cfg(test)]
 mod card_tests;
 mod group;
@@ -19,6 +19,9 @@ mod meanwhile_tests;
 mod plan;
 #[cfg(test)]
 mod plan_tests;
+mod rooms;
+#[cfg(test)]
+pub(crate) mod rooms_tests;
 #[cfg(test)]
 pub(crate) mod tests;
 
@@ -41,7 +44,7 @@ use crate::{
     app::{Action, App, Effect, Question},
     view::Scene,
 };
-pub(crate) use plan::SAY_MORE;
+pub(crate) use plan::{NOT_SIMPLE, SAY_MORE, WITHOUT_MODEL};
 
 /// What is asked for Automation. The devices cell knows only one question at a
 /// time.
@@ -86,6 +89,12 @@ impl App {
     }
 
     pub fn automation(&mut self, event: AutomationEvent) {
+        if let AutomationEvent::ViewGone(number) = event {
+            if self.setup.kiosk() == Some(number) {
+                self.end_kiosk();
+            }
+            self.setup.forget_view(number);
+        }
         self.automation.event(event);
         self.end_plan_hint();
         self.follow_groups();

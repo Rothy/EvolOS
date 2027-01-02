@@ -78,7 +78,34 @@ This makes plugging in work on a weak PC too. What the AI builds can become a re
 
 ### The view builds itself
 
-**It consists of the cards of the automations and things.** What needs a person is at the top, then what is used often, then the rest by room. Nobody has to arrange anything. Whoever wants another one says so: "Only the ground floor, large, for the wall." This becomes a [view](0026-views-in-parts.md) of the same cards.
+**The [net](0057-the-net-of-automations.md) shows what happens by itself. The view shows how it is now.** Both are made of the same circles. The maintainer chose this on 2027-01-01 from two drafts ("ja sind gut"). It replaces the cards that stood here before, because a page of cards is how it was done without an AI.
+
+- **One sentence at the top,** to be read from the other side of the room: "Two lamps are on. One door is open: Terrace door."
+- **Each room is a circle** with its temperature, and its things are around it. If a lamp is on, the room glows. A tap on a lamp switches it.
+- **Nobody has to arrange anything.** Whoever wants another view says so: "Only the lamps, and larger." In [kiosk mode](0058-views-on-devices.md) there is no line to write, and one sees and switches only [what the view shows](0058-views-on-devices.md#a-forced-view).
+
+**Fixed code writes the sentence, not the AI.** So it changes as soon as EvolOS notices something, costs nothing, and is there without a model and without the internet. A model is only needed to change what the view shows.
+
+Built since 2027-01-01: the page "Now" of Automation, [`now`](../../views/automation/src/net/now.rs). The following is our choice:
+
+- **The sentence claims nothing that nobody measured.** A device that is not reached comes first and then what was not measured, so that "Nothing else is open" is true. Then come lamps, then what else is on, then windows and doors. "All lamps are off" is only there if each of them was measured and no device is missing.
+- **A name never decides how a sentence is built,** because "Garden lights" is a plural and a sentence has to be translatable. So it says "One lamp is on: Reading lamp."
+- **Everything keeps its place** while lamps go on and off. The places follow from the names and the window.
+- **With many things,** a room shows up to eight and says how many more there are. Selecting the room shows all of them.
+- **What is a lamp, a window or a door follows from its name,** as in the net. A contact that could be a button stands only in its room.
+
+**Another view comes from a sentence**, also since 2027-01-01. "Only the lamps, and larger", "without the doors" or "only the kitchen" change it at once, because that switches nothing. Our choices:
+
+- **Plain sentences need no model,** in English and in German. Everything else goes to a model, which has one action for it, `change_rooms`. It gets that only while the page is open.
+- **A view is no list of things.** It keeps what was said: rooms, kinds such as lamps, groups and single things, what is left out, and how large. So a new lamp in the kitchen is there by itself.
+- **The sentence at the top says "here"** if there is more of the same elsewhere: "All lamps are off here." Otherwise somebody would take the kitchen for the whole home. If a view leaves out a whole kind, the sentence is silent about it.
+- **Larger means that the names are larger.** The circles become tighter first, and only then it scrolls.
+- **"Keep this view" saves it.** Until a person gives it a name, it is called by what it shows. To remove one needs no question, because it stays in sight and can be kept again.
+- **"Only" begins another view,** and the kept one stays as it was. "Larger", "also" and "without" change the one that is open.
+- **Kept views are in the [menu](0034-views-that-stay.md),** before the views that the AI has built, and their name opens them from everywhere. Their order never changes, because they are for every day. Escape leads back to where the person came from. Words such as "on" and "off" open no view, because "Mach die Lampen an" wants light also if a view has the name "Lampen".
+- **A view belongs to a [net](0057-the-net-of-automations.md#several-nets)** and goes with it. There are at most 32. The state of Automation has form 5 as soon as there was one, and an older EvolOS then offers to start over, as [with groups](0056-automation-beside-devices.md).
+
+**A kept view can be the only thing on the screen.** [Kiosk mode](0058-views-on-devices.md#what-is-built) does that on this EvolOS. Not built yet: to show a view on another device. The cards are still on the page "Things", until what they ask and say has another place.
 
 ### Safety does not depend on understanding
 

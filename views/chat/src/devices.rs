@@ -178,40 +178,16 @@ impl App {
         begins.iter().any(|begin| plain.starts_with(begin)) && self.devices.named_in(text).is_some()
     }
 
-    /// Whether the user wants to join the unit of another EvolOS.
-    pub(crate) fn asks_to_join(&self, text: &str) -> bool {
-        let plain = text.trim().trim_end_matches(['.', '!']).to_lowercase();
-        ["join a unit", "join unit", "find units"].contains(&plain.as_str())
-    }
-
-    pub(crate) fn join_unit(&mut self) {
-        self.show(View::Devices);
-        self.devices.act(Change::Back);
-        self.devices.find_units();
-    }
-
-    /// Whether the user wants this EvolOS to become the active manager.
-    pub(crate) fn asks_to_lead(&self, text: &str) -> bool {
-        let plain = text.trim().trim_end_matches(['.', '!']).to_lowercase();
-        ["take over the devices", "take over the unit"].contains(&plain.as_str())
-    }
-
-    pub(crate) fn lead_unit(&mut self) {
-        self.show(View::Devices);
-        self.devices.act(Change::Back);
-        self.devices.ask_take_over();
-    }
-
-    /// Whether the user wants to start a unit or see it.
-    pub(crate) fn asks_for_unit(&self, text: &str) -> bool {
-        let plain = text.trim().trim_end_matches(['.', '!']).to_lowercase();
-        let all = [
-            "start a unit",
-            "start a new unit",
-            "show unit",
-            "show my unit",
-        ];
-        all.contains(&plain.as_str())
+    /// Does what the buttons do, because somebody wrote or said it.
+    pub(crate) fn press_on_devices(&mut self, buttons: Vec<Change>) {
+        for button in buttons {
+            self.change_device(button);
+            self.devices.opened_by_words();
+        }
+        if let Some(text) = self.proposal.take() {
+            self.devices.propose(&text);
+            self.devices.opened_by_words();
+        }
     }
 
     pub(crate) fn show_unit(&mut self) {

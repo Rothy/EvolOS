@@ -16,6 +16,7 @@ mod apart;
 mod apart_tests;
 mod asked;
 mod board;
+mod called;
 mod computer;
 #[cfg(test)]
 mod computer_tests;
@@ -26,10 +27,12 @@ mod firmware;
 #[cfg(test)]
 mod firmware_tests;
 mod folders;
+mod jobs;
 mod joining;
 mod leading;
 mod marks;
 mod plugged;
+mod proposed;
 mod question;
 mod reach;
 mod setup;
@@ -51,6 +54,7 @@ mod wifi;
 mod wifi_tests;
 mod words;
 
+pub use called::{Called, DeviceWish};
 pub use plugged::{READY_WITHOUT_LIST, not_paired};
 pub use setup::{Choose, Sort, access};
 pub use state::{Action, Devices, Field, Known, Show};

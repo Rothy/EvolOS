@@ -4,9 +4,9 @@
 use evolos_device::{PublicKey, Rights};
 use evolos_devices_view::{Action as Change, WifiAct};
 use evolos_protocol::{
-    DeviceInfo, DeviceWifi, DevicesEvent, DevicesRequest, ForDevices, Hand, KeysEvent, KeysRequest,
-    KeysState, Missed, MoveState, RemoteSession, Safety, Tag, What, WifiName, WifiRule,
-    WindowEvent, WindowRequest, keys,
+    DeviceInfo, DeviceWifi, DevicesEvent, DevicesRequest, End, ForDevices, Hand, KeysEvent,
+    KeysRequest, KeysState, Missed, MoveState, RemoteSession, Safety, Tag, What, WifiName,
+    WifiRule, WindowEvent, WindowRequest, keys,
 };
 use evolos_setup::{Effect as Request, Marked};
 use std::{format, string::String, time::Duration, vec, vec::Vec};
@@ -500,4 +500,66 @@ fn escape_leads_back_step_by_step() {
     press(&mut app, keys::ESCAPE);
     assert_eq!(app.view, View::Chat);
     assert_eq!(sent(&mut app), []);
+}
+
+/// Without the mouse, and without a model. Nothing leaves the chat before a yes.
+#[test]
+fn a_sentence_opens_the_page_or_its_dialogs() {
+    for (text, shown) in [
+        ("Wi-Fi of my devices", "Wi-Fi of your devices"),
+        ("Change the Wi-Fi of the devices", "Harbour"),
+        ("Tag all devices", "Tag 3 devices"),
+    ] {
+        let mut app = house(&["Home", "Harbour"], KeysState::Open);
+        app.show(View::Chat);
+        enter(&mut app, text);
+        assert_eq!(app.view, View::Devices, "{text}");
+        assert_says(&mut app, shown);
+        assert_eq!(app.hint, None, "{text}");
+        assert_eq!(sent(&mut app), [], "{text}");
+    }
+    // The page is open, so that somebody can choose there.
+    let mut app = house(&["Home"], KeysState::Open);
+    rules(&mut app, &[("", "Home"), ("Room: Garage", "Garage")]);
+    app.show(View::Chat);
+    enter(&mut app, "Remove the Wi-Fi of the devices");
+    assert_says(&mut app, "Another Wi-Fi for a group");
+    let hint = app.hint.as_ref().map(|hint| hint.0.as_str());
+    assert!(hint.is_some_and(|hint| hint.contains("several Wi-Fi networks")));
+}
+
+/// What a model wrote stands in the dialog, and nothing of it happens before a yes.
+#[test]
+fn a_model_fills_in_the_dialog_that_it_opens() {
+    let called = |app: &mut App, name: &str, arguments: &str| {
+        app.model(ready(1));
+        app.show(View::Chat);
+        let answer = format!(r#"{{"name": "{name}", "arguments": {arguments}}}"#);
+        exchange(app, "Please do that", &answer, End::Finished);
+        assert_eq!(app.view, View::Devices, "{arguments}");
+    };
+    let mut app = house(&["Home", "Harbour"], KeysState::Open);
+    let rename = r#"{"what": "rename_device", "name": "Balcony", "value": "Terrace"}"#;
+    called(&mut app, "choose", rename);
+    assert_says(&mut app, "Terrace");
+    let all = r#"{"what": "change_devices_wifi", "value": "Harbour"}"#;
+    called(&mut app, "do", all);
+    app.view();
+    assert!(can_agree(&mut app), "the next step asks for a yes");
+    let changes = |one: &Effect| {
+        matches!(
+            one,
+            Effect::Devices(
+                DevicesRequest::Rename { .. }
+                    | DevicesRequest::Move { .. }
+                    | DevicesRequest::SetWifi { .. }
+            )
+        )
+    };
+    assert!(!sent(&mut app).iter().any(changes));
+
+    // The next dialog knows nothing of it.
+    let hall = r#"{"what": "rename_device", "name": "Hall"}"#;
+    called(&mut app, "choose", hall);
+    assert_silent(&mut app, "Terrace");
 }

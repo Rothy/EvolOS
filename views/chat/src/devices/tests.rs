@@ -2,8 +2,8 @@ use super::*;
 use crate::app::{Action, Question, tests::*};
 use evolos_device::{Function, Kind, PublicKey, Right};
 use evolos_protocol::{
-    DeskState, DeviceInfo, DeviceKind, End, FIRST_RIGHTS, FunctionInfo, ModelEvent, ModelRequest,
-    Offers, RemoteModel, Said, Server, keys,
+    Contact, DeskState, DeviceInfo, DeviceKind, End, FIRST_RIGHTS, FunctionInfo, ManagerInfo,
+    ModelEvent, ModelRequest, Offers, RemoteModel, Said, Server, UnitInfo, keys,
 };
 use std::vec;
 
@@ -386,7 +386,43 @@ fn a_sentence_starts_a_unit() {
         enter(&mut app, text);
         assert_eq!(app.view, View::Devices, "{text}");
     }
-    assert!(!started().asks_for_unit("start a unit test"));
+    assert_eq!(evolos_actions::job_wish("start a unit test"), None);
+}
+
+/// Whoever wrote a sentence was on no button, so the Tab key begins with the list afterwards.
+#[test]
+fn the_keyboard_begins_anew_after_a_unit_was_started() {
+    let mut app = started();
+    app.devices_connected();
+    enter(&mut app, "start a unit");
+    write(&mut app, "home");
+    press(&mut app, keys::ENTER);
+    let start = Effect::Devices(DevicesRequest::StartUnit("home".into()));
+    assert!(app.take_effects().contains(&start));
+    let me = ManagerInfo {
+        key: PublicKey([9; 32]),
+        name: "".into(),
+        is_active: true,
+        is_me: true,
+        contact: Contact::Connected,
+        has_all: true,
+        cannot_save: false,
+        known: None,
+        runs_automation: true,
+        can_run_automation: false,
+    };
+    app.device(DevicesEvent::Unit(Some(UnitInfo {
+        name: "home".into(),
+        managers: vec![me],
+    })));
+    let is_open =
+        |app: &mut App| crate::arriving::tests::texts(app).contains("Let another EvolOS join");
+    assert!(!is_open(&mut app), "the name is saved");
+    for _ in ["Wi-Fi", "The unit"] {
+        press(&mut app, keys::TAB);
+    }
+    press(&mut app, keys::ENTER);
+    assert!(is_open(&mut app));
 }
 
 #[test]
@@ -427,4 +463,56 @@ fn a_sentence_opens_the_page_for_new_firmware() {
         assert!(is_only_open, "a person has to agree: {effects:?}");
     }
     assert!(!app.asks_to_update("update my text"));
+}
+
+/// Only its dialog opens, and a person changes or removes it there.
+#[test]
+fn a_connection_opens_by_its_own_name() {
+    let mut app = at_home();
+    let mut called = |name: &str| {
+        let answer = format!(
+            r#"{{"name": "choose", "arguments": {{"what": "change_connection", "name": "{name}"}}}}"#
+        );
+        app.show(View::Chat);
+        exchange(&mut app, "Please do that", &answer, End::Finished);
+        let changes =
+            |one: &Effect| matches!(one, Effect::Devices(DevicesRequest::Describe { .. }));
+        assert!(!app.take_effects().iter().any(changes));
+        (app.view, self::answer(&app).to_string())
+    };
+    let (view, said) = called("heater");
+    assert_eq!(
+        (view, &*said),
+        (View::Devices, "Here you change or remove Balcony: heater.")
+    );
+    let (view, said) = called("fan");
+    assert!(
+        view == View::Chat && said.contains("Balcony: fan, Cellar: fan"),
+        "{said}"
+    );
+}
+
+/// A model can take the sensor for the whole device. The words of the person decide.
+#[test]
+fn who_removes_a_switch_does_not_lose_the_device() {
+    for (asked, said) in [
+        (
+            "Remove the heater from the balcony device",
+            "change or remove Balcony: heater.",
+        ),
+        (
+            "Remove the garden light of the balcony",
+            "change or remove Balcony: garden light.",
+        ),
+        (
+            "Remove the balcony device",
+            "asks you before it removes Balcony.",
+        ),
+    ] {
+        let mut app = at_home();
+        let call =
+            r#"{"name": "choose", "arguments": {"what": "remove_device", "name": "balcony"}}"#;
+        exchange(&mut app, asked, call, End::Finished);
+        assert!(answer(&app).contains(said), "{asked}: {}", answer(&app));
+    }
 }

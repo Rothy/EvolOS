@@ -16,6 +16,7 @@ use evolos_protocol::MAX_NETS;
 use super::{
     kind::Kind,
     model::{End, Path},
+    now::NOW,
     state::{Page, Step},
     words,
 };
@@ -39,6 +40,14 @@ impl Automation {
         if self.net.page == Page::Devices {
             self.net.foot_height = 0;
             return self.draw_devices(scene, whole);
+        }
+        if self.net.page == Page::Now {
+            self.net.foot_height = 0;
+            return self.draw_now(scene, whole);
+        }
+        if self.net.page == Page::Screens {
+            self.net.foot_height = 0;
+            return self.draw_screens(scene, whole);
         }
         self.net.is_small = whole.width < LEAST.0 || whole.height < LEAST.1;
         if self.net.is_small {
@@ -65,8 +74,9 @@ impl Automation {
 
     /// The buttons to the other pages. The keyboard comes to them after the net, like to
     /// the button that closes.
-    fn ways() -> [Button<'static, Action>; 2] {
+    fn ways() -> [Button<'static, Action>; 3] {
         [
+            (Step::Now, NOW),
             (Step::Things, words::THINGS),
             (Step::Devices, words::DEVICES),
         ]

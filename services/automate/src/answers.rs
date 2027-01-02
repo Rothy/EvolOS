@@ -3,7 +3,7 @@
 
 use alloc::{collections::VecDeque, vec::Vec};
 use core::time::Duration;
-use evolos_protocol::{Group, Net, Plan, ThingId};
+use evolos_protocol::{Group, Net, Plan, RoomView, ThingId};
 
 use crate::{
     groups::have_room,
@@ -35,6 +35,11 @@ pub enum Said {
         plan: Option<Plan>,
         is_new: bool,
     },
+    View {
+        number: u32,
+        view: Option<RoomView>,
+        is_new: bool,
+    },
 }
 
 /// What an answer is about, for the log.
@@ -44,6 +49,7 @@ pub enum About {
     Group,
     Net,
     Plan,
+    View,
 }
 
 impl Said {
@@ -53,6 +59,7 @@ impl Said {
             Said::Group { .. } => About::Group,
             Said::Net { .. } => About::Net,
             Said::Plan { .. } => About::Plan,
+            Said::View { .. } => About::View,
         }
     }
 
@@ -69,6 +76,7 @@ impl Said {
             },
             Said::Net { number, net, .. } => all.planned.put_net(*number, net.clone()),
             Said::Plan { number, plan, .. } => all.planned.put_plan(*number, plan.clone()),
+            Said::View { number, view, .. } => all.planned.put_view(*number, view.clone()),
         }
     }
 
@@ -84,6 +92,7 @@ impl Said {
             }
         }
         let (nets, plans) = (&known.planned.nets, &known.planned.plans);
+        let views = &known.planned.views;
         match self {
             Said::Sensor(..) => true,
             Said::Group {
@@ -110,10 +119,18 @@ impl Said {
                 let is_given = *number <= last.planned.last_plan;
                 is_free(*is_new, is_given, plans.get(number), plan) && nets.contains_key(&plan.net)
             }
+            Said::View {
+                number,
+                view: Some(view),
+                is_new,
+            } => {
+                let is_given = *number <= last.planned.last_view;
+                is_free(*is_new, is_given, views.get(number), view) && nets.contains_key(&view.net)
+            }
             // One net always stays.
             Said::Net { number, .. } => nets.keys().any(|other| other != number),
             // What is gone already is what the person wanted.
-            Said::Group { .. } | Said::Plan { .. } => true,
+            Said::Group { .. } | Said::Plan { .. } | Said::View { .. } => true,
         }
     }
 }

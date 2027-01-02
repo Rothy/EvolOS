@@ -46,7 +46,7 @@ fn matching(names: &[&str], fits: impl Fn(&[String]) -> bool) -> Option<usize> {
 }
 
 /// The view with exactly this name, with or without "open".
-pub(super) fn named(text: &str, names: &[&str]) -> Option<usize> {
+pub(crate) fn named(text: &str, names: &[&str]) -> Option<usize> {
     let text = words(text);
     if text.is_empty() {
         return None;
@@ -58,7 +58,7 @@ pub(super) fn named(text: &str, names: &[&str]) -> Option<usize> {
 }
 
 /// The only view that a part of its name can mean.
-pub(super) fn meant(text: &str, names: &[&str]) -> Option<usize> {
+pub(crate) fn meant(text: &str, names: &[&str]) -> Option<usize> {
     let text = words(text);
     if let Some(order) = order(&text) {
         return part(&order, names);
@@ -71,7 +71,7 @@ pub(super) fn meant(text: &str, names: &[&str]) -> Option<usize> {
 }
 
 /// What a model calls it.
-pub(super) fn called(name: &str, names: &[&str]) -> Option<usize> {
+pub(crate) fn called(name: &str, names: &[&str]) -> Option<usize> {
     let words = words(name);
     let words = without_small_words(&words);
     named(name, names).or_else(|| part(&words, names))

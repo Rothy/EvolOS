@@ -314,6 +314,30 @@ fn long_names_still_get_a_suggestion() {
     assert_eq!(wanted.function, long);
 }
 
+/// A sentence names only the device, so there must be no doubt what it uses.
+#[test]
+fn a_sentence_ends_or_repairs_only_what_is_clear() {
+    let mut view = two();
+    let none = view.only_use(BUTTON, false).unwrap_err();
+    assert!(none.contains("works with no other one"), "{none}");
+
+    let light = introduction("light", "light");
+    told(&mut view, &light, IntroductionState::Known);
+    let number = view.only_use(BUTTON, false).unwrap();
+    assert_eq!(view.only_use(LAMP, false), Ok(number), "from both sides");
+    assert!(view.only_use(GONE, false).is_err());
+    let whole = view.only_use(BUTTON, true).unwrap_err();
+    assert!(whole.contains("is lost"), "{whole}");
+
+    let heater = introduction("heater", "heater");
+    told(&mut view, &heater, IntroductionState::Lost);
+    let several = view.only_use(BUTTON, false).unwrap_err();
+    assert!(several.contains("several others"), "{several}");
+    let lost = view.only_use(BUTTON, true).unwrap();
+    assert_ne!(lost, number);
+    assert_eq!(view.introductions[&lost].introduction, heater);
+}
+
 /// Each reason has its own text, and nothing is offered that cannot work.
 #[test]
 fn the_page_says_why_it_is_not_possible() {

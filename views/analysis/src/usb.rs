@@ -1,13 +1,14 @@
 //! What appears at USB while a person connects the old device to this PC.
 
 use alloc::{format, string::String, vec::Vec};
+use core::time::Duration;
 use evolos_elements::{
     content::Tone,
     flow::Flow,
     list::Entry,
     scene::{Button, Look},
 };
-use evolos_protocol::{AnalysisRequest, MAX_TEXT};
+use evolos_protocol::{AnalysisRequest, AnalysisStep as Step, MAX_TEXT};
 use evolos_setup::hardware::sections;
 
 use crate::{Action, Analysis, view::Scene};
@@ -16,6 +17,9 @@ use crate::{Action, Analysis, view::Scene};
 const OTHERS: [&str; 3] = ["This PC", "Problems", "Disks"];
 /// What EvolOS does with a device can come later than the device.
 const USE: &str = ", used as ";
+/// A report comes up to three seconds after the device that it is about, and the
+/// devices of a PC arrive one after the other.
+const QUIET: Duration = Duration::from_secs(6);
 
 #[derive(Default)]
 pub(crate) struct Usb {
@@ -24,25 +28,33 @@ pub(crate) struct Usb {
     /// What was there when the page began and was not unplugged since.
     before: Option<Vec<String>>,
     /// The page is from before the PC started. The devices of this PC still
-    /// arrive then, so it begins again when a person opens the page.
-    waits_for_person: bool,
+    /// arrive then, and none of them is new.
+    settles: bool,
+    /// Since when a person has seen the page without another report.
+    quiet_since: Option<Duration>,
 }
 
 impl Usb {
     /// From now on, it matters what appears.
     pub fn begin(&mut self, is_restored: bool) {
         self.before = self.now.clone();
-        self.waits_for_person = is_restored;
+        self.settles = is_restored;
+        self.quiet_since = None;
     }
 
-    pub fn open(&mut self) {
-        if self.waits_for_person {
-            self.begin(false);
+    fn tick(&mut self, now: Duration, is_shown: bool) {
+        if !self.settles || !is_shown || self.now.is_none() {
+            self.quiet_since = None;
+            return;
         }
+        let since = *self.quiet_since.get_or_insert(now);
+        self.settles = now < since + QUIET;
     }
 
     fn set(&mut self, now: Vec<String>) {
+        self.quiet_since = None;
         match &mut self.before {
+            _ if self.settles => self.before = Some(now.clone()),
             Some(before) => before.retain(|old| now.iter().any(|new| device(new) == device(old))),
             None => self.before = Some(now.clone()),
         }
@@ -75,6 +87,17 @@ fn is_place(part: &str) -> bool {
 }
 
 impl Analysis {
+    /// With the steady clock, and whether a person sees the view.
+    pub fn tick(&mut self, now: Duration, is_shown: bool) {
+        self.usb.tick(now, is_shown && self.state.step == Step::Usb);
+    }
+
+    /// Until the view changes by itself, while a person sees it.
+    pub fn rest(&self, now: Duration) -> Option<Duration> {
+        let since = self.usb.quiet_since.filter(|_| self.usb.settles)?;
+        Some((since + QUIET).saturating_sub(now))
+    }
+
     /// The report about the devices in and at this PC.
     pub fn set_hardware(&mut self, report: &str) {
         let parts = sections(report).filter(|(heading, _)| !OTHERS.contains(heading));
@@ -92,21 +115,27 @@ impl Analysis {
     }
 
     pub(crate) fn usb_buttons(&self) -> Vec<Button<'static, Action>> {
+        let cannot = (Action::CannotConnect, "I cannot connect it", Look::Outlined);
+        let button = |(action, label, look)| Button::new(Some(action), label, look);
+        if self.usb.settles {
+            return [button(cannot)].into();
+        }
         let (action, label, look) = match self.usb.seen().is_empty() {
             true => (Action::NothingAppears, "Nothing appears", Look::Outlined),
             false => (Action::Take, "Show it to the AI", Look::Strong),
         };
-        let cannot = (Action::CannotConnect, "I cannot connect it", Look::Outlined);
-        let all = [(action, label, look), cannot];
-        let button = |(action, label, look)| Button::new(Some(action), label, look);
-        all.map(button).into()
+        [(action, label, look), cannot].map(button).into()
     }
 
     pub(crate) fn draw_usb(&self, scene: &mut Scene, flow: &mut Flow) {
         flow.add(|at| scene.heading(at, 2, "Connect it to this PC"));
         flow.near(|at| scene.body(at, &self.task));
         let seen = self.usb.seen();
-        if seen.is_empty() {
+        if self.usb.settles {
+            let text = "EvolOS still looks at what is connected to this PC. Connect your device \
+                        after that.";
+            flow.add(|at| scene.alert(at, Tone::Info, "One moment", text));
+        } else if seen.is_empty() {
             let text = "EvolOS shows here what appears. Some cables only charge, so try another \
                         one if nothing comes. If the device is connected already, unplug it, wait \
                         five seconds and plug it in again.";
@@ -138,7 +167,6 @@ impl Analysis {
 mod tests {
     use super::*;
     use crate::{Order, tests::*};
-    use evolos_protocol::AnalysisStep as Step;
 
     const PLAYER: &str = "Other device: Player, 0451:6141, class ff0000, USB 1-2";
     const DISK: &str = "Disk: Player, 0451:d022, class 080650, USB 1-2";
@@ -148,6 +176,12 @@ mod tests {
         view.set_hardware(&report(before));
         go_to(&mut view, Step::Usb);
         view
+    }
+
+    /// A person looks until nothing arrives any more.
+    fn settle(view: &mut Analysis) {
+        view.tick(Duration::ZERO, true);
+        view.tick(QUIET, true);
     }
 
     fn seen(line: &str) -> [Order; 1] {
@@ -190,11 +224,18 @@ mod tests {
     fn the_first_report_can_come_late() {
         let mut view = at(Step::Usb);
         assert!(view.usb.seen().is_empty());
+        settle(&mut view);
+        assert!(
+            words(&mut view, SIZE).contains("One moment"),
+            "no report yet"
+        );
         view.set_hardware(&report(&[PLAYER]));
+        settle(&mut view);
         assert!(view.usb.seen().is_empty(), "nobody knows since when");
         view.lost();
         view.set_model("Strong".into());
         go_to(&mut view, Step::Usb);
+        settle(&mut view);
         view.set_hardware(&report(&[PLAYER, DISK]));
         assert_eq!(view.usb.seen(), [DISK]);
     }
@@ -205,11 +246,30 @@ mod tests {
         view.set_model("Strong".into());
         view.set_hardware(&report(&[]));
         go_to(&mut view, Step::Usb);
+        let seconds = Duration::from_secs;
+        view.tick(seconds(1), false);
+        assert_eq!(view.rest(seconds(1)), None, "nobody looks");
+        // A person is faster than the report with the stick.
+        view.open("");
+        view.tick(seconds(60), true);
+        assert!(words(&mut view, SIZE).contains("One moment"));
+        assert!(!actions(&mut view).contains(&Action::NothingAppears));
+        assert_eq!(view.rest(seconds(62)), Some(seconds(4)));
         view.set_hardware(&report(&[DISK]));
-        view.open("");
         assert!(view.usb.seen().is_empty());
+        view.tick(seconds(63), true);
+        view.tick(seconds(68), true);
+        assert!(
+            words(&mut view, SIZE).contains("One moment"),
+            "it begins again"
+        );
+        view.tick(seconds(69), true);
+        assert!(words(&mut view, SIZE).contains("Nothing new yet"));
+        assert_eq!(view.rest(seconds(69)), None);
         view.set_hardware(&report(&[DISK, PLAYER]));
+        view.tick(seconds(70), false);
         view.open("");
+        view.tick(seconds(71), true);
         assert_eq!(
             view.usb.seen(),
             [PLAYER],

@@ -40,7 +40,7 @@ In English: review what fits best there, perhaps also more ways to put EvolOS on
 
 If none of them is open, an ESP32 takes the place of the old computer inside, or sits in front of the device.
 
-- **USB comes before the helper.** The AI can ask the person to connect the old device to the PC. The page shows what appears, and the AI gets it after a click: name, numbers and kinds, and nothing that was there before. The device stays closed. EvolOS only reads what each USB device says about itself, which is the stage "Recognized" of [ADR 0053](0053-get-to-know-a-device.md#six-stages).
+- **USB comes before the helper.** The AI can ask the person to connect the old device to the PC. The page shows what appears, and the AI gets it after a click: name, numbers and kinds, and nothing that was there before. After a start of the PC, the page first waits until no more devices of the PC arrive, because none of them is the old device. The device stays closed. EvolOS only reads what each USB device says about itself, which is the stage "Recognized" of [ADR 0053](0053-get-to-know-a-device.md#six-stages).
 - **The AI proposes the helper by itself** if 1 to 3 lead nowhere or nobody can tell without the contacts, and says why in one sentence.
 - **The way back comes first.** Before the old software is replaced, the AI looks for a file of the maker or a copy of the old content, and says so if there is none.
 - **EvolOS itself writes only to an ESP32-C3 so far.** For the other ways, the AI says what a person needs.

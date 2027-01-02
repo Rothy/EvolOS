@@ -114,6 +114,14 @@ pub fn show(all: &mut Pictures) {
     go_to(all, AnalysisStep::Failed, "IKEA gateway for lamps");
     save(all, "failed");
     all.app.change_analysis(Action::Close);
+    // The page is from before the PC started.
+    go_to(all, AnalysisStep::Empty, "");
+    let task = "Connect the small socket on the back to this PC with a USB cable.";
+    all.app.analysis(AnalysisEvent::Task(task.into()));
+    go_to(all, AnalysisStep::Usb, "IKEA gateway for lamps");
+    all.app.act(evolos_chat::app::Action::OpenUpcycling);
+    save(all, "usb-settles");
+    all.app.change_analysis(Action::Close);
 }
 
 /// What the old device says about itself at USB.

@@ -382,7 +382,11 @@ impl App {
         }
         let is_state = matches!(event, KeysEvent::State(_));
         let has_all = is_state || matches!(event, KeysEvent::Networks { last: true, .. });
+        let is_proven = event == KeysEvent::Proven;
         self.setup.keys(event);
+        if is_proven && self.unlock.is_leaving() {
+            self.end_kiosk();
+        }
         if has_all {
             self.tell_page_of_networks();
         }

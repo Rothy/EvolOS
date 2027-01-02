@@ -1,7 +1,7 @@
-//! What a person says about nets and plans. It waits in the same queue as all the rest, and
+//! What a person says about nets, plans and views. It waits in the same queue as all the rest, and
 //! all of it together has to have room.
 
-use evolos_protocol::{Net, Plan};
+use evolos_protocol::{Net, Plan, RoomView};
 
 use super::Watching;
 use crate::{
@@ -98,6 +98,32 @@ impl Watching {
         let said = is_there.then_some(Said::Plan {
             number,
             plan: None,
+            is_new: false,
+        });
+        self.say(asked, said)
+    }
+
+    pub fn save_view(&mut self, asked: u32, number: Option<u32>, view: RoomView) -> bool {
+        let all = self.all_said().planned;
+        // One that somebody removed does not come back.
+        let is_there = number.is_none_or(|number| all.views.contains_key(&number));
+        let is_possible = is_there && view.is_good() && all.nets.contains_key(&view.net);
+        let given = (is_possible && !self.answers.is_full())
+            .then(|| self.nets.number_for_view(number))
+            .flatten();
+        let said = given.map(|given| Said::View {
+            number: given,
+            view: Some(view),
+            is_new: number.is_none(),
+        });
+        self.say(asked, said)
+    }
+
+    pub fn remove_view(&mut self, asked: u32, number: u32) -> bool {
+        let is_there = self.all_said().planned.views.contains_key(&number);
+        let said = is_there.then_some(Said::View {
+            number,
+            view: None,
             is_new: false,
         });
         self.say(asked, said)
